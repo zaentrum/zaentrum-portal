@@ -109,3 +109,24 @@ test('H.C1 a field’s label is shown as it is written, and none is written in t
   const titleCase = /^(?:[A-Z][a-z]+\s+)+[A-Z][a-z]+$/;
   assert.deepEqual(labels.filter((l) => titleCase.test(l.label)), []);
 });
+
+test('H.C1 the page loads the monospace face at every weight the design system sets', () => {
+  // The design system ships no font files: the page loads them. A weight the
+  // page doesn't load is drawn with the nearest one it has, so 500 looks like
+  // 400 and 600 like 700.
+  const css = readFileSync(require.resolve(`${NAME}/styles.css`), 'utf8');
+  const tokens = readFileSync(require.resolve(`${NAME}/tokens.css`), 'utf8');
+  const monoVar = /--ff-mono\s*:/.test(tokens) ? 'var(--ff-mono)' : '';
+  const set = new Set<string>();
+  for (const [, block] of css.matchAll(/\{([^{}]*)\}/g)) {
+    const family = /font-family:\s*([^;]+)/.exec(block)?.[1] ?? '';
+    const weight = /font-weight:\s*(\d+)/.exec(block)?.[1];
+    if (weight && (/JetBrains Mono/i.test(family) || (monoVar && family.includes(monoVar)))) set.add(weight);
+  }
+  assert.ok(set.size > 0, 'the stylesheet sets no monospace weight: this test reads it wrongly');
+
+  const link = /family=JetBrains\+Mono:wght@([\d;]+)/.exec(read('index.html'));
+  assert.ok(link, 'index.html loads JetBrains Mono');
+  const loaded = new Set(link[1].split(';'));
+  assert.deepEqual([...set].filter((weight) => !loaded.has(weight)).sort(), []);
+});
