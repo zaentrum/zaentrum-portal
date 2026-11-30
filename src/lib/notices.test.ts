@@ -5,8 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ageText,
-  badgeText,
-  bellLabel,
   fromText,
   markAllRead,
   markRead,
@@ -61,17 +59,6 @@ test('a list is read defensively', () => {
   assert.equal(noticeListOf({ notices: [notice(), notice({ id: 'b' })], unread: 0 }).unread, 2);
   assert.equal(noticeListOf({ notices: [notice()], unread: -3 }).unread, 1);
   assert.equal(noticeListOf({ notices: [], unread: 7 }).unread, 7);
-});
-
-test('the bell says how many are unread', () => {
-  assert.equal(badgeText(0), '');
-  assert.equal(badgeText(-1), '');
-  assert.equal(badgeText(Number.NaN), '');
-  assert.equal(badgeText(1), '1');
-  assert.equal(badgeText(99), '99');
-  assert.equal(badgeText(100), '99+');
-  assert.equal(bellLabel(0), 'Notices');
-  assert.equal(bellLabel(3), 'Notices, 3 unread');
 });
 
 test('a notice says whom it is from and when', () => {

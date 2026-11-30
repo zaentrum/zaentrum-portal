@@ -1,33 +1,10 @@
-/* the notices bell and its panel, in the shell's header. reads design-system tokens. */
-.nb {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.nb__count {
-  position: absolute;
-  top: -4px;
-  right: -6px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  background: var(--cloud-blue, #58a6ff);
-  color: var(--bg, #0b0f19);
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  pointer-events: none;
-}
-
+/* the notices panel, under the shell's top bar: the bar draws the bell and its
+   count. reads design-system tokens. */
 .nb__panel {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  top: 100%;
+  /* in line with the end of the bar's parts, where the bell is */
+  right: var(--s-4, 1rem);
   z-index: 20;
   width: 360px;
   max-width: calc(100vw - 24px);
@@ -37,6 +14,12 @@
   background: var(--surface, #111723);
   border: 1px solid var(--border, #1f2633);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+
+/* the panel takes the focus as it opens: the outline every control has */
+.nb__panel:focus-visible {
+  outline: 2px solid var(--focus-ring, #00a4dc);
+  outline-offset: 1px;
 }
 
 .nb__head {
@@ -151,11 +134,7 @@
 
 /* ── mobile ─────────────────────────────────────────────────────────────── */
 @media (max-width: 720px) {
-  .nb {
-    position: static;
-  }
   .nb__panel {
-    top: 100%;
     right: 12px;
     left: 12px;
     width: auto;

@@ -64,16 +64,13 @@ export function noticeListOf(raw: unknown): NoticeList {
 
 // ─── reading ─────────────────────────────────────────────────────────────────
 
-// badgeText is the unread count on the bell: nothing at none, 99+ past 99.
-export function badgeText(unread: number): string {
-  if (!(unread > 0)) return '';
-  return unread > 99 ? '99+' : String(Math.floor(unread));
-}
-
-// bellLabel is what the bell is called to a screen reader.
-export function bellLabel(unread: number): string {
-  return unread > 0 ? `Notices, ${unread} unread` : 'Notices';
-}
+// bellWords is what the bell is called to a screen reader, "Notices" and
+// "Notices, 2 unread": the words the design system's top bar takes for its
+// bell, which it would call "notifications". The bar writes the count.
+export const bellWords = {
+  notifications: 'Notices',
+  unread: { one: 'Notices, {n} unread', other: 'Notices, {n} unread' },
+};
 
 // fromText is whom a notice is from: its addon's title, else its key.
 export function fromText(n: Pick<Notice, 'addon' | 'addonTitle'>): string {

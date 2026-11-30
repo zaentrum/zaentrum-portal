@@ -1036,13 +1036,14 @@ function serveNotices(req, res, pathname) {
 }
 
 // The launchpad as portal-api assembles it from the registry: spaces in
-// order, each with the tiles the caller's roles see.
-const roles = ['zaentrum-admin', 'zaentrum-user'];
-const visible = (audience) => !audience?.length || audience.some((r) => roles.includes(r));
-const launchpad = () => ({
-  spaces: [...spaces].sort((a, b) => a.order - b.order).filter((sp) => visible(sp.audience)).map((sp) => ({
+// order, each with the tiles the caller's roles see. ?me=viewer signs in
+// someone who is not an admin.
+const rolesOf = (req) => (/(?:^|;\s*)mock-me=viewer/.test(req.headers.cookie ?? '') ? ['zaentrum-user'] : ['zaentrum-admin', 'zaentrum-user']);
+const visible = (audience, roles) => !audience?.length || audience.some((r) => roles.includes(r));
+const launchpad = (roles) => ({
+  spaces: [...spaces].sort((a, b) => a.order - b.order).filter((sp) => visible(sp.audience, roles)).map((sp) => ({
     key: sp.key, title: sp.title, order: sp.order,
-    tiles: tiles.filter((t) => t.spaceKey === sp.key && visible(t.audience)).sort((a, b) => a.order - b.order).map((t) => {
+    tiles: tiles.filter((t) => t.spaceKey === sp.key && visible(t.audience, roles)).sort((a, b) => a.order - b.order).map((t) => {
       const app = apps.find((a) => a.key === t.appKey);
       return {
         key: t.key, title: t.title, description: t.description || app?.description || '', icon: t.icon || app?.icon || '',
@@ -1065,10 +1066,11 @@ createServer(async (req, res) => {
   if (await serveSetup(req, res, pathname)) return;
   if (await servePeople(req, res, pathname)) return;
   if (serveNotices(req, res, pathname)) return;
-  if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad());
+  if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(rolesOf(req)));
   if (pathname === '/api/portal/me') {
+    const roles = rolesOf(req);
     return json(res, 200, {
-      username: 'harness', subject: 'user-harness', roles, isAdmin: true, adminRole: 'zaentrum-admin', client: 'zaentrum-web',
+      username: 'harness', subject: 'user-harness', roles, isAdmin: roles.includes('zaentrum-admin'), adminRole: 'zaentrum-admin', client: 'zaentrum-web',
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
   }

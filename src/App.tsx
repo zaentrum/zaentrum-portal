@@ -55,7 +55,7 @@ function AuthedApp() {
 
   return (
     <Routes>
-      <Route element={<Shell />}>
+      <Route element={<Shell isAdmin={isAdmin} />}>
         <Route index element={<Launchpad isAdmin={isAdmin} adminElsewhere={elsewhere} />} />
         {/* A registered app, hosted inside this shell (see AppHost). */}
         <Route path="app/:key" element={<AppHost />} />

@@ -1,3 +1,9 @@
+/* The shell is the window's frame: its top bar runs from edge to edge, so the
+   page keeps none of the browser's own margin around it. */
+body:has(.sh) {
+  margin: 0;
+}
+
 .sh {
   min-height: 100vh;
   display: flex;
@@ -6,34 +12,19 @@
   color: var(--fg, #e6e6e6);
 }
 
-.sh__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border, #1f2633);
+/* The design system's top bar, which the shell keeps in view while the page
+   scrolls, and the notices panel under it. */
+.sh__top {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--bg-2, #0d1117);
-}
-
-.sh__brand {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
-}
-
-.sh__bar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 
 .sh__main {
   flex: 1;
-  width: 100%;
+  /* 8px stay free at each side, as the browser's margin left them while it
+     was around the page. */
+  width: calc(100% - 16px);
   max-width: 1200px;
   margin: 0 auto;
   padding: 24px 20px 48px;
@@ -42,10 +33,6 @@
 
 /* ── mobile ─────────────────────────────────────────────────────────────── */
 @media (max-width: 720px) {
-  .sh__bar {
-    padding: 10px 12px;
-    gap: 10px;
-  }
   .sh__main {
     padding: 16px 12px 32px;
   }

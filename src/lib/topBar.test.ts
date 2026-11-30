@@ -1,0 +1,195 @@
+// node --test (type stripping, Node >= 22.18): H.C2, the design system's top
+// bar in the shell: what the bar holds, whose name and initials it shows, what
+// the user menu offers an admin and someone who is not, and where its
+// settings leads. Excluded from the app's tsc program.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
+import { bellWords } from './notices.ts';
+import { PRODUCT, SETTINGS_GROUP, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+
+type Claims = Parameters<typeof personOf>[0];
+const alex = { name: 'Alex Urban', preferred_username: 'alex', email: 'alex.urban@example.org' };
+
+// The bar as the shell puts it together (src/shell/Shell.tsx), drawn to
+// markup by the design system's own parts. On a server React warns that an
+// effect of theirs does nothing there; the tests read the markup only.
+function bar(t: TestContext, { claims = alex as Claims, isAdmin = false, unread = 0, pathname = '/', open = false } = {}): string {
+  if (!('mock' in console.error)) t.mock.method(console, 'error', () => {});
+  const person = personOf(claims);
+  return renderToStaticMarkup(
+    createElement(
+      Language,
+      { words: { topBar: bellWords } },
+      createElement(TopBar, {
+        product: PRODUCT,
+        app: appNameAt(pathname),
+        unread,
+        onNotifications: () => {},
+        userMenu: createElement(UserMenu, {
+          name: person.name,
+          email: person.email,
+          label: userMenuLabel(person.name),
+          items: userMenuItems(isAdmin, () => {}),
+          onSignOut: () => {},
+          defaultOpen: open,
+        }),
+      }),
+    ),
+  );
+}
+
+const count = (html: string, part: RegExp) => [...html.matchAll(part)].length;
+const menuItems = (html: string) => [...html.matchAll(/role="menuitem"[^>]*><span class="nc-usermenu__label">([^<]*)</g)].map((m) => m[1]);
+
+test('H.C2 the bar holds the product’s name leading home, the bell and the avatar, each once, and no search', (t) => {
+  const html = bar(t, { unread: 2 });
+  // The page's header, and the product's name in it: a link named after
+  // where it leads, the chevron before it.
+  assert.match(html, /^<header class="nc-topbar/);
+  assert.match(html, /<a class="nc-topbar__home" href="\/" aria-label="zaentrum, home"><svg class="nc-chevron"[^>]*aria-hidden="true">/);
+  assert.match(html, /<span class="nc-topbar__product">zaentrum<\/span>/);
+  // One link and two buttons: home, the bell, the avatar. Nothing twice.
+  assert.equal(count(html, /<a /g), 1);
+  assert.equal(count(html, /<button /g), 2);
+  // No search before H.C11 gives the bar one, no badge with the name and no
+  // sign out in the bar: sign out is in the menu, which is closed.
+  assert.doesNotMatch(html, /role="search"|<input/);
+  assert.doesNotMatch(html, /nc-badge|sign out/);
+});
+
+test('H.C2 the bell keeps its name, and the bar writes the count of unread notices', (t) => {
+  // The words the portal gives are the bar's own for its bell.
+  assert.deepEqual(Object.keys(bellWords).sort(), ['notifications', 'unread']);
+  assert.equal(typeof english.topBar.notifications, 'string');
+  assert.equal(typeof english.topBar.unread.other, 'string');
+
+  const none = bar(t);
+  assert.match(none, /<button type="button" class="nc-topbar__button" aria-label="Notices" /);
+  assert.doesNotMatch(none, /nc-topbar__count/);
+  const two = bar(t, { unread: 2 });
+  assert.match(two, /aria-label="Notices, 2 unread"/);
+  assert.match(two, /<span class="nc-topbar__count" aria-hidden="true">2<\/span>/);
+  const one = bar(t, { unread: 1 });
+  assert.match(one, /aria-label="Notices, 1 unread"/);
+  // Every unread notice is counted, as the design system writes a count.
+  const many = bar(t, { unread: 2500 });
+  assert.match(many, /aria-label="Notices, 2,500 unread"/);
+  assert.match(many, /<span class="nc-topbar__count" aria-hidden="true">2,500<\/span>/);
+});
+
+test('H.C2 the person is their name as they write it, else the account’s name, else the address', () => {
+  assert.deepEqual(personOf(alex), { name: 'Alex Urban', email: 'alex.urban@example.org' });
+  // Without an email address the menu's header is the name alone.
+  assert.deepEqual(personOf({ name: 'Alex Urban', preferred_username: 'alex' }), { name: 'Alex Urban' });
+  // Without a name of their own: the account's.
+  assert.deepEqual(personOf({ preferred_username: 'demo', email: 'demo@example.org' }), { name: 'demo', email: 'demo@example.org' });
+  assert.deepEqual(personOf({ name: '   ', preferred_username: ' demo ' }), { name: 'demo' });
+  // Without either: the address, once.
+  assert.deepEqual(personOf({ email: 'demo@example.org' }), { name: 'demo@example.org' });
+  assert.deepEqual(personOf({ preferred_username: 'demo@example.org', email: 'demo@example.org' }), { name: 'demo@example.org' });
+  // With nothing at all, and with claims that are no text.
+  assert.deepEqual(personOf({}), { name: 'you' });
+  assert.deepEqual(personOf(undefined), { name: 'you' });
+  assert.deepEqual(personOf({ name: 7, preferred_username: null, email: ['a'] }), { name: 'you' });
+});
+
+test('H.C2 the avatar shows the design system’s initials of that name, and its button is named after the person', (t) => {
+  const long = 'Alexandria Theodora Wilhelmina van der Beispiel-Mustermann';
+  for (const [claims, initials, name] of [
+    [alex, 'au', 'Alex Urban'],
+    // A name of one word gives one letter.
+    [{ name: 'Alex' }, 'a', 'Alex'],
+    [{ preferred_username: 'demo' }, 'd', 'demo'],
+    // The first and the last word of a long name.
+    [{ name: long }, 'ab', long],
+    [{ name: '  Åsa   van der  Muster ' }, 'åm', 'Åsa   van der  Muster'],
+    [{ email: 'demo@example.org' }, 'd', 'demo@example.org'],
+    // No name at all.
+    [{}, 'y', 'you'],
+  ] as const) {
+    const html = bar(t, { claims });
+    assert.match(html, new RegExp(`<span class="nc-avatar__initials" aria-hidden="true">${initials}</span>`), name);
+    // “Alex Urban, user menu”: the person, and what the button opens.
+    assert.ok(html.includes(`class="nc-usermenu__trigger" aria-label="${name}, user menu"`), name);
+    assert.match(html, /aria-haspopup="menu" aria-expanded="false"/);
+  }
+  assert.equal(userMenuLabel('Alex Urban'), 'Alex Urban, user menu');
+});
+
+test('H.C2 the user menu says who is signed in, offers settings to an admin only, and ends with sign out, set apart', (t) => {
+  const admin = bar(t, { isAdmin: true, open: true });
+  // The person's name, and their email address under it; neither is an item.
+  assert.match(admin, /<span id="[^"]*" class="nc-usermenu__name">Alex Urban<\/span><span id="[^"]*" class="nc-usermenu__email">alex\.urban@example\.org<\/span>/);
+  assert.deepEqual(menuItems(admin), ['settings', 'sign out']);
+  assert.match(admin, /settings<\/span><\/button><div role="separator"/);
+
+  // Someone who may not change the platform: sign out alone, nothing to set
+  // it apart from. No account page and no help for anyone.
+  const viewer = bar(t, { open: true });
+  assert.deepEqual(menuItems(viewer), ['sign out']);
+  assert.doesNotMatch(viewer, /role="separator"/);
+  assert.deepEqual(userMenuItems(false, () => {}), []);
+
+  // An account without an address: the name alone.
+  const bare = bar(t, { claims: { name: 'Alex Urban' }, open: true });
+  assert.match(bare, /class="nc-usermenu__name">Alex Urban</);
+  assert.doesNotMatch(bare, /nc-usermenu__email/);
+
+  // “sign out” is the design system's own word for its last item.
+  assert.equal(english.userMenu.signOut, 'sign out');
+});
+
+test('H.C2 settings leads to the home page’s settings group, until there is a settings space', () => {
+  let opened = 0;
+  const [settings] = userMenuItems(true, () => opened++);
+  assert.equal(settings.label, 'settings');
+  // No address of its own: the shell routes it.
+  assert.equal(settings.href, undefined);
+  settings.onSelect?.();
+  assert.equal(opened, 1);
+  assert.deepEqual(settingsRoute, { pathname: '/', hash: '#settings' });
+  // The group the launchpad draws for admins carries that id, and takes the
+  // focus when the address names it.
+  const launchpad = read('src/Launchpad.tsx');
+  assert.equal(SETTINGS_GROUP, 'settings');
+  assert.match(launchpad, /<TileGroup ref=\{settings\} id=\{SETTINGS_GROUP\} tabIndex=\{-1\}[^>]* legend="settings"/);
+  assert.match(launchpad, /hash !== `#\$\{SETTINGS_GROUP\}`/);
+});
+
+test('H.C2 an open console’s name stands beside the product’s, the word on its tile', (t) => {
+  // The tiles the launchpad draws for the portal's own consoles, each with
+  // the route it opens. (They become the server's with H.C4.)
+  const tiles = [...read('src/Launchpad.tsx').matchAll(/<Tile\b(?:(?!\/>)[\s\S])*?title="([^"]+)"(?:(?!\/>)[\s\S])*?nav\('(\/[a-z]+)'\)/g)].map((m) => ({ title: m[1], route: m[2] }));
+  assert.deepEqual(tiles.map((tile) => tile.route), ['/settings', '/people', '/operator', '/logs', '/events', '/database', '/export']);
+  // The bar writes an app's name in lowercase, as a tile does.
+  for (const tile of tiles) assert.equal(appNameAt(tile.route), tile.title.toLowerCase());
+  assert.equal(appNameAt('/settings'), 'registry');
+  assert.equal(appNameAt('/operator/instances'), 'operator');
+
+  // The home page has no app open. A registered app the shell hosts has a
+  // name in the registry, which the shell does not hold at its route.
+  for (const path of ['/', '', '/app/example', '/app/operator', '/constructor', '/nowhere']) assert.equal(appNameAt(path), undefined, path);
+
+  assert.match(bar(t, { pathname: '/operator' }), /<span class="nc-topbar__slash" aria-hidden="true">\/<\/span><span class="nc-topbar__app-name">operator<\/span>/);
+  assert.doesNotMatch(bar(t), /nc-topbar__app/);
+});
+
+test('H.C2 the shell draws that bar, and nothing of the old header is left', () => {
+  const shell = read('src/shell/Shell.tsx');
+  assert.match(shell, /import \{ Language, TopBar, UserMenu \} from '@nalet\/design-system'/);
+  // The old header's lockup, badge and sign-out button are gone, with their
+  // styles and the bell's own count.
+  assert.doesNotMatch(shell, /ZaentrumLockup|Badge|<Button|LogOut|<header/);
+  assert.doesNotMatch(read('src/shell/shell.css'), /\.sh__bar|\.sh__brand/);
+  assert.doesNotMatch(read('src/shell/notices.css'), /\.nb__count/);
+  // The bar is given no search: H.C11 passes it one.
+  assert.doesNotMatch(shell, /\bsearch=/);
+  // Sign out is the old button's: the sign-in service's own.
+  assert.match(shell, /onSignOut=\{\(\) => void auth\.signoutRedirect\(\)\}/);
+});

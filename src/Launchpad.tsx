@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TileGroup, Tile, Heading, Text, Spinner } from '@nalet/design-system';
 import type { TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Settings, Boxes, ScrollText, Radio, Database, LifeBuoy, Users } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { usePortalApi, type Launchpad as LaunchpadData } from './lib/api';
 import { resolveIcon } from './lib/icons';
+import { SETTINGS_GROUP } from './lib/topBar';
 import { SetupCard } from './setup/SetupCard';
 import './app.css';
 
@@ -26,6 +27,8 @@ export function Launchpad({
   const nav = useNavigate();
   const [lp, setLp] = useState<LaunchpadData | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const { hash, key } = useLocation();
+  const settings = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -36,6 +39,14 @@ export function Launchpad({
       live = false;
     };
   }, [api]);
+
+  // The user menu's settings leads here, to the settings group: into view
+  // and with the focus, once the groups above it have their place.
+  useEffect(() => {
+    if (hash !== `#${SETTINGS_GROUP}` || (!lp && !err)) return;
+    settings.current?.scrollIntoView();
+    settings.current?.focus({ preventScroll: true });
+  }, [hash, key, lp, err, isAdmin]);
 
   return (
     <div className="lp">
@@ -82,7 +93,7 @@ export function Launchpad({
       ))}
 
       {isAdmin && (
-        <TileGroup legend="settings" gap="md">
+        <TileGroup ref={settings} id={SETTINGS_GROUP} tabIndex={-1} className="lp__settings" legend="settings" gap="md">
           <Tile
             variant="app"
             title="registry"

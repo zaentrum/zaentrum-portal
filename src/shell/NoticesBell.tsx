@@ -1,13 +1,11 @@
 import { Button, IconButton, Spinner } from '@nalet/design-system';
-import { Bell, CheckCheck, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCheck, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, usePortalApi } from '../lib/api';
 import {
   NOTICE_POLL_MS,
   ageText,
-  badgeText,
-  bellLabel,
   fromText,
   markAllRead,
   markRead,
@@ -20,7 +18,23 @@ import {
 } from '../lib/notices';
 import './notices.css';
 
-// The bell in the shell's header: what addons told the signed-in person —
+// What the shell needs for the bell: the top bar draws the bell and its count
+// and reports a press, and the shell draws the panel under the bar.
+export interface NoticesBell {
+  // absent: a portal-api without notices, so the bar gets no bell.
+  absent: boolean;
+  unread: number;
+  open: boolean;
+  toggle: () => void;
+  close: () => void;
+  // root: the element that holds the bar and the panel. A press outside it
+  // closes the panel.
+  root: RefObject<HTMLDivElement>;
+  // panel: the open panel; nothing while it is closed.
+  panel: ReactNode;
+}
+
+// The bell in the shell's top bar: what addons told the signed-in person —
 // an unread count, the list, read one or all, delete one. The portal is
 // where people land, so it is on every page of the shell. A notice is the
 // addon's plain text and is shown as text; its link is followed only while
@@ -28,7 +42,7 @@ import './notices.css';
 //
 // Best effort: a portal-api without notices (404) shows no bell at all, one
 // that does not answer keeps the last list and says so in the panel.
-export function NoticesBell() {
+export function useNoticesBell(): NoticesBell {
   const api = usePortalApi();
   const navigate = useNavigate();
   const [list, setList] = useState<NoticeList | null>(null);
@@ -37,6 +51,9 @@ export function NoticesBell() {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const root = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // What had the focus when the panel opened: the bell.
+  const opener = useRef<HTMLElement | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -62,13 +79,20 @@ export function NoticesBell() {
     };
   }, [load]);
 
-  // The panel closes on a click outside it and on Escape.
+  // The panel closes on a click outside it and on Escape. The avatar stands
+  // between the bell and the panel, so the focus goes into the panel as it
+  // opens, and Escape gives it back to the bell if the panel still has it.
   useEffect(() => {
     if (!open) return;
+    panel.current?.focus();
     const onDown = (e: MouseEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (panel.current?.contains(document.activeElement)) opener.current?.focus();
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -77,7 +101,6 @@ export function NoticesBell() {
     };
   }, [open]);
 
-  if (absent) return null;
   const unread = list?.unread ?? 0;
   const stamp = () => new Date().toISOString();
 
@@ -111,64 +134,63 @@ export function NoticesBell() {
   };
 
   const toggle = () => {
-    if (!open) void load();
+    if (!open) {
+      void load();
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     setOpen(!open);
   };
 
-  return (
-    <div className="nb" ref={root}>
-      <IconButton label={bellLabel(unread)} variant="ghost" size="sm" aria-expanded={open} aria-haspopup="dialog" onClick={toggle}>
-        <Bell size={16} strokeWidth={1.75} />
-      </IconButton>
-      {unread > 0 && (
-        <span className="nb__count" aria-hidden>
-          {badgeText(unread)}
-        </span>
-      )}
-      {open && (
-        <div className="nb__panel" role="dialog" aria-label="Notices">
-          <div className="nb__head">
-            <span className="nb__title">Notices</span>
-            {unread > 0 && (
-              <Button variant="ghost" size="sm" leading={<CheckCheck size={14} />} onClick={readAll}>
-                Mark All Read
-              </Button>
-            )}
-          </div>
-          {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
-          {list === null ? (
-            !failed && (
-              <div className="nb__note">
-                <Spinner />
-              </div>
-            )
-          ) : list.notices.length === 0 ? (
-            <p className="nb__note">No notices. An addon you use can tell you something here.</p>
-          ) : (
-            <ul className="nb__list">
-              {list.notices.map((n) => {
-                const href = noticeHref(n.link, window.location.href);
-                return (
-                  <li key={n.id} className={n.readAt === null ? 'nb__row nb__row--unread' : 'nb__row'}>
-                    <button type="button" className="nb__item" onClick={() => follow(n)}>
-                      <span className="nb__meta">
-                        <span className="nb__from">{fromText(n)}</span>
-                        <span className="nb__age">{ageText(n.createdAt, now)}</span>
-                      </span>
-                      <span className="nb__ntitle">{n.title}</span>
-                      <span className="nb__body">{n.body}</span>
-                      {href && <span className="nb__open">Open</span>}
-                    </button>
-                    <IconButton label={`Delete notice: ${n.title}`} variant="ghost" size="sm" onClick={() => remove(n)}>
-                      <X size={14} />
-                    </IconButton>
-                  </li>
-                );
-              })}
-            </ul>
+  return {
+    absent,
+    unread,
+    open,
+    toggle,
+    close: () => setOpen(false),
+    root,
+    panel: open && (
+      <div className="nb__panel" role="dialog" aria-label="Notices" tabIndex={-1} ref={panel}>
+        <div className="nb__head">
+          <span className="nb__title">Notices</span>
+          {unread > 0 && (
+            <Button variant="ghost" size="sm" leading={<CheckCheck size={14} />} onClick={readAll}>
+              Mark All Read
+            </Button>
           )}
         </div>
-      )}
-    </div>
-  );
+        {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
+        {list === null ? (
+          !failed && (
+            <div className="nb__note">
+              <Spinner />
+            </div>
+          )
+        ) : list.notices.length === 0 ? (
+          <p className="nb__note">No notices. An addon you use can tell you something here.</p>
+        ) : (
+          <ul className="nb__list">
+            {list.notices.map((n) => {
+              const href = noticeHref(n.link, window.location.href);
+              return (
+                <li key={n.id} className={n.readAt === null ? 'nb__row nb__row--unread' : 'nb__row'}>
+                  <button type="button" className="nb__item" onClick={() => follow(n)}>
+                    <span className="nb__meta">
+                      <span className="nb__from">{fromText(n)}</span>
+                      <span className="nb__age">{ageText(n.createdAt, now)}</span>
+                    </span>
+                    <span className="nb__ntitle">{n.title}</span>
+                    <span className="nb__body">{n.body}</span>
+                    {href && <span className="nb__open">Open</span>}
+                  </button>
+                  <IconButton label={`Delete notice: ${n.title}`} variant="ghost" size="sm" onClick={() => remove(n)}>
+                    <X size={14} />
+                  </IconButton>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    ),
+  };
 }

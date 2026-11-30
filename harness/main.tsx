@@ -9,23 +9,32 @@ import { Launchpad } from '../src/Launchpad';
 import { PeoplePage } from '../src/people/PeoplePage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
+import { useMe } from '../src/lib/api';
 
 // ?view=settings renders the registry console instead, ?view=launchpad the
 // launchpad with its setup checklist, ?view=people the People page,
-// ?view=shell the launchpad inside the shell — its header, the notices bell —
-// ?view=invite&token=… the invite page a link opens (without the shell: it
-// needs no sign-in). Any portal view can be added here — the point is that
-// each one becomes viewable without a cluster.
+// ?view=shell the launchpad inside the shell — its top bar, the notices bell,
+// the user menu — ?view=invite&token=… the invite page a link opens (without
+// the shell: it needs no sign-in). Any portal view can be added here — the
+// point is that each one becomes viewable without a cluster.
 const params = new URLSearchParams(location.search);
 const view = params.get('view');
-const InShell = () => (
-  <Routes>
-    <Route element={<Shell />}>
-      <Route index element={<Launchpad isAdmin />} />
-      <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
-    </Route>
-  </Routes>
-);
+// The shell as the app mounts it: who is signed in decides what it and the
+// launchpad offer, and the consoles the harness can play are at their routes.
+const InShell = () => {
+  const isAdmin = !!useMe()?.isAdmin;
+  return (
+    <Routes>
+      <Route element={<Shell isAdmin={isAdmin} />}>
+        <Route index element={<Launchpad isAdmin={isAdmin} />} />
+        <Route path="settings/*" element={<SettingsConsole />} />
+        <Route path="operator/*" element={<OperatorConsole />} />
+        <Route path="people/*" element={<PeoplePage />} />
+        <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
+      </Route>
+    </Routes>
+  );
+};
 const View =
   view === 'settings'
     ? SettingsConsole
@@ -33,9 +42,7 @@ const View =
       ? () => <Launchpad isAdmin />
       : view === 'people'
         ? PeoplePage
-        : view === 'shell'
-          ? InShell
-          : OperatorConsole;
+        : OperatorConsole;
 
 // ?charts=off plays an older portal-api without chart addons, ?charts=nocrd a
 // cluster without the ZaentrumAddon resource. The mock server reads it from a
@@ -60,12 +67,20 @@ document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=L
 // ?notices=none|old|down: no notices yet, a portal-api without notices (no
 // bell), one that does not answer.
 document.cookie = `mock-notices=${params.get('notices') ?? ''}; path=/; SameSite=Lax`;
+// ?me=viewer: someone who is not an admin is signed in.
+document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {view === 'invite' ? (
       <MemoryRouter initialEntries={[`/invite/${params.get('token') ?? ''}`]}>
         <InvitePage />
+      </MemoryRouter>
+    ) : view === 'shell' ? (
+      // The shell is the window's frame, so it takes all of it. ?at=/operator
+      // opens it at a route.
+      <MemoryRouter initialEntries={[params.get('at') ?? '/']}>
+        <InShell />
       </MemoryRouter>
     ) : (
       // The settings console links into addon consoles, so it needs a router.
