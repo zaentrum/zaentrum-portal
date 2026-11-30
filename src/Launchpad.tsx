@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Portal, SpacesBar, Tile, Heading, Text, Spinner } from '@nalet/design-system';
+import { Portal, SpacesBar, Tile, Text, Spinner } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Settings, Boxes, ScrollText, Radio, Database, LifeBuoy, Users } from 'lucide-react';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
@@ -83,13 +83,6 @@ export function Launchpad({
     <div className="lp">
       {spaces && space && <Spaces spaces={spaces} current={space} />}
 
-      <div className="lp__head">
-        <Heading level={2} chevron>
-          welcome back
-        </Heading>
-        <Text variant="muted">your spaces and apps</Text>
-      </div>
-
       {/* The first-run checklist, above the first space's title and tiles, for
           an admin until one marks setup done. It renders nothing for anyone
           else. It stands outside the home page component, which takes the
@@ -120,10 +113,6 @@ export function Launchpad({
           PORTAL_ADMIN_CLIENTS.
         </Text>
       )}
-
-      <footer className="lp__foot">
-        <Text variant="dim">zaentrum · demo</Text>
-      </footer>
     </div>
   );
 }

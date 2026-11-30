@@ -4,10 +4,9 @@
   display: flex;
   flex-direction: column;
 
-  /* The launchpad renders its heading, the first-run checklist, the space and
-     the footer as direct children here. Spacing belongs to the container —
-     per-element margins collapse or double depending on what happens to be
-     adjacent. */
+  /* The launchpad renders the first-run checklist and the space as direct
+     children here. Spacing belongs to the container — per-element margins
+     collapse or double depending on what happens to be adjacent. */
   gap: 44px;
   background: var(--bg);
   color: var(--fg);
@@ -30,10 +29,6 @@
   padding: 56px 24px 40px;
 }
 
-/* The heading owns no bottom margin: the container gap above provides the
-   separation. */
-.lp__head { display: flex; flex-direction: column; gap: 4px; }
-
 /* A space's tiles are of one kind, and stand under its title without a
    group's name. The design system's tile group always has a name, so the
    home page lays them out itself, in the group's own grid: as many columns
@@ -42,12 +37,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
   gap: var(--s-4);
-}
-
-.lp__foot {
-  padding: 16px 24px;
-  border-top: 1px solid var(--border);
-  text-align: center;
 }
 
 /* The splash, on the faint glow. The home page has none: the design system's

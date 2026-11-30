@@ -1,7 +1,8 @@
 // node --test (type stripping, Node >= 22.18): H.C3, spaces under the top
 // bar: which spaces a person has, the address of each, the space an address
 // opens, the window's title, and the bar and the page the design system's
-// parts draw from them. Excluded from the app's tsc program.
+// parts draw from them. And H.C5: no greeting above a space's title and no
+// foot under its tiles. Excluded from the app's tsc program.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -337,4 +338,20 @@ test('H.C3 the bar stands under the top bar, in what the shell keeps in view', (
   const css = read('src/shell/shell.css');
   assert.match(/\.sh__top \{([^}]*)\}/.exec(css)?.[1] ?? '', /position: sticky/);
   assert.match(css, /--nc-spacesbar-inset: var\(--sh-home-side\)/);
+});
+
+test('H.C5 the home page has no greeting and no foot: the space’s title is the one heading it draws, and the page ends with its tiles', () => {
+  const launchpad = read('src/Launchpad.tsx');
+  // Neither “welcome back” with its line under it, nor “zaentrum · demo”.
+  assert.doesNotMatch(launchpad, /welcome back|your spaces and apps|zaentrum · demo/);
+  assert.doesNotMatch(launchpad, /<footer|lp__head|lp__foot/);
+  // The page draws no heading of its own: the title of the design system's
+  // home page, the space's name, is the page's main heading.
+  const taken = /import \{([^}]*)\} from '@nalet\/design-system'/.exec(launchpad)?.[1].split(',').map((name) => name.trim()) ?? [];
+  assert.ok(taken.includes('Portal'));
+  assert.ok(!taken.includes('Heading'));
+  assert.doesNotMatch(launchpad, /<h[1-6]\b/);
+  assert.match(launchpad, /<Portal title=\{space\.name\} searchable=\{false\}>/);
+  // Their styles went with them.
+  assert.doesNotMatch(read('src/app.css'), /lp__head|lp__foot/);
 });
