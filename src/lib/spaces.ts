@@ -1,0 +1,123 @@
+// The home page's spaces (H.C3): which spaces a person has, the address of
+// each, the space an address opens, and the window's title. The design
+// system's SpacesBar draws the bar and its home page a space's title and
+// tiles; this file decides what they are given. Pure, so npm test runs it
+// under node.
+import type { SpacesBarItem } from '@nalet/design-system';
+import type { LaunchSpace, LaunchTile } from './api';
+
+// ─── the spaces a person has ─────────────────────────────────────────────────
+
+// The key of the settings space. The portal draws that space itself, for
+// admins, until the server's answer holds it (H.C4).
+export const SETTINGS_SPACE = 'settings';
+
+export interface HomeSpace {
+  // key: the registry's. The space's address is written with it.
+  key: string;
+  // name: one word, the same in the bar, as the page's title and in the
+  // window's title.
+  name: string;
+  // tiles: the ones the server answered for this person. The portal's own
+  // space has none here: the home page draws its tiles.
+  tiles: LaunchTile[];
+  // own: the settings space, which is the portal's and not the registry's.
+  own?: true;
+}
+
+// spacesOf is the spaces of a person's home page, in the bar's order: the
+// ones the server answered, in its order, and then settings, for an admin,
+// last. The server leaves out what the person may not see; a space that comes
+// with no tile has nothing to open, and is hidden too. For an admin the key
+// settings is the portal's own space, so a space of the registry that took
+// that key is left out, until the registry refuses the key (H.C4). An answer
+// without a list is no space at all.
+export function spacesOf(answer: { spaces?: LaunchSpace[] | null } | null | undefined, isAdmin: boolean): HomeSpace[] {
+  const spaces: HomeSpace[] = [];
+  for (const space of answer?.spaces ?? []) {
+    if (!space.tiles?.length) continue;
+    if (isAdmin && space.key === SETTINGS_SPACE) continue;
+    spaces.push({ key: space.key, name: space.title?.trim() || space.key, tiles: space.tiles });
+  }
+  if (isAdmin) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: [], own: true });
+  return spaces;
+}
+
+// ─── addresses ───────────────────────────────────────────────────────────────
+
+// The home address, under the portal's base. It is the first space's, and
+// where the product's name in the top bar leads.
+export const HOME = '/';
+
+// spaceAddress is a space's own address, written with its key:
+// /spaces/manage, which the built app serves as /portal/spaces/manage.
+export function spaceAddress(key: string): string {
+  return `/spaces/${encodeURIComponent(key)}`;
+}
+
+// spaceKeyAt is the key an address names, or null where it names none: the
+// home address, and every other page of the portal.
+export function spaceKeyAt(pathname: string): string | null {
+  const named = /^\/spaces\/([^/]+)\/?$/.exec(pathname)?.[1];
+  if (named === undefined) return null;
+  try {
+    return decodeURIComponent(named);
+  } catch {
+    return named;
+  }
+}
+
+// routeOf is where the bar leads for a space: the first one is at the home
+// address, every other at its own.
+export function routeOf(spaces: HomeSpace[], space: HomeSpace): string {
+  return space.key === spaces[0]?.key ? HOME : spaceAddress(space.key);
+}
+
+// spaceAt is the space an address opens: the one it names, where the person
+// has it, and else the first one. That is the first space at the home
+// address, at the address of a space the person may not open, and at the
+// address of one that isn't there. Undefined for someone with no space.
+export function spaceAt(spaces: HomeSpace[], pathname: string): HomeSpace | undefined {
+  const key = spaceKeyAt(pathname);
+  return (key === null ? undefined : spaces.find((space) => space.key === key)) ?? spaces[0];
+}
+
+// namesNoSpace says whether an address names a space this person doesn't
+// have. The home page then moves to the home address, so that the address,
+// a reload and a bookmark say what is on the page.
+export function namesNoSpace(spaces: HomeSpace[], pathname: string): boolean {
+  const key = spaceKeyAt(pathname);
+  return key !== null && !spaces.some((space) => space.key === key);
+}
+
+// ─── the bar ─────────────────────────────────────────────────────────────────
+
+// hrefUnder is a route as the browser's address, under the portal's base:
+// "/portal" and "/spaces/manage" give "/portal/spaces/manage", and the home
+// address "/portal/". `base` is the home address as the router writes it for
+// a link.
+export function hrefUnder(base: string, route: string): string {
+  return `${base}/${route}`.replace(/\/{2,}/g, '/');
+}
+
+// barOf is what the design system's SpacesBar is given: each space as a link
+// with its own address, in order. The bar draws nothing for fewer than two.
+export function barOf(spaces: HomeSpace[], base: string): SpacesBarItem[] {
+  return spaces.map((space) => ({ href: hrefUnder(base, routeOf(spaces, space)), name: space.name }));
+}
+
+// isPhone says whether a screen or a window is a phone's, held either way:
+// less than 600 px on its short side. There the bar is the touch screen's,
+// 48 px high.
+export function isPhone(width: number, height: number): boolean {
+  return Math.min(width, height) < 600;
+}
+
+// ─── the window's title ──────────────────────────────────────────────────────
+
+// windowTitle is what the browser's tab, its history and a bookmark say: the
+// space's name as the bar writes it, in lowercase, then the product's:
+// "manage · zaentrum". The product's alone where no space is shown.
+export function windowTitle(product: string, space?: string): string {
+  return space ? `${space.toLowerCase()} · ${product}` : product;
+}

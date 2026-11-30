@@ -12,12 +12,28 @@ body:has(.sh) {
   color: var(--fg, #e6e6e6);
 }
 
-/* The design system's top bar, which the shell keeps in view while the page
-   scrolls, and the notices panel under it. */
+/* What the shell keeps in view while the page scrolls: the design system's
+   top bar and, under it, the home page's spaces bar. */
 .sh__top {
   position: sticky;
   top: 0;
   z-index: 10;
+}
+
+/* The top bar and the notices panel, which hangs under the top bar, over
+   what stands below it. */
+.sh__head {
+  position: relative;
+}
+
+/* The home page is as wide as the window: its spaces bar runs across it, and
+   the first space's name, the space's title and the tiles start in line, this
+   far from the window's edge. The bar takes the distance as its inset. */
+.sh {
+  --sh-home-side: 24px;
+}
+.sh__under {
+  --nc-spacesbar-inset: var(--sh-home-side);
 }
 
 .sh__main {
@@ -30,9 +46,18 @@ body:has(.sh) {
   padding: 24px 20px 48px;
   box-sizing: border-box;
 }
+.sh__main:has(> .lp) {
+  width: 100%;
+  max-width: none;
+  padding-left: var(--sh-home-side);
+  padding-right: var(--sh-home-side);
+}
 
 /* ── mobile ─────────────────────────────────────────────────────────────── */
 @media (max-width: 720px) {
+  .sh {
+    --sh-home-side: 16px;
+  }
   .sh__main {
     padding: 16px 12px 32px;
   }

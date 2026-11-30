@@ -1037,8 +1037,10 @@ function serveNotices(req, res, pathname) {
 
 // The launchpad as portal-api assembles it from the registry: spaces in
 // order, each with the tiles the caller's roles see. ?me=viewer signs in
-// someone who is not an admin.
-const rolesOf = (req) => (/(?:^|;\s*)mock-me=viewer/.test(req.headers.cookie ?? '') ? ['zaentrum-user'] : ['zaentrum-admin', 'zaentrum-user']);
+// someone who is not an admin, and has one space; ?me=ops someone of the ops
+// role, who is no admin either and has two.
+const ROLES = new Map([['viewer', ['zaentrum-user']], ['ops', ['ops', 'zaentrum-user']]]);
+const rolesOf = (req) => ROLES.get(/(?:^|;\s*)mock-me=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1]) ?? ['zaentrum-admin', 'zaentrum-user'];
 const visible = (audience, roles) => !audience?.length || audience.some((r) => roles.includes(r));
 const launchpad = (roles) => ({
   spaces: [...spaces].sort((a, b) => a.order - b.order).filter((sp) => visible(sp.audience, roles)).map((sp) => ({

@@ -1,7 +1,8 @@
 // node --test (type stripping, Node >= 22.18): H.C2, the design system's top
 // bar in the shell: what the bar holds, whose name and initials it shows, what
 // the user menu offers an admin and someone who is not, and where its
-// settings leads. Excluded from the app's tsc program.
+// settings leads (H.C3: to the settings space). Excluded from the app's tsc
+// program.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
 import { bellWords } from './notices.ts';
-import { PRODUCT, SETTINGS_GROUP, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel, arrivesAtSettings } from './topBar.ts';
+import { HOME, routeOf, spaceAt, spacesOf } from './spaces.ts';
+import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -147,7 +149,7 @@ test('H.C2 the user menu says who is signed in, offers settings to an admin only
   assert.equal(english.userMenu.signOut, 'sign out');
 });
 
-test('H.C2 settings leads to the home page’s settings group, until there is a settings space', () => {
+test('H.C3 the user menu’s settings opens the settings space, and the product’s name the first space', () => {
   let opened = 0;
   const [settings] = userMenuItems(true, () => opened++);
   assert.equal(settings.label, 'settings');
@@ -155,28 +157,33 @@ test('H.C2 settings leads to the home page’s settings group, until there is a 
   assert.equal(settings.href, undefined);
   settings.onSelect?.();
   assert.equal(opened, 1);
-  assert.deepEqual(settingsRoute, { pathname: '/', hash: '#settings' });
-  // The group the launchpad draws for admins carries that id, and takes the
-  // focus when the address names it.
-  const launchpad = read('src/Launchpad.tsx');
-  assert.equal(SETTINGS_GROUP, 'settings');
-  assert.match(launchpad, /<TileGroup ref=\{settings\} id=\{SETTINGS_GROUP\} tabIndex=\{-1\}[^>]* legend="settings"/);
-  // ...once for each arrival, which the next test pins.
-  assert.match(launchpad, /arrivesAtSettings\(hash, key, answered\.current\)/);
-});
 
-test('H.C2 the page goes to the settings group once for each arrival, and not again when its list is loaded anew', () => {
-  const hash = settingsRoute.hash;
-  // An arrival at the group's address the page has not answered yet.
-  assert.equal(arrivesAtSettings(hash, 'k1', null), true);
-  // The same arrival again: the sign-in was renewed and the list loaded anew,
-  // while the person has scrolled away and types in a field.
-  assert.equal(arrivesAtSettings(hash, 'k1', 'k1'), false);
-  // Settings pressed again in the menu is a new arrival, with a new key.
-  assert.equal(arrivesAtSettings(hash, 'k2', 'k1'), true);
-  // Any other address is none.
-  assert.equal(arrivesAtSettings('', 'k3', 'k1'), false);
-  assert.equal(arrivesAtSettings('#elsewhere', 'k3', null), false);
+  // Where the shell routes it: the settings space's own address, which opens
+  // that space for the people the menu offers settings to.
+  assert.equal(settingsRoute, '/spaces/settings');
+  const spaces = { spaces: [{ key: 'apps', title: 'apps', order: 10, tiles: [{ key: 'chino' }] }] } as unknown as Parameters<typeof spacesOf>[0];
+  const admin = spacesOf(spaces, true);
+  assert.equal(spaceAt(admin, settingsRoute)?.own, true);
+  assert.equal(routeOf(admin, admin[admin.length - 1]), settingsRoute);
+  // Also for an admin whose one space it is.
+  assert.equal(spaceAt(spacesOf(null, true), settingsRoute)?.own, true);
+  // Someone who is no admin is offered no settings, and has no such space.
+  assert.deepEqual(userMenuItems(false, () => {}), []);
+  assert.equal(spaceAt(spacesOf(spaces, false), settingsRoute)?.key, 'apps');
+
+  // The product's name leads to the home address, which is the first space's.
+  assert.equal(spaceAt(admin, HOME)?.key, 'apps');
+  assert.equal(routeOf(admin, admin[0]), HOME);
+  const shell = read('src/shell/Shell.tsx');
+  assert.match(shell, /const home = useHref\(HOME\);/);
+  assert.match(shell, /navigate\(settingsRoute\b/);
+
+  // Nothing of the settings group as a place to go to is left: no id on the
+  // home page, no arrival to answer, no styles for it.
+  const topBar = read('src/lib/topBar.ts');
+  assert.doesNotMatch(topBar, /SETTINGS_GROUP|arrivesAtSettings|hash/);
+  assert.doesNotMatch(read('src/Launchpad.tsx'), /SETTINGS_GROUP|arrivesAtSettings|scrollIntoView|tabIndex/);
+  assert.doesNotMatch(read('src/app.css'), /lp__settings/);
 });
 
 test('H.C2 an open console’s name stands beside the product’s, the word on its tile', (t) => {

@@ -22,11 +22,15 @@ const view = params.get('view');
 // The shell as the app mounts it: who is signed in decides what it and the
 // launchpad offer, and the consoles the harness can play are at their routes.
 const InShell = () => {
-  const isAdmin = !!useMe()?.isAdmin;
+  const me = useMe();
+  const isAdmin = !!me?.isAdmin;
   return (
     <Routes>
       <Route element={<Shell isAdmin={isAdmin} />}>
-        <Route index element={<Launchpad isAdmin={isAdmin} />} />
+        <Route element={<Launchpad me={me} />}>
+          <Route index element={null} />
+          <Route path="spaces/:key" element={null} />
+        </Route>
         <Route path="settings/*" element={<SettingsConsole />} />
         <Route path="operator/*" element={<OperatorConsole />} />
         <Route path="people/*" element={<PeoplePage />} />
@@ -39,7 +43,7 @@ const View =
   view === 'settings'
     ? SettingsConsole
     : view === 'launchpad'
-      ? () => <Launchpad isAdmin />
+      ? () => <Launchpad me={{ username: 'harness', roles: [], isAdmin: true }} />
       : view === 'people'
         ? PeoplePage
         : OperatorConsole;

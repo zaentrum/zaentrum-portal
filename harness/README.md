@@ -157,6 +157,21 @@ consoles, whose name the bar then shows beside the product's:
     http://localhost:8792/?view=shell&at=/operator     # a console inside the shell
     http://localhost:8792/?view=shell&name=&email=     # an account with a username only
 
+The launchpad shows one space at a time, with the spaces bar under the top
+bar. The admin has three: apps, manage, and settings, which the portal draws
+itself. The viewer has apps alone, and so no bar; `me=ops` signs in someone of
+the ops role, who has two, apps and ops. `at=` opens a space at its address,
+and one the person does not have opens the first:
+
+    http://localhost:8792/?view=shell&at=/spaces/manage          # the manage space
+    http://localhost:8792/?view=shell&at=/spaces/settings        # the settings space
+    http://localhost:8792/?view=shell&me=ops&at=/spaces/ops      # two spaces, the second one
+    http://localhost:8792/?view=shell&me=viewer                  # one space: no bar
+    http://localhost:8792/?view=shell&at=/spaces/nowhere         # no such space: the first one
+
+The harness keeps its routes in memory, so the address bar does not show them
+and a reload starts at `at=` again.
+
 The bell holds five notices from two addons, two unread. One body carries
 markup, to show it renders as text; one has lines, one is as long as a body
 may be; one link leads into the shell (opening it reads the notice and routes

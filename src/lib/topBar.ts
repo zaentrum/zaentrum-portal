@@ -3,6 +3,7 @@
 // initials and the menu; this file decides whose name they show, what the
 // menu holds and where its items lead. Pure, so npm test runs it under node.
 import type { UserMenuItem } from '@nalet/design-system';
+import { SETTINGS_SPACE, spaceAddress } from './spaces.ts';
 
 // The product's name, as the bar writes it before every app's.
 export const PRODUCT = 'zaentrum';
@@ -35,20 +36,9 @@ export function userMenuLabel(name: string): string {
 
 // ─── the user menu ───────────────────────────────────────────────────────────
 
-// Where settings leads until the home page has a settings space (H.C3, H.C4):
-// to the home page's settings group, where the consoles are opened from
-// today. The group carries the id.
-export const SETTINGS_GROUP = 'settings';
-export const settingsRoute = { pathname: '/', hash: `#${SETTINGS_GROUP}` };
-
-// arrivesAtSettings says whether the home page still has to go to the settings
-// group: on an arrival at its address that it has not answered yet. `key` is
-// the router's key of the arrival and `answered` the one it went there for. The
-// page loads its list anew whenever the sign-in is renewed, with the address
-// unchanged: that is no arrival, and must not take the focus out of a field.
-export function arrivesAtSettings(hash: string, key: string, answered: string | null): boolean {
-  return hash === settingsRoute.hash && key !== answered;
-}
+// Where settings leads: to the home page's settings space, at its own address
+// (H.C3). The space is there for the people the menu offers settings to.
+export const settingsRoute = spaceAddress(SETTINGS_SPACE);
 
 // userMenuItems is what the menu holds between the person and sign out:
 // settings, for the people who may change the platform. The portal has no

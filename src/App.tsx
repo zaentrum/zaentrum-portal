@@ -15,7 +15,6 @@ import { ExportConsole } from './debug/ExportConsole';
 import { PeoplePage } from './people/PeoplePage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
-import { adminElsewhere } from './lib/access';
 import { isInvitePath } from './lib/people';
 import { Splash } from './Splash';
 
@@ -49,14 +48,17 @@ export function App() {
 function AuthedApp() {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
-  // The admin role, through a client the admin routes do not take: the
-  // consoles stay closed, and the launchpad says why.
-  const elsewhere = adminElsewhere(me);
 
   return (
     <Routes>
       <Route element={<Shell isAdmin={isAdmin} />}>
-        <Route index element={<Launchpad isAdmin={isAdmin} adminElsewhere={elsewhere} />} />
+        {/* The home page: the first space at the home address, each space at
+            its own. One element for both, so the page and its list stay as
+            they are from space to space. */}
+        <Route element={<Launchpad me={me} />}>
+          <Route index element={null} />
+          <Route path="spaces/:key" element={null} />
+        </Route>
         {/* A registered app, hosted inside this shell (see AppHost). */}
         <Route path="app/:key" element={<AppHost />} />
         <Route
