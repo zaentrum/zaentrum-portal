@@ -101,4 +101,6 @@ as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaent
 The design system is vendored: `package.json` installs the tarball in `vendor/` by `file:`,
 and `package-lock.json` holds its sha512. A new tarball goes in with both files updated by
 `npm install`. `npm ci` on a fresh runner fails with `EINTEGRITY` when they differ; a local
-npm cache can hide that by installing the copy it already holds.
+npm cache can hide that by installing the copy it already holds. `npm test` compares the two
+(`src/lib/designSystem.test.ts`), and names the version the portal builds on: a new version
+changes it there too.

@@ -133,8 +133,8 @@ export function ExportConsole() {
         </div>
 
         <div className="exp__foot">
-          <Button variant="primary" onClick={download} loading={busy} disabled={!anySelected}>
-            <Download size={15} /> download bundle
+          <Button variant="primary" leading={<Download size={15} />} onClick={download} loading={busy} disabled={!anySelected}>
+            download bundle
           </Button>
           {done && <Badge tone="green">saved {done}</Badge>}
           {err && (

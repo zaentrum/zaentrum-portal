@@ -163,7 +163,7 @@ function ChoosePassword({
         <Input type="password" autoComplete="new-password" autoFocus value={pw} invalid={tried && !!problem && problem !== 'The two passwords differ.'}
           onChange={(e) => setPw(e.target.value)} />
       </Field>
-      <Field label="Password Again">
+      <Field label="Password again">
         <Input type="password" autoComplete="new-password" value={repeat} invalid={tried && problem === 'The two passwords differ.'}
           onChange={(e) => setRepeat(e.target.value)} />
       </Field>

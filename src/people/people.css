@@ -108,7 +108,7 @@
   display: none;
   white-space: normal;
   width: max-content;
-  max-width: min(240px, 70vw);
+  max-width: min(15rem, 70vw);
 }
 .ppl .nc-tooltip__trigger:hover + .nc-tooltip__bubble,
 .ppl .nc-tooltip__trigger:focus-visible + .nc-tooltip__bubble,

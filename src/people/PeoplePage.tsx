@@ -430,7 +430,7 @@ function PersonForm({ state, onClose, onSubmit }: { state: FormState; onClose: (
           />
         </Field>
         <Field
-          label={<FieldLabel text="Rating Cap" hint={`An age from 0 to ${MAX_RATING}: titles rated above it are hidden from them on every app. Empty: no cap. An admin has none.`} />}
+          label={<FieldLabel text="Rating cap" hint={`An age from 0 to ${MAX_RATING}: titles rated above it are hidden from them on every app. Empty: no cap. An admin has none.`} />}
         >
           <Input
             type="number"

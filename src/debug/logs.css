@@ -39,8 +39,11 @@
   min-width: 160px;
 }
 
+/* Three buttons, each with its icon and the design system's gap before the
+   label: on a narrow phone the last one takes a row of its own. */
 .logs__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-2, 8px);
   align-items: center;
 }

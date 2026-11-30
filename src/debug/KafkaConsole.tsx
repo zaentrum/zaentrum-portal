@@ -217,15 +217,16 @@ export function KafkaConsole() {
           </label>
 
           <div className="kaf__actions">
-            <Button variant="default" size="sm" onClick={() => loadEvents()} loading={loading}>
-              <RefreshCw size={14} /> refresh
+            <Button variant="default" size="sm" leading={<RefreshCw size={14} />} onClick={() => loadEvents()} loading={loading}>
+              refresh
             </Button>
             <Button
               variant={live ? 'primary' : 'default'}
               size="sm"
+              leading={live ? <Pause size={14} /> : <Play size={14} />}
               onClick={() => setLive((v) => !v)}
             >
-              {live ? <Pause size={14} /> : <Play size={14} />} live
+              live
             </Button>
           </div>
         </div>

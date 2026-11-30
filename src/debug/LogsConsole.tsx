@@ -182,18 +182,19 @@ export function LogsConsole() {
           </label>
 
           <div className="logs__actions">
-            <Button variant="default" size="sm" onClick={() => load()} loading={loading}>
-              <RefreshCw size={14} /> refresh
+            <Button variant="default" size="sm" leading={<RefreshCw size={14} />} onClick={() => load()} loading={loading}>
+              refresh
             </Button>
             <Button
               variant={live ? 'primary' : 'default'}
               size="sm"
+              leading={live ? <Pause size={14} /> : <Play size={14} />}
               onClick={() => setLive((v) => !v)}
             >
-              {live ? <Pause size={14} /> : <Play size={14} />} {live ? 'live' : 'live'}
+              {live ? 'live' : 'live'}
             </Button>
-            <Button variant="default" size="sm" onClick={download} disabled={!logs}>
-              <Download size={14} /> download
+            <Button variant="default" size="sm" leading={<Download size={14} />} onClick={download} disabled={!logs}>
+              download
             </Button>
           </div>
         </div>

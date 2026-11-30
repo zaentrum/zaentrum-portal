@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, Badge, Button, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { Card, Badge, Button, IconButton, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
 import { RefreshCw, ChevronLeft, ChevronRight, Database } from 'lucide-react';
 import { usePortalApi, type DbTable, type DbPage } from '../lib/api';
 import './db.css';
@@ -117,8 +117,8 @@ export function DbConsole() {
           </label>
 
           <div className="db__actions">
-            <Button variant="default" size="sm" onClick={() => load()} loading={loading}>
-              <RefreshCw size={14} /> refresh
+            <Button variant="default" size="sm" leading={<RefreshCw size={14} />} onClick={() => load()} loading={loading}>
+              refresh
             </Button>
           </div>
         </div>
@@ -135,12 +135,12 @@ export function DbConsole() {
               {from}–{to} of {total}
               {filter.trim() ? ` · ${shownRows.length} match` : ''}
             </Text>
-            <Button variant="default" size="sm" disabled={!canPrev} onClick={() => setOffset(Math.max(0, offset - limit))}>
+            <IconButton label="previous page" size="sm" disabled={!canPrev} onClick={() => setOffset(Math.max(0, offset - limit))}>
               <ChevronLeft size={14} />
-            </Button>
-            <Button variant="default" size="sm" disabled={!canNext} onClick={() => setOffset(offset + limit)}>
+            </IconButton>
+            <IconButton label="next page" size="sm" disabled={!canNext} onClick={() => setOffset(offset + limit)}>
               <ChevronRight size={14} />
-            </Button>
+            </IconButton>
           </span>
         </div>
 
