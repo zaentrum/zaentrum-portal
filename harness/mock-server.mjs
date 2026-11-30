@@ -245,16 +245,18 @@ const spaces = [
   { key: 'ops', title: 'ops', order: 30, audience: ['ops'], core: false },
 ];
 // The tiles as the seed leaves them: the catalog for admins, the products for
-// everyone signed in; plus one only operations see.
+// everyone signed in, none with a badge or a status (migration 016 clears the
+// seed's own); plus one only operations see, with a status an admin wrote in
+// the registry, which the home page still draws.
 const tile = (key, appKey, spaceKey, title, order, audience, extra = {}) => ({
   key, appKey, spaceKey, title, description: '', icon: '', target: '', order, badge: '', badgeTone: '',
-  status: 'online', external: false, open: 'inline', enabled: true, audience, ...extra,
+  status: '', external: false, open: 'inline', enabled: true, audience, ...extra,
 });
 const tiles = [
   tile('chino.open', 'chino', 'apps', 'chino', 10, [], { open: 'newtab' }),
-  tile('katalog.catalog', 'katalog', 'manage', 'Catalog', 10, ['zaentrum-admin'], { badge: 'admin', badgeTone: 'info' }),
-  tile('katalog-manage.open', 'katalog-manage', 'manage', 'Catalog Management', 20, ['zaentrum-admin'], { badge: 'admin', badgeTone: 'info' }),
-  tile('example.ops', 'example', 'ops', 'example queue', 10, []),
+  tile('katalog.catalog', 'katalog', 'manage', 'Catalog', 10, ['zaentrum-admin']),
+  tile('katalog-manage.open', 'katalog-manage', 'manage', 'Catalog Management', 20, ['zaentrum-admin']),
+  tile('example.ops', 'example', 'ops', 'example queue', 10, [], { status: 'online' }),
 ];
 const registry = { apps, spaces, tiles };
 

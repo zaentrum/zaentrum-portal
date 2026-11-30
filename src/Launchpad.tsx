@@ -151,7 +151,8 @@ function Spaces({ spaces, current }: { spaces: HomeSpace[]; current: HomeSpace }
 }
 
 // A space's tiles. They are all of one kind, so they stand under the space's
-// title without a group's name.
+// title without a group's name. A badge or a status the registry answers for
+// a tile is drawn as it is: an admin wrote it there (H.C9).
 function SpaceTiles({ space }: { space: HomeSpace }) {
   return (
     <>
@@ -178,7 +179,9 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
 }
 
 // The settings space's tiles, which the portal draws itself: they open the
-// consoles inside the shell.
+// consoles inside the shell. None has a badge or a status square (H.C9): only
+// the people the space is for see it, and the portal checks no console's
+// state.
 function SettingsTiles() {
   const nav = useNavigate();
   return (
@@ -188,8 +191,6 @@ function SettingsTiles() {
         title="registry"
         description="register apps, spaces & tiles"
         icon={Settings}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/settings')}
       />
       <Tile
@@ -197,8 +198,6 @@ function SettingsTiles() {
         title="People"
         description="accounts · invites · rating caps"
         icon={Users}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/people')}
       />
       <Tile
@@ -206,9 +205,6 @@ function SettingsTiles() {
         title="operator"
         description="instances · scale · update"
         icon={Boxes}
-        status="online"
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/operator')}
       />
       <Tile
@@ -216,8 +212,6 @@ function SettingsTiles() {
         title="logs"
         description="container logs · redacted"
         icon={ScrollText}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/logs')}
       />
       <Tile
@@ -225,8 +219,6 @@ function SettingsTiles() {
         title="events"
         description="kafka topology · live tail"
         icon={Radio}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/events')}
       />
       <Tile
@@ -234,8 +226,6 @@ function SettingsTiles() {
         title="database"
         description="curated tables · read-only"
         icon={Database}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/database')}
       />
       <Tile
@@ -243,8 +233,6 @@ function SettingsTiles() {
         title="export"
         description="support bundle · redacted"
         icon={LifeBuoy}
-        badge="admin"
-        badgeTone="info"
         onClick={() => nav('/export')}
       />
     </>

@@ -172,6 +172,12 @@ and one the person does not have opens the first:
 The harness keeps its routes in memory, so the address bar does not show them
 and a reload starts at `at=` again.
 
+No tile carries a badge or a status square of the seed's, and the settings
+space's own tiles have none. The ops space's one tile has a green square, a
+status an admin wrote in the registry: the home page draws what the registry
+answers. A badge or a status written on a tile in `?view=settings` (tiles,
+edit) shows on the home page the same way.
+
 The bell holds five notices from two addons, two unread. One body carries
 markup, to show it renders as text; one has lines, one is as long as a body
 may be; one link leads into the shell (opening it reads the notice and routes
