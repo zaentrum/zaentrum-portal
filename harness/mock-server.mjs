@@ -224,17 +224,17 @@ const operatorState = (req) => {
   };
 };
 
-// The registry, as seeded by migrations 002/003/004, with the words 017 gives
-// chino and the catalog — note every seeded app has an EMPTY proxyUrl, which
-// is the state that made the "embeddable" column worth adding: nothing in a
-// fresh install can be hosted inside the portal shell.
+// The registry, as seeded by migrations 002/003/004, with the words 017 and
+// 018 give chino and the catalog's two apps — note every seeded app has an
+// EMPTY proxyUrl, which is the state that made the "embeddable" column worth
+// adding: nothing in a fresh install can be hosted inside the portal shell.
 const apps = [
   // core: the platform stands on it — edited and disabled, never deleted.
   { key: 'chino', title: 'chino', description: 'Movies and shows', baseUrl: 'https://chino.example.com',
     kind: 'product', healthUrl: '', icon: 'film', enabled: true, proxyUrl: '', core: true },
   { key: 'katalog', title: 'catalog', description: 'Every title and its files', baseUrl: '/katalog',
     kind: 'admin', healthUrl: '', icon: 'library', enabled: true, proxyUrl: '' },
-  { key: 'katalog-manage', title: 'katalog-manage', description: 'manage the catalog', baseUrl: '/katalog-manage',
+  { key: 'katalog-manage', title: 'catalog admin', description: 'Scans, processing and rules', baseUrl: '/katalog-manage',
     kind: 'admin', healthUrl: '', icon: 'settings', enabled: true, proxyUrl: '' },
   // One app WITH a proxyUrl, so the embeddable column shows both states.
   { key: 'example', title: 'Example', description: 'the example addon', baseUrl: '/portal/app/example',
@@ -256,7 +256,7 @@ const tile = (key, appKey, spaceKey, title, order, audience, extra = {}) => ({
 const tiles = [
   tile('chino.open', 'chino', 'apps', 'chino', 10, [], { open: 'newtab' }),
   tile('katalog.catalog', 'katalog', 'manage', 'catalog', 10, ['zaentrum-admin']),
-  tile('katalog-manage.open', 'katalog-manage', 'manage', 'Catalog Management', 20, ['zaentrum-admin']),
+  tile('katalog-manage.open', 'katalog-manage', 'manage', 'catalog admin', 20, ['zaentrum-admin']),
   tile('example.ops', 'example', 'ops', 'example queue', 10, [], { status: 'online' }),
 ];
 const registry = { apps, spaces, tiles };
