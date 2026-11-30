@@ -153,3 +153,187 @@ func TestHC9AFreshRegistryAndAReseededTileHaveNone(t *testing.T) {
 		}
 	}
 }
+
+// words is a row's name and its description, as the registry stores them.
+type words struct{ title, description string }
+
+func appWords(t *testing.T, st *Store, key string) words {
+	t.Helper()
+	app, err := st.GetApp(context.Background(), key)
+	if err != nil {
+		t.Fatalf("app %s: %v", key, err)
+	}
+	return words{app.Title, app.Description}
+}
+
+func tileWords(t *testing.T, st *Store, key string) words {
+	t.Helper()
+	tl, err := st.GetTile(context.Background(), key)
+	if err != nil {
+		t.Fatalf("tile %s: %v", key, err)
+	}
+	return words{tl.Title, tl.Description}
+}
+
+// answeredWords is the name and the description of every tile in the
+// launchpad's answer for a caller holding roles, by the tile's key.
+func answeredWords(t *testing.T, st *Store, roles ...string) map[string]words {
+	t.Helper()
+	lp, err := st.Launchpad(context.Background(), roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]words{}
+	for _, sp := range lp.Spaces {
+		for _, tl := range sp.Tiles {
+			out[tl.Key] = words{tl.Title, tl.Description}
+		}
+	}
+	return out
+}
+
+// H.C7: an installation from before the change gets the words of the
+// specification where a word is still the seed's: the names in lowercase, as
+// the tiles show them, the descriptions in sentence case. An app and its
+// tile hold the same words in two tables, and each word of each row is
+// judged on its own: what an admin wrote stays, and so does every row that
+// is not the seed's. The launchpad's answer carries the tiles' words. A
+// second boot changes nothing.
+func TestHC7TheSeedsWordsBecomeTheSpecificationsAndAnAdminsStay(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	// The registry as an installation holds it before the change.
+	if err := st.Migrate(ctx, migrationsBefore(t, "017"), "zaentrum-admin"); err != nil {
+		t.Fatalf("the migrations before 017: %v", err)
+	}
+	for key, want := range map[string]words{"chino": {"chino", "movies & shows"}, "katalog": {"Catalog", "browse the catalog"}} {
+		if got := appWords(t, st, key); got != want {
+			t.Fatalf("before the change, the app %s = %+v, want the seed's %+v", key, got, want)
+		}
+	}
+	for key, want := range map[string]words{"chino.open": {"chino", "movies & shows"}, "katalog.catalog": {"Catalog", "browse the catalog"}} {
+		if got := tileWords(t, st, key); got != want {
+			t.Fatalf("before the change, the tile %s = %+v, want the seed's %+v", key, got, want)
+		}
+	}
+
+	// What an admin wrote in the registry since. The app chino has a
+	// description of the admin's own, its tile still the seed's. The
+	// catalog's tile has a name of the admin's own and still the seed's
+	// description, its app still both of the seed's. And rows that are not
+	// the seed's hold the very words the seed wrote: an admin's own app and
+	// tile, and an addon's.
+	exec(t, st, `UPDATE apps SET description = 'films for the family' WHERE key = 'chino'`)
+	exec(t, st, `UPDATE tiles SET title = 'Library' WHERE key = 'katalog.catalog'`)
+	exec(t, st, `INSERT INTO apps (key, title, description, base_url) VALUES
+		('wiki',  'Catalog', 'browse the catalog', '/wiki/'),
+		('notes', 'notes',   'movies & shows',     '/notes/')`)
+	exec(t, st, `INSERT INTO tiles (key, app_key, space_key, title, description) VALUES
+		('wiki.open',   'wiki',  'manage', 'Catalog', 'browse the catalog'),
+		('addon.notes', 'notes', 'apps',   'notes',   'movies & shows')`)
+
+	wantApps := map[string]words{
+		"chino":   {"chino", "films for the family"},        // the admin's description
+		"katalog": {"catalog", "Every title and its files"}, // the seed's own: both
+		"tv":      {"tv", "live channels"},                  // not named by the change
+		"musig":   {"musig", "music"},                       // not named by the change
+		"wiki":    {"Catalog", "browse the catalog"},        // not the seed's row
+		"notes":   {"notes", "movies & shows"},              // not the seed's row
+	}
+	wantTiles := map[string]words{
+		"chino.open":      {"chino", "Movies and shows"},            // the seed's own
+		"katalog.catalog": {"Library", "Every title and its files"}, // the admin's name, the seed's description
+		"tv.open":         {"tv", "live channels"},
+		"musig.open":      {"musig", "music"},
+		"wiki.open":       {"Catalog", "browse the catalog"},
+		"addon.notes":     {"notes", "movies & shows"},
+	}
+	var first string
+	for boot := 1; boot <= 2; boot++ { // every boot applies every migration
+		if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+			t.Fatalf("boot %d: %v", boot, err)
+		}
+		for key, w := range wantApps {
+			if got := appWords(t, st, key); got != w {
+				t.Errorf("boot %d: the app %s = %+v, want %+v", boot, key, got, w)
+			}
+		}
+		for key, w := range wantTiles {
+			if got := tileWords(t, st, key); got != w {
+				t.Errorf("boot %d: the tile %s = %+v, want %+v", boot, key, got, w)
+			}
+		}
+		if dump := registryDump(t, st); boot == 1 {
+			first = dump
+		} else if dump != first {
+			t.Errorf("the second boot changed the registry:\n%s\nafter the first:\n%s", dump, first)
+		}
+	}
+
+	// The answer the home page reads, as an admin gets it.
+	answered := answeredWords(t, st, "zaentrum-admin")
+	for key, w := range wantTiles {
+		if got, ok := answered[key]; !ok || got != w {
+			t.Errorf("the answer's %s = %+v, want %+v", key, got, w)
+		}
+	}
+}
+
+// H.C7: a fresh registry is seeded and worded in one boot, in both tables,
+// and a seed row an admin deleted, which the seed puts back on the next
+// boot, comes back with the words of the specification.
+func TestHC7AFreshRegistryAndAReseededRowHaveTheWords(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	check := func(when string) {
+		t.Helper()
+		for key, want := range map[string]words{"chino": {"chino", "Movies and shows"}, "katalog": {"catalog", "Every title and its files"}} {
+			if got := appWords(t, st, key); got != want {
+				t.Errorf("%s, the app %s = %+v, want %+v", when, key, got, want)
+			}
+		}
+		for key, want := range map[string]words{"chino.open": {"chino", "Movies and shows"}, "katalog.catalog": {"catalog", "Every title and its files"}} {
+			if got := tileWords(t, st, key); got != want {
+				t.Errorf("%s, the tile %s = %+v, want %+v", when, key, got, want)
+			}
+		}
+	}
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	check("in a fresh registry")
+	// The catalog's app goes, and its tile with it; chino's tile goes alone
+	// (the app is core and stays).
+	exec(t, st, `DELETE FROM apps WHERE key = 'katalog'`)
+	exec(t, st, `DELETE FROM tiles WHERE key = 'chino.open'`)
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	check("after the seed put them back")
+}
+
+// H.C7: a registry from before the catalog was split holds that seed's
+// words, "katalog" and "catalog management". 004 makes them "Catalog" and
+// "browse the catalog", and the same boot goes on to the words of the
+// specification, in both tables.
+func TestHC7ARegistryFromBeforeTheCatalogWasSplitEndsWithTheSameWords(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx, migrationsBefore(t, "004"), "zaentrum-admin"); err != nil {
+		t.Fatalf("the migrations before 004: %v", err)
+	}
+	// As that seed wrote the catalog: one app, one tile, no second app yet.
+	exec(t, st, `DELETE FROM apps WHERE key = 'katalog-manage'`)
+	exec(t, st, `UPDATE apps  SET title = 'katalog', description = 'catalog management' WHERE key = 'katalog'`)
+	exec(t, st, `UPDATE tiles SET title = 'katalog', description = 'catalog management' WHERE key = 'katalog.catalog'`)
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	want := words{"catalog", "Every title and its files"}
+	if got := appWords(t, st, "katalog"); got != want {
+		t.Errorf("the app katalog = %+v, want %+v", got, want)
+	}
+	if got := tileWords(t, st, "katalog.catalog"); got != want {
+		t.Errorf("the tile katalog.catalog = %+v, want %+v", got, want)
+	}
+}

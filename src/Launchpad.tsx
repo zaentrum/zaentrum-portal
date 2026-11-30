@@ -179,9 +179,11 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
 }
 
 // The settings space's tiles, which the portal draws itself: they open the
-// consoles inside the shell. None has a badge or a status square (H.C9): only
-// the people the space is for see it, and the portal checks no console's
-// state.
+// consoles inside the shell. Their words are the specification's (H.C7): a
+// name as the tile shows it, in lowercase, which the top bar writes for the
+// open console too (lib/topBar.ts), and a description in sentence case. None
+// has a badge or a status square (H.C9): only the people the space is for
+// see it, and the portal checks no console's state.
 function SettingsTiles() {
   const nav = useNavigate();
   return (
@@ -189,49 +191,49 @@ function SettingsTiles() {
       <Tile
         variant="app"
         title="registry"
-        description="register apps, spaces & tiles"
+        description="Apps, spaces, tiles and addons"
         icon={Settings}
         onClick={() => nav('/settings')}
       />
       <Tile
         variant="app"
-        title="People"
-        description="accounts · invites · rating caps"
+        title="people"
+        description="Accounts, invites and rating caps"
         icon={Users}
         onClick={() => nav('/people')}
       />
       <Tile
         variant="app"
         title="operator"
-        description="instances · scale · update"
+        description="Instances, scaling and updates"
         icon={Boxes}
         onClick={() => nav('/operator')}
       />
       <Tile
         variant="app"
         title="logs"
-        description="container logs · redacted"
+        description="Every container's logs, redacted"
         icon={ScrollText}
         onClick={() => nav('/logs')}
       />
       <Tile
         variant="app"
         title="events"
-        description="kafka topology · live tail"
+        description="The event bus and a live tail"
         icon={Radio}
         onClick={() => nav('/events')}
       />
       <Tile
         variant="app"
         title="database"
-        description="curated tables · read-only"
+        description="Chosen tables, read-only"
         icon={Database}
         onClick={() => nav('/database')}
       />
       <Tile
         variant="app"
         title="export"
-        description="support bundle · redacted"
+        description="A support bundle, redacted"
         icon={LifeBuoy}
         onClick={() => nav('/export')}
       />
