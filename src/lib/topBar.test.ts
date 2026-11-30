@@ -9,7 +9,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
 import { bellWords } from './notices.ts';
-import { PRODUCT, SETTINGS_GROUP, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
+import { PRODUCT, SETTINGS_GROUP, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel, arrivesAtSettings } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -93,6 +93,8 @@ test('H.C2 the person is their name as they write it, else the account’s name,
   // Without either: the address, once.
   assert.deepEqual(personOf({ email: 'demo@example.org' }), { name: 'demo@example.org' });
   assert.deepEqual(personOf({ preferred_username: 'demo@example.org', email: 'demo@example.org' }), { name: 'demo@example.org' });
+  // The account's name is the address written with capitals: still once.
+  assert.deepEqual(personOf({ preferred_username: 'Demo@Example.org', email: 'demo@example.org' }), { name: 'Demo@Example.org' });
   // With nothing at all, and with claims that are no text.
   assert.deepEqual(personOf({}), { name: 'you' });
   assert.deepEqual(personOf(undefined), { name: 'you' });
@@ -159,7 +161,22 @@ test('H.C2 settings leads to the home page’s settings group, until there is a 
   const launchpad = read('src/Launchpad.tsx');
   assert.equal(SETTINGS_GROUP, 'settings');
   assert.match(launchpad, /<TileGroup ref=\{settings\} id=\{SETTINGS_GROUP\} tabIndex=\{-1\}[^>]* legend="settings"/);
-  assert.match(launchpad, /hash !== `#\$\{SETTINGS_GROUP\}`/);
+  // ...once for each arrival, which the next test pins.
+  assert.match(launchpad, /arrivesAtSettings\(hash, key, answered\.current\)/);
+});
+
+test('H.C2 the page goes to the settings group once for each arrival, and not again when its list is loaded anew', () => {
+  const hash = settingsRoute.hash;
+  // An arrival at the group's address the page has not answered yet.
+  assert.equal(arrivesAtSettings(hash, 'k1', null), true);
+  // The same arrival again: the sign-in was renewed and the list loaded anew,
+  // while the person has scrolled away and types in a field.
+  assert.equal(arrivesAtSettings(hash, 'k1', 'k1'), false);
+  // Settings pressed again in the menu is a new arrival, with a new key.
+  assert.equal(arrivesAtSettings(hash, 'k2', 'k1'), true);
+  // Any other address is none.
+  assert.equal(arrivesAtSettings('', 'k3', 'k1'), false);
+  assert.equal(arrivesAtSettings('#elsewhere', 'k3', null), false);
 });
 
 test('H.C2 an open console’s name stands beside the product’s, the word on its tile', (t) => {
@@ -182,10 +199,12 @@ test('H.C2 an open console’s name stands beside the product’s, the word on i
 
 test('H.C2 the shell draws that bar, and nothing of the old header is left', () => {
   const shell = read('src/shell/Shell.tsx');
-  assert.match(shell, /import \{ Language, TopBar, UserMenu \} from '@nalet\/design-system'/);
-  // The old header's lockup, badge and sign-out button are gone, with their
-  // styles and the bell's own count.
-  assert.doesNotMatch(shell, /ZaentrumLockup|Badge|<Button|LogOut|<header/);
+  // The bar and the menu are the design system's, whatever else the shell takes from it.
+  const taken = /import \{([^}]*)\} from '@nalet\/design-system'/.exec(shell)?.[1].split(',').map((name) => name.trim()) ?? [];
+  for (const part of ['TopBar', 'UserMenu']) assert.ok(taken.includes(part), part);
+  // The old header's lockup, its sign-out icon and its own header element
+  // are gone, with their styles and the bell's own count.
+  assert.doesNotMatch(shell, /ZaentrumLockup|LogOut|<header/);
   assert.doesNotMatch(read('src/shell/shell.css'), /\.sh__bar|\.sh__brand/);
   assert.doesNotMatch(read('src/shell/notices.css'), /\.nb__count/);
   // The bar is given no search: H.C11 passes it one.

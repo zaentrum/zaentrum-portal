@@ -90,7 +90,13 @@ export function useNoticesBell(): NoticesBell {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (panel.current?.contains(document.activeElement)) opener.current?.focus();
+      // The focus is in the panel, or nowhere: a notice that was deleted took
+      // its button with it, and a press with a mouse focuses no button in
+      // every browser. The bell is the one button of the bar that is open.
+      const at = document.activeElement;
+      if (!at || at === document.body || panel.current?.contains(at)) {
+        (opener.current ?? root.current?.querySelector<HTMLElement>('button[aria-expanded="true"]'))?.focus();
+      }
       setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
@@ -136,7 +142,8 @@ export function useNoticesBell(): NoticesBell {
   const toggle = () => {
     if (!open) {
       void load();
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const at = document.activeElement;
+      opener.current = at instanceof HTMLElement && at !== document.body ? at : null;
     }
     setOpen(!open);
   };

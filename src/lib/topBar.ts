@@ -24,7 +24,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 export function personOf(claims: { name?: unknown; preferred_username?: unknown; email?: unknown } | null | undefined): Person {
   const email = text(claims?.email);
   const name = text(claims?.name) || text(claims?.preferred_username) || email || 'you';
-  return email && email !== name ? { name, email } : { name };
+  return email && email.toLowerCase() !== name.toLowerCase() ? { name, email } : { name };
 }
 
 // userMenuLabel is what the avatar's button is called to a screen reader:
@@ -40,6 +40,15 @@ export function userMenuLabel(name: string): string {
 // today. The group carries the id.
 export const SETTINGS_GROUP = 'settings';
 export const settingsRoute = { pathname: '/', hash: `#${SETTINGS_GROUP}` };
+
+// arrivesAtSettings says whether the home page still has to go to the settings
+// group: on an arrival at its address that it has not answered yet. `key` is
+// the router's key of the arrival and `answered` the one it went there for. The
+// page loads its list anew whenever the sign-in is renewed, with the address
+// unchanged: that is no arrival, and must not take the focus out of a field.
+export function arrivesAtSettings(hash: string, key: string, answered: string | null): boolean {
+  return hash === settingsRoute.hash && key !== answered;
+}
 
 // userMenuItems is what the menu holds between the person and sign out:
 // settings, for the people who may change the platform. The portal has no

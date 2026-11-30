@@ -5,7 +5,7 @@ import { Settings, Boxes, ScrollText, Radio, Database, LifeBuoy, Users } from 'l
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePortalApi, type Launchpad as LaunchpadData } from './lib/api';
 import { resolveIcon } from './lib/icons';
-import { SETTINGS_GROUP } from './lib/topBar';
+import { SETTINGS_GROUP, arrivesAtSettings } from './lib/topBar';
 import { SetupCard } from './setup/SetupCard';
 import './app.css';
 
@@ -41,9 +41,13 @@ export function Launchpad({
   }, [api]);
 
   // The user menu's settings leads here, to the settings group: into view
-  // and with the focus, once the groups above it have their place.
+  // and with the focus, once the groups above it have their place. Once for
+  // each arrival: the list is loaded anew when the sign-in is renewed, and
+  // that must not take the page or the focus back here.
+  const answered = useRef<string | null>(null);
   useEffect(() => {
-    if (hash !== `#${SETTINGS_GROUP}` || (!lp && !err)) return;
+    if (!arrivesAtSettings(hash, key, answered.current) || (!lp && !err)) return;
+    answered.current = key;
     settings.current?.scrollIntoView();
     settings.current?.focus({ preventScroll: true });
   }, [hash, key, lp, err, isAdmin]);
