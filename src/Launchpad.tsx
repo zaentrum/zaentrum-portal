@@ -48,8 +48,10 @@ export function Launchpad({
   const elsewhere = adminElsewhere(me);
   // The person's spaces are known once the list and who they are have both
   // arrived: only then is it sure whether there is a settings space, a bar,
-  // and a space at this address.
-  const spaces = lp && me ? spacesOf(lp, isAdmin) : null;
+  // and a space at this address. A list that couldn't be loaded is no list:
+  // an admin still has settings, which the portal draws itself, under the
+  // line that says so.
+  const spaces = me && (lp || err) ? spacesOf(lp, isAdmin) : null;
   const space = spaces ? spaceAt(spaces, pathname) : undefined;
   const astray = !!spaces && namesNoSpace(spaces, pathname);
   // The first space is where the first-run checklist stands. Until the spaces
@@ -162,9 +164,9 @@ function Spaces({ spaces, current }: { spaces: HomeSpace[]; current: HomeSpace }
 // A space's tiles. They are all of one kind, so they stand under the space's
 // title without a group's name.
 function SpaceTiles({ space }: { space: HomeSpace }) {
-  if (space.own) return <SettingsTiles />;
   return (
     <>
+      {space.own && <SettingsTiles />}
       {space.tiles.map((t) => (
         <Tile
           key={t.key}

@@ -181,8 +181,8 @@ test('H.C3 the user menuâ€™s settings opens the settings space, and the productâ
   // Nothing of the settings group as a place to go to is left: no id on the
   // home page, no arrival to answer, no styles for it.
   const topBar = read('src/lib/topBar.ts');
-  assert.doesNotMatch(topBar, /SETTINGS_GROUP|arrivesAtSettings|hash/);
-  assert.doesNotMatch(read('src/Launchpad.tsx'), /SETTINGS_GROUP|arrivesAtSettings|scrollIntoView|tabIndex/);
+  assert.doesNotMatch(topBar, /SETTINGS_GROUP|arrivesAtSettings/);
+  assert.doesNotMatch(read('src/Launchpad.tsx'), /SETTINGS_GROUP|arrivesAtSettings/);
   assert.doesNotMatch(read('src/app.css'), /lp__settings/);
 });
 

@@ -99,12 +99,19 @@ test('H.C3 a space with nothing to open is hidden, and an answer without a list 
   }
 
   // The key settings is the portal's own space for an admin: one settings,
-  // last. For someone who is not, the registry's space with that key is a
-  // space like any other.
+  // last. A space of the registry that took the key gives it its tiles, so
+  // nothing an admin could open before is lost. For someone who is not an
+  // admin, the registry's space with that key is a space like any other.
   const taken = space('settings', 'my own', tile('mine', 'mine'));
   const forAdmin = spacesOf({ spaces: [apps, taken, manage] }, true);
   assert.deepEqual(keys(forAdmin), ['apps', 'manage', 'settings']);
   assert.equal(forAdmin[2].own, true);
+  assert.equal(forAdmin[2].name, 'settings');
+  assert.deepEqual(forAdmin[2].tiles.map((t) => t.key), ['mine']);
+  // The list couldn't be loaded: an admin still has settings, which doesn't
+  // come from the answer; someone who is not an admin has no space.
+  assert.deepEqual(spacesOf(null, true), [{ key: 'settings', name: 'settings', tiles: [], own: true }]);
+  assert.deepEqual(spacesOf(null, false), []);
   const forOthers = spacesOf({ spaces: [apps, taken] }, false);
   assert.deepEqual(keys(forOthers), ['apps', 'settings']);
   assert.equal(forOthers[1].own, undefined);

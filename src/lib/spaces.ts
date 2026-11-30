@@ -19,7 +19,8 @@ export interface HomeSpace {
   // window's title.
   name: string;
   // tiles: the ones the server answered for this person. The portal's own
-  // space has none here: the home page draws its tiles.
+  // space has none here, as a rule: the home page draws its tiles. It holds
+  // the tiles of a registry space that took its key, drawn after its own.
   tiles: LaunchTile[];
   // own: the settings space, which is the portal's and not the registry's.
   own?: true;
@@ -29,17 +30,23 @@ export interface HomeSpace {
 // ones the server answered, in its order, and then settings, for an admin,
 // last. The server leaves out what the person may not see; a space that comes
 // with no tile has nothing to open, and is hidden too. For an admin the key
-// settings is the portal's own space, so a space of the registry that took
-// that key is left out, until the registry refuses the key (H.C4). An answer
-// without a list is no space at all.
+// settings is the portal's own space: a space of the registry that took that
+// key gives it its tiles, which stand after the portal's own, so nothing an
+// admin could open is lost, until the registry refuses the key (H.C4). An
+// answer without a list is no space of the registry's: an admin still has
+// settings, which doesn't come from the answer.
 export function spacesOf(answer: { spaces?: LaunchSpace[] | null } | null | undefined, isAdmin: boolean): HomeSpace[] {
   const spaces: HomeSpace[] = [];
+  const joined: LaunchTile[] = [];
   for (const space of answer?.spaces ?? []) {
     if (!space.tiles?.length) continue;
-    if (isAdmin && space.key === SETTINGS_SPACE) continue;
+    if (isAdmin && space.key === SETTINGS_SPACE) {
+      joined.push(...space.tiles);
+      continue;
+    }
     spaces.push({ key: space.key, name: space.title?.trim() || space.key, tiles: space.tiles });
   }
-  if (isAdmin) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: [], own: true });
+  if (isAdmin) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: joined, own: true });
   return spaces;
 }
 
