@@ -53,6 +53,16 @@ body:has(.sh) {
   padding-right: var(--sh-home-side);
 }
 
+/* An app that brings the design system's app layout fills the whole area
+   under the top bar, from edge to edge: its side navigation starts at the
+   window's left edge and its content scrolls beside it, as the app navigation
+   pattern draws it. Any other app keeps the column. */
+.sh__main:has(> .apphost .nc-applayout) {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+}
+
 /* ── mobile ─────────────────────────────────────────────────────────────── */
 @media (max-width: 720px) {
   .sh {
