@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +34,26 @@ func (s *declaring) asked(path string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.hits[path]
+}
+
+// places are the paths the service was asked at, each with how often, in
+// their order by name.
+func (s *declaring) places() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for path, n := range s.hits {
+		out = append(out, fmt.Sprintf("%s ×%d", path, n))
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
+}
+
+// forget starts the count again.
+func (s *declaring) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hits = map[string]int{}
 }
 
 // declares starts a service whose well-known paths answer v1 and v2; an empty
@@ -104,12 +126,32 @@ func (d *Descriptor) command(name string) *Command {
 	return nil
 }
 
+// written is what the log says, for a test to read while portal-api writes
+// it: a reading runs beside the requests, and so does what another test
+// started and left running.
+type written struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (w *written) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *written) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
+}
+
 // instance is an API over a registry with apps, read fresh: the cache is
 // cleared before and after, and what the log said is kept.
 type instance struct {
 	t   *testing.T
 	api *API
-	log *bytes.Buffer
+	log *written
 }
 
 // proxied is a registry row that is switched on and proxied to addr.
@@ -128,7 +170,7 @@ func newInstance(t *testing.T, cfg config.Config, apps ...model.App) *instance {
 	for _, a := range apps {
 		st.apps[a.Key] = a
 	}
-	in := &instance{t: t, api: &API{addons: st, cfg: cfg}, log: &bytes.Buffer{}}
+	in := &instance{t: t, api: &API{addons: st, cfg: cfg}, log: &written{}}
 	log.SetOutput(in.log)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return in
@@ -146,10 +188,20 @@ func (in *instance) said() string {
 	return strings.Join(lines, "\n")
 }
 
+// read is a reading of the instance, for a caller that waits for it.
+func (in *instance) read() *discovered {
+	in.t.Helper()
+	found, ok := in.api.discover(context.Background())
+	if !ok {
+		in.t.Fatalf("a caller that waits has a reading")
+	}
+	return found
+}
+
 // documents reads the instance and decodes both documents.
 func (in *instance) documents() (v1, v2 document) {
 	in.t.Helper()
-	found := in.api.discover(context.Background())
+	found := in.read()
 	if err := json.Unmarshal(found.v1, &v1); err != nil {
 		in.t.Fatalf("the document of version 1 is not JSON: %v (%s)", err, found.v1)
 	}
@@ -710,22 +762,30 @@ func TestRC23APathThatBreaksTheRuleOfAPathIsLeftOut(t *testing.T) {
 	in.leftOutOfBoth("catalog", "breaks the rule of a path")
 }
 
-// lookalikes spells characters that read as a dot or a slash in another form
-// of the text: two one dot leaders, two full-width full stops, a full-width
-// solidus and a full-width reverse solidus.
-func lookalikes(from, to int) string {
-	return string([]rune{0x2024, 0x2024, 0xff0e, 0xff0e, 0xff0f, 0xff3c}[from:to])
+// notASCII are characters a path must not hold: those another form of the
+// text reads as a dot, as two, as three, or as a slash or a backslash — the
+// one, two and three dot leaders, the small and the full-width full stop, the
+// vertical two dot leader and the vertical ellipsis, the full-width solidus,
+// the small and the full-width reverse solidus — those that turn the
+// direction of a line, those that take no room in it, and a letter with an
+// accent.
+var notASCII = []rune{
+	0x2024, 0x2025, 0x2026, 0xfe52, 0xff0e, 0xfe30, 0xfe19, 0xff0f, 0xfe68, 0xff3c,
+	0x202e, 0x2066, 0x2069, 0x200e, 0x061c,
+	0x200b, 0x200d, 0x2060, 0xfeff, 0x00ad,
+	0x00e9, 0x00a0,
 }
 
 // R.C23: the rule of a path. It starts with /; it has no //, no . or ..
 // segment, spelled out or percent-encoded, no \ and no encoded / or \; it
 // names no scheme or host; it has no # fragment, no space and no control
-// character. A query is allowed.
+// character. A query is allowed. And it is printable ASCII and nothing else,
+// as it is written and once it is decoded.
 func TestRC23TheRuleOfAPath(t *testing.T) {
 	for _, p := range []string{
 		"/api/things", "/api/things/{id}", "/api/things/{id}/parts/{part}", "/api/things?kind=movie&limit=5",
 		"/query", "/", "/api/a.b/c", "/api/.hidden", "/api/things/{id}.json", "/api/a%20b", "/api/things?next=%2Fhome",
-		"/api/things;v=1/{id}", "/api/a;b/c", "/api/things?q=100%25", "/api/%C3%A9",
+		"/api/things;v=1/{id}", "/api/a;b/c", "/api/things?q=100%25", "/api/a%7Eb", "/api/~user/a_b-c!$&'()*+,=:@",
 	} {
 		if err := capabilityPath(p); err != nil {
 			t.Errorf("%q holds to the rule of a path, and is refused: %v", p, err)
@@ -743,14 +803,65 @@ func TestRC23TheRuleOfAPath(t *testing.T) {
 		"/%252e%252e/x", "/a/%252e%252e", "/a%25", "/%2525252e", "/a%00b", "/a%0ab", "/a%0d%0ab", "/a%1bb", "/a%7fb", "/a%c2%85b",
 		// A dot segment with a parameter after it.
 		"/a/.;/b", "/a/..;/b", "/a/.;x=1/b", "/a/..;x", "/a/%2e;/b", "/a/%2e%2e;x/b", "/..;/people",
-		// A dot in more bytes than it takes, and the characters that read
-		// as a dot or a slash in another form of the text.
-		"/x/%c0%ae%c0%ae/y", "/x/%c0%af/y", "/a%ff", "/x/%u002e%u002e/y", "/" + lookalikes(0, 2) + "/x", "/" + lookalikes(2, 4) + "/x",
-		"/a" + lookalikes(4, 5) + "b", "/a" + lookalikes(5, 6) + "b", "/%E2%80%A4%E2%80%A4/x", "/%EF%BC%8E%EF%BC%8E/x", "/a%EF%BC%8Fb",
+		// A dot in more bytes than it takes, and bytes that are no text.
+		"/x/%c0%ae%c0%ae/y", "/x/%c0%af/y", "/a%ff", "/a%80b", "/x/%u002e%u002e/y", "/a\xffb", "/a\xc0\xaeb",
+		// What is past ASCII, encoded: the two dot leader, the vertical two
+		// dot leader, the small reverse solidus, a letter with an accent, and
+		// in a query's place too where it is spelled out.
+		"/%E2%80%A5/x", "/%EF%B8%B0/x", "/a%EF%B9%A8b", "/%E2%80%A4%E2%80%A4/x", "/%EF%BC%8E%EF%BC%8E/x", "/a%EF%BC%8Fb", "/api/%C3%A9",
+		"/a%E2%80%AEb", "/a%E2%80%8Bb", "/a?q=" + string(rune(0x202e)), "/a?q=" + string(rune(0x00e9)),
 	} {
 		if err := capabilityPath(p); err == nil {
 			t.Errorf("%q breaks the rule of a path, and is taken", p)
 		}
+	}
+	// Each character past ASCII, spelled out and encoded, alone and as the
+	// segment it would be read as.
+	for _, r := range notASCII {
+		spelled, encoded := string(r), url.PathEscape(string(r))
+		for _, p := range []string{"/a" + spelled + "b", "/" + spelled + "/x", "/" + spelled + spelled + "/x", "/a" + encoded + "b", "/" + encoded + "/x", "/" + encoded + encoded + "/x"} {
+			if err := capabilityPath(p); err == nil || !strings.Contains(err.Error(), "printable ASCII") {
+				t.Errorf("%U in a path, %q: want it refused as no printable ASCII, got %v", r, p, err)
+			}
+		}
+	}
+}
+
+// R.C23: the same rule holds wherever a descriptor declares a path — a
+// check's and a platform service's too — and a platform service's base is
+// its own, to the letter: one that reads as it in another form of the text is
+// another.
+func TestRC23APathPastASCIILeavesItsDescriptorOut(t *testing.T) {
+	twoDots := string(rune(0x2025))
+	for where, descriptor := range map[string]string{
+		"a command's": `{"capabilityVersion": 2, "service": "sample", "commands": [{"name": "x", "summary": "", "method": "GET", "path": "/` + twoDots + `/people"}]}`,
+		"a check's":   `{"capabilityVersion": 2, "service": "sample", "checks": [{"name": "x", "path": "/api/%EF%B8%B0/health"}]}`,
+		"a plan's":    `{"capabilityVersion": 2, "service": "sample", "commands": [{"name": "x", "summary": "", "method": "DELETE", "path": "/api/x", "confirm": {"plan": {"path": "/a%EF%B9%A8b"}}}]}`,
+		"version 1's": `{"service": "sample", "commands": [{"name": "x", "summary": "", "method": "GET", "path": "/api/` + string(rune(0x202e)) + `x"}]}`,
+	} {
+		t.Run(where, func(t *testing.T) {
+			v1, v2 := "", descriptor
+			if where == "version 1's" {
+				v1, v2 = descriptor, ""
+			}
+			in := newInstance(t, config.Config{}, proxied("sample", declares(t, v1, v2).URL))
+			in.leftOutOfBoth("sample", "printable ASCII")
+		})
+	}
+	for name, descriptor := range map[string]string{
+		"a platform service's path": `{"capabilityVersion": 2, "service": "catalog", "base": "/api/manage",
+		  "commands": [{"name": "x", "summary": "", "method": "GET", "path": "/` + twoDots + `/portal/people"}]}`,
+		"a platform service's check": `{"capabilityVersion": 2, "service": "catalog", "base": "/api/manage", "checks": [{"name": "x", "path": "/%E2%80%A5/portal"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := newInstance(t, config.Config{KatalogManagerURL: declares(t, "", descriptor).URL})
+			in.leftOutOfBoth("catalog", "printable ASCII")
+		})
+	}
+	// Its base is the one portal-api knows, and no other spelling of it.
+	for _, base := range []string{"/api/manage" + string(rune(0x200b)), "/api" + string(rune(0xff0f)) + "manage", "/api/manage/" + twoDots, "/api/%6danage"} {
+		in := newInstance(t, config.Config{KatalogManagerURL: declares(t, "", fmt.Sprintf(`{"capabilityVersion": 2, "service": "catalog", "base": %q}`, base)).URL})
+		in.leftOutOfBoth("catalog", "names another base than its own")
 	}
 }
 
@@ -992,6 +1103,10 @@ func TestRC23AFollowedCommandChangesNothing(t *testing.T) {
 		"a mutation after a comment": `"method": "POST", "path": "/query", "body": {"query": "# query\nmutation { retry { id } }", "result": "retry"}`,
 		"a query beside a mutation":  `"method": "POST", "path": "/query", "body": {"query": "query A { a } mutation B { b }", "result": "a"}`,
 		"a body that is no GraphQL":  `"method": "POST", "path": "/api/activity", "body": {"query": "{q}"}, "params": [{"name": "q", "in": "body"}]`,
+		// Where the body is a GraphQL operation it is a query, whatever the
+		// method says.
+		"a GET that carries a mutation": `"method": "GET", "path": "/query", "body": {"query": "mutation Retry { retry { id } }", "result": "retry"}`,
+		"a mutation without a method":   `"path": "/query", "body": {"query": "mutation { retry { id } }", "result": "retry"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			addon := declares(t, "", command(rest))
@@ -1000,9 +1115,11 @@ func TestRC23AFollowedCommandChangesNothing(t *testing.T) {
 		})
 	}
 	for name, rest := range map[string]string{
-		"a GET":                    `"method": "GET", "path": "/api/activity"`,
-		"a GraphQL query":          `"method": "POST", "path": "/query", "body": {"query": "query Activity($n: Int) { steps(first: $n) { id state } }", "variables": {"n": "{n}"}, "result": "steps"}, "params": [{"name": "n", "in": "body", "type": "int"}]`,
-		"a query in the shorthand": `"method": "POST", "path": "/query", "body": {"query": "{ steps { id state } }", "result": "steps"}`,
+		"a GET":                      `"method": "GET", "path": "/api/activity"`,
+		"a GraphQL query":            `"method": "POST", "path": "/query", "body": {"query": "query Activity($n: Int) { steps(first: $n) { id state } }", "variables": {"n": "{n}"}, "result": "steps"}, "params": [{"name": "n", "in": "body", "type": "int"}]`,
+		"a query in the shorthand":   `"method": "POST", "path": "/query", "body": {"query": "{ steps { id state } }", "result": "steps"}`,
+		"a GET that carries a query": `"method": "GET", "path": "/query", "body": {"query": "{ steps { id state } }", "result": "steps"}`,
+		"no method, which is a GET":  `"path": "/api/activity"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			addon := declares(t, "", command(rest))
@@ -1081,7 +1198,7 @@ func TestRC23AnInstallReadsThePathOfVersion2First(t *testing.T) {
 	// with are the ones served, as they are served: the hash of what an
 	// install recorded and of what discovery reads are of the same bytes.
 	in := newInstance(t, config.Config{}, proxied("media-requests", both.URL))
-	found := in.api.discover(context.Background())
+	found := in.read()
 	if len(found.descs) != 1 {
 		t.Fatalf("settings sees the one addon's descriptor, and no platform service's: %+v", found.descs)
 	}
@@ -1248,7 +1365,7 @@ func TestReadDescriptorsKeepsOnlyWhatCanBeRead(t *testing.T) {
 // else's client.
 func TestTheDocumentOfVersion1WithoutAddonsHoldsAnEmptyList(t *testing.T) {
 	in := newInstance(t, config.Config{})
-	found := in.api.discover(context.Background())
+	found := in.read()
 	if !bytes.Contains(found.v1, []byte(`"services":[]`)) {
 		t.Fatalf("want an empty list of services, got %s", found.v1)
 	}
@@ -1260,7 +1377,7 @@ func discoveryDoc(t *testing.T, cfg config.Config) map[string]any {
 	t.Helper()
 	in := newInstance(t, cfg)
 	var doc map[string]any
-	if err := json.Unmarshal(in.api.discover(context.Background()).v1, &doc); err != nil {
+	if err := json.Unmarshal(in.read().v1, &doc); err != nil {
 		t.Fatalf("discovery document is not JSON: %v", err)
 	}
 	return doc

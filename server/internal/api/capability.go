@@ -221,28 +221,39 @@ func flagName(input string) string {
 	return b.String()
 }
 
-// Names. A service is called by one word of lowercase letters, digits and
-// hyphens that starts with a letter: so no name is another's in capitals, in
-// another script's letters or with a space after it, and none shadows a word
-// the CLI keeps. A command is one to three words of the same letters with one
-// space between them, none of them starting with a hyphen, as a flag does; a
-// command of version 1 is one word, as its CLI takes one.
+// The shape of a descriptor of version 2: its names, and what an input's in
+// and type and a role may say. These hold for version 2 alone. A descriptor
+// of version 1 was never held to a shape — a service called My_Addon, a
+// command list_all, a role of the addon's own all ran before version 2 was —
+// and is held to what it was held to then, and to the rules the
+// specification names for it: the words the CLI keeps, the base, the rule of
+// a path.
+//
+// A service is called by one word of lowercase letters, digits and hyphens
+// that starts with a letter: so no name is another's in capitals, in another
+// script's letters or with a space after it, and none shadows a word the CLI
+// keeps. A command is one to three words of the same letters with one space
+// between them, none of them starting with a hyphen, as a flag does.
 var (
-	serviceNameRule   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	commandNameRule   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*){0,2}$`)
-	commandNameRuleV1 = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	serviceNameRule = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	commandNameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*){0,2}$`)
 )
 
-// What an input's in and type, and a role, may say. The empty word is the
-// field left out.
+// The empty word is the field left out.
 var (
 	inputIns     = map[string]bool{"": true, "path": true, "query": true, "body": true}
 	inputTypes   = map[string]bool{"": true, "string": true, "int": true, "bool": true, "list": true, "file": true}
 	commandRoles = map[string]bool{"": true, "user": true, "admin": true, "none": true}
-	// A command of version 1 and a check are run with the caller's bearer:
-	// neither knows the role none.
-	signedInRoles = map[string]bool{"": true, "user": true, "admin": true}
+	// A check is read with the caller's bearer: it does not know the role
+	// none.
+	checkRoles = map[string]bool{"": true, "user": true, "admin": true}
 )
+
+// oneWord reports whether a command's name is one word, as a CLI of version 1
+// takes one word for a command.
+func oneWord(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, unicode.IsSpace)
+}
 
 // capabilityPath is the rule of a path, for every path a descriptor declares:
 // a command's, a read's in plan and wait, a stream's and a check's. It is the
@@ -251,13 +262,17 @@ var (
 // segments: under the app proxy an addon's path, under its base a platform
 // service's.
 //
+// A path is printable ASCII and nothing else, as it is written and once it is
+// decoded. So nothing in it is a dot or a slash only to whoever reads it in
+// another form of the text — the two dot leader, the small reverse solidus,
+// a full-width full stop, a dot in more bytes than it takes — nothing in it
+// turns the direction of a line or takes no room in it, and no control
+// character is in it, spelled out or encoded.
+//
 // What a proxy may read as a dot segment is refused in every spelling of it:
 // spelled out, percent-encoded, encoded twice — a path holds no % once it is
 // decoded — and with a parameter after it, /a/.;x/b, which some servers take
-// off before they resolve the segment. A control character is refused encoded
-// as it is spelled out, and so are bytes that are no UTF-8 — a dot in more
-// bytes than it takes — and the characters another form of text reads as a
-// dot or a slash. zae holds every path to the same rule.
+// off before they resolve the segment. zae holds every path to the same rule.
 func capabilityPath(p string) error {
 	switch {
 	case !strings.HasPrefix(p, "/"):
@@ -266,8 +281,10 @@ func capabilityPath(p string) error {
 		return errors.New("must not contain '//'")
 	case strings.Contains(p, "://"):
 		return errors.New("must not carry a scheme")
-	case hasAnyControl(p) || strings.ContainsAny(p, "\\# "):
-		return errors.New("must not contain spaces, fragments, backslashes or control characters")
+	case strings.ContainsAny(p, "\\# "):
+		return errors.New("must not contain spaces, fragments or backslashes")
+	case !printableASCII(p):
+		return errors.New("must hold printable ASCII only")
 	}
 	path := p
 	if i := strings.IndexByte(path, '?'); i >= 0 {
@@ -280,12 +297,8 @@ func capabilityPath(p string) error {
 	switch {
 	case strings.Contains(decoded, "%"):
 		return errors.New("must not contain an encoded '%'")
-	case !utf8.ValidString(decoded):
-		return errors.New("must not contain bytes that are no UTF-8")
-	case hasAnyControl(decoded):
-		return errors.New("must not contain an encoded control character")
-	case strings.ContainsAny(decoded, readsAsDotOrSlash):
-		return errors.New("must not contain a character that reads as '.', '/' or '\\' in another form")
+	case !printableASCII(decoded):
+		return errors.New("must hold printable ASCII only once it is decoded")
 	case strings.Contains(decoded, ".."):
 		return errors.New("must not contain '..'")
 	}
@@ -297,20 +310,15 @@ func capabilityPath(p string) error {
 	return nil
 }
 
-// readsAsDotOrSlash are the characters that a proxy which brings text into
-// one form reads as a dot, a slash or a backslash: the one dot leader, the
-// small and the full-width full stop, the full-width solidus and reverse
-// solidus. No path of a service holds one.
-var readsAsDotOrSlash = string([]rune{0x2024, 0xfe52, 0xff0e, 0xff0f, 0xff3c})
-
-// hasAnyControl reports a control character: C0, DEL or C1.
-func hasAnyControl(s string) bool {
-	for _, r := range s {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
-			return true
+// printableASCII reports whether s holds nothing but the characters from the
+// space to the tilde: no control character, and no byte past ASCII.
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // checkJSON reads what an address serves for a descriptor. object is false
@@ -626,6 +634,29 @@ func graphQLOperations(doc string) (queries, others int, ok bool) {
 	return queries, others, len(open) == 0 && !header
 }
 
+// leftOut says why discovery leaves a descriptor out, by what the descriptor
+// says alone: "" where it keeps it. all is true where it is left out of both
+// documents, and false where only of the document of version 2, which a CLI
+// of this platform's own version asks for. platform is the service portal-api
+// knows the descriptor's address as, nil for an addon's.
+//
+// Discovery and an install both go by it (assembleDocuments, planAddon): an
+// install refuses a manifest whose commands discovery would never offer, and
+// says why, where it would else answer that all went well.
+func (d *Descriptor) leftOut(platform *platformService) (why string, all bool) {
+	if why := d.breaks(platform); why != "" {
+		return why, true
+	}
+	switch {
+	case platform != nil:
+	case reservedV1[d.Service]:
+		return "it calls itself by a word the CLI keeps for its own commands", true
+	case reservedV2[d.Service]:
+		return "it calls itself by a platform service's name, or by a word a newer CLI keeps for its own commands", false
+	}
+	return "", false
+}
+
 // breaks holds one descriptor to the rules of whose descriptor it is, and
 // says which it breaks: "" for none. platform is the service portal-api knows
 // the descriptor's address as, nil for an addon's.
@@ -635,7 +666,7 @@ func graphQLOperations(doc string) (queries, others int, ok bool) {
 func (d *Descriptor) breaks(platform *platformService) string {
 	v2 := d.CapabilityVersion >= 2
 	switch {
-	case !serviceNameRule.MatchString(d.Service):
+	case v2 && !serviceNameRule.MatchString(d.Service):
 		return "its service is no name of lowercase letters, digits and hyphens that starts with a letter"
 	case platform == nil && d.Base != "":
 		return fmt.Sprintf("it is not the platform's and names a base, %q", d.Base)
@@ -672,7 +703,7 @@ func (d *Descriptor) breaks(platform *platformService) string {
 		if err := capabilityPath(c.Path); err != nil {
 			return fmt.Sprintf("its check %q declares the path %q, which breaks the rule of a path: %v", c.Name, c.Path, err)
 		}
-		if !signedInRoles[c.Role] {
+		if v2 && !checkRoles[c.Role] {
 			return fmt.Sprintf("its check %q names the role %q, which is none a check has", c.Name, c.Role)
 		}
 	}
@@ -680,8 +711,10 @@ func (d *Descriptor) breaks(platform *platformService) string {
 }
 
 // breaks is the rules for one command: of version 2, or of version 1, which
-// declares a name, a call and a role and nothing else. platform says whether
-// the command is a platform service's.
+// declares a name, a call and a role and nothing else, and is held to the
+// rule of a path alone — its name and its role are the addon's own, as they
+// were before version 2. platform says whether the command is a platform
+// service's.
 func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 	var parts commandParts
 	badPath := func(what, p string) string {
@@ -693,9 +726,7 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 	switch {
 	case v2 && !commandNameRule.MatchString(c.Name):
 		return parts, "is not named in one to three words of lowercase letters, digits and hyphens"
-	case !v2 && !commandNameRuleV1.MatchString(c.Name):
-		return parts, "is not named in one word of lowercase letters, digits and hyphens, as a command of version 1 is"
-	case v2 && !commandRoles[c.Role], !v2 && !signedInRoles[c.Role]:
+	case v2 && !commandRoles[c.Role]:
 		return parts, fmt.Sprintf("names the role %q, which is none a command has", c.Role)
 	}
 	if why := badPath("", c.Path); why != "" {
@@ -792,11 +823,15 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 		}
 		// What is followed is called again at each event, so it changes
 		// nothing: a GET or a GraphQL query, and no question before it.
-		_, query := graphQLBody(c.Body)
+		// Where its body is a GraphQL operation, that operation is a query
+		// whatever the method says: a GET that carries a mutation is none.
+		// A command that names no method is a GET, as the CLI calls it.
+		operation, query := graphQLBody(c.Body)
+		get := c.Method == "" || strings.EqualFold(c.Method, "GET")
 		switch {
 		case len(c.Confirm) > 0:
 			return parts, "declares follow and asks before it runs: a command that is followed changes nothing"
-		case !strings.EqualFold(c.Method, "GET") && !query:
+		case operation && !query, !operation && !get:
 			return parts, "declares follow and is neither a GET nor a GraphQL query: a command that is followed changes nothing"
 		}
 	}
@@ -867,7 +902,7 @@ func (r *capRead) breaks(what string, platform bool) string {
 // or follow; and the role user or admin, as it sends its bearer with every
 // call.
 func (c *Command) version1Runs() bool {
-	if c.Name == "" || strings.ContainsAny(c.Name, " \t") {
+	if !oneWord(c.Name) {
 		return false
 	}
 	if len(c.Body) > 0 || len(c.Confirm) > 0 || len(c.Page) > 0 || len(c.Output) > 0 || len(c.Wait) > 0 {

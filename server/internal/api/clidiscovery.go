@@ -67,8 +67,10 @@ var (
 	// as its commands are the platform's own.
 	addonReadTimeout    = 2 * time.Second
 	platformReadTimeout = 4 * time.Second
-	// discoveryBuildTimeout bounds one reading of the whole instance.
-	discoveryBuildTimeout = 12 * time.Second
+	// discoveryBuildTimeout bounds one reading of the whole instance. It is
+	// below the ten seconds a CLI waits for discovery, so that a reading ends
+	// with what it has while the CLI that asked for it still listens.
+	discoveryBuildTimeout = 8 * time.Second
 )
 
 // discoveryCache keeps the last reading of the instance, and sees to it that
@@ -93,6 +95,13 @@ type discoveryCache struct {
 type discoveryBuild struct {
 	done  chan struct{}
 	found *discovered
+	// started is how often the cache had been dropped when the reading
+	// began. A reading begun under an older count may not hold what an
+	// install or a removal changed since: whoever comes after that does not
+	// join it.
+	started int
+	// failed: the reading broke off, and holds nothing to answer with.
+	failed bool
 }
 
 // discovered is one reading of the instance: the document in each version,
@@ -115,7 +124,13 @@ var discCache discoveryCache
 // version it knows and is answered with that one or an older one, never a
 // newer.
 func (a *API) cliDiscovery(w http.ResponseWriter, r *http.Request) {
-	found := a.discover(r.Context())
+	found, ok := a.discover(r.Context())
+	if !ok {
+		// The request ended before the reading did. Never an empty document:
+		// a CLI would read from it that the instance offers nothing.
+		http.Error(w, "the instance is being read; ask again", http.StatusServiceUnavailable)
+		return
+	}
 	doc := found.v1
 	if askedVersion(r) >= 2 {
 		doc = found.v2
@@ -135,35 +150,64 @@ func askedVersion(r *http.Request) int {
 }
 
 // discover returns the documents and the descriptors they were built from,
-// out of the cache while it is fresh.
+// out of the cache while it is fresh. ok is false where the caller's own
+// context ended before a reading did: the caller has nothing then, and the
+// reading goes on for the others. It is false too for a reading that broke
+// off: there is nothing to answer with, and an empty document would say that
+// the instance offers nothing.
 //
 // A reading is everybody's: it is cached, and whoever asks while it is made
 // waits for it. So it is not made under the context of the one request that
 // started it — a caller that hangs up at once would leave every read
 // unanswered and an empty document in the cache for all — but under a
-// context of its own, with its own deadline.
-func (a *API) discover(ctx context.Context) *discovered {
+// context of its own, with its own deadline, and beside the request that
+// started it, which waits for it as every other does and no longer than its
+// own context lasts.
+//
+// One reading is made at a time, but for this: a reading begun before the
+// cache was dropped is not one a later caller joins. An install answered,
+// and the caller that asks next must see what it changed, which a reading
+// that listed the registry before it may not hold. That caller starts a
+// reading of its own, and the older one ends for those who joined it in time.
+func (a *API) discover(ctx context.Context) (found *discovered, ok bool) {
 	c := &discCache
 	c.mu.Lock()
 	if c.found != nil && time.Now().Before(c.until) {
 		found := c.found
 		c.mu.Unlock()
-		return found
+		return found, true
 	}
-	if b := c.building; b != nil {
-		c.mu.Unlock()
-		<-b.done
-		return b.found
+	b := c.building
+	if b == nil || b.started != c.invalidated {
+		b = &discoveryBuild{done: make(chan struct{}), started: c.invalidated}
+		c.building = b
+		go a.read(context.WithoutCancel(ctx), b)
 	}
-	b := &discoveryBuild{done: make(chan struct{}), found: &discovered{v1: emptyDocument(1), v2: emptyDocument(capabilityVersion)}}
-	c.building = b
-	started := c.invalidated
 	c.mu.Unlock()
+	select {
+	case <-b.done:
+		if b.failed {
+			return nil, false
+		}
+		return b.found, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
 
+// read makes one reading of the instance and files it: in the cache, unless
+// the cache was dropped since it began, and for those who wait for it.
+func (a *API) read(parent context.Context, b *discoveryBuild) {
+	c := &discCache
 	var notes discoveryNotes
 	complete := false
 	defer func() {
-		// Whatever became of the reading, nobody waits for it for ever.
+		// Whatever became of the reading, nobody waits for it for ever — and
+		// it runs beside the requests, where nothing else would catch it.
+		if failed := recover(); failed != nil {
+			log.Printf("discovery: a reading of the instance failed: %v", failed)
+			b.failed = true
+		}
 		c.mu.Lock()
 		for _, line := range notes.lines {
 			if !c.said[line] {
@@ -174,34 +218,25 @@ func (a *API) discover(ctx context.Context) *discovered {
 		for _, line := range notes.lines {
 			c.said[line] = true
 		}
-		c.found = b.found
-		switch {
-		case c.invalidated != started:
-			c.until = time.Time{} // dropped meanwhile: the next caller reads again
-		case !complete:
-			c.until = time.Now().Add(discoveryFailedTTL)
-		default:
-			c.until = time.Now().Add(discoveryTTL)
+		if c.invalidated == b.started && !b.failed {
+			c.found = b.found
+			if complete {
+				c.until = time.Now().Add(discoveryTTL)
+			} else {
+				c.until = time.Now().Add(discoveryFailedTTL)
+			}
 		}
-		c.building = nil
+		if c.building == b {
+			c.building = nil
+		}
 		c.mu.Unlock()
 		close(b.done)
 	}()
 
-	build, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryBuildTimeout)
+	ctx, cancel := context.WithTimeout(parent, discoveryBuildTimeout)
 	defer cancel()
-	b.found, complete = a.readInstance(build, &notes)
-	return b.found
-}
-
-// emptyDocument is a document that holds no service.
-func emptyDocument(version int) []byte {
-	doc := map[string]any{"capabilityVersion": version, "services": []Descriptor{}}
-	if version >= 2 {
-		doc["newer"] = []string{}
-	}
-	body, _ := json.Marshal(doc)
-	return body
+	found, whole := a.readInstance(ctx, &notes)
+	b.found, complete = found, whole
 }
 
 // readInstance reads every descriptor and writes both documents. complete is
@@ -297,12 +332,13 @@ func (l *discoveryNotes) addf(format string, args ...any) {
 
 // capabilitySource is one place a descriptor is read at.
 type capabilitySource struct {
-	// address is where a descriptor of version 2 is read, in the cluster: the
-	// scheme, the host and the path of the service's address, and nothing
-	// else of it.
+	// address is where a descriptor is read, in the cluster, of either
+	// version: the scheme, the host and the path of the service's address,
+	// and nothing else of it.
 	address string
-	// root is where one of version 1 is read: the scheme and the host alone,
-	// the service's own origin, as it always was.
+	// root is the address's origin, its scheme and its host alone. Where the
+	// address has a path and serves no descriptor under it, the origin's
+	// descriptor of version 1 is read, as it was before version 2.
 	root string
 	// platform is the platform's service the address is known as; nil for an
 	// addon's.
@@ -313,10 +349,12 @@ type capabilitySource struct {
 	apps []string
 }
 
-// readAddresses are the two addresses a service's descriptors are read at:
-// its address with its path, and its origin alone. Both are built from the
-// scheme, the host and the path — never a query, a fragment or a user, which
-// an address in the registry may carry and a read must not.
+// readAddresses are the two addresses a service's descriptor is read at, for
+// discovery and for an install alike: its address with its path, for either
+// version, and its origin alone, for version 1 where the address has a path
+// and serves no descriptor under it. Both are built from the scheme, the host
+// and the path — never a query, a fragment or a user, which an address in the
+// registry may carry and a read must not.
 func readAddresses(u *url.URL) (address, root string) {
 	origin := &url.URL{Scheme: u.Scheme, Host: u.Host}
 	root = origin.String()
@@ -417,18 +455,22 @@ func (rd *readDescriptor) where() string {
 // is false where a platform service did not answer: its commands are then
 // missing from the reading, not gone, and the log says so.
 //
-// Each source is asked for a descriptor of version 2 at its own address.
-// Those that serve none there are asked for one of version 1 at their origin
-// — once for each origin: apps that share one share its descriptor.
+// Where a descriptor is read is the same for discovery and for an install
+// (fetchManifest): at the address, the path of version 2 and then the path
+// of version 1 (fetchDescriptor); and, for an address that has a path and
+// serves no descriptor under it, the path of version 1 at its origin
+// (originDescriptor), where a platform before version 2 read every
+// descriptor. No place is read twice: the addresses of one origin share what
+// it serves, and where an app is registered at the origin itself, what that
+// app's address came to is the origin's answer.
 func readDescriptors(ctx context.Context, sources []capabilitySource, notes *discoveryNotes) (out []readDescriptor, answered bool) {
 	var (
 		mu     sync.Mutex
 		failed bool
-		older  []capabilitySource // the sources that serve no descriptor of version 2
 	)
-	// took files what one read came to, and reports whether the source
-	// serves no descriptor at the path that was read.
-	took := func(src capabilitySource, at string, d Descriptor, version int, err error) (none bool) {
+	// keep files what one read came to. kept is where in out the descriptor
+	// is, -1 for none; none says that the place serves no descriptor.
+	keep := func(src capabilitySource, at string, d Descriptor, version int, err error) (kept int, none bool) {
 		var (
 			noneThere   *descriptorNone
 			unreachable *descriptorUnreachable
@@ -438,7 +480,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 		defer mu.Unlock()
 		switch {
 		case errors.As(err, &noneThere):
-			return true
+			return -1, true
 		case errors.As(err, &unreachable) && src.platform == nil:
 			// Nobody home: normal for an addon.
 		case errors.As(err, &unreachable):
@@ -453,8 +495,9 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 		default:
 			src.address = at
 			out = append(out, readDescriptor{capabilitySource: src, d: d, version: version})
+			return len(out) - 1, false
 		}
-		return false
+		return -1, false
 	}
 	client := func(src capabilitySource) (*http.Client, int64) {
 		if src.platform != nil {
@@ -463,55 +506,74 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 		return &http.Client{Timeout: addonReadTimeout, CheckRedirect: noRedirects}, addonDescriptorLimit
 	}
 
+	// Every address, for its own descriptor.
+	type reading struct {
+		d       Descriptor
+		version int
+		err     error
+	}
+	readings := make([]reading, len(sources))
 	var wg sync.WaitGroup
-	for _, src := range sources {
+	for i, src := range sources {
 		wg.Add(1)
-		go func(src capabilitySource) {
+		go func(i int, src capabilitySource) {
 			defer wg.Done()
 			c, limit := client(src)
-			d, err := getDescriptor(ctx, c, src.address+wellKnownCapabilityV2, limit)
-			version := 0
-			if err == nil {
-				d, version, err = atVersion2Path(d)
-			}
-			if took(src, src.address, d, version, err) {
-				mu.Lock()
-				older = append(older, src)
-				mu.Unlock()
-			}
-		}(src)
+			r := &readings[i]
+			r.d, r.version, r.err = fetchDescriptor(ctx, c, src.address+wellKnownCapabilityV2, src.address+wellKnownCapability, limit)
+		}(i, src)
 	}
 	wg.Wait()
 
-	// One read of version 1 for each origin, and for each platform service.
-	byRoot := map[string]*capabilitySource{}
-	var roots []string
-	for _, src := range older {
-		key := src.root
-		if src.platform != nil {
-			key = "platform " + src.platform.name
+	// What each came to; and, of those that have a path and serve nothing
+	// under it, which origin to ask.
+	origins := map[string]int{} // an origin an app is registered at → where in out its descriptor is, -1 for none
+	groups := map[string]*capabilitySource{}
+	var order []string
+	for i, src := range sources {
+		r := readings[i]
+		kept, none := keep(src, src.address, r.d, r.version, r.err)
+		atOrigin := sameAddress(src.address, src.root)
+		switch {
+		case atOrigin && src.platform == nil:
+			origins[normalAddress(src.root)] = kept
+		case none && !atOrigin:
+			key := normalAddress(src.root)
+			if src.platform != nil {
+				key = "platform " + src.platform.name
+			}
+			group, ok := groups[key]
+			if !ok {
+				group = &capabilitySource{root: src.root, platform: src.platform}
+				groups[key] = group
+				order = append(order, key)
+			}
+			group.apps = append(group.apps, src.apps...)
 		}
-		group, ok := byRoot[key]
-		if !ok {
-			group = &capabilitySource{root: src.root, platform: src.platform}
-			byRoot[key] = group
-			roots = append(roots, key)
-		}
-		group.apps = append(group.apps, src.apps...)
 	}
-	for _, key := range roots {
+	for _, key := range order {
+		group := *groups[key]
+		sort.Strings(group.apps)
+		if kept, known := origins[key]; known && group.platform == nil {
+			// An app is registered at the origin itself, and what its address
+			// came to is the origin's answer. A descriptor of version 1 there
+			// is the one these apps share. Anything else stays what it is: a
+			// descriptor of version 2 is that app's, with the one of version
+			// 1 beside it not read in its place.
+			if kept >= 0 && out[kept].version == 1 {
+				apps := append(append([]string{}, out[kept].apps...), group.apps...)
+				sort.Strings(apps)
+				out[kept].apps = apps
+			}
+			continue
+		}
 		wg.Add(1)
 		go func(src capabilitySource) {
 			defer wg.Done()
-			sort.Strings(src.apps)
 			c, limit := client(src)
-			d, err := getDescriptor(ctx, c, src.root+wellKnownCapability, limit)
-			version := 0
-			if err == nil {
-				d, version, err = atVersion1Path(d)
-			}
-			took(src, src.root, d, version, err)
-		}(*byRoot[key])
+			d, version, err := originDescriptor(ctx, c, src.root, limit)
+			keep(src, src.root, d, version, err)
+		}(group)
 	}
 	wg.Wait()
 	sort.SliceStable(out, func(i, j int) bool { return out[i].address < out[j].address })
@@ -578,6 +640,18 @@ func fetchDescriptor(ctx context.Context, client *http.Client, v2, v1 string, li
 		return Descriptor{}, 0, err
 	}
 	if d, err = getDescriptor(ctx, client, v1, limit); err != nil {
+		return Descriptor{}, 0, err
+	}
+	return atVersion1Path(d)
+}
+
+// originDescriptor reads the descriptor of version 1 an origin serves: for an
+// address that has a path and serves no descriptor under it. A platform
+// before version 2 read every descriptor at the origin, so an addon written
+// for it serves its own there, whatever path its console is registered at.
+func originDescriptor(ctx context.Context, client *http.Client, root string, limit int64) (Descriptor, int, error) {
+	d, err := getDescriptor(ctx, client, root+wellKnownCapability, limit)
+	if err != nil {
 		return Descriptor{}, 0, err
 	}
 	return atVersion1Path(d)
@@ -675,29 +749,29 @@ func assembleDocuments(read []readDescriptor, notes *discoveryNotes) (v1, v2 []D
 	for i := range read {
 		rd := &read[i]
 		svc := rd.d.Service
-		if why := rd.d.breaks(rd.platform); why != "" {
+		why, all := rd.d.leftOut(rd.platform)
+		if why != "" && all {
 			notes.addf("the descriptor of %q at %q is left out: %s", svc, rd.where(), why)
 			continue
 		}
-		if rd.platform != nil {
-			keep2 = append(keep2, rd)
-			continue
+		// The document of version 1 holds the addons alone.
+		if rd.platform == nil {
+			keep1 = append(keep1, rd)
 		}
-		if reservedV1[svc] {
-			notes.addf("the descriptor of %q at %q is left out: it calls itself by a word the CLI keeps for its own commands", svc, rd.where())
-			continue
-		}
-		keep1 = append(keep1, rd)
-		if reservedV2[svc] {
-			notes.addf("the descriptor of %q at %q is left out of the document of version 2: "+
-				"it calls itself by a platform service's name, or by a word a newer CLI keeps for its own commands", svc, rd.where())
+		if why != "" {
+			notes.addf("the descriptor of %q at %q is left out of the document of version 2: %s", svc, rd.where(), why)
 			continue
 		}
 		keep2 = append(keep2, rd)
 	}
 	v1, v2 = []Descriptor{}, []Descriptor{}
 	for _, rd := range oneName(keep1, notes) {
-		v1 = append(v1, rd.version1Entry())
+		entry, left := rd.version1Entry()
+		for _, name := range left {
+			notes.addf("the command %q of %q at %q is left out of the document of version 1: its name is more than one word, and a CLI of version 1 takes one",
+				name, rd.d.Service, rd.where())
+		}
+		v1 = append(v1, entry)
 	}
 	for _, rd := range oneName(keep2, notes) {
 		v2 = append(v2, rd.version2Entry())
@@ -740,14 +814,25 @@ func (rd *readDescriptor) version2Entry() Descriptor {
 }
 
 // version1Entry is an addon's descriptor as the document of version 1 holds
-// it. One of version 1 is there as it is. Of one of version 2 the document
-// holds its service, kind, version, topics and checks, and those of its
-// commands that version 1 runs the same way.
-func (rd *readDescriptor) version1Entry() Descriptor {
+// it. One of version 1 is there as it is, but for a command whose name is
+// more than one word: the document of version 1 holds none, as a CLI of
+// version 1 takes one word for a command, and left names those it leaves out
+// so. Of one of version 2 the document holds its service, kind, version,
+// topics and checks, and those of its commands that version 1 runs the same
+// way.
+func (rd *readDescriptor) version1Entry() (entry Descriptor, left []string) {
 	if rd.version == 1 {
 		d := rd.d
 		d.Kind, d.ProxyKey = "addon", rd.app()
-		return d
+		d.Commands = nil
+		for _, c := range rd.d.Commands {
+			if !oneWord(c.Name) && c.Name != "" {
+				left = append(left, c.Name)
+				continue
+			}
+			d.Commands = append(d.Commands, c)
+		}
+		return d, left
 	}
 	d := Descriptor{Service: rd.d.Service, Kind: "addon", Version: rd.d.Version, ProxyKey: rd.app(), Topics: rd.d.Topics}
 	for _, c := range rd.d.Checks {
@@ -758,7 +843,7 @@ func (rd *readDescriptor) version1Entry() Descriptor {
 			d.Commands = append(d.Commands, c.version1())
 		}
 	}
-	return d
+	return d, nil
 }
 
 // noRedirects answers a redirect with the redirect itself. Candidates are

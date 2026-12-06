@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,7 +88,7 @@ func TestRC23OneReadingIsMadeAtATime(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			docs[i] = in.api.discover(context.Background())
+			docs[i], _ = in.api.discover(context.Background())
 		}(i)
 	}
 	wg.Wait()
@@ -242,6 +243,319 @@ func TestRC23AReadingBegunBeforeAnInstallIsReadAgainAfterIt(t *testing.T) {
 	}
 }
 
+// growing is a registry that an app is added to between two readings.
+type growing struct {
+	*fakeAddonStore
+	lock  sync.Mutex
+	added []model.App
+}
+
+func (g *growing) ListApps(ctx context.Context) ([]model.App, error) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	apps, err := g.fakeAddonStore.ListApps(ctx)
+	return append(apps, g.added...), err
+}
+
+func (g *growing) add(app model.App) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	g.added = append(g.added, app)
+}
+
+// R.C23: a caller that comes after an install does not join a reading begun
+// before it: that reading listed the registry before the install, and may
+// not hold what it changed. The caller gets a reading of its own, begun
+// after the install and while the older one is still under way. The older
+// one ends for those who joined it in time; it is not kept, and it does not
+// end the newer one for those who come next: they join that.
+func TestRC23ACallerAfterAnInstallDoesNotJoinAReadingBegunBeforeIt(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var asked atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownCapabilityV2 {
+			http.NotFound(w, r)
+			return
+		}
+		if asked.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		fmt.Fprint(w, addonV2)
+	}))
+	defer slow.Close()
+	// The addon that is installed meanwhile answers when the test says so.
+	reached, answer := make(chan struct{}), make(chan struct{})
+	var installedAsked atomic.Int32
+	installed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownCapabilityV2 {
+			http.NotFound(w, r)
+			return
+		}
+		if installedAsked.Add(1) == 1 {
+			close(reached)
+		}
+		select {
+		case <-answer:
+		case <-r.Context().Done():
+		}
+		fmt.Fprint(w, strings.Replace(addonV2, `"service": "sample"`, `"service": "installed"`, 1))
+	}))
+	defer installed.Close()
+
+	in := newInstance(t, config.Config{}, proxied("sample", slow.URL))
+	registry := &growing{fakeAddonStore: in.api.addons.(*fakeAddonStore)}
+	in.api.addons = registry
+	reads := func() chan *discovered {
+		out := make(chan *discovered, 1)
+		go func() {
+			found, _ := in.api.discover(context.Background())
+			out <- found
+		}()
+		return out
+	}
+	has := func(found *discovered, service string) bool {
+		return found != nil && strings.Contains(string(found.v2), `"service":"`+service+`"`)
+	}
+
+	before := reads()
+	<-started
+	// An install, while that reading is under way.
+	registry.add(proxied("installed", installed.URL))
+	invalidateDiscovery()
+
+	// The caller after it starts a reading of its own, at once: the installed
+	// addon is asked while the older reading still waits for its answer.
+	after := reads()
+	select {
+	case <-reached:
+	case <-before:
+		t.Fatalf("the reading begun before the install ended, and it was not released")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the caller after the install waits for the reading begun before it")
+	}
+
+	// The older reading ends for the caller that joined it in time.
+	close(release)
+	if found := <-before; !has(found, "sample") || has(found, "installed") {
+		t.Errorf("the caller before the install has the reading it joined: %s", found.v2)
+	}
+	// Whoever comes now joins the reading begun after the install, which the
+	// older one's end did not end: no third reading is made.
+	third := reads()
+	time.Sleep(50 * time.Millisecond)
+	close(answer)
+	for name, found := range map[string]*discovered{"the caller after the install": <-after, "the one who came next": <-third} {
+		if !has(found, "installed") || !has(found, "sample") {
+			t.Errorf("%s has what the install changed: %s", name, found.v2)
+		}
+	}
+	// It is kept, and the older one did not take its place.
+	if _, v2 := in.documents(); v2.service("installed") == nil {
+		t.Errorf("the reading begun after the install is kept: %v", v2.names())
+	}
+	if a, b := asked.Load(), installedAsked.Load(); a != 2 || b != 1 {
+		t.Errorf("two readings were made, one before the install and one after it: the first addon was asked %d times, the installed one %d", a, b)
+	}
+}
+
+// R.C23: a caller waits for a reading no longer than its own context lasts.
+// When that ends it has nothing — a request is answered 503 and never an
+// empty document, from which a CLI would read that the instance offers
+// nothing — and the reading goes on for the others, who have it whole.
+func TestRC23AWaiterLeavesWhenItsOwnContextEnds(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var asked atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownCapabilityV2 {
+			http.NotFound(w, r)
+			return
+		}
+		if asked.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		fmt.Fprint(w, addonV2)
+	}))
+	defer slow.Close()
+	in := newInstance(t, config.Config{}, proxied("sample", slow.URL))
+
+	patient := make(chan *discovered, 1)
+	go func() {
+		found, _ := in.api.discover(context.Background())
+		patient <- found
+	}()
+	<-started
+
+	// One who joins it and has less time than it takes.
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	left := make(chan bool, 1)
+	go func() {
+		found, ok := in.api.discover(short)
+		left <- !ok && found == nil
+	}()
+	select {
+	case nothing := <-left:
+		if !nothing {
+			t.Errorf("a caller whose context ended has no reading")
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatalf("a caller waits no longer than its own context lasts")
+	}
+	// The same as a request: 503, and no document.
+	rec := httptest.NewRecorder()
+	gone, hangUp := context.WithCancel(context.Background())
+	hangUp()
+	in.api.cliDiscovery(rec, httptest.NewRequest(http.MethodGet, "/api/portal/cli/discovery?capabilityVersion=2", nil).WithContext(gone))
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "services") {
+		t.Errorf("a request that ended before the reading is answered 503 and no document: %d %s", rec.Code, rec.Body)
+	}
+
+	// The reading went on, for the one who waits: whole, and made once.
+	select {
+	case <-patient:
+		t.Fatalf("the reading ended when a waiter left")
+	default:
+	}
+	close(release)
+	if found := <-patient; found == nil || !strings.Contains(string(found.v2), `"service":"sample"`) {
+		t.Errorf("the reading goes on for the others, and is whole: %v", found)
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("one reading was made: the addon was asked %d times", n)
+	}
+}
+
+// R.C23: a reading of the whole instance ends within a time of its own,
+// below the ten seconds a CLI waits for discovery: it answers with what it
+// has by then, and such a reading is kept for a moment only where a platform
+// service is missing from it.
+func TestRC23AReadingEndsBeforeACLIStopsWaiting(t *testing.T) {
+	if discoveryBuildTimeout >= 10*time.Second || platformReadTimeout >= discoveryBuildTimeout {
+		t.Fatalf("a reading ends before a CLI stops waiting for it, and one read before a reading: %v, %v", discoveryBuildTimeout, platformReadTimeout)
+	}
+	was := discoveryBuildTimeout
+	discoveryBuildTimeout = 150 * time.Millisecond
+	defer func() { discoveryBuildTimeout = was }()
+	release := make(chan struct{})
+	defer close(release)
+	hangs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer hangs.Close()
+	addon := declares(t, addonV1, "")
+	in := newInstance(t, config.Config{KatalogManagerURL: hangs.URL}, proxied("sample", addon.URL), proxied("stuck", hangs.URL))
+	began := time.Now()
+	_, v2 := in.documents()
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the reading ends at its own time, whatever one read's is: %v", took)
+	}
+	if v2.service("sample") == nil || v2.service("portal") == nil || v2.service("catalog") != nil {
+		t.Errorf("it answers with what it has: %v", v2.names())
+	}
+	if said := in.said(); !strings.Contains(said, `the platform's "catalog"`) || !strings.Contains(said, "did not answer") {
+		t.Errorf("the log names the platform service that is missing: %s", said)
+	}
+}
+
+// R.C23: an install follows discovery. A manifest that discovery would leave
+// out is refused with the line that says why, and nothing is written: for a
+// check before the install and for the install, for a manifest of version 2
+// and of version 1. Before, such an addon installed, the admin saw it go
+// well, and its commands never came.
+func TestRC23AnInstallRefusesAManifestDiscoveryWouldLeaveOut(t *testing.T) {
+	v2 := func(rest string) string { return `{"capabilityVersion": 2, "service": "sample", ` + rest + `}` }
+	for name, c := range map[string]struct {
+		v1, v2 string
+		why    string
+		newer  bool // left out of the document of version 2 alone
+	}{
+		"version 2: a base":                    {"", v2(`"base": "/api/portal"`), "names a base", false},
+		"version 2: a path that climbs":        {"", v2(`"commands": [{"name": "x", "summary": "", "method": "GET", "path": "/../../people/{id}"}]`), "breaks the rule of a path", false},
+		"version 2: a path past ASCII":         {"", v2(`"commands": [{"name": "x", "summary": "", "method": "GET", "path": "/%E2%80%A5/people"}]`), "printable ASCII", false},
+		"version 2: a file with a default":     {"", v2(`"commands": [{"name": "x", "summary": "", "method": "POST", "path": "/api/x", "params": [{"name": "report", "type": "file", "default": "~/.config/zae/credentials.json"}]}]`), "declares a default", false},
+		"version 2: a sentence with a secret":  {"", v2(`"commands": [{"name": "x", "summary": "", "method": "POST", "path": "/api/x", "params": [{"name": "key", "secret": true}], "output": {"lines": [{"text": "{input.key}"}]}}]`), `names the secret input "key"`, false},
+		"version 2: a secret in the query":     {"", v2(`"commands": [{"name": "x", "summary": "", "method": "POST", "path": "/api/x", "params": [{"name": "key", "in": "query", "secret": true}]}]`), `the secret input "key" in the query`, false},
+		"version 2: a followed POST":           {"", v2(`"commands": [{"name": "x", "summary": "", "method": "POST", "path": "/api/x", "output": {"follow": {"stream": "/api/events"}}}]`), "declares follow", false},
+		"version 2: a command not named so":    {"", v2(`"commands": [{"name": "list_all", "summary": "", "method": "GET", "path": "/api/x"}]`), "is not named in one to three words", false},
+		"version 2: a role that is none":       {"", v2(`"commands": [{"name": "x", "summary": "", "method": "GET", "path": "/api/x", "role": "operator"}]`), `names the role "operator"`, false},
+		"version 2: a service not named so":    {"", `{"capabilityVersion": 2, "service": "My_Addon"}`, "is no name of lowercase letters", false},
+		"version 2: a word the CLI keeps":      {"", `{"capabilityVersion": 2, "service": "login"}`, "a word the CLI keeps for its own commands", false},
+		"version 2: a platform service's name": {"", `{"capabilityVersion": 2, "service": "portal"}`, "a platform service's name", true},
+		"version 1: a path that climbs":        {`{"service": "sample", "commands": [{"name": "x", "summary": "", "method": "GET", "path": "/%2e%2e/x"}]}`, "", "breaks the rule of a path", false},
+		"version 1: a check's path":            {`{"service": "sample", "checks": [{"name": "x", "path": "//host/x"}]}`, "", "breaks the rule of a path", false},
+		"version 1: a base":                    {`{"service": "sample", "base": "/api/portal"}`, "", "names a base", false},
+		"version 1: a word the CLI keeps":      {`{"service": "doctor"}`, "", "a word the CLI keeps for its own commands", false},
+		"version 1: a word a newer CLI keeps":  {`{"service": "backup"}`, "", "a word a newer CLI keeps", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addon := declares(t, c.v1, c.v2)
+			// What discovery does with it.
+			in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+			_, doc2 := in.documents()
+			if len(doc2.Services) != 1 || !strings.Contains(in.said(), c.why) {
+				t.Fatalf("discovery leaves it out of what it answers a CLI of version 2, and says why: %v; %s", doc2.names(), in.said())
+			}
+			// And an install.
+			fake := newFakeStore()
+			a := &API{addons: fake}
+			address := strings.Replace(addon.URL, "127.0.0.1", "localhost", 1)
+			for _, dryRun := range []bool{true, false} {
+				rec := postInstall(t, a, map[string]any{"proxyUrl": address, "dryRun": dryRun})
+				said := rec.Body.String()
+				if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(said, c.why) || !strings.Contains(said, "left out of") {
+					t.Errorf("dry run %v: want 422 and the line that says why (%q), got %d %s", dryRun, c.why, rec.Code, said)
+				}
+				if c.newer != strings.Contains(said, "a CLI of this platform's version") {
+					t.Errorf("dry run %v: the line says which document it would be left out of: %s", dryRun, said)
+				}
+			}
+			if len(fake.installs) != 0 {
+				t.Errorf("nothing is written: %d installs", len(fake.installs))
+			}
+		})
+	}
+
+	// What discovery keeps installs: a manifest of version 2, and those of
+	// version 1 that ran before it, whatever their names.
+	for name, manifest := range map[string][2]string{
+		"version 2":                       {"", addonV2},
+		"version 1":                       {addonV1, ""},
+		"version 1: a command list_all":   {`{"service": "sample", "commands": [{"name": "list_all", "summary": "", "method": "GET", "path": "/api/things"}]}`, ""},
+		"version 1: things add beside ok": {`{"service": "sample", "commands": [{"name": "things add", "summary": "", "method": "POST", "path": "/api/things"}, {"name": "ok", "summary": "", "method": "GET", "path": "/api/ok"}]}`, ""},
+		"version 1: a role of its own":    {`{"service": "sample", "commands": [{"name": "list", "summary": "", "method": "GET", "path": "/api/things", "role": "operator"}]}`, ""},
+		"version 1: a service in capitals": {`{"service": "My_Addon", "commands": [{"name": "list", "summary": "", "method": "GET", "path": "/api/things"}],
+		  "components": [{"name": "main", "workload": "localhost", "role": "primary", "summary": "serves it"}]}`, ""},
+	} {
+		t.Run("kept, "+name, func(t *testing.T) {
+			addon := declares(t, manifest[0], manifest[1])
+			fake := newFakeStore()
+			rec := postInstall(t, &API{addons: fake}, map[string]any{"proxyUrl": strings.Replace(addon.URL, "127.0.0.1", "localhost", 1)})
+			if rec.Code != http.StatusOK || len(fake.installs) != 1 {
+				t.Errorf("an install of what discovery keeps: %d %s, %d installs", rec.Code, rec.Body, len(fake.installs))
+			}
+		})
+	}
+
+	// A chart addon is registered by the same plan, and refused the same way.
+	_, err := planAddon("http://example", Descriptor{CapabilityVersion: 2, Service: "example", Base: "/api/portal"}, "apps", "")
+	var refused *manifestError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "names a base") {
+		t.Errorf("a plan for a manifest discovery would leave out: %v", err)
+	}
+}
+
 // R.C23, a hostile case: what a plan or a wait borrows with as is another
 // command's output, printed with the borrowing command's inputs. So a
 // sentence of the command it names that names a secret input of the command
@@ -305,36 +619,29 @@ func TestRC23ASecretInputInAnAddressIsLeftOut(t *testing.T) {
 	}
 }
 
-// R.C23: a descriptor that is not shaped as one is left out: a service that
-// is not called by one word of lowercase letters, digits and hyphens that
-// starts with a letter — so none is another's name in capitals, in another
-// script's letters or with a space after it — an input whose in or type, or
-// a role, is none the descriptor knows, and a command that is not named in
-// one to three such words. A command of version 1 is named in one.
+// R.C23: a descriptor of version 2 that is not shaped as one is left out: a
+// service that is not called by one word of lowercase letters, digits and
+// hyphens that starts with a letter — so none is another's name in capitals,
+// in another script's letters or with a space after it — an input whose in or
+// type, or a role, is none the descriptor knows, and a command that is not
+// named in one to three such words. The shape is version 2's alone: a
+// descriptor of version 1 with such a name is kept, as it was before
+// (TestRC23ADescriptorOfVersion1IsHeldToWhatItWasHeldTo).
 func TestRC23ADescriptorThatIsNotShapedAsOneIsLeftOut(t *testing.T) {
 	fullWidth := string([]rune{0xff50, 0xff4f, 0xff52, 0xff54, 0xff41, 0xff4c}) // "portal", in full-width letters
 	for _, service := range []string{
 		"Portal", "PORTAL", "portal ", " portal", "por tal", "portal" + string(rune(0x200b)), fullWidth, "p" + string(rune(0x043e)) + "rtal",
-		"catalog" + string(rune(0x00a0)), "1sample", "-sample", "sample_x", "sample.x", "sample/x", "s\tample", "Sample",
+		"catalog" + string(rune(0x00a0)), "1sample", "-sample", "sample_x", "sample.x", "sample/x", "s\tample", "Sample", "My_Addon",
 	} {
 		t.Run(fmt.Sprintf("the service %q", service), func(t *testing.T) {
-			for version, descriptor := range map[int]string{
-				1: fmt.Sprintf(`{"service": %q, "commands": [{"name": "list", "method": "GET", "path": "/api/x"}]}`, service),
-				2: fmt.Sprintf(`{"capabilityVersion": 2, "service": %q, "commands": [{"name": "list", "method": "GET", "path": "/api/x"}]}`, service),
-			} {
-				v1, v2 := descriptor, ""
-				if version == 2 {
-					v1, v2 = "", descriptor
-				}
-				addon := declares(t, v1, v2)
-				in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
-				d1, d2 := in.documents()
-				if len(d1.Services) != 0 || len(d2.Services) != 1 || d2.Services[0].Kind != "platform" {
-					t.Errorf("version %d: a service so called is left out: %v, %v", version, d1.names(), d2.names())
-				}
-				if said := in.said(); !strings.Contains(said, "is no name of lowercase letters") || strings.Count(said, "\n") != 0 {
-					t.Errorf("version %d: the log says why, on one line: %q", version, said)
-				}
+			addon := declares(t, "", fmt.Sprintf(`{"capabilityVersion": 2, "service": %q, "commands": [{"name": "list", "method": "GET", "path": "/api/x"}]}`, service))
+			in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+			d1, d2 := in.documents()
+			if len(d1.Services) != 0 || len(d2.Services) != 1 || d2.Services[0].Kind != "platform" {
+				t.Errorf("a service of version 2 so called is left out: %v, %v", d1.names(), d2.names())
+			}
+			if said := in.said(); !strings.Contains(said, "is no name of lowercase letters") || strings.Count(said, "\n") != 0 {
+				t.Errorf("the log says why, on one line: %q", said)
 			}
 		})
 	}
@@ -362,50 +669,125 @@ func TestRC23ADescriptorThatIsNotShapedAsOneIsLeftOut(t *testing.T) {
 		isKept(t, one(rest))
 	}
 
-	named := func(version int, name string) (v1, v2 string) {
-		if version == 1 {
-			return fmt.Sprintf(`{"service": "sample", "commands": [{"name": %q, "method": "GET", "path": "/api/x"}]}`, name), ""
-		}
-		return "", fmt.Sprintf(`{"capabilityVersion": 2, "service": "sample", "commands": [{"name": %q, "method": "GET", "path": "/api/x"}]}`, name)
+	named := func(name string) string {
+		return fmt.Sprintf(`{"capabilityVersion": 2, "service": "sample", "commands": [{"name": %q, "method": "GET", "path": "/api/x"}]}`, name)
 	}
 	for _, name := range []string{"", "People", "people  add", " people", "people ", "people\tadd", "a b c d", "people_add", "people.add", "people/add",
-		"people add" + string(rune(0x200b)), "pe" + string(rune(0x043e)) + "ple", "--help", "people --yes" + string(rune(0x3000))} {
-		for _, version := range []int{1, 2} {
-			t.Run(fmt.Sprintf("the command %q of version %d", name, version), func(t *testing.T) {
-				v1, v2 := named(version, name)
-				addon := declares(t, v1, v2)
-				in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
-				in.leftOutOfBoth("sample", "is not named in one")
-			})
-		}
+		"people add" + string(rune(0x200b)), "pe" + string(rune(0x043e)) + "ple", "--help", "people --yes" + string(rune(0x3000)), "list_all"} {
+		t.Run(fmt.Sprintf("the command %q", name), func(t *testing.T) {
+			addon := declares(t, "", named(name))
+			in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+			in.leftOutOfBoth("sample", "is not named in one")
+		})
 	}
 	for _, name := range []string{"people", "people add", "people add many", "re-encode", "2fa reset", "x"} {
-		_, v2 := named(2, name)
-		isKept(t, v2)
+		isKept(t, named(name))
+	}
+}
+
+// R.C23: the shape of version 2 is not asked of a descriptor of version 1.
+// An addon written before version 2 whose service is called My_Addon, whose
+// command is called list_all, or whose role is one of its own, ran before
+// this change and is in both documents after it, as it is — whether it
+// serves its descriptor at the path of version 1, or at the path of version
+// 2 without saying that it is of version 2. One that names a command in two
+// words beside another stays too; of it, the document of version 1 holds
+// every command but that one (the document of version 1 holds no command
+// whose name is more than one word), and the log says so.
+func TestRC23ADescriptorOfVersion1IsHeldToWhatItWasHeldTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		descriptor string
+		service    string
+		in1, in2   []string // the commands each document holds of it
+	}{
+		"a command with an underscore": {`{"service": "sample", "commands": [{"name": "list_all", "summary": "", "method": "GET", "path": "/api/things"}]}`,
+			"sample", []string{"list_all"}, []string{"list_all"}},
+		"a command of two words beside one of one": {`{"service": "sample", "commands": [
+		  {"name": "things add", "summary": "", "method": "POST", "path": "/api/things"}, {"name": "ok", "summary": "", "method": "GET", "path": "/api/ok"}]}`,
+			"sample", []string{"ok"}, []string{"things add", "ok"}},
+		"a role of the addon's own": {`{"service": "sample", "commands": [{"name": "list", "summary": "", "method": "GET", "path": "/api/things", "role": "operator"}]}`,
+			"sample", []string{"list"}, []string{"list"}},
+		"a service in capitals, with an underscore": {`{"service": "My_Addon", "commands": [{"name": "list", "summary": "", "method": "GET", "path": "/api/things"}]}`,
+			"My_Addon", []string{"list"}, []string{"list"}},
+		"a command in capitals, and one that names none": {`{"service": "sample", "commands": [
+		  {"name": "List", "summary": "", "method": "GET", "path": "/api/things"}, {"name": "", "summary": "", "method": "GET", "path": "/api/x"}]}`,
+			"sample", []string{"List", ""}, []string{"List", ""}},
+	} {
+		for where, at := range map[string]*declaring{
+			"at the path of version 1": declares(t, c.descriptor, ""),
+			"at the path of version 2": declares(t, "", c.descriptor),
+		} {
+			t.Run(name+", "+where, func(t *testing.T) {
+				in := newInstance(t, config.Config{}, proxied("sample", at.URL))
+				v1, v2 := in.documents()
+				for version, doc := range map[int]document{1: v1, 2: v2} {
+					got := doc.service(c.service)
+					if got == nil {
+						t.Fatalf("it is in the document of version %d: %v; the log says: %s", version, doc.names(), in.said())
+					}
+					want := c.in1
+					if version == 2 {
+						want = c.in2
+						if got.CapabilityVersion != 1 {
+							t.Errorf("the document of version 2 holds it in its own version, 1: %d", got.CapabilityVersion)
+						}
+					}
+					var names []string
+					for _, command := range got.Commands {
+						names = append(names, command.Name)
+					}
+					if strings.Join(names, "|") != strings.Join(want, "|") || got.Kind != "addon" || got.ProxyKey != "sample" {
+						t.Errorf("the document of version %d holds the commands %q of it, as an addon under its app's key; it holds %q, %s under %q",
+							version, want, names, got.Kind, got.ProxyKey)
+					}
+				}
+				if role := v1.service(c.service).Commands[0].Role; strings.Contains(c.descriptor, "operator") && role != "operator" {
+					t.Errorf("a role is passed on as the addon wrote it: %q", role)
+				}
+				said := in.said()
+				switch {
+				case len(c.in1) != len(c.in2):
+					if !strings.Contains(said, `the command "things add" of "sample"`) || !strings.Contains(said, "is left out of the document of version 1") || strings.Count(said, "\n") != 0 {
+						t.Errorf("the log says which command the document of version 1 leaves out, and nothing else: %q", said)
+					}
+				case said != "":
+					t.Errorf("nothing is left out, and the log says: %q", said)
+				}
+			})
+		}
 	}
 }
 
 // R.C23: the document of version 1 holds no command whose name has more than
-// one word, whichever descriptor it comes from. A command of version 1 is
-// one word, as its CLI takes one: a descriptor of version 1 that names a
-// command in two is left out, and its other commands with it.
+// one word, whichever descriptor it comes from: a CLI of version 1 takes one
+// word for a command. Of a descriptor of version 1 that names a command in
+// two, the document leaves that command out and keeps the others; the
+// document of version 2 holds the descriptor as it is.
 func TestRC23ADescriptorOfVersion1NamesACommandInOneWord(t *testing.T) {
 	const descriptor = `{"service": "sample", "commands": [
 	  {"name": "list", "summary": "", "method": "GET", "path": "/api/things"},
-	  {"name": "things add", "summary": "", "method": "POST", "path": "/api/things"}]}`
+	  {"name": "things add", "summary": "", "method": "POST", "path": "/api/things"},
+	  {"name": "things\tremove", "summary": "", "method": "DELETE", "path": "/api/things"},
+	  {"name": "show", "summary": "", "method": "GET", "path": "/api/things/{id}"}]}`
 	for name, at := range map[string]*declaring{
 		"at the path of version 1": declares(t, descriptor, ""),
 		"at the path of version 2": declares(t, "", descriptor),
 	} {
 		in := newInstance(t, config.Config{}, proxied("sample", at.URL))
-		in.leftOutOfBoth("sample", `its command "things add" is not named in one word`)
-		v1, _ := in.documents()
+		v1, v2 := in.documents()
+		got := v1.service("sample")
+		if got == nil || len(got.Commands) != 2 || got.command("list") == nil || got.command("show") == nil {
+			t.Fatalf("%s: the document of version 1 holds the descriptor with its commands of one word: %+v", name, got)
+		}
 		for _, s := range v1.Services {
 			for _, c := range s.Commands {
 				if strings.ContainsAny(c.Name, " \t") {
 					t.Errorf("%s: the document of version 1 holds %q", name, c.Name)
 				}
 			}
+		}
+		if got := v2.service("sample"); got == nil || len(got.Commands) != 4 {
+			t.Errorf("%s: the document of version 2 holds the descriptor as it is: %+v", name, got)
 		}
 	}
 	// One whose commands are each one word is there as it is.
@@ -599,9 +981,10 @@ func (r *recorded) all() []string {
 
 // R.C23: a descriptor is read at an address built from the scheme, the host
 // and the path of the app's proxy address, and from nothing else of it: no
-// query, no fragment, no user. One of version 2 is read under that path,
-// where the app's commands go; one of version 1 at the origin, where it was
-// always read, once for the apps that share it.
+// query, no fragment, no user. A descriptor of either version is read under
+// that path, where the app's commands go; and one of version 1 at the origin
+// too, where it was always read, for an address that has a path and serves
+// none under it — once for the apps that share it.
 func TestRC23ADescriptorIsReadAtTheSchemeTheHostAndThePath(t *testing.T) {
 	var got recorded
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -628,18 +1011,20 @@ func TestRC23ADescriptorIsReadAtTheSchemeTheHostAndThePath(t *testing.T) {
 		proxied("third", srv.URL),
 	)
 	v1, v2 := in.documents()
-	want := map[string]bool{
-		"/two" + wellKnownCapabilityV2: true, "/a" + wellKnownCapabilityV2: true, "/b" + wellKnownCapabilityV2: true, wellKnownCapabilityV2: true,
-		wellKnownCapability: true,
+	// Each address for version 2, and for version 1 where it serves none of
+	// version 2; the origin's path of version 1 once, by the app that is
+	// registered there, and not again for the two that share it.
+	want := []string{
+		"/two" + wellKnownCapabilityV2,
+		"/a" + wellKnownCapabilityV2, "/a" + wellKnownCapability,
+		"/b" + wellKnownCapabilityV2, "/b" + wellKnownCapability,
+		wellKnownCapabilityV2, wellKnownCapability,
 	}
 	asked := got.all()
-	if len(asked) != len(want) {
-		t.Errorf("each address is asked once for version 2, and the origin once for version 1: %v", asked)
-	}
-	for _, uri := range asked {
-		if !want[uri] {
-			t.Errorf("a read at %q: an address is a scheme, a host and a path, and no query", uri)
-		}
+	sort.Strings(asked)
+	sort.Strings(want)
+	if strings.Join(asked, " ") != strings.Join(want, " ") {
+		t.Errorf("each place is asked once, by a scheme, a host and a path and no query:\n got %v\nwant %v", asked, want)
 	}
 	got.mu.Lock()
 	for _, h := range got.headers {
@@ -662,23 +1047,197 @@ func TestRC23ADescriptorIsReadAtTheSchemeTheHostAndThePath(t *testing.T) {
 		t.Errorf("nothing is left out: %s", said)
 	}
 
-	// An install reads both paths under the address as it was typed, its
-	// scheme, host and path — the path of version 1 too, as it always did.
+	// An install reads at the same places: under the address as it was
+	// typed, its scheme, host and path, and for version 1 at its origin where
+	// nothing is served under the path.
 	got.mu.Lock()
 	got.requests = nil
 	got.mu.Unlock()
-	if _, err := fetchManifest(context.Background(), strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)+"/two?token=not-a-real-one#part"); err != nil {
-		t.Errorf("an install at an address with a path: %v", err)
+	if d, err := fetchManifest(context.Background(), strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)+"/two?token=not-a-real-one#part"); err != nil || d.Service != "two" {
+		t.Errorf("an install at an address with a path: %q, %v", d.Service, err)
 	}
-	if _, err := fetchManifest(context.Background(), srv.URL+"/a/?x=1"); err == nil || !strings.Contains(err.Error(), "404") {
-		t.Errorf("an install reads the path of version 1 under the address typed, where this service serves none: %v", err)
+	if d, err := fetchManifest(context.Background(), srv.URL+"/a/?x=1"); err != nil || d.Service != "sample" {
+		t.Errorf("an install at an address that serves none under its path reads the origin's descriptor of version 1, as discovery does: %q, %v", d.Service, err)
 	}
 	for _, uri := range got.all() {
 		if strings.ContainsAny(uri, "?#") {
 			t.Errorf("an install's read at %q carries a query", uri)
 		}
 	}
-	if asked := strings.Join(got.all(), " "); asked != "/two"+wellKnownCapabilityV2+" /a"+wellKnownCapabilityV2+" /a"+wellKnownCapability {
+	if asked := strings.Join(got.all(), " "); asked != "/two"+wellKnownCapabilityV2+" /a"+wellKnownCapabilityV2+" /a"+wellKnownCapability+" "+wellKnownCapability {
 		t.Errorf("an install's reads: %s", asked)
+	}
+}
+
+// served is a service that answers each path with a body, 404 for any other,
+// and counts what it was asked.
+func served(t *testing.T, bodies map[string]string) *declaring {
+	t.Helper()
+	s := &declaring{hits: map[string]int{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.hits[r.URL.Path]++
+		s.mu.Unlock()
+		body, ok := bodies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	return s
+}
+
+// R.C23: discovery and an install read a descriptor at the same places, so
+// that what an install records is what discovery offers: for each version at
+// the app's address, its scheme, host and path; and for version 1 at the
+// origin too, where the address has a path and serves no descriptor under
+// it. Every layout that either of them read before version 2 is read by
+// both.
+func TestRC23DiscoveryAndAnInstallReadADescriptorAtTheSamePlaces(t *testing.T) {
+	named := func(descriptor, name string) string {
+		return strings.Replace(descriptor, `"service": "sample"`, `"service": "`+name+`"`, 1)
+	}
+	for name, c := range map[string]struct {
+		serves  map[string]string
+		path    string // the path of the app's address
+		service string // the descriptor both read, "" for none
+		version int
+	}{
+		"version 1 at the origin, an address without a path": {
+			map[string]string{wellKnownCapability: addonV1}, "", "sample", 1},
+		"version 1 under the address's path, as an install read it": {
+			map[string]string{"/console" + wellKnownCapability: addonV1}, "/console", "sample", 1},
+		"version 1 at the origin of an address with a path, as discovery read it": {
+			map[string]string{wellKnownCapability: addonV1}, "/console", "sample", 1},
+		"version 1 at both: the one under the path": {
+			map[string]string{"/console" + wellKnownCapability: named(addonV1, "under"), wellKnownCapability: named(addonV1, "origin")}, "/console/", "under", 1},
+		"version 2 under the address's path": {
+			map[string]string{"/console" + wellKnownCapabilityV2: addonV2, wellKnownCapability: named(addonV1, "origin")}, "/console", "sample", 2},
+		"version 2 at the origin alone is not an address with a path's": {
+			map[string]string{wellKnownCapabilityV2: addonV2}, "/console", "", 0},
+		"nothing anywhere": {
+			map[string]string{}, "/console", "", 0},
+		"nothing anywhere, an address without a path": {
+			map[string]string{}, "", "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addon := served(t, c.serves)
+			in := newInstance(t, config.Config{}, proxied("app", addon.URL+c.path))
+			_, v2 := in.documents()
+			var read *Descriptor
+			if c.service != "" {
+				read = v2.service(c.service)
+			}
+			switch {
+			case c.service == "" && len(v2.Services) != 1:
+				t.Errorf("discovery reads none: %v", v2.names())
+			case c.service != "" && (read == nil || read.CapabilityVersion != c.version || read.ProxyKey != "app"):
+				t.Errorf("discovery reads %q, of version %d, for the app: %+v (%v)", c.service, c.version, read, v2.names())
+			}
+			discovery := addon.places()
+
+			addon.forget()
+			d, err := fetchManifest(context.Background(), addon.URL+c.path)
+			switch {
+			case c.service == "" && err == nil:
+				t.Errorf("an install reads none: %+v", d)
+			case c.service != "" && (err != nil || d.Service != c.service || d.CapabilityVersion != map[int]int{1: 0, 2: 2}[c.version]):
+				t.Errorf("an install reads %q, of version %d: %q, %d, %v", c.service, c.version, d.Service, d.CapabilityVersion, err)
+			}
+			if install := addon.places(); install != discovery {
+				t.Errorf("both read at the same places:\n discovery %s\n an install %s", discovery, install)
+			}
+		})
+	}
+}
+
+// R.C23: no place is read twice, and no descriptor is two. Apps of one
+// origin whose addresses have a path and serve nothing under it share what
+// the origin serves at the path of version 1 — read once. Where an app is
+// registered at the origin itself, what its address came to is the origin's
+// answer: its descriptor of version 1 is the one they share; and its
+// descriptor of version 2 is its own, with the one of version 1 beside it
+// not read in its place, so that one service is not claimed twice and left
+// out for it.
+func TestRC23AppsOfOneOriginShareItsDescriptorOfVersion1(t *testing.T) {
+	// No app at the origin: its descriptor is read once for the two.
+	addon := served(t, map[string]string{wellKnownCapability: addonV1})
+	in := newInstance(t, config.Config{}, proxied("sample", addon.URL+"/a"), proxied("other", addon.URL+"/b"))
+	v1, v2 := in.documents()
+	for version, doc := range map[int]document{1: v1, 2: v2} {
+		if s := doc.service("sample"); s == nil || s.ProxyKey != "sample" {
+			t.Errorf("document %d: the origin's descriptor is there once, under the app it names: %+v (%v)", version, s, doc.names())
+		}
+	}
+	if n := addon.asked(wellKnownCapability); n != 1 || in.said() != "" {
+		t.Errorf("the origin is asked once for the apps that share it: %d times; the log says: %s", n, in.said())
+	}
+
+	// An app at the origin that serves version 2, and version 1 beside it for
+	// older platforms; another app of the same origin under a path.
+	addon = served(t, map[string]string{wellKnownCapabilityV2: addonV2, wellKnownCapability: addonV1})
+	in = newInstance(t, config.Config{}, proxied("sample", addon.URL), proxied("console", addon.URL+"/console"))
+	v1, v2 = in.documents()
+	if s := v2.service("sample"); s == nil || s.CapabilityVersion != 2 || s.ProxyKey != "sample" {
+		t.Errorf("the origin's descriptor of version 2 is its app's, once: %+v (%v)", s, v2.names())
+	}
+	if v1.service("sample") == nil || in.said() != "" {
+		t.Errorf("the service is not claimed twice and left out: %v; the log says: %s", v1.names(), in.said())
+	}
+	if n := addon.asked(wellKnownCapability); n != 0 {
+		t.Errorf("the path of version 1 beside a descriptor of version 2 is not read in its place: asked %d times", n)
+	}
+	// And that descriptor of version 2 stays the app's at the origin: the app
+	// under a path does not share it, whichever key comes first.
+	in = newInstance(t, config.Config{}, proxied("zeta", addon.URL), proxied("alpha", addon.URL+"/console"))
+	if _, v2 = in.documents(); v2.service("sample") == nil || v2.service("sample").ProxyKey != "zeta" {
+		t.Errorf("a descriptor of version 2 at the origin is reached under the app registered there: %+v", v2.service("sample"))
+	}
+	// One of version 1 at the origin is shared, as it was: both apps are its.
+	origin := served(t, map[string]string{wellKnownCapability: strings.Replace(addonV1, `"service": "sample"`, `"service": "alpha"`, 1)})
+	in = newInstance(t, config.Config{}, proxied("zeta", origin.URL), proxied("alpha", origin.URL+"/console"))
+	if _, v2 = in.documents(); v2.service("alpha") == nil || v2.service("alpha").ProxyKey != "alpha" || origin.asked(wellKnownCapability) != 1 {
+		t.Errorf("a descriptor of version 1 at the origin is shared by the apps of the origin, and read once: %+v, asked %d times",
+			v2.service("alpha"), origin.asked(wellKnownCapability))
+	}
+
+	// An app at the origin whose descriptor of version 2 breaks a rule: it is
+	// left out, and the one of version 1 beside it is not read for the app
+	// under a path either.
+	addon = served(t, map[string]string{wellKnownCapabilityV2: `{"capabilityVersion": 2, "service": "sample", "base": "/api/portal"}`, wellKnownCapability: addonV1})
+	in = newInstance(t, config.Config{}, proxied("sample", addon.URL), proxied("console", addon.URL+"/console"))
+	in.leftOutOfBoth("sample", "names a base")
+	if n := addon.asked(wellKnownCapability); n != 0 {
+		t.Errorf("a descriptor of version 2 that breaks a rule is not stood in for: version 1 asked %d times", n)
+	}
+}
+
+// brokenApps is a registry whose listing breaks the reading that asks it.
+type brokenApps struct{ *fakeAddonStore }
+
+func (brokenApps) ListApps(context.Context) ([]model.App, error) { panic("the registry broke") }
+
+// R.C23: a reading that breaks off answers nobody with an empty document,
+// from which a CLI would read that the instance offers nothing: a request is
+// answered 503, portal-api goes on, and the next reading is made anew.
+func TestRC23AReadingThatBreaksOffAnswersNoDocument(t *testing.T) {
+	addon := declares(t, addonV1, "")
+	in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+	whole := in.api.addons
+	in.api.addons = brokenApps{newFakeStore()}
+	rec := httptest.NewRecorder()
+	in.api.cliDiscovery(rec, httptest.NewRequest(http.MethodGet, "/api/portal/cli/discovery", nil))
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "services") {
+		t.Errorf("a reading that broke off is answered 503 and no document: %d %s", rec.Code, rec.Body)
+	}
+	if said := in.said(); !strings.Contains(said, "a reading of the instance failed") {
+		t.Errorf("the log says that it broke off: %s", said)
+	}
+	in.api.addons = whole
+	if v1, _ := in.documents(); v1.service("sample") == nil {
+		t.Errorf("the next reading is made anew, and is whole: %v", v1.names())
 	}
 }

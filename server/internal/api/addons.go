@@ -451,6 +451,17 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 	if key == "" {
 		return addonPlan{}, errNoService
 	}
+	// An install follows discovery: a manifest that discovery would leave out
+	// is refused here, with the reason discovery's log would give. Installed,
+	// the addon's commands would be missing from every answer, with nothing
+	// to tell the admin who saw the install go well.
+	if why, all := d.leftOut(nil); why != "" {
+		from := "its commands would be left out of discovery"
+		if !all {
+			from = "its commands would be left out of what discovery answers a CLI of this platform's version"
+		}
+		return addonPlan{}, invalid("%s: %s", from, why)
+	}
 	// The primary workload is the host of the address, so the host must be a
 	// Service name. Otherwise http://[fe80::1] would record a workload no
 	// Deployment can have, and http://localhost:8081 and :8082 one workload
@@ -662,11 +673,13 @@ func installConflict(p addonPlan, reg registered, replaceAddress bool, platform 
 
 // fetchManifest reads an addon's descriptor from its in-cluster address: the
 // one of version 2 where the addon serves one, else the one of version 1, by
-// the rule discovery reads by (fetchDescriptor). The address is validated
+// the rule discovery reads by and at the places discovery reads at — under
+// the address as it was typed, its scheme, host and path, and for version 1
+// at its origin too, where the address has a path and serves no descriptor
+// under it (fetchDescriptor, originDescriptor). The address is validated
 // exactly like the embed proxy's target — the request never decides where
 // portal-api connects to — and a redirect is not followed: the address a
-// chart's author names answers for itself, or not at all. Both paths are read
-// under the address as it was typed, its scheme, host and path.
+// chart's author names answers for itself, or not at all.
 func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	target, err := embedTarget(proxyURL)
 	if err != nil {
@@ -675,13 +688,16 @@ func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirects}
-	address, _ := readAddresses(target)
+	address, root := readAddresses(target)
 	d, _, err := fetchDescriptor(ctx, client, address+wellKnownCapabilityV2, address+wellKnownCapability, addonDescriptorLimit)
 	var (
 		none        *descriptorNone
 		unreachable *descriptorUnreachable
 		refused     *descriptorRefused
 	)
+	if errors.As(err, &none) && !sameAddress(address, root) {
+		d, _, err = originDescriptor(ctx, client, root, addonDescriptorLimit)
+	}
 	switch {
 	case errors.As(err, &unreachable):
 		return Descriptor{}, fmt.Errorf("the addon did not answer at %s: %w", proxyURL, unreachable.err)
@@ -1036,9 +1052,11 @@ func (a *API) addonRows(ctx context.Context, key string) ([]installedAddon, erro
 	}
 	served := map[string]string{} // service → sha256 of the manifest it serves now
 	if len(addons) > 0 {
-		for _, d := range a.discover(ctx).descs {
-			_, sum := canonicalManifest(d)
-			served[d.Service] = sum
+		if found, ok := a.discover(ctx); ok {
+			for _, d := range found.descs {
+				_, sum := canonicalManifest(d)
+				served[d.Service] = sum
+			}
 		}
 	}
 	out := make([]installedAddon, 0, len(addons))
