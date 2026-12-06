@@ -278,8 +278,9 @@ func TestRC23ASecretIsFollowedThroughAsAndIntoTheQuestion(t *testing.T) {
 }
 
 // R.C23, a hostile case: a secret input that would go into an address — one
-// declared in the path or in the query, or one whose name a declared path
-// holds — leaves the descriptor out. A path and a query are written into
+// declared in the path or in the query, one whose name a declared path
+// holds, or one of a call that carries no body, a GET — leaves the
+// descriptor out. A path and a query are written into
 // every log on their way; a secret goes into a body.
 func TestRC23ASecretInputInAnAddressIsLeftOut(t *testing.T) {
 	for name, c := range map[string]struct{ rest, why string }{
@@ -290,6 +291,9 @@ func TestRC23ASecretInputInAnAddressIsLeftOut(t *testing.T) {
 		"in its plan's path":   {`"method": "POST", "path": "/api/x", "params": [{"name": "apiKey", "secret": true}], "confirm": {"plan": {"path": "/api/plan/{apiKey}"}}`, `a path that holds the secret input "apiKey"`},
 		"in its wait's path":   {`"method": "POST", "path": "/api/x", "params": [{"name": "apiKey", "secret": true}], "wait": {"read": {"path": "/api/state?k={apiKey}"}}`, `a path that holds the secret input "apiKey"`},
 		"in its stream's path": {`"method": "GET", "path": "/api/x", "params": [{"name": "apiKey", "in": "body", "secret": true}], "output": {"follow": {"stream": "/api/events/{apiKey}"}}`, `a path that holds the secret input "apiKey"`},
+		"of a GET, unsaid":     {`"method": "GET", "path": "/api/x", "params": [{"name": "apiKey", "secret": true}]`, `the secret input "apiKey" for a call that carries no body`},
+		"of a GET, in a body":  {`"method": "get", "path": "/api/x", "params": [{"name": "apiKey", "in": "body", "secret": true}]`, `the secret input "apiKey" for a call that carries no body`},
+		"of a HEAD":            {`"method": "HEAD", "path": "/api/x", "params": [{"name": "apiKey", "secret": true}]`, `the secret input "apiKey" for a call that carries no body`},
 	} {
 		t.Run(name, func(t *testing.T) { isLeftOut(t, one(c.rest), c.why) })
 	}

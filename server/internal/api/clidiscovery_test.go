@@ -710,6 +710,13 @@ func TestRC23APathThatBreaksTheRuleOfAPathIsLeftOut(t *testing.T) {
 	in.leftOutOfBoth("catalog", "breaks the rule of a path")
 }
 
+// lookalikes spells characters that read as a dot or a slash in another form
+// of the text: two one dot leaders, two full-width full stops, a full-width
+// solidus and a full-width reverse solidus.
+func lookalikes(from, to int) string {
+	return string([]rune{0x2024, 0x2024, 0xff0e, 0xff0e, 0xff0f, 0xff3c}[from:to])
+}
+
 // R.C23: the rule of a path. It starts with /; it has no //, no . or ..
 // segment, spelled out or percent-encoded, no \ and no encoded / or \; it
 // names no scheme or host; it has no # fragment, no space and no control
@@ -736,6 +743,10 @@ func TestRC23TheRuleOfAPath(t *testing.T) {
 		"/%252e%252e/x", "/a/%252e%252e", "/a%25", "/%2525252e", "/a%00b", "/a%0ab", "/a%0d%0ab", "/a%1bb", "/a%7fb", "/a%c2%85b",
 		// A dot segment with a parameter after it.
 		"/a/.;/b", "/a/..;/b", "/a/.;x=1/b", "/a/..;x", "/a/%2e;/b", "/a/%2e%2e;x/b", "/..;/people",
+		// A dot in more bytes than it takes, and the characters that read
+		// as a dot or a slash in another form of the text.
+		"/x/%c0%ae%c0%ae/y", "/x/%c0%af/y", "/a%ff", "/x/%u002e%u002e/y", "/" + lookalikes(0, 2) + "/x", "/" + lookalikes(2, 4) + "/x",
+		"/a" + lookalikes(4, 5) + "b", "/a" + lookalikes(5, 6) + "b", "/%E2%80%A4%E2%80%A4/x", "/%EF%BC%8E%EF%BC%8E/x", "/a%EF%BC%8Fb",
 	} {
 		if err := capabilityPath(p); err == nil {
 			t.Errorf("%q breaks the rule of a path, and is taken", p)
@@ -960,7 +971,7 @@ func TestRC23AnInputNamedAsOneOfTheCLIsOwnFlagsIsLeftOut(t *testing.T) {
 	}
 	// A secret is never an argument, so its name is held to the rule even
 	// where the descriptor calls it one.
-	addon := declares(t, "", command(`{"name": "data", "in": "body", "secret": true, "positional": true}`, ""))
+	addon := declares(t, "", strings.Replace(command(`{"name": "data", "in": "body", "secret": true, "positional": true}`, ""), `"GET"`, `"POST"`, 1))
 	in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
 	in.leftOutOfBoth("sample", "is one of the CLI's own")
 }

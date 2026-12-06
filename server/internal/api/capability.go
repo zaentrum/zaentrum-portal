@@ -255,7 +255,9 @@ var (
 // spelled out, percent-encoded, encoded twice — a path holds no % once it is
 // decoded — and with a parameter after it, /a/.;x/b, which some servers take
 // off before they resolve the segment. A control character is refused encoded
-// as it is spelled out.
+// as it is spelled out, and so are bytes that are no UTF-8 — a dot in more
+// bytes than it takes — and the characters another form of text reads as a
+// dot or a slash. zae holds every path to the same rule.
 func capabilityPath(p string) error {
 	switch {
 	case !strings.HasPrefix(p, "/"):
@@ -278,8 +280,12 @@ func capabilityPath(p string) error {
 	switch {
 	case strings.Contains(decoded, "%"):
 		return errors.New("must not contain an encoded '%'")
+	case !utf8.ValidString(decoded):
+		return errors.New("must not contain bytes that are no UTF-8")
 	case hasAnyControl(decoded):
 		return errors.New("must not contain an encoded control character")
+	case strings.ContainsAny(decoded, readsAsDotOrSlash):
+		return errors.New("must not contain a character that reads as '.', '/' or '\\' in another form")
 	case strings.Contains(decoded, ".."):
 		return errors.New("must not contain '..'")
 	}
@@ -290,6 +296,12 @@ func capabilityPath(p string) error {
 	}
 	return nil
 }
+
+// readsAsDotOrSlash are the characters that a proxy which brings text into
+// one form reads as a dot, a slash or a backslash: the one dot leader, the
+// small and the full-width full stop, the full-width solidus and reverse
+// solidus. No path of a service holds one.
+var readsAsDotOrSlash = string([]rune{0x2024, 0xfe52, 0xff0e, 0xff0f, 0xff3c})
 
 // hasAnyControl reports a control character: C0, DEL or C1.
 func hasAnyControl(s string) bool {
@@ -743,6 +755,11 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 				if strings.Contains(path, "{"+p.Name+"}") {
 					return parts, fmt.Sprintf("declares a path that holds the secret input %q", p.Name)
 				}
+			}
+			// Nor is there a body for it where the command's call carries
+			// none: a GET with no body declared, which leaves the address.
+			if method := strings.ToUpper(c.Method); len(c.Body) == 0 && (method == "" || method == "GET" || method == "HEAD") {
+				return parts, fmt.Sprintf("declares the secret input %q for a call that carries no body, where an address would carry it", p.Name)
 			}
 		}
 		// A positional input takes no flag, and neither does one the CLI
