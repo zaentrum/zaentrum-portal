@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The capability descriptor, versions 1 and 2, as portal-api reads it.
@@ -219,12 +221,41 @@ func flagName(input string) string {
 	return b.String()
 }
 
+// Names. A service is called by one word of lowercase letters, digits and
+// hyphens that starts with a letter: so no name is another's in capitals, in
+// another script's letters or with a space after it, and none shadows a word
+// the CLI keeps. A command is one to three words of the same letters with one
+// space between them, none of them starting with a hyphen, as a flag does; a
+// command of version 1 is one word, as its CLI takes one.
+var (
+	serviceNameRule   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	commandNameRule   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*){0,2}$`)
+	commandNameRuleV1 = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+)
+
+// What an input's in and type, and a role, may say. The empty word is the
+// field left out.
+var (
+	inputIns     = map[string]bool{"": true, "path": true, "query": true, "body": true}
+	inputTypes   = map[string]bool{"": true, "string": true, "int": true, "bool": true, "list": true, "file": true}
+	commandRoles = map[string]bool{"": true, "user": true, "admin": true, "none": true}
+	// A command of version 1 and a check are run with the caller's bearer:
+	// neither knows the role none.
+	signedInRoles = map[string]bool{"": true, "user": true, "admin": true}
+)
+
 // capabilityPath is the rule of a path, for every path a descriptor declares:
 // a command's, a read's in plan and wait, a stream's and a check's. It is the
 // rule of an addon's setup.path, and it holds a path to the service it is
 // declared for, whatever a proxy in front of the platform does with dot
 // segments: under the app proxy an addon's path, under its base a platform
 // service's.
+//
+// What a proxy may read as a dot segment is refused in every spelling of it:
+// spelled out, percent-encoded, encoded twice — a path holds no % once it is
+// decoded — and with a parameter after it, /a/.;x/b, which some servers take
+// off before they resolve the segment. A control character is refused encoded
+// as it is spelled out.
 func capabilityPath(p string) error {
 	switch {
 	case !strings.HasPrefix(p, "/"):
@@ -244,13 +275,18 @@ func capabilityPath(p string) error {
 	if err != nil {
 		return err
 	}
+	switch {
+	case strings.Contains(decoded, "%"):
+		return errors.New("must not contain an encoded '%'")
+	case hasAnyControl(decoded):
+		return errors.New("must not contain an encoded control character")
+	case strings.Contains(decoded, ".."):
+		return errors.New("must not contain '..'")
+	}
 	for _, seg := range strings.Split(decoded, "/") {
-		if seg == "." || seg == ".." {
+		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
 			return errors.New("must not contain a '.' or '..' segment")
 		}
-	}
-	if strings.Contains(decoded, "..") {
-		return errors.New("must not contain '..'")
 	}
 	return nil
 }
@@ -265,23 +301,106 @@ func hasAnyControl(s string) bool {
 	return false
 }
 
+// checkJSON reads what an address serves for a descriptor. object is false
+// where it is no JSON object at all — a page, a text, a list: the address
+// serves no descriptor. Where it is one, err says what a descriptor must not
+// be: bytes that are no UTF-8, JSON that does not end, and an object that
+// names a key twice — or two keys that differ only by case, which a decoder
+// that folds case reads as one, so that what portal-api holds to the rules
+// and what a CLI reads would be two different things.
+func checkJSON(raw []byte) (object bool, err error) {
+	if trimmed := bytes.TrimLeft(raw, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
+		return false, nil
+	}
+	if !utf8.Valid(raw) {
+		return true, errors.New("it holds bytes that are no UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := checkValue(dec); err != nil {
+		return true, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return true, errors.New("it holds more than one JSON value")
+	}
+	return true, nil
+}
+
+// checkValue reads one JSON value and refuses an object's key that comes
+// twice.
+func checkValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return errors.New("it is not JSON to its end")
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]string{}
+	for dec.More() {
+		if delim == '{' {
+			k, err := dec.Token()
+			if err != nil {
+				return errors.New("it is not JSON to its end")
+			}
+			key, _ := k.(string)
+			folded := foldKey(key)
+			if first, twice := seen[folded]; twice {
+				if first == key {
+					return fmt.Errorf("it names the key %q twice", key)
+				}
+				return fmt.Errorf("it names the keys %q and %q, which differ only by case", first, key)
+			}
+			seen[folded] = key
+		}
+		if err := checkValue(dec); err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return errors.New("it is not JSON to its end")
+	}
+	return nil
+}
+
+// foldKey is a key as a decoder that folds case compares it: each letter the
+// first of the letters it folds with, so that K, k and the Kelvin sign are
+// one.
+func foldKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		first := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < first {
+				first = f
+			}
+		}
+		return first
+	}, key)
+}
+
 // What a rule reads of a command of version 2. Only what the rules need is
 // decoded; the document passes each part on as the service wrote it.
 
-// capRead is a read: a call that changes nothing, in plan, wait and a check.
+// capRead is a read: a call that changes nothing, in plan and wait.
 type capRead struct {
 	Path   string          `json:"path"`
 	Body   json.RawMessage `json:"body"`
 	Output *capOutput      `json:"output"`
+	As     string          `json:"as"`
 }
 
 type capConfirm struct {
 	Plan *capRead `json:"plan"`
+	Type *struct {
+		Input string `json:"input"`
+	} `json:"type"`
 }
 
 type capWait struct {
 	Read   *capRead   `json:"read"`
 	Output *capOutput `json:"output"`
+	As     string     `json:"as"`
 }
 
 type capOutput struct {
@@ -302,6 +421,16 @@ type capPage struct {
 	Cursor string `json:"cursor"`
 }
 
+// commandParts is what the rules read of one command.
+type commandParts struct {
+	confirm *capConfirm
+	output  *capOutput
+	wait    *capWait
+	page    capPage
+	// secret are the command's secret inputs, by name.
+	secret map[string]bool
+}
+
 // sentences are every sentence of an output, its sections' included.
 func (o *capOutput) sentences() []string {
 	if o == nil {
@@ -317,9 +446,40 @@ func (o *capOutput) sentences() []string {
 	return out
 }
 
+// borrows are the commands whose output a command's plan and wait borrow,
+// with as.
+func (p *commandParts) borrows() []string {
+	var out []string
+	if p.confirm != nil && p.confirm.Plan != nil && p.confirm.Plan.As != "" {
+		out = append(out, p.confirm.Plan.As)
+	}
+	if p.wait != nil {
+		if p.wait.As != "" {
+			out = append(out, p.wait.As)
+		}
+		if p.wait.Read != nil && p.wait.Read.As != "" {
+			out = append(out, p.wait.Read.As)
+		}
+	}
+	return out
+}
+
 // inputInSentence finds {input.<name>} in a sentence's text, with or without
 // a format after it.
 var inputInSentence = regexp.MustCompile(`\{\s*input\.([^}|\s]+)\s*(?:\|[^}]*)?\}`)
+
+// namesSecret is the first secret input a sentence among texts names, ""
+// where none does.
+func namesSecret(texts []string, secret map[string]bool) string {
+	for _, text := range texts {
+		for _, m := range inputInSentence.FindAllStringSubmatch(text, -1) {
+			if secret[m[1]] {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
 
 // graphQLBody reports whether a body is a GraphQL operation — its query
 // fixed in the descriptor, with variables and the path to its result and
@@ -346,28 +506,112 @@ func graphQLBody(raw json.RawMessage) (operation, query bool) {
 // for a value of the plan's answer.
 var bodyPlaceholder = regexp.MustCompile(`^\{[A-Za-z0-9_.]+\}$`)
 
-// graphQLQuery reports whether a GraphQL document's operation is a query:
-// the shorthand `{ … }` or the keyword `query`, after any comments. A
-// document that holds a mutation or a subscription anywhere is none.
+// graphQLQuery reports whether a GraphQL document is one query and nothing
+// that changes anything: it holds exactly one operation, and that one is a
+// query — the keyword `query`, or the shorthand `{ … }`. Fragments beside it
+// are fine. A document with a mutation or a subscription, with two
+// operations — which of them runs is the request's to say, not the
+// document's — or one that cannot be read to its end, is none.
+//
+// The document is read token by token, as a GraphQL server reads it: a
+// comment, a string and a name inside a selection are not mistaken for the
+// start of an operation, and `{a} mutation{b}` is not one query.
 func graphQLQuery(doc string) bool {
-	var words []string
-	for _, line := range strings.Split(doc, "\n") {
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
+	queries, others, ok := graphQLOperations(doc)
+	return ok && queries == 1 && others == 0
+}
+
+// byteOrderMark is U+FEFF as UTF-8, which GraphQL ignores between tokens.
+const byteOrderMark = "\xef\xbb\xbf"
+
+// graphQLOperations counts a document's operations: its queries, and its
+// mutations and subscriptions. ok is false for a document that is no
+// executable GraphQL.
+func graphQLOperations(doc string) (queries, others int, ok bool) {
+	var open []byte // the brackets that are open, innermost last
+	header := false // inside an operation's or a fragment's head, before its selection
+	for i := 0; i < len(doc); {
+		c := doc[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
+			i++
+		case strings.HasPrefix(doc[i:], byteOrderMark):
+			i += len(byteOrderMark)
+		case c == '#':
+			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+				i++
+			}
+		case strings.HasPrefix(doc[i:], `"""`):
+			end := i + 3
+			for {
+				j := strings.Index(doc[end:], `"""`)
+				if j < 0 {
+					return 0, 0, false
+				}
+				end += j + 3
+				if doc[end-4] != '\\' {
+					break
+				}
+			}
+			i = end
+		case c == '"':
+			i++
+			for ; ; i++ {
+				if i >= len(doc) || doc[i] == '\n' || doc[i] == '\r' {
+					return 0, 0, false
+				}
+				if doc[i] == '\\' {
+					i++
+					continue
+				}
+				if doc[i] == '"' {
+					i++
+					break
+				}
+			}
+		case c == '{' || c == '(' || c == '[':
+			if c == '{' && len(open) == 0 {
+				// A selection set at the top: of the definition whose head
+				// this ends, or of a query in the shorthand.
+				if !header {
+					queries++
+				}
+				header = false
+			}
+			open = append(open, c)
+			i++
+		case c == '}' || c == ')' || c == ']':
+			want := map[byte]byte{'}': '{', ')': '(', ']': '['}[c]
+			if len(open) == 0 || open[len(open)-1] != want {
+				return 0, 0, false
+			}
+			open = open[:len(open)-1]
+			i++
+		case c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			j := i
+			for j < len(doc) && (doc[j] == '_' || (doc[j] >= 'a' && doc[j] <= 'z') || (doc[j] >= 'A' && doc[j] <= 'Z') || (doc[j] >= '0' && doc[j] <= '9')) {
+				j++
+			}
+			if len(open) == 0 && !header {
+				switch doc[i:j] {
+				case "query":
+					queries++
+				case "mutation", "subscription":
+					others++
+				case "fragment":
+				default:
+					return 0, 0, false // a type system definition, or no GraphQL
+				}
+				header = true
+			}
+			i = j
+		case strings.ContainsRune("!$&:=@|.-+", rune(c)) || (c >= '0' && c <= '9'):
+			i++
+		default:
+			return 0, 0, false
 		}
-		words = append(words, strings.FieldsFunc(line, func(r rune) bool {
-			return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '{')
-		})...)
 	}
-	if len(words) == 0 {
-		return false
-	}
-	for _, w := range words {
-		if w == "mutation" || w == "subscription" {
-			return false
-		}
-	}
-	return strings.HasPrefix(words[0], "{") || words[0] == "query"
+	return queries, others, len(open) == 0 && !header
 }
 
 // breaks holds one descriptor to the rules of whose descriptor it is, and
@@ -377,7 +621,10 @@ func graphQLQuery(doc string) bool {
 // A descriptor that breaks one is left out of the documents whole: half a
 // descriptor would be a surface nobody declared.
 func (d *Descriptor) breaks(platform *platformService) string {
+	v2 := d.CapabilityVersion >= 2
 	switch {
+	case !serviceNameRule.MatchString(d.Service):
+		return "its service is no name of lowercase letters, digits and hyphens that starts with a letter"
 	case platform == nil && d.Base != "":
 		return fmt.Sprintf("it is not the platform's and names a base, %q", d.Base)
 	case platform != nil && d.Service != platform.name:
@@ -385,59 +632,118 @@ func (d *Descriptor) breaks(platform *platformService) string {
 	case platform != nil && d.Base != "" && d.Base != platform.base:
 		return fmt.Sprintf("the platform's %s names another base than its own, %q", platform.name, d.Base)
 	}
+	parts := make([]commandParts, len(d.Commands))
+	outputs := map[string]*capOutput{}
 	for i := range d.Commands {
-		if why := d.Commands[i].breaks(); why != "" {
-			return fmt.Sprintf("its command %q %s", d.Commands[i].Name, why)
+		c := &d.Commands[i]
+		var why string
+		if parts[i], why = c.breaks(v2, platform != nil); why != "" {
+			return fmt.Sprintf("its command %q %s", c.Name, why)
+		}
+		outputs[c.Name] = parts[i].output
+	}
+	// What a command borrows with as is another command's output, printed
+	// with this command's inputs: it names a command of the service, and none
+	// of its sentences names a secret input of the command that borrows it.
+	for i := range d.Commands {
+		for _, as := range parts[i].borrows() {
+			output, known := outputs[as]
+			if !known {
+				return fmt.Sprintf("its command %q borrows the output of %q with as, which is no command of the service", d.Commands[i].Name, as)
+			}
+			if name := namesSecret(output.sentences(), parts[i].secret); name != "" {
+				return fmt.Sprintf("its command %q borrows with as a sentence of %q that names its secret input %q", d.Commands[i].Name, as, name)
+			}
 		}
 	}
 	for _, c := range d.Checks {
 		if err := capabilityPath(c.Path); err != nil {
 			return fmt.Sprintf("its check %q declares the path %q, which breaks the rule of a path: %v", c.Name, c.Path, err)
 		}
+		if !signedInRoles[c.Role] {
+			return fmt.Sprintf("its check %q names the role %q, which is none a check has", c.Name, c.Role)
+		}
 	}
 	return ""
 }
 
-// breaks is the rules for one command.
-func (c *Command) breaks() string {
+// breaks is the rules for one command: of version 2, or of version 1, which
+// declares a name, a call and a role and nothing else. platform says whether
+// the command is a platform service's.
+func (c *Command) breaks(v2, platform bool) (commandParts, string) {
+	var parts commandParts
 	badPath := func(what, p string) string {
 		if err := capabilityPath(p); err != nil {
 			return fmt.Sprintf("declares the path %q%s, which breaks the rule of a path: %v", p, what, err)
 		}
 		return ""
 	}
+	switch {
+	case v2 && !commandNameRule.MatchString(c.Name):
+		return parts, "is not named in one to three words of lowercase letters, digits and hyphens"
+	case !v2 && !commandNameRuleV1.MatchString(c.Name):
+		return parts, "is not named in one word of lowercase letters, digits and hyphens, as a command of version 1 is"
+	case v2 && !commandRoles[c.Role], !v2 && !signedInRoles[c.Role]:
+		return parts, fmt.Sprintf("names the role %q, which is none a command has", c.Role)
+	}
 	if why := badPath("", c.Path); why != "" {
-		return why
+		return parts, why
+	}
+	if !v2 {
+		return parts, ""
 	}
 
-	var (
-		confirm *capConfirm
-		output  *capOutput
-		wait    *capWait
-		page    capPage
-	)
 	for _, part := range []struct {
 		name string
 		raw  json.RawMessage
 		into any
-	}{{"confirm", c.Confirm, &confirm}, {"output", c.Output, &output}, {"wait", c.Wait, &wait}, {"page", c.Page, &page}} {
+	}{{"confirm", c.Confirm, &parts.confirm}, {"output", c.Output, &parts.output}, {"wait", c.Wait, &parts.wait}, {"page", c.Page, &parts.page}} {
 		if len(part.raw) == 0 {
 			continue
 		}
 		if err := json.Unmarshal(part.raw, part.into); err != nil {
-			return fmt.Sprintf("declares a %s that is not what version 2 declares, so it cannot be held to the rules", part.name)
+			return parts, fmt.Sprintf("declares a %s that is not what version 2 declares, so it cannot be held to the rules", part.name)
 		}
+	}
+	confirm, output, wait := parts.confirm, parts.output, parts.wait
+
+	// Every path the command declares, for the inputs that must stay out of
+	// them.
+	paths := []string{c.Path}
+	if confirm != nil && confirm.Plan != nil {
+		paths = append(paths, confirm.Plan.Path)
+	}
+	if wait != nil && wait.Read != nil {
+		paths = append(paths, wait.Read.Path)
+	}
+	if output != nil && output.Follow != nil {
+		paths = append(paths, output.Follow.Stream)
 	}
 
 	// The inputs.
-	paged := map[string]bool{page.Size: true, page.Offset: true, page.Cursor: true}
-	secret := map[string]bool{}
+	paged := map[string]bool{parts.page.Size: true, parts.page.Offset: true, parts.page.Cursor: true}
+	parts.secret = map[string]bool{}
 	for _, p := range c.Params {
-		if p.Secret {
-			secret[p.Name] = true
+		switch {
+		case !inputIns[p.In]:
+			return parts, fmt.Sprintf("declares the input %q in %q, which is neither path, query nor body", p.Name, p.In)
+		case !inputTypes[p.Type]:
+			return parts, fmt.Sprintf("declares the input %q of the type %q, which is none an input has", p.Name, p.Type)
+		case (p.Type == "file" || p.Secret) && len(p.Default) > 0:
+			return parts, fmt.Sprintf("declares a default for %q, a file or a secret input, which only the command line fills", p.Name)
 		}
-		if (p.Type == "file" || p.Secret) && len(p.Default) > 0 {
-			return fmt.Sprintf("declares a default for %q, a file or a secret input, which only the command line fills", p.Name)
+		if p.Secret {
+			parts.secret[p.Name] = true
+			// A secret goes into a body, and never into an address: a path
+			// and a query are written into every log on their way.
+			if p.In == "path" || p.In == "query" {
+				return parts, fmt.Sprintf("declares the secret input %q in the %s, where an address would carry it", p.Name, p.In)
+			}
+			for _, path := range paths {
+				if strings.Contains(path, "{"+p.Name+"}") {
+					return parts, fmt.Sprintf("declares a path that holds the secret input %q", p.Name)
+				}
+			}
 		}
 		// A positional input takes no flag, and neither does one the CLI
 		// fills from --limit and --all. A secret always does: it is never an
@@ -447,34 +753,40 @@ func (c *Command) breaks() string {
 		}
 		flag := flagName(p.Name)
 		if ownFlags[flag] || strings.HasSuffix(flag, "-file") || strings.HasSuffix(flag, "-stdin") {
-			return fmt.Sprintf("declares the input %q, whose flag --%s is one of the CLI's own", p.Name, flag)
+			return parts, fmt.Sprintf("declares the input %q, whose flag %q is one of the CLI's own", p.Name, "--"+flag)
 		}
 	}
 
 	// The reads, and the stream.
-	if confirm != nil && confirm.Plan != nil && confirm.Plan.Path != "" {
-		if why := badPath(" for its plan", confirm.Plan.Path); why != "" {
-			return why
+	for _, read := range []struct {
+		what string
+		r    *capRead
+	}{{"plan", planOf(confirm)}, {"wait", readOf(wait)}} {
+		if read.r == nil {
+			continue
 		}
-	}
-	if wait != nil && wait.Read != nil && wait.Read.Path != "" {
-		if why := badPath(" for its wait", wait.Read.Path); why != "" {
-			return why
+		if why := read.r.breaks(read.what, platform); why != "" {
+			return parts, why
 		}
 	}
 	if output != nil && output.Follow != nil {
 		if why := badPath(" for its stream", output.Follow.Stream); why != "" {
-			return why
+			return parts, why
 		}
 		// What is followed is called again at each event, so it changes
 		// nothing: a GET or a GraphQL query, and no question before it.
 		_, query := graphQLBody(c.Body)
 		switch {
 		case len(c.Confirm) > 0:
-			return "declares follow and asks before it runs: a command that is followed changes nothing"
+			return parts, "declares follow and asks before it runs: a command that is followed changes nothing"
 		case !strings.EqualFold(c.Method, "GET") && !query:
-			return "declares follow and is neither a GET nor a GraphQL query: a command that is followed changes nothing"
+			return parts, "declares follow and is neither a GET nor a GraphQL query: a command that is followed changes nothing"
 		}
+	}
+
+	// What has to be typed to go on is shown in the question: never a secret.
+	if confirm != nil && confirm.Type != nil && parts.secret[confirm.Type.Input] {
+		return parts, fmt.Sprintf("asks for the secret input %q to be typed to go on, which would show it", confirm.Type.Input)
 	}
 
 	// The sentences: none names a secret input.
@@ -489,11 +801,44 @@ func (c *Command) breaks() string {
 			texts = append(texts, wait.Read.Output.sentences()...)
 		}
 	}
-	for _, text := range texts {
-		for _, m := range inputInSentence.FindAllStringSubmatch(text, -1) {
-			if secret[m[1]] {
-				return fmt.Sprintf("declares a sentence that names the secret input %q", m[1])
-			}
+	if name := namesSecret(texts, parts.secret); name != "" {
+		return parts, fmt.Sprintf("declares a sentence that names the secret input %q", name)
+	}
+	return parts, ""
+}
+
+func planOf(c *capConfirm) *capRead {
+	if c == nil {
+		return nil
+	}
+	return c.Plan
+}
+
+func readOf(w *capWait) *capRead {
+	if w == nil {
+		return nil
+	}
+	return w.Read
+}
+
+// breaks is the rules for a read, in a plan or a wait: a call that changes
+// nothing. It is a path that is a GET at the service — or, for the
+// platform's own service alone, a body that holds a GraphQL query: an
+// addon's read is a path.
+func (r *capRead) breaks(what string, platform bool) string {
+	switch {
+	case len(r.Body) > 0 && string(r.Body) != "null" && !platform:
+		return fmt.Sprintf("declares a body for its %s's read: an addon's read is a path, a GET at the addon", what)
+	case len(r.Body) > 0 && string(r.Body) != "null":
+		if _, query := graphQLBody(r.Body); !query {
+			return fmt.Sprintf("declares a body for its %s's read that is no GraphQL query: a read changes nothing", what)
+		}
+	case r.Path == "":
+		return fmt.Sprintf("declares a read for its %s that names no path", what)
+	}
+	if r.Path != "" {
+		if err := capabilityPath(r.Path); err != nil {
+			return fmt.Sprintf("declares the path %q for its %s, which breaks the rule of a path: %v", r.Path, what, err)
 		}
 	}
 	return ""

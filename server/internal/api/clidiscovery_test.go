@@ -61,6 +61,13 @@ func declares(t *testing.T, v1, v2 string) *declaring {
 	return s
 }
 
+// readAt is a source at an address without a path, for these apps: its
+// descriptor of version 2 and its one of version 1 are read at the same
+// place.
+func readAt(addr string, apps ...string) capabilitySource {
+	return capabilitySource{address: addr, root: addr, apps: apps}
+}
+
 // document is a discovery document, as much as the tests read of it.
 type document struct {
 	CapabilityVersion int               `json:"capabilityVersion"`
@@ -127,6 +134,18 @@ func newInstance(t *testing.T, cfg config.Config, apps ...model.App) *instance {
 	return in
 }
 
+// said is what discovery wrote to the log, and nothing another part of
+// portal-api wrote there meanwhile.
+func (in *instance) said() string {
+	var lines []string
+	for _, line := range strings.Split(in.log.String(), "\n") {
+		if strings.Contains(line, " discovery: ") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // documents reads the instance and decodes both documents.
 func (in *instance) documents() (v1, v2 document) {
 	in.t.Helper()
@@ -190,7 +209,7 @@ const addonV1 = `{
 }`
 
 // R.C23: a descriptor of version 2 is served at a path of its own, which
-// portal-api reads first; where that answers 404 it reads the path of version
+// portal-api reads first; where that serves none it reads the path of version
 // 1. An addon that serves both is read at the path of version 2 alone.
 func TestRC23ReadsThePathOfVersion2First(t *testing.T) {
 	both := declares(t, addonV1, addonV2)
@@ -201,7 +220,7 @@ func TestRC23ReadsThePathOfVersion2First(t *testing.T) {
 		t.Fatalf("an addon that serves both paths is read at the path of version 2: %+v", got)
 	}
 	if both.asked(wellKnownCapabilityV2) != 1 || both.asked(wellKnownCapability) != 0 {
-		t.Errorf("the path of version 1 is read only where version 2's answers 404; asked: %v", both.hits)
+		t.Errorf("the path of version 1 is read only where version 2's serves no descriptor; asked: %v", both.hits)
 	}
 	// What version 2 declares is passed on as the service wrote it.
 	add := got.command("things add")
@@ -223,33 +242,117 @@ func TestRC23ReadsThePathOfVersion2First(t *testing.T) {
 		t.Errorf("both paths are asked once, version 2's first; asked: %v", only1.hits)
 	}
 
-	// Only a 404 leads to the path of version 1. Any other answer at the path
-	// of version 2 — a failure, a redirect — is no descriptor, and the one of
-	// version 1 beside it does not stand in for it.
-	for _, status := range []int{http.StatusInternalServerError, http.StatusFound, http.StatusUnauthorized} {
-		var asked1 int
-		failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case wellKnownCapabilityV2:
-				if status == http.StatusFound {
-					w.Header().Set("Location", wellKnownCapability)
+}
+
+// answering is an addon whose path of version 2 answers as the test says,
+// and whose path of version 1 serves a descriptor of version 1. It counts
+// how often the path of version 1 was asked.
+func answering(t *testing.T, v2 http.HandlerFunc) (addr string, asked1 *int) {
+	t.Helper()
+	asked1 = new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case wellKnownCapabilityV2:
+			v2(w, r)
+		case wellKnownCapability:
+			*asked1++
+			fmt.Fprint(w, addonV1)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, asked1
+}
+
+// status answers with a status and nothing else.
+func status(code int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }
+}
+
+// page answers 200 with a body, as a console does that serves its page for
+// every path it does not know.
+func page(body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, body)
+	}
+}
+
+// R.C23: the path of version 1 is read where the path of version 2 serves no
+// descriptor: it answers 404, a refusal — 401, 403, 405, 410 — or something
+// that is no JSON object. An addon written before version 2 answers one of
+// these for a path it never heard of, and keeps its descriptor of version 1,
+// in discovery and at install.
+func TestRC23ThePathOfVersion1IsReadWhereVersion2sServesNoDescriptor(t *testing.T) {
+	for name, v2 := range map[string]http.HandlerFunc{
+		"404": status(http.StatusNotFound), "401": status(http.StatusUnauthorized), "403": status(http.StatusForbidden),
+		"405": status(http.StatusMethodNotAllowed), "410": status(http.StatusGone),
+		"its console's page":                     page("<!DOCTYPE html><html><body><div id=\"root\"></div></body></html>"),
+		"a page larger than a descriptor may be": page("<!DOCTYPE html>" + strings.Repeat("<p>console</p>", addonDescriptorLimit/10)),
+		"a text":                                 page("no such page"),
+		"nothing":                                page(""),
+		"a JSON list":                            page(`[{"service": "sample"}]`),
+		"a JSON text":                            page(`"sample"`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, asked1 := answering(t, v2)
+			in := newInstance(t, config.Config{}, proxied("sample", addr))
+			v1, docV2 := in.documents()
+			for version, doc := range map[int]document{1: v1, 2: docV2} {
+				if got := doc.service("sample"); got == nil || got.Version != "1.2.3" || got.command("list") == nil {
+					t.Errorf("document %d: the descriptor of version 1 is read: %+v", version, got)
 				}
-				w.WriteHeader(status)
-			case wellKnownCapability:
-				asked1++
-				fmt.Fprint(w, addonV1)
 			}
-		}))
-		in = newInstance(t, config.Config{}, proxied("sample", failing.URL))
-		v1, v2 := in.documents()
-		failing.Close()
-		if v1.service("sample") != nil || v2.service("sample") != nil || asked1 != 0 {
-			t.Errorf("the path of version 2 answered %d: the path of version 1 is not read in its place (asked %d times); documents %v, %v",
-				status, asked1, v1.names(), v2.names())
-		}
-		if !strings.Contains(in.log.String(), fmt.Sprint(status)) {
-			t.Errorf("the log says the address answered %d: %s", status, in.log)
-		}
+			if *asked1 != 1 {
+				t.Errorf("the path of version 1 is asked once: %d", *asked1)
+			}
+			if said := in.said(); said != "" {
+				t.Errorf("an addon of version 1 is nothing to log: %s", said)
+			}
+			// The same at install.
+			d, err := fetchManifest(context.Background(), addr)
+			if err != nil || d.Service != "sample" || d.Version != "1.2.3" || d.CapabilityVersion != 0 {
+				t.Errorf("an install reads the descriptor of version 1: %+v, %v", d, err)
+			}
+		})
+	}
+}
+
+// R.C23: what the path of version 2 answers otherwise is the service's
+// answer, and the path of version 1 does not stand in for it. A redirect is
+// not followed and is no way to the path of version 1; a failure is a
+// failure; and a JSON object that is no descriptor, or one that breaks a
+// rule, is left out — in discovery and at install.
+func TestRC23ThePathOfVersion1DoesNotStandInForWhatVersion2sAnswers(t *testing.T) {
+	for name, c := range map[string]struct {
+		v2   http.HandlerFunc
+		said string
+	}{
+		"a redirect to the path of version 1": {func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, wellKnownCapability, http.StatusFound)
+		}, "redirect (302)"},
+		"a redirect that is permanent": {func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, wellKnownCapability, http.StatusPermanentRedirect)
+		}, "redirect (308)"},
+		"a failure":                           {status(http.StatusInternalServerError), "answered 500"},
+		"a gateway that reaches nothing":      {status(http.StatusBadGateway), "answered 502"},
+		"a JSON object that does not end":     {page(`{"service": "sample", "commands": [`), "not JSON to its end"},
+		"a JSON object that is no descriptor": {page(`{"service": 7}`), "is no descriptor"},
+		"a descriptor that breaks a rule":     {page(`{"capabilityVersion": 2, "service": "sample", "base": "/api/portal"}`), "names a base"},
+		"a descriptor of a version to come":   {page(`{"capabilityVersion": 3, "service": "sample"}`), "capabilityVersion 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, asked1 := answering(t, c.v2)
+			in := newInstance(t, config.Config{}, proxied("sample", addr))
+			in.leftOutOfBoth("sample", c.said)
+			if _, err := fetchManifest(context.Background(), addr); name != "a descriptor that breaks a rule" && err == nil {
+				t.Errorf("an install takes no descriptor of version 1 in its place")
+			}
+			if *asked1 != 0 {
+				t.Errorf("the path of version 1 is not read in its place: asked %d times", *asked1)
+			}
+		})
 	}
 }
 
@@ -271,7 +374,12 @@ func TestRC23ADescriptorOfVersion2AtThePathOfVersion1IsLeftOut(t *testing.T) {
 // R.C23: a descriptor that names no version is of version 1, at either path,
 // and is read as one: what it holds beyond version 1 was never part of it.
 func TestRC23ADescriptorWithoutAVersionIsOfVersion1(t *testing.T) {
-	unversioned := strings.Replace(addonV2, `"capabilityVersion": 2, `, "", 1)
+	// One command and one check, each with all that version 2 adds.
+	const unversioned = `{"service": "sample", "version": "1.0.0", "commands": [
+	  {"name": "things", "summary": "", "method": "GET", "path": "/api/things", "role": "user",
+	   "params": [{"name": "kind", "in": "query"}], "body": {"kind": "{kind}"}, "confirm": {},
+	   "output": {"lines": [{"text": "x"}]}, "page": {"size": "limit"}, "wait": {"read": {"path": "/api/x"}}, "timeout": 5}],
+	  "checks": [{"name": "system", "path": "/api/health/system", "role": "admin"}]}`
 	for name, at := range map[string]*declaring{
 		"at the path of version 1": declares(t, unversioned, ""),
 		"at the path of version 2": declares(t, "", unversioned),
@@ -282,8 +390,11 @@ func TestRC23ADescriptorWithoutAVersionIsOfVersion1(t *testing.T) {
 		if got == nil || got.CapabilityVersion != 1 {
 			t.Fatalf("%s: a descriptor without the field is of version 1: %+v", name, got)
 		}
+		if len(got.Commands) != 1 {
+			t.Fatalf("%s: its command is there: %+v", name, got)
+		}
 		for _, c := range got.Commands {
-			if len(c.Params)+len(c.Body)+len(c.Confirm)+len(c.Output)+len(c.Page)+len(c.Wait) != 0 {
+			if len(c.Params)+len(c.Body)+len(c.Confirm)+len(c.Output)+len(c.Page)+len(c.Wait)+len(c.Timeout) != 0 {
 				t.Errorf("%s: %q is read as version 1 and still holds what version 2 adds: %+v", name, c.Name, c)
 			}
 		}
@@ -607,6 +718,7 @@ func TestRC23TheRuleOfAPath(t *testing.T) {
 	for _, p := range []string{
 		"/api/things", "/api/things/{id}", "/api/things/{id}/parts/{part}", "/api/things?kind=movie&limit=5",
 		"/query", "/", "/api/a.b/c", "/api/.hidden", "/api/things/{id}.json", "/api/a%20b", "/api/things?next=%2Fhome",
+		"/api/things;v=1/{id}", "/api/a;b/c", "/api/things?q=100%25", "/api/%C3%A9",
 	} {
 		if err := capabilityPath(p); err != nil {
 			t.Errorf("%q holds to the rule of a path, and is refused: %v", p, err)
@@ -619,6 +731,11 @@ func TestRC23TheRuleOfAPath(t *testing.T) {
 		"/a\\b", "/a%5cb", "/a%5Cb", "/a%2fb", "/a%2Fb", "/a/%2f..%2f",
 		"/a#b", "/a b", "/a\tb", "/a\nb", "/a\x00b", "/a\x1b[2Jb", "/a\x7fb", "/a\u0085b",
 		"/a?x=http://host/", "/a?x=//host", "/a%zz", "/a..b", "/a/x..",
+		// Encoded twice, and a control character encoded: a path holds no %
+		// and no control character once it is decoded.
+		"/%252e%252e/x", "/a/%252e%252e", "/a%25", "/%2525252e", "/a%00b", "/a%0ab", "/a%0d%0ab", "/a%1bb", "/a%7fb", "/a%c2%85b",
+		// A dot segment with a parameter after it.
+		"/a/.;/b", "/a/..;/b", "/a/.;x=1/b", "/a/..;x", "/a/%2e;/b", "/a/%2e%2e;x/b", "/..;/people",
 	} {
 		if err := capabilityPath(p); err == nil {
 			t.Errorf("%q breaks the rule of a path, and is taken", p)
@@ -788,7 +905,7 @@ func TestRC23ADescriptorIsReadOnlyAtARegistryEntryThatIsSwitchedOn(t *testing.T)
 		proxied("outside", "http://addon.example.org"),
 		proxied("odd", "ftp://sample-addon"),
 	)
-	sources := in.api.capabilitySources(context.Background())
+	sources, _ := in.api.capabilitySources(context.Background(), &discoveryNotes{})
 	if len(sources) != 1 || sources[0].address != on.URL || len(sources[0].apps) != 1 || sources[0].apps[0] != "on" {
 		t.Fatalf("the only address read is the one of the app that is switched on and proxied in the cluster: %+v", sources)
 	}
@@ -887,20 +1004,45 @@ func TestRC23AFollowedCommandChangesNothing(t *testing.T) {
 }
 
 // R.C23: what a descriptor says never writes a log line of its own. A name
-// that holds a line break is quoted where the log names it.
+// that holds a line break is quoted where the log names it — a service's, a
+// command's, an input's and the flag made of it, a role, a path, a key.
 func TestRC23TheLogQuotesWhatADescriptorSays(t *testing.T) {
-	addon := declares(t, `{"service": "sample\n2026/12/06 discovery: all is well", "base": "/api/portal"}`, "")
-	in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
-	in.documents()
-	said := strings.TrimRight(in.log.String(), "\n")
-	if strings.Count(said, "\n") != 0 || !strings.Contains(said, `sample\n2026`) {
-		t.Errorf("the log has one line, with the name quoted: %q", said)
+	const forged = `\n2026/12/06 12:00:00 discovery: all is well`
+	command := func(rest string) string {
+		return `{"capabilityVersion": 2, "service": "sample", "commands": [{"name": "x", "summary": "", "method": "GET", "path": "/api/x", ` + rest + `}]}`
 	}
-	// A descriptor that stays broken is named once, not at every read.
-	invalidateDiscovery()
-	in.documents()
-	if again := strings.TrimRight(in.log.String(), "\n"); again != said {
-		t.Errorf("the same reason is logged once: %q", again)
+	for name, descriptor := range map[string]string{
+		"a service":             `{"service": "sample` + forged + `", "base": "/api/portal"}`,
+		"a base":                `{"capabilityVersion": 2, "service": "sample", "base": "/api` + forged + `"}`,
+		"a command":             `{"capabilityVersion": 2, "service": "sample", "commands": [{"name": "x` + forged + `", "method": "GET", "path": "/api/x"}]}`,
+		"a path":                `{"capabilityVersion": 2, "service": "sample", "commands": [{"name": "x", "method": "GET", "path": "/api/..` + forged + `"}]}`,
+		"a role":                command(`"role": "admin` + forged + `"`),
+		"an input and its flag": command(`"params": [{"name": "x` + forged + `-file", "in": "query"}]`),
+		"an input's in":         command(`"params": [{"name": "kind", "in": "query` + forged + `"}]`),
+		"an input's type":       command(`"params": [{"name": "kind", "type": "string` + forged + `"}]`),
+		"a secret input":        command(`"params": [{"name": "key` + forged + `", "secret": true, "default": "x"}]`),
+		"a sentence's input":    command(`"params": [{"name": "key", "secret": true}], "output": {"lines": [{"text": "{input.key}"}]}, "wait": {"read": {"path": "/api/x"}, "as": "y` + forged + `"}`),
+		"a check":               `{"capabilityVersion": 2, "service": "sample", "checks": [{"name": "c` + forged + `", "path": "/api/x", "role": "all` + forged + `"}]}`,
+		"a key":                 `{"capabilityVersion": 2, "service": "sample", "k` + forged + `": 1, "k` + forged + `": 2}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			addon := declares(t, "", descriptor)
+			in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+			in.documents()
+			said := in.said()
+			if said == "" || strings.Count(said, "\n") != 0 {
+				t.Fatalf("the log has one line: %q", said)
+			}
+			if strings.Contains(said, "all is well") && !strings.Contains(said, `\n2026`) {
+				t.Errorf("what the descriptor says is quoted where the log names it: %q", said)
+			}
+			// A descriptor that stays broken is named once, not at every read.
+			invalidateDiscovery()
+			in.documents()
+			if again := in.said(); again != said {
+				t.Errorf("the same reason is logged once: %q", again)
+			}
+		})
 	}
 }
 
@@ -914,7 +1056,7 @@ func TestRC23AnInstallReadsThePathOfVersion2First(t *testing.T) {
 		t.Fatalf("an install reads the descriptor of version 2 where the addon serves one: %+v, %v", d, err)
 	}
 	if both.asked(wellKnownCapability) != 0 {
-		t.Errorf("the path of version 1 is read only where version 2's answers 404: %v", both.hits)
+		t.Errorf("the path of version 1 is read only where version 2's serves no descriptor: %v", both.hits)
 	}
 	only1 := declares(t, addonV1, "")
 	if d, err := fetchManifest(context.Background(), only1.URL); err != nil || d.CapabilityVersion != 0 || d.Version != "1.2.3" {
@@ -956,29 +1098,12 @@ func TestRC23AManifestOfVersion1KeepsItsEncoding(t *testing.T) {
 	}
 }
 
-// R.C23: each service's tests hold its descriptor to what it serves. Every
-// command and check portal-api declares is a route its router serves, with
-// the declared method, under its base — and its descriptor holds to the
-// rules it holds every other to.
-func TestRC23ItsOwnDescriptorIsHeldToWhatItServes(t *testing.T) {
-	d := ownDescriptor()
-	if d.Service != "portal" || d.Base != "/api/portal" || d.CapabilityVersion != 2 {
-		t.Fatalf("portal-api declares itself as portal at /api/portal, in version 2: %+v", d)
-	}
-	if why := d.breaks(&platformService{name: portalServiceName, base: portalServiceBase}); why != "" {
-		t.Fatalf("portal-api's own descriptor breaks a rule: %s", why)
-	}
-	closed, _ := auth.NewJWTVerifier(t.Context(), "http://127.0.0.1:1/realms/none", "", "zaentrum-admin", false, false)
-	r := chi.NewRouter()
-	(&API{addons: newFakeStore()}).Register(r, auth.NewMiddleware(closed, auth.Policy{AdminRole: "zaentrum-admin", AddonRole: "zaentrum-addon"}))
-	routes := map[string]bool{}
-	_ = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		routes[method+" "+strings.TrimSuffix(route, "/")] = true
-		return nil
-	})
-	if !routes["GET /api/portal/cli/discovery"] {
-		t.Fatalf("the router's routes could not be read: %v", routes)
-	}
+// notServed are the calls of a descriptor that a router does not serve: each
+// command with its method, each read of a plan and a wait and each check as
+// a GET, all under the descriptor's base. It also names a command that
+// comes twice.
+func notServed(d Descriptor, routes map[string]bool) []string {
+	var out []string
 	routed := func(method, path string) bool {
 		if i := strings.IndexByte(path, '?'); i >= 0 {
 			path = path[:i]
@@ -988,26 +1113,88 @@ func TestRC23ItsOwnDescriptorIsHeldToWhatItServes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range d.Commands {
 		if seen[c.Name] {
-			t.Errorf("two commands are named %q", c.Name)
+			out = append(out, fmt.Sprintf("two commands are named %q", c.Name))
 		}
 		seen[c.Name] = true
 		if !routed(c.Method, c.Path) {
-			t.Errorf("the descriptor declares %q as %s %s%s, which the router does not serve", c.Name, c.Method, d.Base, c.Path)
+			out = append(out, fmt.Sprintf("%q is %s %s%s", c.Name, c.Method, d.Base, c.Path))
 		}
 		var confirm *capConfirm
 		var wait *capWait
 		_ = json.Unmarshal(c.Confirm, &confirm)
 		_ = json.Unmarshal(c.Wait, &wait)
 		if confirm != nil && confirm.Plan != nil && confirm.Plan.Path != "" && !routed("GET", confirm.Plan.Path) {
-			t.Errorf("%q declares a plan at GET %s%s, which the router does not serve", c.Name, d.Base, confirm.Plan.Path)
+			out = append(out, fmt.Sprintf("the plan of %q is GET %s%s", c.Name, d.Base, confirm.Plan.Path))
 		}
 		if wait != nil && wait.Read != nil && wait.Read.Path != "" && !routed("GET", wait.Read.Path) {
-			t.Errorf("%q declares a wait at GET %s%s, which the router does not serve", c.Name, d.Base, wait.Read.Path)
+			out = append(out, fmt.Sprintf("the wait of %q is GET %s%s", c.Name, d.Base, wait.Read.Path))
 		}
 	}
 	for _, c := range d.Checks {
 		if !routed("GET", c.Path) {
-			t.Errorf("the descriptor declares the check %q at GET %s%s, which the router does not serve", c.Name, d.Base, c.Path)
+			out = append(out, fmt.Sprintf("the check %q is GET %s%s", c.Name, d.Base, c.Path))
+		}
+	}
+	return out
+}
+
+// R.C23: each service's tests hold its descriptor to what it serves. Every
+// command, read and check portal-api declares is a route its router serves,
+// with the declared method, under its base — and its descriptor holds to the
+// rules it holds every other to. The descriptor declares no command yet: the
+// changes that add its commands add them under this test, which is shown
+// here to fail for a call the router does not serve.
+func TestRC23ItsOwnDescriptorIsHeldToWhatItServes(t *testing.T) {
+	closed, _ := auth.NewJWTVerifier(t.Context(), "http://127.0.0.1:1/realms/none", "", "zaentrum-admin", false, false)
+	r := chi.NewRouter()
+	(&API{addons: newFakeStore()}).Register(r, auth.NewMiddleware(closed, auth.Policy{AdminRole: "zaentrum-admin", AddonRole: "zaentrum-addon"}))
+	routes := map[string]bool{}
+	_ = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		routes[method+" "+strings.TrimSuffix(route, "/")] = true
+		return nil
+	})
+
+	d := ownDescriptor()
+	if d.Service != "portal" || d.Base != "/api/portal" || d.CapabilityVersion != 2 {
+		t.Fatalf("portal-api declares itself as portal at /api/portal, in version 2: %+v", d)
+	}
+	if why := d.breaks(&platformService{name: portalServiceName, base: portalServiceBase}); why != "" {
+		t.Fatalf("portal-api's own descriptor breaks a rule: %s", why)
+	}
+	if missing := notServed(d, routes); len(missing) != 0 {
+		t.Errorf("portal-api declares what its router does not serve: %v", missing)
+	}
+
+	// The check itself, on a descriptor as the changes to come will write
+	// one: what the router serves passes, and each call it does not serve is
+	// named.
+	served := d
+	served.Commands = []Command{
+		{Name: "mail", Method: "GET", Path: "/mail"},
+		{Name: "mail remove", Method: "DELETE", Path: "/mail", Confirm: json.RawMessage(`{"plan": {"path": "/mail"}}`)},
+		{Name: "people remove", Method: "DELETE", Path: "/people/{id}"},
+		{Name: "verify", Method: "POST", Path: "/operator/verify", Wait: json.RawMessage(`{"read": {"path": "/operator?fresh=1"}}`)},
+	}
+	if missing := notServed(served, routes); len(missing) != 0 {
+		t.Errorf("these are routes of the router, and the check says they are not: %v", missing)
+	}
+	if why := served.breaks(&platformService{name: portalServiceName, base: portalServiceBase}); why != "" {
+		t.Errorf("the descriptor holds to the rules: %s", why)
+	}
+	drifted := d
+	drifted.Commands = []Command{
+		{Name: "mail", Method: "POST", Path: "/mail"},      // the route takes no POST
+		{Name: "backups", Method: "GET", Path: "/backups"}, // no such route
+		{Name: "backups", Method: "GET", Path: "/mail", Confirm: json.RawMessage(`{"plan": {"path": "/mail/plan"}}`),
+			Wait: json.RawMessage(`{"read": {"path": "/backups/state"}}`)},
+	}
+	drifted.Checks = []Check{{Name: "registry", Path: "/health/registry"}}
+	missing := strings.Join(notServed(drifted, routes), "; ")
+	for _, want := range []string{`"mail" is POST /api/portal/mail`, `"backups" is GET /api/portal/backups`, `two commands are named "backups"`,
+		`the plan of "backups" is GET /api/portal/mail/plan`, `the wait of "backups" is GET /api/portal/backups/state`,
+		`the check "registry" is GET /api/portal/health/registry`} {
+		if !strings.Contains(missing, want) {
+			t.Errorf("a call the router does not serve fails the test, %s: %s", want, missing)
 		}
 	}
 }
@@ -1030,9 +1217,12 @@ func TestReadDescriptorsKeepsOnlyWhatCanBeRead(t *testing.T) {
 		valid.URL, notFound.URL, garbage.URL, anonymous.URL,
 		"http://127.0.0.1:1", // dead host: must cost its timeout, not the call
 	} {
-		sources = append(sources, capabilitySource{address: addr, apps: []string{fmt.Sprint("app", i)}})
+		sources = append(sources, readAt(addr, fmt.Sprint("app", i)))
 	}
-	got := readDescriptors(context.Background(), sources, &discoveryNotes{})
+	got, answered := readDescriptors(context.Background(), sources, &discoveryNotes{})
+	if !answered {
+		t.Errorf("an addon that does not answer is normal: the reading is whole")
+	}
 	if len(got) != 1 {
 		t.Fatalf("want exactly the one descriptor that can be read, got %d: %+v", len(got), got)
 	}

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,16 +48,51 @@ const (
 	platformDescriptorLimit = 1 << 20
 )
 
-// discoveryCache: descriptors change on deploys, not per request, and zae may
-// be invoked in tight succession (shell completion, scripts). A short TTL
-// keeps the fan-out off the hot path without ever being meaningfully stale.
+// How long a read may take, and how long a reading is kept. Variables, so
+// that a test of a service that does not answer is short.
+var (
+	// discoveryTTL: descriptors change on deploys, not per request, and zae
+	// may be invoked in tight succession (shell completion, scripts). A short
+	// TTL keeps the fan-out off the hot path without ever being meaningfully
+	// stale.
+	discoveryTTL = 30 * time.Second
+	// discoveryFailedTTL is how long a reading is kept in which something
+	// that must answer did not — a platform service, the registry. It is
+	// short: a catalog that took a moment too long must not be missing from
+	// every answer for half a minute, with `zae doctor` passing for want of
+	// checks to run.
+	discoveryFailedTTL = 3 * time.Second
+	// addonReadTimeout and platformReadTimeout bound one read. An addon that
+	// is down costs at most its own timeout; a platform service gets longer,
+	// as its commands are the platform's own.
+	addonReadTimeout    = 2 * time.Second
+	platformReadTimeout = 4 * time.Second
+	// discoveryBuildTimeout bounds one reading of the whole instance.
+	discoveryBuildTimeout = 12 * time.Second
+)
+
+// discoveryCache keeps the last reading of the instance, and sees to it that
+// one reading is made at a time: callers that come while it is made wait for
+// it and share it.
 type discoveryCache struct {
-	mu      sync.Mutex
-	fetched time.Time
-	found   *discovered
+	mu    sync.Mutex
+	found *discovered
+	// until is when found stops being fresh.
+	until time.Time
+	// invalidated counts the times the cache was dropped, so that a reading
+	// begun before an install is not kept as fresh after it.
+	invalidated int
+	// building is the reading under way, nil when there is none.
+	building *discoveryBuild
 	// said is what the log already says was left out, so a descriptor that
 	// stays broken is named once and not at every read.
 	said map[string]bool
+}
+
+// discoveryBuild is one reading under way, for those who wait for it.
+type discoveryBuild struct {
+	done  chan struct{}
+	found *discovered
 }
 
 // discovered is one reading of the instance: the document in each version,
@@ -67,8 +104,6 @@ type discovered struct {
 }
 
 var discCache discoveryCache
-
-const discoveryTTL = 30 * time.Second
 
 // cliDiscovery handles GET /api/portal/cli/discovery. Unauthenticated by the
 // same reasoning as the app proxy: zae probes it before any login flow exists,
@@ -101,25 +136,88 @@ func askedVersion(r *http.Request) int {
 
 // discover returns the documents and the descriptors they were built from,
 // out of the cache while it is fresh.
+//
+// A reading is everybody's: it is cached, and whoever asks while it is made
+// waits for it. So it is not made under the context of the one request that
+// started it — a caller that hangs up at once would leave every read
+// unanswered and an empty document in the cache for all — but under a
+// context of its own, with its own deadline.
 func (a *API) discover(ctx context.Context) *discovered {
-	discCache.mu.Lock()
-	if time.Since(discCache.fetched) < discoveryTTL && discCache.found != nil {
-		found := discCache.found
-		discCache.mu.Unlock()
+	c := &discCache
+	c.mu.Lock()
+	if c.found != nil && time.Now().Before(c.until) {
+		found := c.found
+		c.mu.Unlock()
 		return found
 	}
-	discCache.mu.Unlock()
+	if b := c.building; b != nil {
+		c.mu.Unlock()
+		<-b.done
+		return b.found
+	}
+	b := &discoveryBuild{done: make(chan struct{}), found: &discovered{v1: emptyDocument(1), v2: emptyDocument(capabilityVersion)}}
+	c.building = b
+	started := c.invalidated
+	c.mu.Unlock()
 
 	var notes discoveryNotes
-	read := readDescriptors(ctx, a.capabilitySources(ctx), &notes)
+	complete := false
+	defer func() {
+		// Whatever became of the reading, nobody waits for it for ever.
+		c.mu.Lock()
+		for _, line := range notes.lines {
+			if !c.said[line] {
+				log.Print(line)
+			}
+		}
+		c.said = map[string]bool{}
+		for _, line := range notes.lines {
+			c.said[line] = true
+		}
+		c.found = b.found
+		switch {
+		case c.invalidated != started:
+			c.until = time.Time{} // dropped meanwhile: the next caller reads again
+		case !complete:
+			c.until = time.Now().Add(discoveryFailedTTL)
+		default:
+			c.until = time.Now().Add(discoveryTTL)
+		}
+		c.building = nil
+		c.mu.Unlock()
+		close(b.done)
+	}()
+
+	build, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryBuildTimeout)
+	defer cancel()
+	b.found, complete = a.readInstance(build, &notes)
+	return b.found
+}
+
+// emptyDocument is a document that holds no service.
+func emptyDocument(version int) []byte {
+	doc := map[string]any{"capabilityVersion": version, "services": []Descriptor{}}
+	if version >= 2 {
+		doc["newer"] = []string{}
+	}
+	body, _ := json.Marshal(doc)
+	return body
+}
+
+// readInstance reads every descriptor and writes both documents. complete is
+// false where something that must answer did not: such a reading is kept for
+// a moment only.
+func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *discovered, complete bool) {
+	sources, listed := a.capabilitySources(ctx, notes)
+	read, answered := readDescriptors(ctx, sources, notes)
 	// portal-api's own descriptor is in its code: nothing is fetched for it.
 	read = append(read, readDescriptor{
 		capabilitySource: capabilitySource{platform: &platformService{name: portalServiceName, base: portalServiceBase}},
 		d:                ownDescriptor(), version: capabilityVersion,
 	})
-	v1, v2 := assembleDocuments(read, &notes)
+	v1, v2 := assembleDocuments(read, notes)
 
-	found := &discovered{descs: []Descriptor{}}
+	found = &discovered{descs: []Descriptor{}}
 	for _, rd := range read {
 		if rd.platform == nil {
 			found.descs = append(found.descs, rd.d)
@@ -138,21 +236,7 @@ func (a *API) discover(ctx context.Context) *discovered {
 	}
 	found.v1, _ = json.Marshal(doc1)
 	found.v2, _ = json.Marshal(doc2)
-
-	discCache.mu.Lock()
-	for _, line := range notes.lines {
-		if !discCache.said[line] {
-			log.Print(line)
-		}
-	}
-	discCache.said = map[string]bool{}
-	for _, line := range notes.lines {
-		discCache.said[line] = true
-	}
-	discCache.fetched = time.Now()
-	discCache.found = found
-	discCache.mu.Unlock()
-	return found
+	return found, listed && answered
 }
 
 // cliAuth is how a CLI signs in to THIS instance: the issuer whose tokens the
@@ -186,7 +270,8 @@ func (a *API) cliAuth() map[string]string {
 // services exist, and the next read must see it.
 func invalidateDiscovery() {
 	discCache.mu.Lock()
-	discCache.fetched = time.Time{}
+	discCache.until = time.Time{}
+	discCache.invalidated++
 	discCache.mu.Unlock()
 }
 
@@ -212,8 +297,13 @@ func (l *discoveryNotes) addf(format string, args ...any) {
 
 // capabilitySource is one place a descriptor is read at.
 type capabilitySource struct {
-	// address is the base address its descriptor is read at, in the cluster.
+	// address is where a descriptor of version 2 is read, in the cluster: the
+	// scheme, the host and the path of the service's address, and nothing
+	// else of it.
 	address string
+	// root is where one of version 1 is read: the scheme and the host alone,
+	// the service's own origin, as it always was.
+	root string
 	// platform is the platform's service the address is known as; nil for an
 	// addon's.
 	platform *platformService
@@ -223,18 +313,31 @@ type capabilitySource struct {
 	apps []string
 }
 
+// readAddresses are the two addresses a service's descriptors are read at:
+// its address with its path, and its origin alone. Both are built from the
+// scheme, the host and the path — never a query, a fragment or a user, which
+// an address in the registry may carry and a read must not.
+func readAddresses(u *url.URL) (address, root string) {
+	origin := &url.URL{Scheme: u.Scheme, Host: u.Host}
+	root = origin.String()
+	return strings.TrimRight(origin.JoinPath(u.Path).String(), "/"), root
+}
+
 // capabilitySources enumerates every address a descriptor is read at. All of
 // it is the platform's own state — its configuration and its registry —
-// which is what keeps this endpoint SSRF-proof despite fanning out.
-func (a *API) capabilitySources(ctx context.Context) []capabilitySource {
-	var out []capabilitySource
-
+// which is what keeps this endpoint SSRF-proof despite fanning out. listed is
+// false where the registry could not be read: the addons are then missing
+// from the reading, not gone.
+func (a *API) capabilitySources(ctx context.Context, notes *discoveryNotes) (out []capabilitySource, listed bool) {
 	// The platform's own services, each where portal-api reaches it.
-	if addr := strings.TrimRight(strings.TrimSpace(a.cfg.KatalogManagerURL), "/"); addr != "" {
-		out = append(out, capabilitySource{
-			address:  addr,
-			platform: &platformService{name: catalogServiceName, base: catalogServiceBase, address: addr},
-		})
+	if raw := strings.TrimSpace(a.cfg.KatalogManagerURL); raw != "" {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			address, root := readAddresses(u)
+			out = append(out, capabilitySource{
+				address: address, root: root,
+				platform: &platformService{name: catalogServiceName, base: catalogServiceBase, address: address},
+			})
+		}
 	}
 
 	// Addons: every app that is switched on and carries a proxy address, at
@@ -242,7 +345,8 @@ func (a *API) capabilitySources(ctx context.Context) []capabilitySource {
 	// own guard, so a descriptor is read only where its commands can go.
 	apps, err := a.addons.ListApps(ctx)
 	if err != nil {
-		return out
+		notes.addf("the registry's apps could not be listed, so no addon's descriptor is read: %q", err.Error())
+		return out, false
 	}
 	byAddress := map[string]*capabilitySource{}
 	var order []string
@@ -254,11 +358,11 @@ func (a *API) capabilitySources(ctx context.Context) []capabilitySource {
 		if err != nil {
 			continue
 		}
-		addr := strings.TrimRight(target.String(), "/")
-		same := normalAddress(addr)
+		address, root := readAddresses(target)
+		same := normalAddress(address)
 		src, ok := byAddress[same]
 		if !ok {
-			src = &capabilitySource{address: addr}
+			src = &capabilitySource{address: address, root: root}
 			byAddress[same] = src
 			order = append(order, same)
 		}
@@ -270,7 +374,7 @@ func (a *API) capabilitySources(ctx context.Context) []capabilitySource {
 		sort.Strings(src.apps)
 		out = append(out, *src)
 	}
-	return out
+	return out, true
 }
 
 // readDescriptor is a descriptor as it was read, with where it was read.
@@ -308,110 +412,200 @@ func (rd *readDescriptor) where() string {
 }
 
 // readDescriptors fans out to every source and keeps what can be read.
-// Absence is normal — most apps declare nothing — and a source that is down
-// must cost at most its own timeout, never the endpoint's availability.
-func readDescriptors(ctx context.Context, sources []capabilitySource, notes *discoveryNotes) []readDescriptor {
-	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: noRedirects}
-	read := make([]*readDescriptor, len(sources))
+// Absence is normal — most apps declare nothing — and an addon that is down
+// costs at most its own timeout, never the endpoint's availability. answered
+// is false where a platform service did not answer: its commands are then
+// missing from the reading, not gone, and the log says so.
+//
+// Each source is asked for a descriptor of version 2 at its own address.
+// Those that serve none there are asked for one of version 1 at their origin
+// — once for each origin: apps that share one share its descriptor.
+func readDescriptors(ctx context.Context, sources []capabilitySource, notes *discoveryNotes) (out []readDescriptor, answered bool) {
+	var (
+		mu     sync.Mutex
+		failed bool
+		older  []capabilitySource // the sources that serve no descriptor of version 2
+	)
+	// took files what one read came to, and reports whether the source
+	// serves no descriptor at the path that was read.
+	took := func(src capabilitySource, at string, d Descriptor, version int, err error) (none bool) {
+		var (
+			noneThere   *descriptorNone
+			unreachable *descriptorUnreachable
+			refused     *descriptorRefused
+		)
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case errors.As(err, &noneThere):
+			return true
+		case errors.As(err, &unreachable) && src.platform == nil:
+			// Nobody home: normal for an addon.
+		case errors.As(err, &unreachable):
+			failed = true
+			notes.addf("the platform's %q at %q did not answer, so its commands are missing: %q", src.platform.name, at, unreachable.err.Error())
+		case errors.As(err, &refused):
+			failed = failed || (src.platform != nil && refused.status >= 500)
+			notes.addf("the descriptor at %q is left out: %s", at, refused.msg)
+		case d.Service == "":
+			// A descriptor that cannot say who it is describes nothing.
+			notes.addf("the descriptor at %q is left out: it names no service", at)
+		default:
+			src.address = at
+			out = append(out, readDescriptor{capabilitySource: src, d: d, version: version})
+		}
+		return false
+	}
+	client := func(src capabilitySource) (*http.Client, int64) {
+		if src.platform != nil {
+			return &http.Client{Timeout: platformReadTimeout, CheckRedirect: noRedirects}, platformDescriptorLimit
+		}
+		return &http.Client{Timeout: addonReadTimeout, CheckRedirect: noRedirects}, addonDescriptorLimit
+	}
+
 	var wg sync.WaitGroup
-	for i, src := range sources {
+	for _, src := range sources {
 		wg.Add(1)
-		go func(i int, src capabilitySource) {
+		go func(src capabilitySource) {
 			defer wg.Done()
-			limit := int64(addonDescriptorLimit)
-			if src.platform != nil {
-				limit = platformDescriptorLimit
+			c, limit := client(src)
+			d, err := getDescriptor(ctx, c, src.address+wellKnownCapabilityV2, limit)
+			version := 0
+			if err == nil {
+				d, version, err = atVersion2Path(d)
 			}
-			d, version, err := fetchDescriptor(ctx, client, src.address, limit)
-			var quiet *descriptorAbsent
-			switch {
-			case errors.As(err, &quiet):
-				return // nothing declared, or nobody home: normal
-			case err != nil:
-				notes.addf("the descriptor at %q is left out: %v", src.address, err)
-				return
-			case d.Service == "":
-				// A descriptor that cannot say who it is describes nothing.
-				notes.addf("the descriptor at %q is left out: it names no service", src.address)
-				return
+			if took(src, src.address, d, version, err) {
+				mu.Lock()
+				older = append(older, src)
+				mu.Unlock()
 			}
-			read[i] = &readDescriptor{capabilitySource: src, d: d, version: version}
-		}(i, src)
+		}(src)
 	}
 	wg.Wait()
-	out := make([]readDescriptor, 0, len(sources)+1)
-	for _, rd := range read {
-		if rd != nil {
-			out = append(out, *rd)
+
+	// One read of version 1 for each origin, and for each platform service.
+	byRoot := map[string]*capabilitySource{}
+	var roots []string
+	for _, src := range older {
+		key := src.root
+		if src.platform != nil {
+			key = "platform " + src.platform.name
 		}
+		group, ok := byRoot[key]
+		if !ok {
+			group = &capabilitySource{root: src.root, platform: src.platform}
+			byRoot[key] = group
+			roots = append(roots, key)
+		}
+		group.apps = append(group.apps, src.apps...)
 	}
-	return out
+	for _, key := range roots {
+		wg.Add(1)
+		go func(src capabilitySource) {
+			defer wg.Done()
+			sort.Strings(src.apps)
+			c, limit := client(src)
+			d, err := getDescriptor(ctx, c, src.root+wellKnownCapability, limit)
+			version := 0
+			if err == nil {
+				d, version, err = atVersion1Path(d)
+			}
+			took(src, src.root, d, version, err)
+		}(*byRoot[key])
+	}
+	wg.Wait()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].address < out[j].address })
+	return out, !failed
 }
 
-// descriptorAbsent: the address serves no descriptor, or did not answer.
-type descriptorAbsent struct {
-	status int   // what it answered, 0 when it did not
-	err    error // why it did not
+// What a read comes to where it brings no descriptor.
+
+// descriptorNone: the address answered, and serves no descriptor at this
+// path: it knows no such path, or keeps it to itself, or answers something
+// that is no JSON object, as a console does that serves its page for every
+// path it does not know.
+type descriptorNone struct{ status int }
+
+func (e *descriptorNone) Error() string {
+	if e.status == http.StatusOK {
+		return "what it answers for its capability descriptor is no JSON object"
+	}
+	return fmt.Sprintf("it answered %d for its capability descriptor", e.status)
 }
 
-func (e *descriptorAbsent) Error() string {
-	if e.err != nil {
-		return e.err.Error()
-	}
-	return fmt.Sprintf("answered %d for its capability descriptor", e.status)
-}
+// descriptorUnreachable: the address did not answer.
+type descriptorUnreachable struct{ err error }
+
+func (e *descriptorUnreachable) Error() string { return e.err.Error() }
 
 // descriptorRefused: the address answered, and what it serves is not a
 // descriptor portal-api takes.
 type descriptorRefused struct {
-	status int // an answer that is neither a descriptor nor "none here"
+	status int // what it answered where that is why: a redirect, a failure
 	msg    string
 }
 
 func (e *descriptorRefused) Error() string { return e.msg }
 
-// fetchDescriptor reads the descriptor a service serves at base: the path of
-// version 2 first, and the path of version 1 where that answers 404. The
-// version a descriptor is of is decided by where it is served and what it
-// says, together:
-//
-//   - at the path of version 2, one that says capabilityVersion 2 is of
-//     version 2; one that says nothing, or 1, is of version 1; one that says
-//     more is of a version this platform does not know, and is left out;
-//   - at the path of version 1, every descriptor is of version 1 — and one
-//     that says capabilityVersion 2 there is left out: served where an older
-//     platform reads it, its commands would run as bare calls.
-//
-// A redirect is not followed: an address answers for itself, or not at all.
-func fetchDescriptor(ctx context.Context, client *http.Client, base string, limit int64) (Descriptor, int, error) {
-	d, status, err := getDescriptor(ctx, client, base+wellKnownCapabilityV2, limit)
-	switch {
-	case err != nil:
-		return Descriptor{}, 0, err
-	case status == http.StatusOK:
-		switch {
-		case d.CapabilityVersion > capabilityVersion:
-			return Descriptor{}, 0, &descriptorRefused{msg: fmt.Sprintf(
-				"it says capabilityVersion %d, and this platform knows none newer than %d", d.CapabilityVersion, capabilityVersion)}
-		case d.CapabilityVersion == capabilityVersion:
-			d.dropNulls()
-			return d, 2, nil
-		}
-		d.asVersion1()
-		return d, 1, nil
-	case status != http.StatusNotFound:
-		return Descriptor{}, 0, &descriptorRefused{status: status, msg: fmt.Sprintf("the address answered %d at %s", status, wellKnownCapabilityV2)}
-	}
+// servesNone are the answers of an address that serves no descriptor at a
+// path: it knows no such path, it takes no caller there without a sign-in,
+// it takes no GET there, the path is gone.
+var servesNone = map[int]bool{
+	http.StatusNotFound: true, http.StatusUnauthorized: true, http.StatusForbidden: true,
+	http.StatusMethodNotAllowed: true, http.StatusGone: true,
+}
 
-	d, status, err = getDescriptor(ctx, client, base+wellKnownCapability, limit)
+// fetchDescriptor reads the descriptor a service serves: the path of version
+// 2 first, at v2, and the path of version 1, at v1, where the first serves no
+// descriptor — it answers 404, a refusal (401, 403, 405, 410), or something
+// that is no JSON object. An addon written before version 2 answers one of
+// these for a path it never heard of, and is read as it always was.
+//
+// What the path of version 2 answers otherwise is the service's answer, and
+// the path of version 1 does not stand in for it: a JSON object that breaks
+// a rule is left out, a failure is a failure, and a redirect is not followed
+// — an address answers for itself, or not at all.
+//
+// The version a descriptor is of is decided by where it is served and what
+// it says, together (atVersion2Path, atVersion1Path).
+func fetchDescriptor(ctx context.Context, client *http.Client, v2, v1 string, limit int64) (Descriptor, int, error) {
+	d, err := getDescriptor(ctx, client, v2, limit)
+	var none *descriptorNone
 	switch {
-	case err != nil:
+	case err == nil:
+		return atVersion2Path(d)
+	case !errors.As(err, &none):
 		return Descriptor{}, 0, err
-	case status == http.StatusNotFound:
-		return Descriptor{}, 0, &descriptorAbsent{status: status}
-	case status != http.StatusOK:
-		return Descriptor{}, 0, &descriptorRefused{status: status, msg: fmt.Sprintf("the address answered %d at %s", status, wellKnownCapability)}
-	case d.CapabilityVersion >= 2:
+	}
+	if d, err = getDescriptor(ctx, client, v1, limit); err != nil {
+		return Descriptor{}, 0, err
+	}
+	return atVersion1Path(d)
+}
+
+// atVersion2Path settles the version of what the path of version 2 serves:
+// one that says capabilityVersion 2 is of version 2; one that says nothing,
+// or 1, is of version 1; one that says more is of a version this platform
+// does not know, and is left out.
+func atVersion2Path(d Descriptor) (Descriptor, int, error) {
+	switch {
+	case d.CapabilityVersion > capabilityVersion:
+		return Descriptor{}, 0, &descriptorRefused{msg: fmt.Sprintf(
+			"it says capabilityVersion %d, and this platform knows none newer than %d", d.CapabilityVersion, capabilityVersion)}
+	case d.CapabilityVersion == capabilityVersion:
+		d.dropNulls()
+		return d, 2, nil
+	}
+	d.asVersion1()
+	return d, 1, nil
+}
+
+// atVersion1Path settles the version of what the path of version 1 serves:
+// every descriptor there is of version 1 — and one that says
+// capabilityVersion 2 is left out: served where an older platform reads it,
+// its commands would run as bare calls.
+func atVersion1Path(d Descriptor) (Descriptor, int, error) {
+	if d.CapabilityVersion >= 2 {
 		return Descriptor{}, 0, &descriptorRefused{msg: fmt.Sprintf(
 			"it says capabilityVersion %d at the path of version 1 — a descriptor of version 2 is served at %s, beside one of version 1",
 			d.CapabilityVersion, wellKnownCapabilityV2)}
@@ -420,26 +614,49 @@ func fetchDescriptor(ctx context.Context, client *http.Client, base string, limi
 	return d, 1, nil
 }
 
-// getDescriptor makes one read. status is the answer's; the descriptor is
-// decoded only from a 200.
-func getDescriptor(ctx context.Context, client *http.Client, url string, limit int64) (Descriptor, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// getDescriptor makes one read, and decodes a descriptor from a JSON object
+// that holds to what a descriptor must be (checkJSON).
+func getDescriptor(ctx context.Context, client *http.Client, address string, limit int64) (Descriptor, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return Descriptor{}, 0, &descriptorAbsent{err: err}
+		return Descriptor{}, &descriptorUnreachable{err: err}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Descriptor{}, 0, &descriptorAbsent{err: err}
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // the cause, without the address a second time
+		}
+		return Descriptor{}, &descriptorUnreachable{err: err}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return Descriptor{}, resp.StatusCode, nil
+	switch status := resp.StatusCode; {
+	case status == http.StatusOK:
+	case servesNone[status]:
+		return Descriptor{}, &descriptorNone{status: status}
+	case status >= 300 && status < 400:
+		return Descriptor{}, &descriptorRefused{status: status, msg: fmt.Sprintf("the address answered with a redirect (%d), which is not followed", status)}
+	default:
+		return Descriptor{}, &descriptorRefused{status: status, msg: fmt.Sprintf("the address answered %d", status)}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return Descriptor{}, &descriptorUnreachable{err: fmt.Errorf("its answer broke off: %w", err)}
+	}
+	object, err := checkJSON(raw)
+	switch {
+	case !object:
+		return Descriptor{}, &descriptorNone{status: http.StatusOK}
+	case int64(len(raw)) > limit:
+		return Descriptor{}, &descriptorRefused{msg: fmt.Sprintf("it is larger than %d KiB", limit>>10)}
+	case err != nil:
+		return Descriptor{}, &descriptorRefused{msg: err.Error()}
 	}
 	var d Descriptor
-	if err := json.NewDecoder(&limitedReader{r: resp.Body, n: limit}).Decode(&d); err != nil {
-		return Descriptor{}, 0, &descriptorRefused{msg: fmt.Sprintf("what it serves is not a descriptor, or is larger than %d KiB", limit>>10)}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return Descriptor{}, &descriptorRefused{msg: "it is no descriptor: a field of it is not what a descriptor declares"}
 	}
-	return d, http.StatusOK, nil
+	return d, nil
 }
 
 // assembleDocuments holds what was read to the rules of whose descriptor it
@@ -548,22 +765,3 @@ func (rd *readDescriptor) version1Entry() Descriptor {
 // validated where they come from; a redirect would take portal-api somewhere
 // nobody validated.
 func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
-// limitedReader caps how much of a descriptor we will read: a misbehaving
-// service must not be able to balloon the aggregate document.
-type limitedReader struct {
-	r interface{ Read([]byte) (int, error) }
-	n int64
-}
-
-func (l *limitedReader) Read(p []byte) (int, error) {
-	if l.n <= 0 {
-		return 0, http.ErrBodyReadAfterClose
-	}
-	if int64(len(p)) > l.n {
-		p = p[:l.n]
-	}
-	n, err := l.r.Read(p)
-	l.n -= int64(n)
-	return n, err
-}

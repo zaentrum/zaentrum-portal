@@ -661,11 +661,12 @@ func installConflict(p addonPlan, reg registered, replaceAddress bool, platform 
 }
 
 // fetchManifest reads an addon's descriptor from its in-cluster address: the
-// one of version 2 where the addon serves one, else the one of version 1, as
-// discovery reads it (fetchDescriptor). The address is validated exactly like
-// the embed proxy's target — the request never decides where portal-api
-// connects to — and a redirect is not followed: the address a chart's author
-// names answers for itself, or not at all.
+// one of version 2 where the addon serves one, else the one of version 1, by
+// the rule discovery reads by (fetchDescriptor). The address is validated
+// exactly like the embed proxy's target — the request never decides where
+// portal-api connects to — and a redirect is not followed: the address a
+// chart's author names answers for itself, or not at all. Both paths are read
+// under the address as it was typed, its scheme, host and path.
 func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	target, err := embedTarget(proxyURL)
 	if err != nil {
@@ -674,14 +675,20 @@ func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirects}
-	d, _, err := fetchDescriptor(ctx, client, strings.TrimRight(target.String(), "/"), addonDescriptorLimit)
-	var absent *descriptorAbsent
-	var refused *descriptorRefused
+	address, _ := readAddresses(target)
+	d, _, err := fetchDescriptor(ctx, client, address+wellKnownCapabilityV2, address+wellKnownCapability, addonDescriptorLimit)
+	var (
+		none        *descriptorNone
+		unreachable *descriptorUnreachable
+		refused     *descriptorRefused
+	)
 	switch {
-	case errors.As(err, &absent) && absent.err != nil:
-		return Descriptor{}, fmt.Errorf("the addon did not answer at %s: %w", proxyURL, absent.err)
-	case errors.As(err, &absent):
-		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", absent.status)
+	case errors.As(err, &unreachable):
+		return Descriptor{}, fmt.Errorf("the addon did not answer at %s: %w", proxyURL, unreachable.err)
+	case errors.As(err, &none) && none.status != http.StatusOK:
+		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", none.status)
+	case errors.As(err, &none):
+		return Descriptor{}, errors.New("the addon serves no capability descriptor: what it answers is no JSON object — is it a zaentrum addon?")
 	case errors.As(err, &refused) && refused.status != 0:
 		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", refused.status)
 	case err != nil:
