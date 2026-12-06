@@ -296,23 +296,23 @@ func installHost(proxyURL string) string {
 // sameAddress answers whether two install addresses reach the same place:
 // scheme and host compared without case, an explicit default port equal to
 // none, a trailing slash ignored.
-func sameAddress(a, b string) bool {
-	norm := func(s string) string {
-		s = strings.TrimSpace(s)
-		u, err := url.Parse(s)
-		if err != nil || u.Host == "" {
-			return strings.TrimRight(s, "/")
-		}
-		scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
-		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-			port = ""
-		}
-		if port != "" {
-			host = net.JoinHostPort(host, port)
-		}
-		return scheme + "://" + host + strings.TrimRight(u.Path, "/")
+func sameAddress(a, b string) bool { return normalAddress(a) == normalAddress(b) }
+
+// normalAddress is an address as sameAddress compares it.
+func normalAddress(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(s, "/")
 	}
-	return norm(a) == norm(b)
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host + strings.TrimRight(u.Path, "/")
 }
 
 // planComponents validates the declared components, or synthesises the
@@ -660,10 +660,12 @@ func installConflict(p addonPlan, reg registered, replaceAddress bool, platform 
 	return nil
 }
 
-// fetchManifest reads an addon's descriptor from its in-cluster address. The
-// address is validated exactly like the embed proxy's target — the request
-// never decides where portal-api connects to — and a redirect is not followed:
-// the address a chart's author names answers for itself, or not at all.
+// fetchManifest reads an addon's descriptor from its in-cluster address: the
+// one of version 2 where the addon serves one, else the one of version 1, as
+// discovery reads it (fetchDescriptor). The address is validated exactly like
+// the embed proxy's target — the request never decides where portal-api
+// connects to — and a redirect is not followed: the address a chart's author
+// names answers for itself, or not at all.
 func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	target, err := embedTarget(proxyURL)
 	if err != nil {
@@ -671,18 +673,19 @@ func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(target.String(), "/")+wellKnownCapability, nil)
-	resp, err := (&http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirects}).Do(req)
-	if err != nil {
-		return Descriptor{}, fmt.Errorf("the addon did not answer at %s: %w", proxyURL, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", resp.StatusCode)
-	}
-	var d Descriptor
-	if err := json.NewDecoder(&limitedReader{r: resp.Body, n: 256 << 10}).Decode(&d); err != nil {
-		return Descriptor{}, fmt.Errorf("the addon's descriptor is not valid JSON: %w", err)
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirects}
+	d, _, err := fetchDescriptor(ctx, client, strings.TrimRight(target.String(), "/"), addonDescriptorLimit)
+	var absent *descriptorAbsent
+	var refused *descriptorRefused
+	switch {
+	case errors.As(err, &absent) && absent.err != nil:
+		return Descriptor{}, fmt.Errorf("the addon did not answer at %s: %w", proxyURL, absent.err)
+	case errors.As(err, &absent):
+		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", absent.status)
+	case errors.As(err, &refused) && refused.status != 0:
+		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", refused.status)
+	case err != nil:
+		return Descriptor{}, fmt.Errorf("the addon's descriptor is not one the platform takes: %w", err)
 	}
 	return d, nil
 }
@@ -1026,8 +1029,7 @@ func (a *API) addonRows(ctx context.Context, key string) ([]installedAddon, erro
 	}
 	served := map[string]string{} // service → sha256 of the manifest it serves now
 	if len(addons) > 0 {
-		_, descs := a.discover(ctx)
-		for _, d := range descs {
+		for _, d := range a.discover(ctx).descs {
 			_, sum := canonicalManifest(d)
 			served[d.Service] = sum
 		}

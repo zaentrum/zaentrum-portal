@@ -502,11 +502,11 @@ func TestSyncChartAddonsRefusesToTakeOver(t *testing.T) {
 func TestListAddonsMergesChartAddons(t *testing.T) {
 	e := newChartEnv(t)
 	discCache.mu.Lock()
-	discCache.fetched, discCache.doc, discCache.descs = time.Now(), []byte("{}"), nil
+	discCache.fetched, discCache.found = time.Now(), &discovered{v1: []byte("{}"), v2: []byte("{}")}
 	discCache.mu.Unlock()
 	t.Cleanup(func() {
 		discCache.mu.Lock()
-		discCache.fetched, discCache.doc, discCache.descs = time.Time{}, nil, nil
+		discCache.fetched, discCache.found = time.Time{}, nil
 		discCache.mu.Unlock()
 	})
 

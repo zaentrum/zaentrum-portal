@@ -788,11 +788,11 @@ func TestListAddons(t *testing.T) {
 	list := func(served ...Descriptor) []installedAddon {
 		t.Helper()
 		discCache.mu.Lock()
-		discCache.fetched, discCache.doc, discCache.descs = time.Now(), []byte("{}"), served
+		discCache.fetched, discCache.found = time.Now(), &discovered{v1: []byte("{}"), v2: []byte("{}"), descs: served}
 		discCache.mu.Unlock()
 		t.Cleanup(func() {
 			discCache.mu.Lock()
-			discCache.fetched, discCache.doc, discCache.descs = time.Time{}, nil, nil
+			discCache.fetched, discCache.found = time.Time{}, nil
 			discCache.mu.Unlock()
 		})
 		rec := httptest.NewRecorder()

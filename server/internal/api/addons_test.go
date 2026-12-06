@@ -165,8 +165,8 @@ func TestFetchManifestDoesNotFollowRedirects(t *testing.T) {
 	if _, err := fetchManifest(context.Background(), addr); err == nil || !strings.Contains(err.Error(), "302") {
 		t.Errorf("fetchManifest = %v, want the redirect refused", err)
 	}
-	if descs := collectDescriptors(context.Background(), []string{addr}); len(descs) != 0 {
-		t.Errorf("discovery collected %v through a redirect", descs)
+	if read := readDescriptors(context.Background(), []capabilitySource{{address: addr, apps: []string{"sample"}}}, &discoveryNotes{}); len(read) != 0 {
+		t.Errorf("discovery read %v through a redirect", read)
 	}
 	if n := hits.Load(); n != 0 {
 		t.Errorf("the redirect target was reached %d times", n)
