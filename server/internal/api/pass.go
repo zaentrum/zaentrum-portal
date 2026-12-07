@@ -69,12 +69,18 @@ func (a *API) passKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 // passIssuer is a pass's iss: the platform's public origin, as portal-api
-// knows it, followed by /api/portal. It is PORTAL_PUBLIC_URL's origin where
-// that is given, and else the origin the request the call serves came to.
+// knows it, followed by /api/portal. It is PORTAL_PUBLIC_URL's origin, which
+// the operator always gives portal-api: where it is given, nothing of the
+// request chooses it, its Host header least of all. Only a portal-api run
+// outside the operator, without it, takes the origin the request the call
+// serves came to, and says so in its log once.
 func (a *API) passIssuer(r *http.Request) string {
 	if u, ok := a.publicAddress(); ok {
 		return u.Scheme + "://" + u.Host + "/api/portal"
 	}
+	a.issuerFallback.Do(func() {
+		log.Printf("pass: no public address (PORTAL_PUBLIC_URL) — a pass names the origin each request came to as its issuer; the operator gives portal-api the platform's own")
+	})
 	return schemeOf(r) + "://" + r.Host + "/api/portal"
 }
 

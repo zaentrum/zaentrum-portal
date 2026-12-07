@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -74,8 +75,10 @@ type API struct {
 	alerts     alertStore
 	alertWatch alertWatch
 	// pass is the key portal-api signs an addon's passes with, and the set
-	// of keys it publishes (pass.go).
-	pass *pass.Keeper
+	// of keys it publishes (pass.go); issuerFallback says once that a pass's
+	// issuer is the request's origin, without PORTAL_PUBLIC_URL.
+	pass           *pass.Keeper
+	issuerFallback sync.Once
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
 }

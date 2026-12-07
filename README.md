@@ -156,8 +156,9 @@ what an addon adds to the apps (chino, chapter 19) is read at the addon by porta
 the person who asks. each such call carries a pass of portal-api's own as its bearer, in
 place of the person's token, which never reaches the addon on those calls: nothing of the
 person's request goes with it. a pass is a JWT signed with ES256 that names `iss` (the
-platform's public origin, `PORTAL_PUBLIC_URL`, else the origin the request came to, then
-`/api/portal`), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
+platform's public origin, `PORTAL_PUBLIC_URL`, which the operator always gives, then
+`/api/portal`; nothing of a request chooses it — only a portal-api run without it takes the
+origin each request came to, and says so in its log once), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
 person who holds the platform's admin role, whichever app they signed in through, else
 `user`), `iat` and `exp`, 60 seconds apart, and nothing else. the app proxy is as it was:
 an addon's console and its commands still get the person's token.

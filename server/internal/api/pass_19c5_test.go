@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -322,5 +324,41 @@ func TestRC19C5WithoutAKeyNoAddonIsCalled(t *testing.T) {
 	}
 	if got := received(); len(got) != 0 {
 		t.Errorf("the addon was called %d times without a pass", len(got))
+	}
+}
+
+// 19.C5: where portal-api is given the platform's public address, a pass's
+// issuer is its origin, whatever the request that the call serves says: its
+// Host header, a forwarded host or scheme. Without it — a portal-api run
+// outside the operator — the issuer is the origin the request came to.
+func TestRC19C5AnIssuerGivenIsNeverTheRequestsHost(t *testing.T) {
+	e := newTokenEnv(t)
+	withPassKey(t, e)
+	issuer := func(host string, headers map[string]string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/portal/contributions/chino", nil)
+		r.Host = host
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		return e.api.passIssuer(r)
+	}
+	e.api.cfg.PublicURL = "https://media.example.org/portal/"
+	for _, host := range []string{"media.example.org", "elsewhere.example.net", "evil.example.com:8443", ""} {
+		got := issuer(host, map[string]string{"X-Forwarded-Host": "forged.example.com", "X-Forwarded-Proto": "http"})
+		if got != "https://media.example.org/api/portal" {
+			t.Errorf("Host %q: the issuer is %q", host, got)
+		}
+	}
+	e.api.cfg.PublicURL = ""
+	var said bytes.Buffer
+	log.SetOutput(&said)
+	defer log.SetOutput(os.Stderr)
+	if got := issuer("media.example.org", map[string]string{"X-Forwarded-Proto": "https"}); got != "https://media.example.org/api/portal" {
+		t.Errorf("without a public address: %q", got)
+	}
+	issuer("media.example.org", nil)
+	if n := strings.Count(said.String(), "PORTAL_PUBLIC_URL"); n != 1 {
+		t.Errorf("the log says it %d times, once: %q", n, said.String())
 	}
 }

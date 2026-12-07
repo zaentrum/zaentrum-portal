@@ -136,8 +136,8 @@ type Config struct {
 	// any Secret.
 	MailSecret string // PORTAL_MAIL_SECRET
 	// PublicURL is the platform's public address, which the links in a mail
-	// start with; its host names the platform in a mail. A pass names it, as
-	// its issuer, where it is given.
+	// start with; its host names the platform in a mail. A pass names its
+	// origin as its issuer. The operator always gives it, mail or not.
 	PublicURL string // PORTAL_PUBLIC_URL
 
 	// PassKeyFile is the file of the key portal-api signs an addon's passes
