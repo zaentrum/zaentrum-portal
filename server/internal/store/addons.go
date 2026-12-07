@@ -184,7 +184,10 @@ func keptContributions(ctx context.Context, tx pgx.Tx, key string) ([]model.Addo
 }
 
 // switched gives each contribution its switch: off where its key is among
-// those the addon's row keeps as off, and else on.
+// those the addon's row keeps as off, and else on. A writer that knows no
+// switches leaves the keys as they are, so a contribution it drops and adds
+// again comes back off where it was off: off is the safe direction, and the
+// next write that knows switches drops a key the manifest no longer declares.
 func switched(contributions []model.AddonContribution, off []string) []model.AddonContribution {
 	for i := range contributions {
 		contributions[i].On = !slices.Contains(off, contributions[i].Key)
@@ -200,6 +203,12 @@ var ErrNoContribution = errors.New("the addon adds no contribution of that key t
 // the registry keeps of the addon: what the admin was shown is not what the
 // addon adds to the apps now, and nothing is approved.
 var ErrManifestChanged = errors.New("the addon's manifest is not the one named")
+
+// ErrWaitingChanged is an approval that names another fingerprint of what
+// waits than what waits now (model.WaitingFingerprint), under the same
+// manifest: the addon was removed and installed again, or a chart addon
+// upgraded and rolled back, since the list. Nothing is approved.
+var ErrWaitingChanged = errors.New("what waits is not what the fingerprint named")
 
 // SetContributionOn switches one contribution of an addon on or off (19.4.4),
 // and answers what the addon adds to the apps after it. Nothing else of any
@@ -220,20 +229,36 @@ func (s *Store) SetContributionOn(ctx context.Context, addon, key string, on boo
 // ApproveWaiting approves the contributions of an addon that wait — every one,
 // or with key only that one — as the manifest the registry keeps declares
 // them (model.ApproveWaiting), and answers what the addon adds to the apps
-// after it. manifestSHA names the manifest the admin was shown them for: where
-// the registry keeps another, nothing is approved, ErrManifestChanged.
+// after it and the keys it approved, none where nothing waited. manifestSHA
+// names the manifest the admin was shown them for, and waitingSHA the
+// fingerprint of what waited there, of key alone where it names one
+// (model.WaitingFingerprint): where the registry keeps another manifest,
+// nothing is approved, ErrManifestChanged; where what waits now is not what
+// the fingerprint names, nothing is approved either, ErrWaitingChanged.
 // ErrNotFound where the registry holds no such addon, ErrNoContribution where
 // it adds no contribution of key.
-func (s *Store) ApproveWaiting(ctx context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error) {
-	return s.changeContributions(ctx, addon, func(kept string, contributions []model.AddonContribution) ([]model.AddonContribution, error) {
-		if manifestSHA != kept {
+func (s *Store) ApproveWaiting(ctx context.Context, addon, manifestSHA, waitingSHA, key string) ([]model.AddonContribution, []string, error) {
+	approved := []string{}
+	after, err := s.changeContributions(ctx, addon, func(kept string, contributions []model.AddonContribution) ([]model.AddonContribution, error) {
+		switch {
+		case manifestSHA != kept:
 			return nil, ErrManifestChanged
-		}
-		if key != "" && !slices.ContainsFunc(contributions, func(c model.AddonContribution) bool { return c.Key == key }) {
+		case key != "" && !slices.ContainsFunc(contributions, func(c model.AddonContribution) bool { return c.Key == key }):
 			return nil, ErrNoContribution
+		case waitingSHA != model.WaitingFingerprint(contributions, key):
+			return nil, ErrWaitingChanged
+		}
+		for _, c := range contributions {
+			if (key == "" || c.Key == key) && model.Waits(c) {
+				approved = append(approved, c.Key)
+			}
 		}
 		return model.ApproveWaiting(contributions, key), nil
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return after, approved, nil
 }
 
 // changeContributions changes what an addon adds to the apps, as it holds for

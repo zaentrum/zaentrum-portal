@@ -84,7 +84,7 @@ type addonStore interface {
 	InstallAddon(ctx context.Context, in store.AddonInstall) ([]model.AddonContribution, error)
 	RemoveAddon(ctx context.Context, key, declaredSpace string) (store.AddonRemoval, error)
 	SetContributionOn(ctx context.Context, addon, key string, on bool) ([]model.AddonContribution, error)
-	ApproveWaiting(ctx context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error)
+	ApproveWaiting(ctx context.Context, addon, manifestSHA, waitingSHA, key string) ([]model.AddonContribution, []string, error)
 	SetRegistrationError(ctx context.Context, name, msg string) error
 	RegistrationErrors(ctx context.Context) (map[string]string, error)
 }
@@ -208,6 +208,7 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				// an admin's approval of what waits — see switches.go.
 				ar.Get("/contributions", a.listContributions)
 				ar.Get("/addons/{addon}/contributions", a.getAddonContributions)
+				ar.Get("/addons/{addon}/contributions/{key}", a.getContribution)
 				ar.Patch("/addons/{addon}/contributions/{key}", a.switchContribution)
 				ar.Post("/addons/{addon}/contributions/approve", a.approveContributions)
 

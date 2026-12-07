@@ -9,7 +9,9 @@
 -- switch every one on again. It writes the addon's row by its columns, and
 -- leaves this one as it is. A contribution the manifest no longer declares
 -- loses its switch at the next write that knows switches; one an addon adds
--- anew is on. Removing the addon removes its row, and its switches with it.
+-- anew is on. One such a writer drops and adds again before then comes back
+-- off where it was off: off is the safe direction. Removing the addon removes
+-- its row, and its switches with it.
 --
 -- Idempotent: applied on every boot.
 

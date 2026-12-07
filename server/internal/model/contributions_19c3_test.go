@@ -2,6 +2,7 @@ package model
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +108,50 @@ func TestRC19C3ApproveWaitingApprovesWhatWaitsAsItIsNow(t *testing.T) {
 	}
 	if kept[2].Approved {
 		t.Errorf("an approval writes a list of its own, and leaves the one it read: %+v", kept[2])
+	}
+}
+
+// 19.C3, the review: the fingerprint of what waits is of each waiting one's
+// key, slot, handover and role, whatever their order, and of nothing else:
+// not of what is approved, nor of a switch.
+func TestRC19C3TheFingerprintOfWhatWaits(t *testing.T) {
+	find := AddonContribution{Key: "find", Slot: "search.group", Handed: []string{"search.words"}}
+	like := AddonContribution{Key: "like", Slot: "title.section", Handed: []string{"title.kind", "title.tmdb"}, Role: ContributionForAdmins}
+	page := AddonContribution{Key: "discover", Slot: "page"}
+	waiting := ApproveContributions(nil, []AddonContribution{find, like, page}, false)
+	all := WaitingFingerprint(waiting, "")
+	if len(all) != 64 || strings.Trim(all, "0123456789abcdef") != "" {
+		t.Fatalf("SHA-256 in lowercase hexadecimal: %q", all)
+	}
+
+	reordered := ApproveContributions(nil, []AddonContribution{page, {Key: "like", Slot: "title.section", Handed: []string{"title.tmdb", "title.kind"}, Role: "admin"}, find}, false)
+	if WaitingFingerprint(reordered, "") != all {
+		t.Error("the same waiting ones in another order are the same")
+	}
+	switched := slices.Clone(waiting)
+	switched[0].On = false
+	if WaitingFingerprint(switched, "") != all {
+		t.Error("a switch is no part of it")
+	}
+
+	for name, changed := range map[string]AddonContribution{
+		"another slot":      {Key: "like", Slot: "page", Handed: like.Handed, Role: like.Role},
+		"handed more":       {Key: "like", Slot: like.Slot, Handed: []string{"title.kind", "title.tmdb", "title.imdb"}, Role: like.Role},
+		"another role":      {Key: "like", Slot: like.Slot, Handed: like.Handed, Role: ContributionForUsers},
+		"under another key": {Key: "liked", Slot: like.Slot, Handed: like.Handed, Role: like.Role},
+	} {
+		if WaitingFingerprint(ApproveContributions(nil, []AddonContribution{find, changed, page}, false), "") == all {
+			t.Errorf("%s, it is another", name)
+		}
+	}
+
+	// What is approved is no part of it; one more that waits is.
+	findApproved := ApproveWaiting(waiting, "find")
+	if WaitingFingerprint(findApproved, "") == all || WaitingFingerprint(findApproved, "like") != WaitingFingerprint(waiting, "like") {
+		t.Error("an approved one leaves what waits, and the others stay as they were")
+	}
+	none := WaitingFingerprint(nil, "")
+	if WaitingFingerprint(ApproveWaiting(waiting, ""), "") != none || WaitingFingerprint(findApproved, "find") != none {
+		t.Error("nothing waiting is one fingerprint, of no contribution")
 	}
 }

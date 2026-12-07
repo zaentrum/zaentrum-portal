@@ -417,10 +417,12 @@ export interface AppContribution {
 }
 // AddonContribution is one contribution as settings, addons lists it (mirror
 // contributionRow in server/internal/api/switches.go): as the check lists it,
-// with the addon's key and its switch.
+// with the addon's key, its switch, and the fingerprint of what of it waits,
+// which its approve names.
 export interface AddonContribution extends AppContribution {
   addon: string;
   on: boolean;
+  waitingSha256?: string;
 }
 export interface RemoveResult {
   removed: { tiles: number; rows: number; space: string };

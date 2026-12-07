@@ -341,7 +341,7 @@ const exampleManifestSha256 = '5'.repeat(64);
 // page for the admins is switched off. A switch and an approval change it;
 // with the cookie mock-contributions=changed, an approval is refused as one
 // of a list whose addon was refreshed since.
-const exampleContributions = exampleAdds(false).map((c) => ({ ...c, addon: 'example', on: c.key !== 'discover' }));
+const exampleContributions = exampleAdds(false).map((c) => ({ ...c, addon: 'example', on: c.key !== 'discover', waitingSha256: '6'.repeat(64) }));
 const contributionsMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-contributions=([a-z]*)/)?.[1] ?? '';
 const addons = [
   {
@@ -1167,7 +1167,7 @@ createServer(async (req, res) => {
     const [, key, rest] = contributionsAt.map((p) => (p === undefined ? p : decodeURIComponent(p)));
     const a = addons.find((x) => x.key === key);
     if (!a) return text(res, 404, `no addon "${key}" is installed`);
-    const list = () => ({ addon: a.key, manifestSha256: a.manifestSha256 ?? '', contributions: a.contributions });
+    const list = () => ({ addon: a.key, manifestSha256: a.manifestSha256 ?? '', waitingSha256: '6'.repeat(64), contributions: a.contributions });
     if (!rest && req.method === 'GET') {
       const all = list();
       return json(res, 200, searchParams.get('waits') === 'true' ? { ...all, contributions: all.contributions.filter((c) => c.waits) } : all);
@@ -1180,8 +1180,9 @@ createServer(async (req, res) => {
       if (body.key && !a.contributions.some((c) => c.key === body.key)) {
         return text(res, 404, `the addon "${a.key}" adds no contribution "${body.key}" to the apps`);
       }
-      for (const c of a.contributions) if (!body.key || c.key === body.key) c.waits = false;
-      return json(res, 200, list());
+      const approved = a.contributions.filter((c) => c.waits && (!body.key || c.key === body.key));
+      for (const c of approved) c.waits = false;
+      return json(res, 200, { ...list(), approved: approved.map((c) => c.key) });
     }
     if (rest && req.method === 'PATCH') {
       const c = a.contributions.find((x) => x.key === rest);

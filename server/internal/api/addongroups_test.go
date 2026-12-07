@@ -526,16 +526,28 @@ func (f *fakeAddonStore) SetContributionOn(_ context.Context, addon, key string,
 	})
 }
 
-func (f *fakeAddonStore) ApproveWaiting(_ context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error) {
-	return f.changeContributions(addon, func(ad model.Addon) ([]model.AddonContribution, error) {
-		if manifestSHA != ad.ManifestSHA256 {
+func (f *fakeAddonStore) ApproveWaiting(_ context.Context, addon, manifestSHA, waitingSHA, key string) ([]model.AddonContribution, []string, error) {
+	approved := []string{}
+	after, err := f.changeContributions(addon, func(ad model.Addon) ([]model.AddonContribution, error) {
+		switch {
+		case manifestSHA != ad.ManifestSHA256:
 			return nil, store.ErrManifestChanged
-		}
-		if key != "" && !slices.ContainsFunc(ad.Contributions, func(c model.AddonContribution) bool { return c.Key == key }) {
+		case key != "" && !slices.ContainsFunc(ad.Contributions, func(c model.AddonContribution) bool { return c.Key == key }):
 			return nil, store.ErrNoContribution
+		case waitingSHA != model.WaitingFingerprint(ad.Contributions, key):
+			return nil, store.ErrWaitingChanged
+		}
+		for _, c := range ad.Contributions {
+			if (key == "" || c.Key == key) && model.Waits(c) {
+				approved = append(approved, c.Key)
+			}
 		}
 		return model.ApproveWaiting(ad.Contributions, key), nil
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return after, approved, nil
 }
 
 func (f *fakeAddonStore) changeContributions(addon string, change func(model.Addon) ([]model.AddonContribution, error)) ([]model.AddonContribution, error) {

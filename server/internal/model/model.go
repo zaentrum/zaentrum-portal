@@ -7,9 +7,12 @@
 package model
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -272,6 +275,41 @@ func Answerable(kept, now AddonContribution) bool {
 	return kept.On && CountsAsApproved(kept, now)
 }
 
+// Waits reports whether a contribution the registry keeps, as it holds for
+// the manifest now, waits for an admin's approval.
+func Waits(c AddonContribution) bool {
+	return !CountsAsApproved(c, c)
+}
+
+// WaitingFingerprint is the fingerprint of what of an addon's contributions
+// waits for approval — every one, or with key only the one of that key, which
+// is none where it doesn't wait: the SHA-256, in lowercase hexadecimal, of
+// each waiting one's key, slot, handover and role, in a canonical form. A
+// list that shows what waits answers it, and an approval names it: where what
+// waits is no longer what the list showed, under the same manifest too — the
+// addon removed and installed again, a chart addon's upgrade and its rollback
+// — nothing is approved.
+func WaitingFingerprint(kept []AddonContribution, key string) string {
+	type waiting struct {
+		Key    string   `json:"key"`
+		Slot   string   `json:"slot"`
+		Handed []string `json:"handed"`
+		Role   string   `json:"role"`
+	}
+	all := []waiting{}
+	for _, c := range kept {
+		if (key == "" || c.Key == key) && Waits(c) {
+			handed := append([]string{}, c.Handed...)
+			slices.Sort(handed)
+			all = append(all, waiting{Key: c.Key, Slot: c.Slot, Handed: handed, Role: ContributionRole(c.Role)})
+		}
+	}
+	slices.SortFunc(all, func(a, b waiting) int { return strings.Compare(a.Key, b.Key) })
+	canonical, _ := json.Marshal(all)
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
+}
+
 // ApproveWaiting is an admin's approval of the contributions of an addon that
 // wait, of what the registry keeps of them as they hold for the manifest now
 // (19.4.3, 19.4.4): each that waits is approved in its slot, with what it is
@@ -283,7 +321,7 @@ func ApproveWaiting(kept []AddonContribution, key string) []AddonContribution {
 	for _, c := range kept {
 		c.Handed = append([]string{}, c.Handed...)
 		c.ApprovedHanded = append([]string{}, c.ApprovedHanded...)
-		if (key == "" || c.Key == key) && !CountsAsApproved(c, c) {
+		if (key == "" || c.Key == key) && Waits(c) {
 			c.Role = ContributionRole(c.Role)
 			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = c.Slot, append([]string{}, c.Handed...), c.Role
 			c.Approved = c.covers(c)

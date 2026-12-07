@@ -145,7 +145,7 @@ test('19.C2: confirming the check installs from the address and into the space i
 
 // As settings, addons lists an installed addon's (server/internal/api/switches.go).
 const listed: AddonContribution = { ...find, addon: 'requests', on: true };
-const waitsListed: AddonContribution = { ...asked, addon: 'requests', on: false };
+const waitsListed: AddonContribution = { ...asked, addon: 'requests', on: false, waitingSha256: 'd'.repeat(64) };
 
 test('19.C3: an installed addon lists each contribution with its switch, and approve while it waits, in the Words', () => {
   assert.equal(APPROVE, 'approve');
@@ -159,7 +159,7 @@ test('19.C3: an installed addon lists each contribution with its switch, and app
   assert.deepEqual(withAddonDefaults({ key: 'example' }).contributions, []);
 });
 
-test('19.C3: a switch changes that contribution alone, and approve names the manifest the list showed', () => {
+test('19.C3: a switch changes that contribution alone, and approve names the manifest and what waited, as the list showed them', () => {
   const hash = 'c'.repeat(64);
   const off = switchCall(listed, false);
   assert.equal(off.path, '/addons/requests/contributions/find');
@@ -169,7 +169,8 @@ test('19.C3: a switch changes that contribution alone, and approve names the man
   const approve = approveCall({ key: 'requests', manifestSha256: hash }, waitsListed);
   assert.equal(approve.path, '/addons/requests/contributions/approve');
   assert.equal(approve.init.method, 'POST');
-  assert.deepEqual(JSON.parse(String(approve.init.body)), { manifestSha256: hash, key: 'asked' });
+  // ...and the fingerprint of what of that contribution waited, as its row showed it.
+  assert.deepEqual(JSON.parse(String(approve.init.body)), { manifestSha256: hash, waitingSha256: 'd'.repeat(64), key: 'asked' });
   // A key is one segment of the address.
   assert.equal(switchCall({ addon: 'a b', key: 'find' }, true).path, '/addons/a%20b/contributions/find');
 });

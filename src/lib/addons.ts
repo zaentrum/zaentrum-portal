@@ -151,15 +151,19 @@ export function switchCall(c: Pick<AddonContribution, 'addon' | 'key'>, on: bool
 }
 
 // approveCall is the call behind approve: it approves that contribution as
-// the list showed it, naming the manifest the list holds for, so one that
-// changed since is refused rather than approved.
+// the list showed it, naming the manifest the list holds for and the
+// fingerprint of what of that contribution waited there, so one that changed
+// since — under the same manifest too — is refused rather than approved.
 export function approveCall(
   addon: Pick<InstalledAddon, 'key' | 'manifestSha256'>,
-  c: Pick<AddonContribution, 'key'>,
+  c: Pick<AddonContribution, 'key' | 'waitingSha256'>,
 ): { path: string; init: RequestInit } {
   return {
     path: `${contributionsPath(addon.key)}/approve`,
-    init: { method: 'POST', body: JSON.stringify({ manifestSha256: addon.manifestSha256 ?? '', key: c.key }) },
+    init: {
+      method: 'POST',
+      body: JSON.stringify({ manifestSha256: addon.manifestSha256 ?? '', waitingSha256: c.waitingSha256 ?? '', key: c.key }),
+    },
   };
 }
 

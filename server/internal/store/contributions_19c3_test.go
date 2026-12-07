@@ -118,6 +118,16 @@ func TestRC19C3TheSwitchesOutliveARefreshAndAnOlderWriter(t *testing.T) {
 	if c := contributionsByKey(t, st, "requests")["find"]; c.On {
 		t.Errorf("an older writer's rows leave find off: %+v", c)
 	}
+	// The older writer drops find, and adds it again: it comes back off, the
+	// safe direction.
+	exec(t, st, `DELETE FROM addon_contributions WHERE addon_key = 'requests' AND key = 'find'`)
+	exec(t, st, `UPDATE addons SET manifest = $1, manifest_sha256 = 'h2b' WHERE key = 'requests'`, string(requestsManifest(likeStored+","+pageStored)))
+	exec(t, st, `INSERT INTO addon_contributions (addon_key, key, slot, handed, role, approved, approved_slot, approved_handed, approved_role, ord) VALUES
+		('requests', 'find', 'search.group', '{search.words}', 'user', false, '', '{}', '', 3)`)
+	exec(t, st, `UPDATE addons SET manifest = $1, manifest_sha256 = 'h2c' WHERE key = 'requests'`, string(requestsManifest(findStored+","+likeStored+","+pageStored)))
+	if c := contributionsByKey(t, st, "requests")["find"]; c.On {
+		t.Errorf("dropped and added again by an older writer, find comes back off: %+v", c)
+	}
 	if err := st.ReconcileContributions(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -139,10 +149,21 @@ func TestRC19C3TheSwitchesOutliveARefreshAndAnOlderWriter(t *testing.T) {
 	}
 }
 
+// shown is the fingerprint a list shows of what of an addon waits, of key's
+// alone where it names one.
+func shown(t *testing.T, st *Store, key string) string {
+	t.Helper()
+	ad, err := st.GetAddon(context.Background(), "requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model.WaitingFingerprint(ad.Contributions, key)
+}
+
 // 19.C3, 19.4.3 and 19.4.4: an admin approves what waits in settings, addons
 // or with zae portal contributions approve: as the manifest the registry
-// keeps declares it now, for the manifest the list showed. Named by another
-// manifest, nothing is approved.
+// keeps declares it now, for the manifest and what waited as the list showed
+// them. Named by another manifest, nothing is approved.
 func TestRC19C3ApproveFromWaiting(t *testing.T) {
 	st, ctx := migrated(t)
 	if _, err := st.InstallAddon(ctx, switchesInstall("h1", false, findStored, likeStored, pageStored)); err != nil {
@@ -167,15 +188,15 @@ func TestRC19C3ApproveFromWaiting(t *testing.T) {
 		t.Fatalf("each waits: %v", w)
 	}
 
-	if _, err := st.ApproveWaiting(ctx, "requests", "h0", "find"); !errors.Is(err, ErrManifestChanged) {
+	if _, _, err := st.ApproveWaiting(ctx, "requests", "h0", shown(t, st, "find"), "find"); !errors.Is(err, ErrManifestChanged) {
 		t.Errorf("another manifest than the one kept: %v", err)
 	}
 	if w := waiting(); len(w) != 3 {
 		t.Errorf("nothing is approved: %v", w)
 	}
 
-	if _, err := st.ApproveWaiting(ctx, "requests", "h1", "like"); err != nil {
-		t.Fatalf("approve like: %v", err)
+	if _, approved, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, "like"), "like"); err != nil || !slices.Equal(approved, []string{"like"}) {
+		t.Fatalf("approve like: %v, %v", approved, err)
 	}
 	if w := waiting(); !slices.Equal(w, []string{"find", "discover"}) {
 		t.Errorf("like alone is approved: %v", w)
@@ -185,9 +206,9 @@ func TestRC19C3ApproveFromWaiting(t *testing.T) {
 		t.Errorf("approved as the manifest declares it, and on: %+v", c)
 	}
 
-	after, err := st.ApproveWaiting(ctx, "requests", "h1", "")
-	if err != nil || len(after) != 3 {
-		t.Fatalf("approve what waits: %+v, %v", after, err)
+	after, approved, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, ""), "")
+	if err != nil || len(after) != 3 || !slices.Equal(approved, []string{"find", "discover"}) {
+		t.Fatalf("approve what waits: %+v, %v, %v", after, approved, err)
 	}
 	if w := waiting(); len(w) != 0 {
 		t.Errorf("what waited is approved: %v", w)
@@ -196,10 +217,15 @@ func TestRC19C3ApproveFromWaiting(t *testing.T) {
 		t.Errorf("an approval leaves the switch as it is: %+v", c)
 	}
 
-	if _, err := st.ApproveWaiting(ctx, "requests", "h1", "nope"); !errors.Is(err, ErrNoContribution) {
+	// Nothing waits: an approval of what the list showed, nothing, approves
+	// nothing, and says so.
+	if _, approved, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, ""), ""); err != nil || len(approved) != 0 {
+		t.Errorf("nothing waits, nothing is approved: %v, %v", approved, err)
+	}
+	if _, _, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, ""), "nope"); !errors.Is(err, ErrNoContribution) {
 		t.Errorf("a key the addon doesn't add: %v", err)
 	}
-	if _, err := st.ApproveWaiting(ctx, "nobody", "h1", ""); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.ApproveWaiting(ctx, "nobody", "h1", shown(t, st, ""), ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an addon that isn't installed: %v", err)
 	}
 
@@ -207,12 +233,86 @@ func TestRC19C3ApproveFromWaiting(t *testing.T) {
 	// and the approval is of the manifest kept.
 	exec(t, st, `UPDATE addons SET manifest = $1, manifest_sha256 = 'h2' WHERE key = 'requests'`,
 		string(requestsManifest(`{"key":"find","slot":"title.section","params":[{"name":"id","from":"title.id"}]}`)))
-	if _, err := st.ApproveWaiting(ctx, "requests", "h1", ""); !errors.Is(err, ErrManifestChanged) {
+	if _, _, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, ""), ""); !errors.Is(err, ErrManifestChanged) {
 		t.Errorf("the list showed another manifest: %v", err)
 	}
-	if after, err := st.ApproveWaiting(ctx, "requests", "h2", ""); err != nil || len(after) != 1 || after[0].ApprovedSlot != "title.section" || !after[0].Approved {
+	if after, _, err := st.ApproveWaiting(ctx, "requests", "h2", shown(t, st, ""), ""); err != nil || len(after) != 1 || after[0].ApprovedSlot != "title.section" || !after[0].Approved {
 		t.Errorf("find, moved, is approved where it goes now: %+v, %v", after, err)
 	}
+}
+
+// 19.C3, the review's probes: under the same manifest, what waits may not be
+// what the list showed — the addon removed and installed again, or a chart
+// addon upgraded and rolled back, between the list and the approval. The
+// approval names the fingerprint of what the list showed waiting, and
+// approves nothing where what waits now is another.
+func TestRC19C3AnApprovalApprovesOnlyWhatTheListShowedWaiting(t *testing.T) {
+	waiting := func(st *Store) (out []string) {
+		ad, err := st.GetAddon(context.Background(), "requests")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range ad.Contributions {
+			if model.Waits(c) {
+				out = append(out, c.Key)
+			}
+		}
+		return out
+	}
+
+	t.Run("removed and installed again", func(t *testing.T) {
+		st, ctx := migrated(t)
+		if _, err := st.InstallAddon(ctx, switchesInstall("h1", true, findStored, likeStored)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.InstallAddon(ctx, switchesInstall("h2", false, findStored, likeStored, pageStored)); err != nil {
+			t.Fatal(err)
+		}
+		listed := shown(t, st, "") // discover waits
+		if _, err := st.RemoveAddon(ctx, "requests", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.InstallAddon(ctx, switchesInstall("h2", false, findStored, likeStored, pageStored)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.ApproveWaiting(ctx, "requests", "h2", listed, ""); !errors.Is(err, ErrWaitingChanged) {
+			t.Errorf("find and like wait now, which the list never showed: %v", err)
+		}
+		if w := waiting(st); !slices.Equal(w, []string{"find", "like", "discover"}) {
+			t.Errorf("nothing is approved: %v", w)
+		}
+	})
+
+	t.Run("a chart's upgrade and its rollback", func(t *testing.T) {
+		st, ctx := migrated(t)
+		if _, err := st.InstallAddon(ctx, switchesInstall("h1", true, findStored, likeStored)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetContributionOn(ctx, "requests", "like", false); err != nil {
+			t.Fatal(err)
+		}
+		listed := shown(t, st, "") // nothing waits
+		// The upgrade drops find and like; the rollback brings them back new.
+		if _, err := st.InstallAddon(ctx, switchesInstall("h2", false, pageStored)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.InstallAddon(ctx, switchesInstall("h1", false, findStored, likeStored)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.ApproveWaiting(ctx, "requests", "h1", listed, ""); !errors.Is(err, ErrWaitingChanged) {
+			t.Errorf("find and like wait now, which the list never showed: %v", err)
+		}
+		if w := waiting(st); !slices.Equal(w, []string{"find", "like"}) {
+			t.Errorf("nothing is approved: %v", w)
+		}
+		// The portal's approve of one names what of that one it showed.
+		if _, _, err := st.ApproveWaiting(ctx, "requests", "h1", listed, "like"); !errors.Is(err, ErrWaitingChanged) {
+			t.Errorf("like waits now, which the list showed approved: %v", err)
+		}
+		if _, approved, err := st.ApproveWaiting(ctx, "requests", "h1", shown(t, st, "like"), "like"); err != nil || !slices.Equal(approved, []string{"like"}) {
+			t.Errorf("listed again, like is approved: %v, %v", approved, err)
+		}
+	})
 }
 
 // 19.C3, 19.4.4: removing the addon removes its contributions, with their
@@ -235,7 +335,7 @@ func TestRC19C3RemovingTheAddonRemovesItsContributions(t *testing.T) {
 	if _, err := st.SetContributionOn(ctx, "requests", "find", true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("there is nothing left to switch: %v", err)
 	}
-	if _, err := st.ApproveWaiting(ctx, "requests", "h1", ""); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.ApproveWaiting(ctx, "requests", "h1", model.WaitingFingerprint(nil, ""), ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("nor to approve: %v", err)
 	}
 
