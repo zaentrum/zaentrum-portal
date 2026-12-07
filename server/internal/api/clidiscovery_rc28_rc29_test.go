@@ -361,13 +361,13 @@ func TestRC29AFaultInOneDescriptorsReadIsThatDescriptorsAlone(t *testing.T) {
 }
 
 // badKeys are keys that are no one segment of a path.
-var badKeys = []string{"a/b", "..", ".", "a b", "%2e", "a%2fb", "café", "a\u0001b", "a\\b", "a\u007fb", "a​b", ""}
+var badKeys = []string{"a/b", "..", ".", "a b", "%2e", "a%2fb", "caf\u00e9", "a\u0001b", "a\\b", "a\u007fb", "a\u200bb", "a?b", "a#b", "a;b", "a;v=1", ""}
 
 // R.C29: an app's key is one segment of a path, as the app proxy builds
 // /api/portal/apps/<key>/ from it: printable ASCII, no '/', '\', '%', space
-// or control character, neither '.' nor '..'. The registry refuses another
-// key with a 400 and a sentence; so does an install, whose service is its
-// app's key.
+// or control character, no '?', '#' or ';', neither '.' nor '..'. The
+// registry refuses another key with a 400 and a sentence; so does an
+// install, whose service is its app's key.
 func TestRC29AnAppsKeyIsOneSegmentOfAPath(t *testing.T) {
 	e := audienceEnv(t)
 	for _, key := range badKeys {
@@ -379,7 +379,7 @@ func TestRC29AnAppsKeyIsOneSegmentOfAPath(t *testing.T) {
 			t.Errorf("an app keyed %q is stored", key)
 		}
 	}
-	for _, escaped := range []string{"a%2Fb", "%2e", "%2E%2E", "a%20b", "caf%C3%A9", "a%01b"} {
+	for _, escaped := range []string{"a%2Fb", "%2e", "%2E%2E", "a%20b", "caf%C3%A9", "a%01b", "a;b", "a%3Fb", "a%23b"} {
 		rec := e.do(adminPortal, http.MethodPatch, "/api/portal/apps/"+escaped, map[string]any{"title": "x"})
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "one segment of a path") {
 			t.Errorf("PATCH the app %s: want 400 and the sentence, got %d %s", escaped, rec.Code, rec.Body)
@@ -392,7 +392,7 @@ func TestRC29AnAppsKeyIsOneSegmentOfAPath(t *testing.T) {
 	}
 
 	// An install keys its app by its manifest's service.
-	for _, service := range []string{"a/b", "a b", "%2e", "café"} {
+	for _, service := range []string{"a/b", "a b", "%2e", "caf\u00e9", "a?b", "a#b", "a;b"} {
 		manifest := fmt.Sprintf(`{"service": %q, "components": [{"name": "main", "workload": "localhost", "role": "primary"}]}`, service)
 		addon := declares(t, manifest, "")
 		fake := newFakeStore()
@@ -429,7 +429,7 @@ func TestRC29DiscoveryReadsNoDescriptorOfAnAppWhoseKeyBreaksTheRule(t *testing.T
 // is refused as '..' is: at install, and for an addon kept from before, whose
 // descriptor discovery then reads no more, and its log names the app.
 func TestRC29ASetupPathHoldsToTheRuleOfAPath(t *testing.T) {
-	for _, path := range []string{"/./x", "/a/./b", "/x/.", "/%2e/x", "/a/.;/b", "/café"} {
+	for _, path := range []string{"/./x", "/a/./b", "/x/.", "/%2e/x", "/a/.;/b", "/caf\u00e9"} {
 		if err := validSetupPath(path); err == nil {
 			t.Errorf("the setup path %q breaks the rule of a path, and is taken", path)
 		}

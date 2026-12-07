@@ -312,9 +312,11 @@ func capabilityPath(p string) error {
 
 // appKey is the rule of an app's key (R.C29): one segment of a path, as the
 // app proxy builds /api/portal/apps/<key>/ from it. It is printable ASCII,
-// with no '/', '\', '%', space or control character, and neither '.' nor
-// '..'. The registry takes no other key, and discovery reads no descriptor of
-// an app whose key is another, an app kept from before included.
+// with no '/', '\', '%', space or control character, no '?' or '#', which
+// would cut the address there, and no ';', which starts a parameter; and it
+// is neither '.' nor '..'. The registry takes no other key, and discovery
+// reads no descriptor of an app whose key is another, an app kept from
+// before included.
 func appKey(key string) error {
 	switch {
 	case key == "":
@@ -325,13 +327,15 @@ func appKey(key string) error {
 		return errors.New("holds a character that is no printable ASCII, a control character among them")
 	case strings.ContainsAny(key, `/\% `):
 		return errors.New(`holds a '/', a '\', a '%' or a space`)
+	case strings.ContainsAny(key, "?#;"):
+		return errors.New("holds a '?', a '#' or a ';'")
 	}
 	return nil
 }
 
 // badAppKey is the sentence the registry refuses a key with.
 func badAppKey(key string, err error) string {
-	return fmt.Sprintf("the key %q %v: an app's key is one segment of a path, printable ASCII without '/', '\\', '%%', a space or a control character, and neither '.' nor '..'", key, err)
+	return fmt.Sprintf("the key %q %v: an app's key is one segment of a path, printable ASCII without '/', '\\', '%%', '?', '#', ';', a space or a control character, and neither '.' nor '..'", key, err)
 }
 
 // printableASCII reports whether s holds nothing but the characters from the
