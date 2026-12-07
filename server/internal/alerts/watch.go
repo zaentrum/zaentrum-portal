@@ -69,6 +69,16 @@ func Watch(now time.Time, f Facts, s Settings) []Watched {
 	return out
 }
 
+// Unwatched are the five where the status cannot be read: none has a
+// setting that could be read, and each says the status cannot be read.
+func Unwatched() []Watched {
+	out := make([]Watched, 0, len(Kinds))
+	for _, k := range Kinds {
+		out = append(out, Watched{Kind: k, Now: Now{State: NowStatusUnreadable}})
+	}
+	return out
+}
+
 func partsNow(f Facts) Now {
 	switch f.Since {
 	case Older:

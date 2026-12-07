@@ -11,6 +11,8 @@ package alerts
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -127,8 +129,11 @@ type Facts struct {
 	Phase   string
 	Version string
 	// Since is whether the operator says since when a part is not ready and
-	// when the platform's certificate ends (R.C6).
-	Since Knowledge
+	// when the platform's certificate ends (R.C6), as the cluster's schema
+	// says; ControllerVersion is the version the operator's own controller
+	// reports, "" where it reports none.
+	Since             Knowledge
+	ControllerVersion string
 	// Parts are status.components.
 	Parts []Part
 	// Ready is the condition Ready, nil without one.
@@ -158,6 +163,57 @@ type Facts struct {
 
 // Restoring: the operator restores the databases.
 func (f Facts) Restoring() bool { return f.Phase == "Restoring" }
+
+// SinceFrom is the first release of the operator that writes notReadySince.
+const SinceFrom = "0.6.0"
+
+// WritesSince: the operator that runs, not its schema alone, writes
+// notReadySince — its controller reports SinceFrom or a later version, or a
+// part of the status carries it — so that a part not ready without one is
+// one meant to run at 0.
+func (f Facts) WritesSince() bool {
+	for _, p := range f.Parts {
+		if p.NotReadySince != nil {
+			return true
+		}
+	}
+	return atLeast(f.ControllerVersion, SinceFrom)
+}
+
+// atLeast: version, a release's tag such as v0.6.1 or 0.6.1-rc.1, is from
+// least on; false for a version that is no release's, such as latest or a
+// digest.
+func atLeast(version, least string) bool {
+	parse := func(s string) ([3]int, bool) {
+		var out [3]int
+		s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+		s, _, _ = strings.Cut(s, "+")
+		s, _, _ = strings.Cut(s, "-")
+		parts := strings.Split(s, ".")
+		if len(parts) != 3 {
+			return out, false
+		}
+		for i, p := range parts {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 0 {
+				return out, false
+			}
+			out[i] = n
+		}
+		return out, true
+	}
+	v, ok := parse(version)
+	l, _ := parse(least)
+	if !ok {
+		return false
+	}
+	for i := range v {
+		if v[i] != l[i] {
+			return v[i] > l[i]
+		}
+	}
+	return true
+}
 
 // Part is one of status.components.
 type Part struct {
@@ -305,28 +361,38 @@ func Decide(now time.Time, f Facts, s Settings, active []Alert) Changes {
 // ─── a part is not ready ─────────────────────────────────────────────────────
 
 func checkParts(c *Changes, now time.Time, f Facts, s Settings, active []Alert) {
-	// While the platform restores, no alert about a part starts or ends;
-	// under an operator that does not say since when, none is watched.
-	if f.Restoring() || f.Since != Known {
+	// While the platform restores, no alert about a part starts or ends.
+	if f.Restoring() {
 		return
 	}
 	parts := map[string]Part{}
 	for _, p := range f.Parts {
 		parts[p.Name] = p
 	}
+	// A part that is ready, or no part any more, ends its alert under any
+	// operator: that needs its name and whether it is ready alone. A part
+	// not ready without notReadySince was stopped only where the operator
+	// that runs writes notReadySince.
 	open := map[string]bool{}
 	for _, a := range active {
 		p, ok := parts[a.About]
+		values := map[string]any{"part": a.About}
 		switch {
 		case !ok:
-			c.end(a, partEnd(a.About, partGone), map[string]any{"part": a.About})
+			c.end(a, partEnd(a.About, partGone), values)
 		case p.Ready:
-			c.end(a, partEnd(a.About, partReady), map[string]any{"part": a.About})
-		case p.NotReadySince == nil:
-			c.end(a, partEnd(a.About, partStopped), map[string]any{"part": a.About})
+			c.end(a, partEnd(a.About, partReady), values)
+		case f.Since == Older:
+			c.end(a, partEnd(a.About, partOlder), values)
+		case p.NotReadySince == nil && f.Since == Known && f.WritesSince():
+			c.end(a, partEnd(a.About, partStopped), values)
 		default:
 			open[a.About] = true
 		}
+	}
+	// Under an operator that does not say since when, none starts.
+	if f.Since != Known {
+		return
 	}
 	for _, p := range f.Parts {
 		if open[p.Name] || p.Ready || p.NotReadySince == nil || p.Stalled {
@@ -376,7 +442,7 @@ func checkVolumes(c *Changes, now time.Time, f Facts, s Settings, active []Alert
 
 	// Each alert keeps its own volume first; one no longer measured ends.
 	claimed := map[string]bool{}
-	var live []Alert
+	var measuredAlerts []Alert
 	for _, a := range active {
 		if _, ok := byName[a.About]; !ok {
 			names := a.Memo.Volumes
@@ -387,7 +453,27 @@ func checkVolumes(c *Changes, now time.Time, f Facts, s Settings, active []Alert
 			continue
 		}
 		claimed[a.About] = true
-		live = append(live, a)
+		measuredAlerts = append(measuredAlerts, a)
+	}
+	// One disk is one alert: an alert whose volume now reports the
+	// filesystem id of an earlier one's joins that one's disk, and ends.
+	var live []Alert
+	merged := map[string][]Alert{}
+	for _, b := range measuredAlerts {
+		vb := byName[b.About]
+		into := -1
+		for i, a := range live {
+			if va := byName[a.About]; vb.Filesystem != "" && va.Filesystem == vb.Filesystem {
+				into = i
+				break
+			}
+		}
+		if into < 0 {
+			live = append(live, b)
+			continue
+		}
+		delete(claimed, b.About)
+		merged[live[into].ID] = append(merged[live[into].ID], b)
 	}
 	// Then the volumes of its disk: those with its filesystem id, and those
 	// of its disk at the last check that report another id and the same size.
@@ -407,6 +493,9 @@ func checkVolumes(c *Changes, now time.Time, f Facts, s Settings, active []Alert
 		}
 		slices.SortStableFunc(disk, func(x, y Volume) int { return orderOf(x.Name) - orderOf(y.Name) })
 		memo := Memo{Volumes: names(disk), Size: *v.Size}
+		for _, b := range merged[a.ID] {
+			c.end(b, volumeBelow(memo.Volumes, v), map[string]any{"volumes": memo.Volumes, "percent": percentOf(v)})
+		}
 		if !full(v, s.VolumeFullPercent) {
 			c.end(a, volumeBelow(memo.Volumes, v), map[string]any{"volumes": memo.Volumes, "percent": percentOf(v)})
 			continue
@@ -567,9 +656,9 @@ func checkUpdate(c *Changes, f Facts, active []Alert) {
 		case passed:
 			c.end(a, updatePassed, nil)
 		case a.Memo.Rollout:
-			c.end(a, "The rollout of "+clean(a.Memo.Version)+" has finished.", map[string]any{"version": a.Memo.Version})
+			c.end(a, fit(MaxText, "The rollout of ", a.Memo.Version, " has finished."), map[string]any{"version": a.Memo.Version})
 		default:
-			c.end(a, "The update to "+clean(a.Memo.Version)+" has finished.", map[string]any{"version": a.Memo.Version})
+			c.end(a, fit(MaxText, "The update to ", a.Memo.Version, " has finished."), map[string]any{"version": a.Memo.Version})
 		}
 		return
 	}

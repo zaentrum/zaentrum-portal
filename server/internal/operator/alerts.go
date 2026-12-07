@@ -95,6 +95,7 @@ type alertCR struct {
 		Backup         json.RawMessage `json:"backup"`
 		Storage        json.RawMessage `json:"storage"`
 		Conditions     json.RawMessage `json:"conditions"`
+		Controller     json.RawMessage `json:"controller"`
 	} `json:"status"`
 }
 
@@ -145,6 +146,12 @@ func factsOf(cr alertCR) alerts.Facts {
 		External:   cr.Spec.Databases.Mode == "external",
 		BackupsOff: cr.Spec.Backup.Enabled != nil && !*cr.Spec.Backup.Enabled,
 		Unread:     map[string]bool{},
+	}
+	var controller struct {
+		Version string `json:"version"`
+	}
+	if readSection(cr.Status.Controller, &controller) {
+		f.ControllerVersion = strings.TrimSpace(controller.Version)
 	}
 	unread := func(kinds ...string) {
 		for _, k := range kinds {

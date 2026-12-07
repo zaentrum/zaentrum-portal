@@ -30,7 +30,7 @@ func TestRC8TheStatusIsReadOneSectionAtATime(t *testing.T) {
 			"backup": map[string]any{"enabled": false}, "alerts": map[string]any{"volumeFullPercent": 80, "mail": false}},
 	})
 	fake.SetStatus(zaentrums, "zaentrum", map[string]any{
-		"phase": "Degraded", "currentVersion": "1.4.0",
+		"phase": "Degraded", "currentVersion": "1.4.0", "controller": map[string]any{"image": "registry.example.org/operator:v0.6.4", "version": "v0.6.4"},
 		"components": []any{
 			map[string]any{"name": "chino-api", "ready": false, "notReadySince": "2026-11-20T11:00:00Z", "stalled": true},
 			map[string]any{"name": "katalog-manager", "ready": true},
@@ -55,7 +55,7 @@ func TestRC8TheStatusIsReadOneSectionAtATime(t *testing.T) {
 	}
 	f := st.Facts
 	if st.Resource != "zaentrum" || st.Generation != 3 || !f.Created.Equal(time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)) ||
-		f.Phase != "Degraded" || f.Version != "1.4.0" || !f.TLS || !f.BackupsOff || f.External {
+		f.Phase != "Degraded" || f.Version != "1.4.0" || !f.TLS || !f.BackupsOff || f.External || f.ControllerVersion != "v0.6.4" {
 		t.Errorf("facts = %+v", f)
 	}
 	if !f.Unread[alerts.CertificateEnds] || len(f.Unread) != 1 || f.NotAfter != nil {

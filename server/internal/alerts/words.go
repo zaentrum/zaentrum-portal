@@ -106,6 +106,7 @@ const (
 	partReady = iota
 	partStopped
 	partGone
+	partOlder
 )
 
 func partEnd(part string, how int) string {
@@ -114,6 +115,8 @@ func partEnd(part string, how int) string {
 		return fit(MaxText, "", part, " is ready again.")
 	case partStopped:
 		return fit(MaxText, "", part, " was stopped, so it is not watched now.")
+	case partOlder:
+		return fit(MaxText, "", part, " is not watched now: the platform's operator is older than this check.")
 	}
 	return fit(MaxText, "", part, " is no longer a part of the platform.")
 }

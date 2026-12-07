@@ -20,7 +20,7 @@ func bytes(n int64) *int64            { return &n }
 // can, with every part ready, a backup an hour old and nothing measured.
 func facts() Facts {
 	return Facts{
-		Created: now.Add(-30 * 24 * time.Hour), Phase: "Ready", Version: "1.4.0", Since: Known,
+		Created: now.Add(-30 * 24 * time.Hour), Phase: "Ready", Version: "1.4.0", Since: Known, ControllerVersion: "v0.6.4",
 		Parts:       []Part{{Name: "chino-api", Ready: true}, {Name: "katalog-manager", Ready: true}},
 		Ready:       &Condition{Status: "True", Reason: "AllComponentsReady"},
 		Check:       &Check{Result: "Passed", Trigger: "update", Version: "1.4.0", Started: "2026-11-19T10:00:00Z", Total: 12},
@@ -122,12 +122,45 @@ func TestRC8APartsAlertEndsWhenItIsReadyStoppedOrGone(t *testing.T) {
 	ended(t, Decide(now, f, s, []Alert{a}), "a1", "chino-api is ready again.")
 	f.Parts[0] = Part{Name: "chino-api"}
 	ended(t, Decide(now, f, s, []Alert{a}), "a1", "chino-api was stopped, so it is not watched now.")
+	// Stopped only where the operator that runs writes notReadySince: its
+	// controller reports a release that does, or a part carries it — not
+	// the cluster's schema alone.
+	g := f
+	g.ControllerVersion = "latest"
+	none(t, Decide(now, g, s, []Alert{a}), "a part not ready, no proof the operator writes notReadySince")
+	g.Parts = []Part{{Name: "chino-api"}, {Name: "katalog-manager", NotReadySince: ago(time.Minute)}}
+	ended(t, Decide(now, g, s, []Alert{a}), "a1", "chino-api was stopped, so it is not watched now.")
 	f.Parts = f.Parts[1:]
 	ended(t, Decide(now, f, s, []Alert{a}), "a1", "chino-api is no longer a part of the platform.")
+
+	// Ready and gone need no more than the name and ready: they end it under
+	// any operator. Under one found older than the check it ends; where that
+	// could not be learned it stays.
+	for _, k := range []Knowledge{Older, Unlearned} {
+		g := facts()
+		g.Since = k
+		ended(t, Decide(now, g, s, []Alert{a}), "a1", "chino-api is ready again.")
+		g.Parts = g.Parts[1:]
+		ended(t, Decide(now, g, s, []Alert{a}), "a1", "chino-api is no longer a part of the platform.")
+	}
+	g = facts()
+	g.Since, g.Parts[0] = Older, Part{Name: "chino-api", NotReadySince: ago(time.Hour)}
+	ended(t, Decide(now, g, s, []Alert{a}), "a1", "chino-api is not watched now: the platform's operator is older than this check.")
+	g.Since = Unlearned
+	none(t, Decide(now, g, s, []Alert{a}), "not learned")
 
 	// While the platform restores, no alert about a part ends either.
 	f.Phase = "Restoring"
 	none(t, Decide(now, f, s, []Alert{a}), "restoring")
+}
+
+func TestRC8WhetherTheOperatorThatRunsWritesSinceWhen(t *testing.T) {
+	for v, want := range map[string]bool{"v0.6.0": true, "0.6.0-rc.1": true, "v0.6.4": true, "v1.0.0": true, "v0.5.9": false,
+		"latest": false, "3f2a9c1b7d4e": false, "": false, "v0.6": false} {
+		if got := (Facts{ControllerVersion: v}).WritesSince(); got != want {
+			t.Errorf("WritesSince(%q) = %v", v, got)
+		}
+	}
 }
 
 func TestRC8AVolumeStartsAtItsPercentComparedBeforeItIsRounded(t *testing.T) {
@@ -192,6 +225,17 @@ func TestRC8VolumesOfOneFilesystemAreOneDiskAndOneAlert(t *testing.T) {
 	}
 	if len(c.Rewrites) != 1 || c.Rewrites[0].Title != "A volume is almost full: library" {
 		t.Errorf("rewrites = %+v", c.Rewrites)
+	}
+
+	// One disk is one alert: two alerts whose volumes come to report one
+	// filesystem id become one, the first volume's; the other ends.
+	b := Alert{ID: "v2", Kind: VolumeFull, About: "backups", Memo: Memo{Volumes: []string{"backups"}, Size: 200e9}}
+	single := Alert{ID: "v1", Kind: VolumeFull, About: "media", Memo: Memo{Volumes: []string{"media"}, Size: 500e9}}
+	f.Volumes = []Volume{vol("media", 500e9, 20e9, "n1:root"), vol("backups", 500e9, 20e9, "n1:root")}
+	c = Decide(now, f, s, []Alert{b, single})
+	ended(t, c, "v2", "The disk of library and backups is at 96 %.")
+	if len(c.Rewrites) != 1 || c.Rewrites[0].ID != "v1" || c.Rewrites[0].Title != "A volume is almost full: library and backups" || len(c.Starts) != 0 {
+		t.Errorf("merged = %+v", c)
 	}
 
 	// It ends below the setting, or once it is no longer measured.
@@ -387,14 +431,19 @@ func TestRC8AStatusFieldThatIsMissingOrUnreadable(t *testing.T) {
 	a := active("p1", only(t, Decide(now, f, s, nil), PartNotReady))
 
 	// Under an operator older than notReadySince, or where that could not be
-	// learned, no part's alert starts or ends.
+	// learned, no part's alert starts; an active one ends under the older,
+	// and stays where it could not be learned.
 	for _, k := range []Knowledge{Older, Unlearned} {
 		g := f
 		g.Since = k
 		none(t, Decide(now, g, s, nil), "an older operator")
-		g.Parts[0] = Part{Name: "chino-api"}
-		none(t, Decide(now, g, s, []Alert{a}), "an older operator, active")
 	}
+	g0 := f
+	g0.Since = Older
+	ended(t, Decide(now, g0, s, []Alert{a}), "p1", "chino-api is not watched now: the platform's operator is older than this check.")
+	g0.Since = Unlearned
+	g0.Parts = []Part{{Name: "chino-api"}}
+	none(t, Decide(now, g0, s, []Alert{a}), "not learned, active")
 	// A section that cannot be read.
 	g := f
 	g.Unread = map[string]bool{PartNotReady: true}
@@ -462,6 +511,12 @@ func TestRC8TheWordsAreCutCleanedAndCounted(t *testing.T) {
 	}
 	if n := utf8.RuneCountInString(st.Text); n > MaxText {
 		t.Errorf("text has %d characters", n)
+	}
+	// An end's sentence is cut to its limit too.
+	u := Alert{ID: "u1", Kind: UpdateFailed, About: "update", Memo: Memo{Stalled: true, Version: strings.Repeat("9", 400)}}
+	c := Decide(now, facts(), Defaults(), []Alert{u})
+	if len(c.Ends) != 1 || utf8.RuneCountInString(c.Ends[0].Text) != MaxText || !strings.HasSuffix(c.Ends[0].Text, "\u2026 has finished.") {
+		t.Errorf("end = %+v", c.Ends)
 	}
 	if Clean("a\nb\tc") != "a b c" || Count(1, "day") != "1 day" || Count(2, "day") != "2 days" {
 		t.Errorf("clean, count")
