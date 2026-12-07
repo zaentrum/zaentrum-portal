@@ -229,7 +229,7 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 		// Whatever became of the reading, nobody waits for it for ever — and
 		// it runs beside the requests, where nothing else would catch it.
 		if failed := recover(); failed != nil {
-			log.Printf("discovery: a reading of the instance failed, so the last complete one is answered and the next request reads again: %v", failed)
+			log.Printf("discovery: a reading of the instance failed, so the last complete one is answered and the next request reads again: %q", fmt.Sprint(failed))
 			b.failed = true
 		}
 		c.mu.Lock()
