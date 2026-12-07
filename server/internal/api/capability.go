@@ -675,11 +675,14 @@ func (d *Descriptor) leftOut(platform *platformService) (why string, all bool) {
 	if why := d.breaks(platform); why != "" {
 		return why, true
 	}
+	// The words are compared with the name as an install keys its app by it,
+	// without a space around it.
+	name := strings.TrimSpace(d.Service)
 	switch {
 	case platform != nil:
-	case reservedV1[d.Service]:
+	case reservedV1[name]:
 		return "it calls itself by a word the CLI keeps for its own commands", true
-	case reservedV2[d.Service]:
+	case reservedV2[name]:
 		return "it calls itself by a platform service's name, or by a word a newer CLI keeps for its own commands", false
 	}
 	return "", false
@@ -696,6 +699,10 @@ func (d *Descriptor) breaks(platform *platformService) string {
 	switch {
 	case v2 && !serviceNameRule.MatchString(d.Service):
 		return "its service is no name of lowercase letters, digits and hyphens that starts with a letter"
+	case !v2 && (d.Service != strings.TrimSpace(d.Service) || !printableASCII(d.Service)):
+		// A name of version 1 is the addon's own, but it is one name: "catalog "
+		// would be listed beside the platform's catalog, and install as it.
+		return "its service is no name of printable ASCII without a space before or after it"
 	case platform == nil && d.Base != "":
 		return fmt.Sprintf("it is not the platform's and names a base, %q", d.Base)
 	case platform != nil && d.Service != platform.name:

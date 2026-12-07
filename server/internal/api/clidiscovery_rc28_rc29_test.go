@@ -644,3 +644,35 @@ func TestRC29AFaultInTheRulesOfOneDescriptorIsThatDescriptorsAlone(t *testing.T)
 		t.Errorf("the log names whose descriptor it was: %q", lines)
 	}
 }
+
+// R.C29: a name of version 1 is held to printable ASCII without a space
+// before or after it, and the words the CLI keeps are compared with it
+// trimmed, in discovery and at install alike: "catalog " is not listed beside
+// the platform's catalog, nor installed as it.
+func TestRC29AServiceOfVersion1IsOneNameWithoutASpaceAroundIt(t *testing.T) {
+	for _, service := range []string{"catalog ", " catalog", "portal\t", "sample ", "café"} {
+		t.Run(fmt.Sprintf("%q", service), func(t *testing.T) {
+			addon := declares(t, fmt.Sprintf(`{"service": %q, "commands": [{"name": "list", "summary": "", "method": "GET", "path": "/api/things"}]}`, service), "")
+			in := newInstance(t, config.Config{KatalogManagerURL: declares(t, "", catalogV2).URL}, proxied("sample", addon.URL))
+			found := in.read()
+			if got := namedIn(t, found.v1, service) + namedIn(t, found.v2, service); got != "" {
+				t.Errorf("a service so called is listed in neither document: %s", got)
+			}
+			if got := namedIn(t, found.v2, "catalog"); !strings.Contains(got, `"titles"`) {
+				t.Errorf("the platform's catalog is the only catalog: %s", got)
+			}
+			if said := in.said(); !strings.Contains(said, "no name of printable ASCII without a space before or after it") {
+				t.Errorf("the log says why: %s", said)
+			}
+			fake := newFakeStore()
+			rec := postInstall(t, &API{addons: fake}, map[string]any{"proxyUrl": strings.Replace(addon.URL, "127.0.0.1", "localhost", 1)})
+			// A letter past ASCII is no app's key either, and the install
+			// says that first.
+			why := rec.Body.String()
+			if rec.Code != http.StatusUnprocessableEntity || len(fake.installs) != 0 ||
+				!strings.Contains(why, "without a space before or after it") && !strings.Contains(why, "one segment of a path") {
+				t.Errorf("an install refuses it, saying why: %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
