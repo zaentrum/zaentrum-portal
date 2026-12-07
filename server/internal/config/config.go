@@ -136,8 +136,15 @@ type Config struct {
 	// any Secret.
 	MailSecret string // PORTAL_MAIL_SECRET
 	// PublicURL is the platform's public address, which the links in a mail
-	// start with; its host names the platform in a mail.
+	// start with; its host names the platform in a mail. A pass names it, as
+	// its issuer, where it is given.
 	PublicURL string // PORTAL_PUBLIC_URL
+
+	// PassKeyFile is the file of the key portal-api signs an addon's passes
+	// with (chapter 19, 19.4.2): an ECDSA key on P-256 in PEM, from the
+	// platform's Secret, mounted, so that a key replaced there reaches a
+	// running replica. Without it portal-api signs no pass.
+	PassKeyFile string // PORTAL_PASS_KEY_FILE
 }
 
 func env(keys ...string) string {
@@ -249,6 +256,8 @@ func Load() Config {
 		},
 		MailSecret: env("PORTAL_MAIL_SECRET"),
 		PublicURL:  env("PORTAL_PUBLIC_URL"),
+
+		PassKeyFile: env("PORTAL_PASS_KEY_FILE"),
 	}
 }
 

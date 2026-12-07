@@ -28,6 +28,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
+	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
 	"github.com/zaentrum/zaentrum-portal/server/internal/people"
 	"github.com/zaentrum/zaentrum-portal/server/internal/ratelimit"
 	"github.com/zaentrum/zaentrum-portal/server/internal/redact"
@@ -72,6 +73,9 @@ type API struct {
 	// their loop keeps between checks.
 	alerts     alertStore
 	alertWatch alertWatch
+	// pass is the key portal-api signs an addon's passes with, and the set
+	// of keys it publishes (pass.go).
+	pass *pass.Keeper
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
 }
@@ -124,6 +128,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 	a.alertWatch.kick = make(chan struct{}, 1)
 	a.inviteIP, a.inviteToken = newInviteLimits()
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
+	a.pass = pass.NewKeeper(cfg.PassKeyFile, st)
 	if cfg.PeopleClientID != "" {
 		kc := keycloak.New(keycloak.Config{
 			URL: cfg.PeopleKeycloakURL, Realm: cfg.PeopleRealm, ClientID: cfg.PeopleClientID, ClientSecret: cfg.PeopleClientSecret,
@@ -169,6 +174,11 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 		// and per token (people.go).
 		r.Get("/invites/{token}", a.getInvite)
 		r.Post("/invites/{token}", a.acceptInvite)
+
+		// The public half of the key portal-api signs an addon's passes with,
+		// as a JWK Set — open too: an addon reads it to check a pass, and
+		// signs in nowhere (pass.go).
+		r.Get("/pass/keys", a.passKeys)
 
 		// Everything below needs a signed-in user.
 		r.Group(func(r chi.Router) {

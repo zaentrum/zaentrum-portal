@@ -91,6 +91,9 @@ as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaent
 - The cluster and Kafka: the operator console runs against a fake
   (`server/internal/k8s/k8sfake`), the event tap without a broker.
 - `server/internal/chino` (the client for chino-api) and `server/cmd/server` have no tests.
+- The pass's key is read from a file a test writes and changes, never from a Secret the
+  kubelet mounts; the passes are checked as an addon checks them, with go-jose, and the
+  sample addon's own check is tested in its repository, not against this portal-api.
 - A pull request builds the front end's image only; `image-api.yml` builds portal-api's on
   main when `server/` changes, and on a release tag. Neither image is started.
 - `npm run lint` (oxlint) is not in the workflow; `preview.html` and `preview/` are in

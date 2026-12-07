@@ -150,6 +150,29 @@ installed addon, and it reaches that person only. an addon that tells someone so
 later — when their title is ready — posts with its service account (`zaentrum-addon`, the
 client named after the addon), whose token binds the addon.
 
+## the pass
+
+what an addon adds to the apps (chino, chapter 19) is read at the addon by portal-api, for
+the person who asks. each such call carries a pass of portal-api's own as its bearer, in
+place of the person's token, which never reaches the addon on those calls: nothing of the
+person's request goes with it. a pass is a JWT signed with ES256 that names `iss` (the
+platform's public origin, `PORTAL_PUBLIC_URL`, else the origin the request came to, then
+`/api/portal`), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
+person who holds the platform's admin role, whichever app they signed in through, else
+`user`), `iat` and `exp`, 60 seconds apart, and nothing else. the app proxy is as it was:
+an addon's console and its commands still get the person's token.
+
+| route | who | what |
+|---|---|---|
+| `GET /api/portal/pass/keys` | anyone | the JWK Set an addon checks a pass against: the key in use, and one replaced within the last day |
+
+the key is an ECDSA key on P-256 in PEM at `PORTAL_PASS_KEY_FILE`: the operator makes it
+once, in the Secret `zaentrum-portal-pass`, which the chart mounts into every replica. each
+replica reads the file again every half minute and records the public half of the key it
+signs with (migration 022), so every replica answers one set; a key replaced in the Secret
+is taken up as the mounted file changes, and the one before stays in the set for a day.
+without the file portal-api signs no pass, and calls no addon for the apps.
+
 ## mail
 
 portal-api sends the platform's own mails, the test mail so far, through the SMTP server

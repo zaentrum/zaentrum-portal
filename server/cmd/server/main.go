@@ -139,6 +139,9 @@ func run() error {
 	// everything else requires a signed-in user.
 	registry := api.New(st, cfg, opSvc, tap, br)
 	registry.Register(r, authMW)
+	// The key an addon's passes are signed with, read now and again every half
+	// minute, so a key replaced in its Secret is taken up. Stops with bgCtx.
+	registry.StartPass(bgCtx)
 	switch {
 	case cfg.PeopleClientID == "":
 		log.Printf("people: no people client — people live in the identity provider, and the People page says so")
