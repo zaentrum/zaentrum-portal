@@ -326,12 +326,13 @@ func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
 	if c.Title != "" {
 		out["title"] = c.Title
 	}
+	lang := personsLanguage(r)
 	read := func(rd *ContributionRead) (any, error) {
 		path, q, err := filled(rd.Path, c.Params, values, nil)
 		if err != nil {
 			return nil, err
 		}
-		return a.readAt(r, app, who.sub, who.role, path, q, bound)
+		return a.readAt(r, app, who.sub, who.role, lang, path, q, bound)
 	}
 	var answer any
 	if c.Read != nil && !skip {
@@ -519,7 +520,8 @@ func (a *API) runAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.calls.actionBound)
 	defer cancel()
-	resp, err := a.callAddonAs(ctx, r, app, who.sub, who.role, addonCall{Method: http.MethodPost, Path: path, Query: q, Body: body})
+	resp, err := a.callAddonAs(ctx, r, app, who.sub, who.role, addonCall{Method: http.MethodPost, Path: path, Query: q, Body: body,
+		Language: personsLanguage(r)})
 	answerBody, err := addonAnswer(ctx, resp, err, answerBound, errAddonRefused)
 	// What the person read of the addon is read again: the page shows what
 	// is true now.

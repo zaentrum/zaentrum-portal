@@ -134,6 +134,9 @@ type addonCall struct {
 	Query url.Values
 	// Body is the JSON an action sends; nil for none.
 	Body []byte
+	// Language is the person's language, as personsLanguage cleaned it from
+	// the app's request; "" for none.
+	Language string
 }
 
 // addonHTTP makes the calls at addons: it follows no redirect, so an addon's
@@ -180,6 +183,9 @@ func (a *API) callAddonAs(ctx context.Context, r *http.Request, app *model.App, 
 	req.Header.Set("Accept", "application/json")
 	if c.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Language != "" {
+		req.Header.Set("Accept-Language", c.Language)
 	}
 	return addonHTTP.Do(req)
 }

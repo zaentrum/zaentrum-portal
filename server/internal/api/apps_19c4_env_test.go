@@ -259,3 +259,11 @@ func mustRequest(t *testing.T, target string) *http.Request {
 	t.Helper()
 	return httptest.NewRequest(http.MethodGet, target, nil)
 }
+
+// httptestRequest is a request of method at target with body, without a
+// sign-in.
+func httptestRequest(method, target, body string) *http.Request {
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}

@@ -873,3 +873,63 @@ func TestRC19C4ThePersonsTokenNeverReachesTheAddon(t *testing.T) {
 		}
 	}
 }
+
+// 19.C4, 19.9: the app sends the person's language with every call, and
+// portal-api passes it on to the addon's read and action: the first five
+// ranges of Accept-Language, each a language range with its weight where
+// that is one, and nothing else of the header. A read is kept for one
+// language: the same read in another is another call. Without one, none goes
+// on.
+func TestRC19C4ThePersonsLanguageGoesOnToTheAddon(t *testing.T) {
+	e := newAppsEnv(t)
+	e.addon.json("/api/titles/find", []any{})
+	e.addon.json("/api/requests/7/withdraw", map[string]any{})
+	send := func(method, target, body, lang string) {
+		t.Helper()
+		req := mustRequest(t, target)
+		if body != "" {
+			req = httptestRequest(method, target, body)
+		}
+		req.Header.Set("Authorization", "Bearer "+e.iss.Token(t, viewerMedia))
+		if lang != "" {
+			req.Header["Accept-Language"] = []string{lang}
+		}
+		rec := newRecorder()
+		e.h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, target, rec.Code, rec.Body)
+		}
+	}
+	for i, c := range []struct{ sent, passed string }{
+		{"de-CH, de;q=0.9, en;q=0.8", "de-CH, de;q=0.9, en;q=0.8"},
+		{"rm,de-CH;Q=1.0,de ; q=0.8,fr;q=0.7,it;q=0.6,en;q=0.5,es;q=0.4", "rm, de-CH;q=1.0, de;q=0.8, fr;q=0.7, it;q=0.6"},
+		{"<script>, de\r\nX-Injected: 1, sr-Latn-RS, en;q=abc, x-aaaaaaaaaa, *", "sr-Latn-RS, en, *"},
+		{"", ""},
+		{"<b>, ;q=1", ""},
+	} {
+		send(http.MethodGet, fmt.Sprintf("/api/portal/contributions/chino/requests/find?words=w%d", i), "", c.sent)
+		calls := e.addon.seen()
+		if len(calls) != 1 {
+			t.Fatalf("%q: %d calls", c.sent, len(calls))
+		}
+		if got, ok := calls[0].Header["Accept-Language"]; c.passed == "" && ok || c.passed != "" && (len(got) != 1 || got[0] != c.passed) {
+			t.Errorf("Accept-Language %q went on as %q, want %q", c.sent, got, c.passed)
+		}
+		for name := range calls[0].Header {
+			if name == "X-Injected" {
+				t.Errorf("%q: a header of its own reached the addon", c.sent)
+			}
+		}
+	}
+	// One read, two languages: two calls; the same language again: kept.
+	send(http.MethodGet, "/api/portal/contributions/chino/requests/find?words=same", "", "de")
+	send(http.MethodGet, "/api/portal/contributions/chino/requests/find?words=same", "", "fr")
+	send(http.MethodGet, "/api/portal/contributions/chino/requests/find?words=same", "", "de")
+	if calls := e.addon.seen(); len(calls) != 2 || calls[0].Header.Get("Accept-Language") != "de" || calls[1].Header.Get("Accept-Language") != "fr" {
+		t.Errorf("one read in two languages: %+v", calls)
+	}
+	send(http.MethodPost, "/api/portal/contributions/chino/requests/mine/actions/withdraw", `{"id": 7}`, "it-CH, it;q=0.5")
+	if calls := e.addon.seen(); len(calls) != 1 || calls[0].Header.Get("Accept-Language") != "it-CH, it;q=0.5" {
+		t.Errorf("the action: %+v", calls)
+	}
+}

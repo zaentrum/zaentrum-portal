@@ -214,11 +214,12 @@ func decodeAnswer(body []byte) (any, error) {
 	return v, nil
 }
 
-// readAt makes a read at the addon app for the person sub, of the path and
-// query its values filled, within bound: once in readKept for that person,
-// and within the person's reads a minute at that addon.
-func (a *API) readAt(r *http.Request, app *model.App, sub, role, path string, q url.Values, bound time.Duration) (any, error) {
-	key := callsOf(sub, app.Key) + path + "?" + q.Encode()
+// readAt makes a read at the addon app for the person sub, in their
+// language lang, of the path and query its values filled, within bound: once
+// in readKept for that person and that language, and within the person's
+// reads a minute at that addon.
+func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path string, q url.Values, bound time.Duration) (any, error) {
+	key := callsOf(sub, app.Key) + path + "?" + q.Encode() + "\x00" + lang
 	body, err := a.calls.read(key, func() ([]byte, error) {
 		if ok, _ := a.calls.reads.Allow(callsOf(sub, app.Key)); !ok {
 			return nil, errTooMany
@@ -227,7 +228,7 @@ func (a *API) readAt(r *http.Request, app *model.App, sub, role, path string, q 
 		// request that goes away leaves it to the others that wait for it.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), bound)
 		defer cancel()
-		resp, err := a.callAddonAs(ctx, r, app, sub, role, addonCall{Method: http.MethodGet, Path: path, Query: q})
+		resp, err := a.callAddonAs(ctx, r, app, sub, role, addonCall{Method: http.MethodGet, Path: path, Query: q, Language: lang})
 		return addonAnswer(ctx, resp, err, answerBound, nil)
 	})
 	if err != nil {
@@ -391,6 +392,41 @@ func bodyPlaceholders(declared json.RawMessage) map[string]bool {
 		out[m[1]] = true
 	}
 	return out
+}
+
+// The person's language, as the app sends it with every call and portal-api
+// passes it on to the addon's reads and actions (19.9): the first
+// maxLanguages ranges of the request's Accept-Language, each a language
+// range of its own syntax, with its weight where that is one; anything else
+// of the header is left out.
+const maxLanguages = 5
+
+var (
+	languageRange  = regexp.MustCompile(`^(?:\*|[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,7})$`)
+	languageWeight = regexp.MustCompile(`^[qQ]=(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$`)
+)
+
+// personsLanguage is the request's Accept-Language as it goes on to an
+// addon: "" where it names no language.
+func personsLanguage(r *http.Request) string {
+	var out []string
+	for _, header := range r.Header.Values("Accept-Language") {
+		for _, part := range strings.Split(header, ",") {
+			if len(out) == maxLanguages {
+				return strings.Join(out, ", ")
+			}
+			tag, params, _ := strings.Cut(part, ";")
+			tag = strings.TrimSpace(tag)
+			if !languageRange.MatchString(tag) {
+				continue
+			}
+			if w := strings.ReplaceAll(params, " ", ""); languageWeight.MatchString(w) {
+				tag += ";" + strings.ToLower(w)
+			}
+			out = append(out, tag)
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // searchWords is what a group in search is handed: the words as typed, 200

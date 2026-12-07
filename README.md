@@ -198,12 +198,15 @@ addon, with a pass, and answers the template's fields.
   groups in search, three sections on a title's page and four pages, those of the addons
   installed first. without a key to sign a pass with, nothing.
 - **values.** only what a contribution declares is called, with the values it declares,
-  each held to its type and its `values`; a section's title is read at katalog-api
+  each held to its type and its `values`, and the person's language: the first five ranges
+  of the app's `Accept-Language`, each a language range with its weight, and nothing else
+  of it, as the read's and the action's `Accept-Language`; a section's title is read at katalog-api
   (`PORTAL_KATALOG_API_URL`, `http://katalog-api`) with the person's own token, for its
   kind and its identities; a section that takes one the title lacks is answered empty.
 - **the bounds.** a read 5 s, 3 s for a group in search; an action 10 s; an answer 256
   KiB; 60 reads and 10 actions a minute for one person at one addon. a read's answer is
-  kept 10 s for the person, so two contributions with one read are one call; an action
+  kept 10 s for the person and the language, so two contributions with one read are one
+  call; an action
   drops the person's kept reads of its addon.
 - **the answer** is mapped as `show` says and passed on as plain text: control and
   bidirectional formatting characters as spaces, each value cut to its field's limit with
