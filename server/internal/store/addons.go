@@ -33,7 +33,7 @@ type AddonInstall struct {
 	Addon      model.Addon // key, address, version, manifest and its hash
 	Components []model.AddonComponent
 	// Contributions are what the addon adds to the apps, as its manifest
-	// declares them: each one's key, slot and what it is handed. Their
+	// declares them: each one's key, slot, what it is handed and its role. Their
 	// approval is decided as they are written (model.ApproveContributions):
 	// ApproveContributions approves them all, as the admin who confirmed the
 	// install did; without it, what was approved before stays.
@@ -129,9 +129,9 @@ func writeContributions(ctx context.Context, tx pgx.Tx, key string, next []model
 	}
 	for i, c := range model.ApproveContributions(before[key], next, approve) {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO addon_contributions (addon_key, key, slot, handed, approved, approved_slot, approved_handed, ord)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			key, c.Key, c.Slot, nonNil(c.Handed), c.Approved, c.ApprovedSlot, nonNil(c.ApprovedHanded), i); err != nil {
+			INSERT INTO addon_contributions (addon_key, key, slot, handed, role, approved, approved_slot, approved_handed, approved_role, ord)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			key, c.Key, c.Slot, nonNil(c.Handed), c.Role, c.Approved, c.ApprovedSlot, nonNil(c.ApprovedHanded), c.ApprovedRole, i); err != nil {
 			return fmt.Errorf("contribution %s: %w", c.Key, err)
 		}
 	}
@@ -155,7 +155,7 @@ type querier interface {
 // order of their manifests; key "" loads every addon's.
 func contributionsOf(ctx context.Context, q querier, key string) (map[string][]model.AddonContribution, error) {
 	rows, err := q.Query(ctx, `
-		SELECT addon_key, key, slot, handed, approved, approved_slot, approved_handed FROM addon_contributions
+		SELECT addon_key, key, slot, handed, role, approved, approved_slot, approved_handed, approved_role FROM addon_contributions
 		WHERE $1 = '' OR addon_key = $1
 		ORDER BY addon_key, ord, key`, key)
 	if err != nil {
@@ -168,7 +168,7 @@ func contributionsOf(ctx context.Context, q querier, key string) (map[string][]m
 			addon string
 			c     model.AddonContribution
 		)
-		if err := rows.Scan(&addon, &c.Key, &c.Slot, &c.Handed, &c.Approved, &c.ApprovedSlot, &c.ApprovedHanded); err != nil {
+		if err := rows.Scan(&addon, &c.Key, &c.Slot, &c.Handed, &c.Role, &c.Approved, &c.ApprovedSlot, &c.ApprovedHanded, &c.ApprovedRole); err != nil {
 			return nil, err
 		}
 		out[addon] = append(out[addon], c)

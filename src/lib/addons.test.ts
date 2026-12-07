@@ -107,8 +107,9 @@ test('19.C2: the check lists each contribution with where it goes, its title and
   assert.deepEqual(addsToTheApps(null), []);
 });
 
-test('19.C2: confirming the check approves what it listed, and an install without a check approves nothing', () => {
-  assert.deepEqual(approval({ adds: [find, title] }), { approveContributions: true });
+test('19.C2: confirming the check approves what it listed, naming the manifest it read, and an install without a check approves nothing', () => {
+  const hash = 'a'.repeat(64);
+  assert.deepEqual(approval({ adds: [find, title], manifestSha256: hash }), { approveContributions: true, manifestSha256: hash });
   assert.deepEqual(approval({ adds: [] }), {});
   assert.deepEqual(approval({}), {});
   assert.deepEqual(approval(null), {});

@@ -72,10 +72,14 @@ export function waiting(r: Pick<InstallResult, 'adds'> | null | undefined): AppC
 }
 
 // approval is what confirming an install in the check's dialog adds to its
-// call: it approves what the check listed. A check that listed nothing
-// approves nothing.
-export function approval(check: Pick<InstallResult, 'adds'> | null | undefined): { approveContributions?: true } {
-  return addsToTheApps(check).length > 0 ? { approveContributions: true } : {};
+// call: it approves what the check listed, and names the manifest the check
+// read, so an addon that changed since is refused rather than approved. A
+// check that listed nothing approves nothing.
+export function approval(
+  check: Pick<InstallResult, 'adds' | 'manifestSha256'> | null | undefined,
+): { approveContributions?: true; manifestSha256?: string } {
+  if (!check || addsToTheApps(check).length === 0) return {};
+  return { approveContributions: true, manifestSha256: check.manifestSha256 ?? '' };
 }
 
 // ─── chart addons ────────────────────────────────────────────────────────────

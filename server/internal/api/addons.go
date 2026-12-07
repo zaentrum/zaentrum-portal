@@ -877,7 +877,7 @@ func platformWorkloads(live map[string]operator.Instance) map[string]bool {
 
 // ─── handlers ────────────────────────────────────────────────────────────────
 
-// installAddon handles POST /api/portal/addons {proxyUrl, space?, publicBase?, dryRun?, replaceAddress?, approveContributions?}.
+// installAddon handles POST /api/portal/addons {proxyUrl, space?, publicBase?, dryRun?, replaceAddress?, approveContributions?, manifestSha256?}.
 //
 // dryRun answers "what would installing this do" — the plan, the live state of
 // each declared workload and any conflict — and writes nothing. A move to
@@ -887,10 +887,13 @@ func platformWorkloads(live map[string]operator.Instance) map[string]bool {
 // one transaction.
 //
 // adds lists what the addon adds to the apps, each contribution in the words
-// of chapter 19, and whether it waits for an admin's approval.
-// approveContributions approves what the check listed, as confirming the
-// install does. Without it nothing is approved: a contribution that is new,
-// moved or handed more waits, and what was approved stays (approval.go).
+// of chapter 19, and whether it waits for an admin's approval; manifestSha256
+// is the hash of the manifest read. approveContributions approves what the
+// check listed, as confirming the install does, and names that check's
+// manifestSha256: an install that reads another manifest is refused, 409, and
+// approves nothing. Without approveContributions nothing is approved: a
+// contribution that is new, moved, handed more or answered to more people
+// waits, and what was approved stays (approval.go).
 func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProxyURL             string `json:"proxyUrl"`
@@ -899,6 +902,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		DryRun               bool   `json:"dryRun"`
 		ReplaceAddress       bool   `json:"replaceAddress"`
 		ApproveContributions bool   `json:"approveContributions"`
+		ManifestSHA256       string `json:"manifestSha256"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ProxyURL) == "" {
 		http.Error(w, "proxyUrl is required (the addon's in-cluster address, e.g. http://example)", http.StatusBadRequest)
@@ -1006,6 +1010,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		"commands": len(d.Commands), "checks": len(d.Checks),
 		"contributions":   plan.Apps.contributions(),
 		"adds":            plan.Apps.adds(before, body.ApproveContributions),
+		"manifestSha256":  plan.SHA256,
 		"version":         plan.Version,
 		"components":      componentViews(plan.Components, plan.Topics, live, known),
 		"setup":           plan.Setup,
@@ -1021,6 +1026,11 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.DryRun {
 		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	// What is approved is what a check listed: the manifest it read.
+	if status, why := approvedUnseen(body.ApproveContributions, strings.TrimSpace(body.ManifestSHA256), plan.SHA256); why != "" {
+		http.Error(w, why, status)
 		return
 	}
 	in := plan.install()

@@ -334,6 +334,7 @@ const exampleAdds = (approve) => [
   { key: 'discover', slot: 'page', where: 'a page', title: 'discover', handed: ['who the person is'], waits: false },
   { key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], waits: false },
 ];
+const exampleManifestSha256 = '5'.repeat(64);
 const addons = [
   {
     key: 'example', title: 'Example', proxyUrl: 'http://example', version: '2.0.0',
@@ -1162,11 +1163,15 @@ createServer(async (req, res) => {
       res.writeHead(409, { 'Content-Type': 'text/plain' });
       return res.end(`addon "example" is installed from ${a.proxyUrl} — installing it from ${body.proxyUrl} moves it there; check shows the move, and installing must confirm it with replaceAddress`);
     }
+    // An install that approves names the manifest its check read.
+    if (!body.dryRun && body.approveContributions && body.manifestSha256 !== exampleManifestSha256) {
+      return text(res, 409, 'the addon changed since the check: it serves another manifest than the one the check listed, so nothing is approved — check it again, and approve what that check lists');
+    }
     return json(res, 200, {
       key: a.key, app: { ...apps[3], proxyUrl: body.proxyUrl }, space: null, tiles: a.tiles, slots: a.slots, commands: 2, checks: 1,
       version: a.version, components: a.components, setup, refresh: true, adopt: false,
       previousAddress: moved ? a.proxyUrl : '', dryRun: !!body.dryRun,
-      contributions: 3, adds: exampleAdds(!!body.approveContributions),
+      contributions: 4, adds: exampleAdds(!!body.approveContributions), manifestSha256: exampleManifestSha256,
     });
   }
   if (url.startsWith('/api/portal/addons/') && req.method === 'DELETE') {

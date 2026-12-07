@@ -39,8 +39,8 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 		Components: []model.AddonComponent{{Name: "requests", Workload: "requests", Role: "primary"}},
 		Contributions: []model.AddonContribution{
 			{Key: "find", Slot: "search.group", Handed: []string{"search.words"}},
-			{Key: "asked", Slot: "title.section", Handed: []string{"title.kind", "title.id"}},
-			{Key: "discover", Slot: "page"},
+			{Key: "asked", Slot: "title.section", Handed: []string{"title.kind", "title.id"}, Role: "admin"},
+			{Key: "discover", Slot: "page", Role: "user"},
 		},
 		ApproveContributions: true,
 	}
@@ -52,17 +52,18 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 		t.Fatalf("kept in the manifest's order: %+v, %v", ad, err)
 	}
 	for _, c := range ad.Contributions {
-		if !c.Approved || c.ApprovedSlot != c.Slot || !slices.Equal(c.ApprovedHanded, c.Handed) {
+		if !c.Approved || c.ApprovedSlot != c.Slot || !slices.Equal(c.ApprovedHanded, c.Handed) || c.ApprovedRole != c.Role {
 			t.Errorf("%s approved as it is: %+v", c.Key, c)
 		}
 	}
 
-	// A refresh: asked is handed less, discover moved, soon is new, find goes.
+	// A refresh: asked is handed less and narrowed to the admins it was, discover
+	// moved, soon is new, find goes.
 	in.ApproveContributions = false
 	in.Addon.ManifestSHA256 = "bb"
 	in.Contributions = []model.AddonContribution{
-		{Key: "asked", Slot: "title.section", Handed: []string{"title.id"}},
-		{Key: "discover", Slot: "detail"},
+		{Key: "asked", Slot: "title.section", Handed: []string{"title.id"}, Role: "admin"},
+		{Key: "discover", Slot: "detail", Role: "admin"},
 		{Key: "soon", Slot: "page"},
 	}
 	if err := st.InstallAddon(ctx, in); err != nil {
@@ -72,11 +73,21 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 	if c := got["asked"]; !c.Approved || !slices.Equal(c.Handed, []string{"title.id"}) || !slices.Equal(c.ApprovedHanded, []string{"title.kind", "title.id"}) {
 		t.Errorf("handed less, it stays approved as it was approved: %+v", c)
 	}
-	if c := got["discover"]; c.Approved || c.Slot != "detail" || c.ApprovedSlot != "page" {
-		t.Errorf("moved, it waits, with the slot it was approved in: %+v", c)
+	if c := got["discover"]; c.Approved || c.Slot != "detail" || c.ApprovedSlot != "page" || c.Role != "admin" || c.ApprovedRole != "user" {
+		t.Errorf("moved, it waits, with the slot and role it was approved in: %+v", c)
 	}
-	if c := got["soon"]; c.Approved || c.ApprovedSlot != "" || c.Handed == nil {
-		t.Errorf("new, it waits: %+v", c)
+	if c := got["soon"]; c.Approved || c.ApprovedSlot != "" || c.ApprovedRole != "" || c.Handed == nil || c.Role != "user" {
+		t.Errorf("new, it waits, for users as it names no role: %+v", c)
+	}
+
+	// asked, widened to everyone signed in, waits with the role approved kept.
+	in.Addon.ManifestSHA256 = "cc"
+	in.Contributions[0].Role = "user"
+	if err := st.InstallAddon(ctx, in); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if c := contributionsByKey(t, st, "requests")["asked"]; c.Approved || c.Role != "user" || c.ApprovedRole != "admin" {
+		t.Errorf("widened, it waits: %+v", c)
 	}
 	if _, ok := got["find"]; ok || len(got) != 3 {
 		t.Errorf("what the manifest no longer declares goes: %+v", got)
@@ -110,7 +121,7 @@ func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 		('plain', 'http://plain', '1.0.0', '{"service":"plain"}', 'bb')`,
 		`{"service":"requests","extends":{"chino":{"schema":1,"contributions":[
 			{"key":"find","slot":"search.group","params":[{"name":"q","from":"search.words"},{"name":"r","from":"search.words"}]},
-			{"key":"like","slot":"title.section","params":[{"name":"kind","from":"title.kind"},{"name":"x"},{"name":"tmdb","from":"title.tmdb"}]},
+			{"key":"like","slot":"title.section","role":"admin","params":[{"name":"kind","from":"title.kind"},{"name":"x"},{"name":"tmdb","from":"title.tmdb"}]},
 			{"key":"discover","slot":"page"}]}}}`)
 	for boot := 1; boot <= 2; boot++ {
 		if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
@@ -122,13 +133,13 @@ func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 		t.Fatalf("each contribution is kept once: %+v, %v", ad, err)
 	}
 	want := []model.AddonContribution{
-		{Key: "find", Slot: "search.group", Handed: []string{"search.words"}},
-		{Key: "like", Slot: "title.section", Handed: []string{"title.kind", "title.tmdb"}},
-		{Key: "discover", Slot: "page", Handed: []string{}},
+		{Key: "find", Slot: "search.group", Handed: []string{"search.words"}, Role: "user"},
+		{Key: "like", Slot: "title.section", Handed: []string{"title.kind", "title.tmdb"}, Role: "admin"},
+		{Key: "discover", Slot: "page", Handed: []string{}, Role: "user"},
 	}
 	for i, w := range want {
 		c := ad.Contributions[i]
-		if c.Key != w.Key || c.Slot != w.Slot || !slices.Equal(c.Handed, w.Handed) || c.Approved || c.ApprovedSlot != "" {
+		if c.Key != w.Key || c.Slot != w.Slot || !slices.Equal(c.Handed, w.Handed) || c.Role != w.Role || c.Approved || c.ApprovedSlot != "" || c.ApprovedRole != "" {
 			t.Errorf("contribution %d waits: %+v, want %+v", i, c, w)
 		}
 	}

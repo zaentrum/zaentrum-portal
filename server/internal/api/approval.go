@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 
@@ -11,15 +12,18 @@ import (
 // (19.C2, chapter 19, section 19.4.3).
 //
 // The install's check lists each contribution in words: where it goes, its
-// title, and what the addon is handed for it. Confirming the install approves
-// what the check listed; a scripted install approves it with
-// approveContributions, and without it the addon is installed and its
-// contributions wait. A refresh — a chart addon's registration of a new
-// manifest among them — approves nothing: a contribution that is new, that
-// moved to another slot, or that is handed more than was approved waits, and
-// what was approved before stays (model.ApproveContributions). The registry
-// keeps, for each contribution, its slot, what it is handed, whether it is
-// approved and what was approved; no app is answered one that waits.
+// title, and what the addon is handed for it; and it answers the hash of the
+// manifest it read. Confirming the install approves what the check listed; a
+// scripted install approves it with approveContributions and that hash, and
+// an install that reads another manifest than the check did is refused.
+// Without approveContributions the addon is installed and its contributions
+// wait. A refresh — a chart addon's registration of a new manifest among
+// them — approves nothing: a contribution that is new, that moved to another
+// slot, that is handed more than was approved, or whose role widens from the
+// admins to everyone waits, and what was approved before stays
+// (model.ApproveContributions). The registry keeps, for each contribution,
+// its slot, what it is handed, its role, whether it is approved and what was
+// approved; no app is answered one that waits.
 
 // The words of the portal and of zae (chapter 19, section 19.13): where a
 // contribution goes, and what an addon is handed.
@@ -68,8 +72,8 @@ type contributionView struct {
 }
 
 // kept is the section's contributions as the registry keeps them: each one's
-// key, slot and what it is handed. None where the install accepted no
-// section, or set it aside.
+// key, slot, what it is handed and who is answered it. None where the install
+// accepted no section, or set it aside.
 func (r appsReading) kept() []model.AddonContribution {
 	if r.section == nil {
 		return nil
@@ -77,9 +81,29 @@ func (r appsReading) kept() []model.AddonContribution {
 	out := make([]model.AddonContribution, 0, len(r.section.Contributions))
 	for i := range r.section.Contributions {
 		c := &r.section.Contributions[i]
-		out = append(out, model.AddonContribution{Key: c.Key, Slot: c.Slot, Handed: c.Handed()})
+		out = append(out, model.AddonContribution{Key: c.Key, Slot: c.Slot, Handed: c.Handed(), Role: model.ContributionRole(c.Role)})
 	}
 	return out
+}
+
+// changedSinceCheck is what an install that approves answers where the addon
+// serves another manifest than the one its check listed: it approves only
+// what an admin saw.
+const changedSinceCheck = "the addon changed since the check: it serves another manifest than the one the check listed, so nothing is approved — check it again, and approve what that check lists"
+
+// approvedUnseen says why an install's approval is not of what a check
+// listed, "" where it is: an install that approves names the hash of the
+// manifest its check answered, and that is the manifest it installs.
+func approvedUnseen(approve bool, checked, installs string) (status int, why string) {
+	switch {
+	case !approve:
+		return 0, ""
+	case checked == "":
+		return http.StatusBadRequest, "approveContributions approves what a check listed: send the manifestSha256 that check answered"
+	case checked != installs:
+		return http.StatusConflict, changedSinceCheck
+	}
+	return 0, ""
 }
 
 // adds is what the install adds to the apps, as its check and its answer list

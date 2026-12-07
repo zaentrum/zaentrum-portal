@@ -181,26 +181,47 @@ type AddonContribution struct {
 	// search.words, title.kind, title.id, title.tmdb, title.imdb, title.tvdb.
 	// Every call also says who the person is, which is not listed.
 	Handed []string `json:"handed"`
-	// Approved: an admin approved it as it is now — in its slot, and handed
-	// nothing they did not approve. Otherwise it waits, and no app is
-	// answered it.
+	// Role is who is answered it: user, everyone signed in — also where the
+	// manifest names none — or admin, the admins alone.
+	Role string `json:"role"`
+	// Approved: an admin approved it as it is now — in its slot, handed
+	// nothing and answered to nobody they did not approve. Otherwise it
+	// waits, and no app is answered it.
 	Approved bool `json:"approved"`
-	// ApprovedSlot and ApprovedHanded are what an admin approved; ApprovedSlot
-	// is "" where nothing of the contribution was ever approved.
+	// ApprovedSlot, ApprovedHanded and ApprovedRole are what an admin
+	// approved; ApprovedSlot is "" where nothing of the contribution was ever
+	// approved.
 	ApprovedSlot   string   `json:"approvedSlot,omitempty"`
 	ApprovedHanded []string `json:"approvedHanded,omitempty"`
+	ApprovedRole   string   `json:"approvedRole,omitempty"`
+}
+
+// Contribution roles: who is answered a contribution.
+const (
+	ContributionForUsers  = "user"
+	ContributionForAdmins = "admin"
+)
+
+// ContributionRole is a contribution's role as the registry keeps it: admin,
+// or else user, which a manifest that names none means.
+func ContributionRole(role string) string {
+	if role == ContributionForAdmins {
+		return ContributionForAdmins
+	}
+	return ContributionForUsers
 }
 
 // ApproveContributions is the approval of each contribution an install or a
 // refresh writes, next, given what the registry held before (chapter 19,
 // 19.4.3). approve is the admin's approval of everything the install's check
 // listed: then each is approved as it is. Without it, a contribution an admin
-// approved before stays approved where it goes to the slot they approved and
-// is handed nothing more than they approved — handed less, or retitled, it
-// asks for nothing more — and what they approved is kept as they approved it.
-// One that is new, that moved to another slot, or that is handed more waits,
-// with what was approved of it before. A contribution next no longer holds is
-// gone, with its approval.
+// approved before stays approved where it goes to the slot they approved, is
+// handed nothing more than they approved, and is answered to nobody more —
+// handed less, retitled, or narrowed to the admins, it asks for nothing more —
+// and what they approved is kept as they approved it. One that is new, that
+// moved to another slot, that is handed more, or whose role widens from the
+// admins to everyone signed in waits, with what was approved of it before. A
+// contribution next no longer holds is gone, with its approval.
 func ApproveContributions(before, next []AddonContribution, approve bool) []AddonContribution {
 	was := make(map[string]AddonContribution, len(before))
 	for _, c := range before {
@@ -209,14 +230,17 @@ func ApproveContributions(before, next []AddonContribution, approve bool) []Addo
 	out := make([]AddonContribution, 0, len(next))
 	for _, c := range next {
 		c.Handed = append([]string{}, c.Handed...)
-		c.Approved, c.ApprovedSlot, c.ApprovedHanded = false, "", nil
+		c.Role = ContributionRole(c.Role)
+		c.Approved, c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = false, "", nil, ""
 		switch prev, ok := was[c.Key]; {
 		case approve:
-			c.ApprovedSlot, c.ApprovedHanded = c.Slot, append([]string{}, c.Handed...)
+			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = c.Slot, append([]string{}, c.Handed...), c.Role
 		case ok && prev.ApprovedSlot != "":
 			c.ApprovedSlot, c.ApprovedHanded = prev.ApprovedSlot, append([]string{}, prev.ApprovedHanded...)
+			c.ApprovedRole = ContributionRole(prev.ApprovedRole)
 		}
-		c.Approved = c.ApprovedSlot != "" && c.ApprovedSlot == c.Slot && within(c.Handed, c.ApprovedHanded)
+		c.Approved = c.ApprovedSlot != "" && c.ApprovedSlot == c.Slot && within(c.Handed, c.ApprovedHanded) &&
+			(c.Role == c.ApprovedRole || c.Role == ContributionForAdmins)
 		out = append(out, c)
 	}
 	return out

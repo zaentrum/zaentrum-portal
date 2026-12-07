@@ -90,6 +90,29 @@ func (a *addonAt) post(body map[string]any) *httptest.ResponseRecorder {
 	return postInstall(a.t, a.api, body)
 }
 
+// confirm is an install an admin confirmed in the check: the check first, then
+// the install that approves what it listed, naming the manifest it read.
+func (a *addonAt) confirm() *httptest.ResponseRecorder {
+	a.t.Helper()
+	check := a.post(map[string]any{"dryRun": true})
+	if check.Code != http.StatusOK {
+		return check
+	}
+	return a.post(map[string]any{"approveContributions": true, "manifestSha256": checkedHash(a.t, check)})
+}
+
+// checkedHash is the hash of the manifest a check read, as it answers it.
+func checkedHash(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var a struct {
+		ManifestSHA256 string `json:"manifestSha256"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || len(a.ManifestSHA256) != 64 {
+		t.Fatalf("the check answers the hash of the manifest it read: %v %s", err, rec.Body)
+	}
+	return a.ManifestSHA256
+}
+
 // 19.C2, 19.4.3 and the Words of 19.13: the install's check lists each
 // contribution — where it goes, its title, and what the addon is handed for
 // it — in the words of the portal and of zae, and writes nothing.
@@ -148,7 +171,7 @@ func TestRC19C2TheCheckListsEachContributionInWords(t *testing.T) {
 // installs the addon, and its contributions wait.
 func TestRC19C2ConfirmingApprovesAndAScriptedInstallLeavesThemWaiting(t *testing.T) {
 	confirmed := newAddonAt(t, withSection(requestsSection))
-	rec := confirmed.post(map[string]any{"approveContributions": true})
+	rec := confirmed.confirm()
 	if rec.Code != http.StatusOK || len(confirmed.store.installs) != 1 {
 		t.Fatalf("install: %d %s", rec.Code, rec.Body)
 	}
@@ -186,7 +209,7 @@ func TestRC19C2ConfirmingApprovesAndAScriptedInstallLeavesThemWaiting(t *testing
 		t.Errorf("a refresh approves nothing that waits: %v", w)
 	}
 	// Confirmed later, they are approved.
-	if w := waiting(adds(t, scripted.post(map[string]any{"approveContributions": true}))); len(w) != 0 {
+	if w := waiting(adds(t, scripted.confirm())); len(w) != 0 {
 		t.Errorf("an install confirmed later approves them: %v", w)
 	}
 }
@@ -198,7 +221,7 @@ func TestRC19C2ConfirmingApprovesAndAScriptedInstallLeavesThemWaiting(t *testing
 // says which would wait.
 func TestRC19C2ARefreshKeepsWhatWasApprovedAndWhatAsksForMoreWaits(t *testing.T) {
 	a := newAddonAt(t, withSection(requestsSection))
-	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+	if rec := a.confirm(); rec.Code != http.StatusOK {
 		t.Fatalf("install: %d %s", rec.Code, rec.Body)
 	}
 
@@ -268,7 +291,7 @@ func TestRC19C2AContributionThatMovedWaits(t *testing.T) {
 		  "read": {"path": "/api/news"}, "show": {"template": "cards", "card": {"title": "{title}"}}}]}`)
 	}
 	a := newAddonAt(t, section("title.section"))
-	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+	if rec := a.confirm(); rec.Code != http.StatusOK {
 		t.Fatalf("install: %d %s", rec.Code, rec.Body)
 	}
 	a.serving.set(section("search.group"))
@@ -288,7 +311,7 @@ func TestRC19C2AContributionThatMovedWaits(t *testing.T) {
 // (19.C1), so what was approved stays as it was.
 func TestRC19C2ARefreshThatBreaksARuleKeepsWhatWasApproved(t *testing.T) {
 	a := newAddonAt(t, withSection(requestsSection))
-	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+	if rec := a.confirm(); rec.Code != http.StatusOK {
 		t.Fatalf("install: %d %s", rec.Code, rec.Body)
 	}
 	before := a.store.addons["requests"]
@@ -407,5 +430,118 @@ func TestRC19C2TheApprovalOfEachContribution(t *testing.T) {
 	}
 	if again := model.ApproveContributions(moved, []model.AddonContribution{c("discover", "detail")}, true); !again[0].Approved || again[0].ApprovedSlot != "detail" {
 		t.Errorf("approved again where it is now: %+v", again)
+	}
+}
+
+// 19.C2: what an install approves is what its check listed. The check answers
+// the hash of the manifest it read, the one the install keeps; an install that
+// approves names it. One whose addon changed since the check is refused, 409,
+// with the sentence that says so, and writes and approves nothing; one that
+// approves without naming a check is refused, 400. An install that approves
+// nothing names none.
+func TestRC19C2AnApprovalIsOfTheManifestTheCheckRead(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	check := a.post(map[string]any{"dryRun": true})
+	hash := checkedHash(t, check)
+
+	// The addon changes after the check: what the check listed is not what
+	// would be installed.
+	s := requests(t)
+	contribution(s, "like")["params"] = append(contribution(s, "like")["params"].([]any), map[string]any{"name": "imdb", "in": "query", "from": "title.imdb"})
+	a.serving.set(withSection(encoded(s)))
+	rec := a.post(map[string]any{"approveContributions": true, "manifestSha256": hash})
+	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != changedSinceCheck || len(a.store.installs) != 0 {
+		t.Fatalf("an install of another manifest than the check read: want 409 and %q, nothing written; got %d %s, %d installs", changedSinceCheck, rec.Code, rec.Body, len(a.store.installs))
+	}
+	rec = a.post(map[string]any{"approveContributions": true})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "manifestSha256") || len(a.store.installs) != 0 {
+		t.Fatalf("an approval that names no check: want 400 naming manifestSha256, nothing written; got %d %s", rec.Code, rec.Body)
+	}
+
+	// Checked again, the install names what that check read, and approves it.
+	again := a.post(map[string]any{"dryRun": true})
+	if checkedHash(t, again) == hash {
+		t.Fatal("another manifest has another hash")
+	}
+	rec = a.post(map[string]any{"approveContributions": true, "manifestSha256": checkedHash(t, again)})
+	if rec.Code != http.StatusOK || len(a.store.installs) != 1 || a.store.installs[0].Addon.ManifestSHA256 != checkedHash(t, again) {
+		t.Fatalf("the install approves what the check listed: %d %s", rec.Code, rec.Body)
+	}
+	if w := waiting(adds(t, rec)); len(w) != 0 {
+		t.Errorf("approved, none waits: %v", w)
+	}
+
+	// An install that approves nothing names no check.
+	b := newAddonAt(t, withSection(requestsSection))
+	if rec := b.post(map[string]any{}); rec.Code != http.StatusOK || len(b.store.installs) != 1 {
+		t.Errorf("an install without approval needs no hash: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// 19.C2: a contribution whose role widens — from the admins to everyone signed
+// in, named or by naming none — is handed to more people, and waits like one
+// handed more; one that narrows to the admins stays approved. What was
+// approved of each is kept: its role among it.
+func TestRC19C2AContributionWhoseRoleWidensWaits(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	if rec := a.confirm(); rec.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	if c := a.store.kept(t, "requests")["asked"]; c.Role != "admin" || c.ApprovedRole != "admin" {
+		t.Fatalf("the registry keeps its role and the role approved: %+v", c)
+	}
+	if c := a.store.kept(t, "requests")["find"]; c.Role != "user" || c.ApprovedRole != "user" {
+		t.Fatalf("a contribution that names no role is for users: %+v", c)
+	}
+
+	for _, widened := range []any{"user", nil} {
+		s := requests(t)
+		set(s, widened, "contributions", 1, "role") // asked, for the admins
+		contribution(s, "find")["role"] = "admin"
+		a.serving.set(withSection(encoded(s)))
+		rec := a.post(map[string]any{})
+		if w := waiting(adds(t, rec)); !slices.Equal(w, []string{"asked"}) {
+			t.Errorf("role %v: what widens waits, what narrows doesn't: %v", widened, w)
+		}
+		got := a.store.kept(t, "requests")
+		if c := got["asked"]; c.Approved || c.Role != "user" || c.ApprovedRole != "admin" {
+			t.Errorf("role %v: widened, it waits with the role approved kept: %+v", widened, c)
+		}
+		if c := got["find"]; !c.Approved || c.Role != "admin" || c.ApprovedRole != "user" {
+			t.Errorf("narrowed, it stays approved as it was approved: %+v", c)
+		}
+	}
+
+	// Back to everyone, find asks for nothing it was not approved for.
+	s := requests(t)
+	set(s, "user", "contributions", 1, "role")
+	a.serving.set(withSection(encoded(s)))
+	if w := waiting(adds(t, a.post(map[string]any{}))); !slices.Equal(w, []string{"asked"}) {
+		t.Errorf("find, back to the role it was approved for, waits no more; asked still waits: %v", w)
+	}
+}
+
+// 19.C2: the approval of a contribution's role, as the store decides it.
+func TestRC19C2TheApprovalOfAContributionsRole(t *testing.T) {
+	c := func(role string) model.AddonContribution {
+		return model.AddonContribution{Key: "asked", Slot: "title.section", Handed: []string{"title.id"}, Role: role}
+	}
+	for name, tc := range map[string]struct {
+		approved, next string
+		waits          bool
+	}{
+		"admin, widened to user":   {"admin", "user", true},
+		"admin, widened to none":   {"admin", "", true},
+		"user, narrowed to admin":  {"user", "admin", false},
+		"none, narrowed to admin":  {"", "admin", false},
+		"admin, as it was":         {"admin", "admin", false},
+		"user, as it was, named":   {"", "user", false},
+		"none, as it was, unnamed": {"", "", false},
+	} {
+		approved := model.ApproveContributions(nil, []model.AddonContribution{c(tc.approved)}, true)
+		got := model.ApproveContributions(approved, []model.AddonContribution{c(tc.next)}, false)
+		if got[0].Approved == tc.waits || got[0].ApprovedRole != model.ContributionRole(tc.approved) {
+			t.Errorf("%s: %+v, want waits %v", name, got[0], tc.waits)
+		}
 	}
 }

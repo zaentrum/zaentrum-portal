@@ -391,8 +391,10 @@ export interface InstallResult {
   contributions?: number;
   contributionsNote?: string;
   // adds: what the addon adds to the apps, each contribution in the words of
-  // chapter 19; absent from a portal-api older than approval.
+  // chapter 19; absent from a portal-api older than approval. manifestSha256:
+  // the hash of the manifest read, which an install that approves names.
   adds?: AppContribution[];
+  manifestSha256?: string;
 }
 // AppContribution is one thing an addon adds to the apps, as an install's
 // check and its answer list it (mirror contributionView in
