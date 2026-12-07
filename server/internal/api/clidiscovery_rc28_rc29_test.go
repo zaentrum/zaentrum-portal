@@ -564,3 +564,83 @@ func TestRC29AReadingWithoutTheRegistryGivesWayToTheLastCompleteOne(t *testing.T
 	}
 	in.api.addons = whole
 }
+
+// panicky is an error that stops whoever asks what it is on a fault.
+type panicky struct{}
+
+func (panicky) Error() string { panic("a fault in what a read came to") }
+func (panicky) As(any) bool   { panic("a fault in what a read came to") }
+
+// faultLines are the lines of the log that say a fault stopped something;
+// each holds the stack where it was, on the line itself.
+func faultLines(t *testing.T, said string) []string {
+	t.Helper()
+	var out []string
+	for _, line := range strings.Split(said, "\n") {
+		if strings.Contains(line, "stopped on a fault") {
+			if !strings.Contains(line, "goroutine ") || !strings.Contains(line, `\n`) {
+				t.Errorf("a fault is logged with its stack, quoted on its line: %q", line)
+			}
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// R.C29: a fault in the rules of one descriptor, or in filing what its read
+// came to, is that descriptor's alone, as a fault in its read is: an addon's
+// is left out, a platform service's is named as not answered, the reading is
+// made to its end, and the log names whose it is, with the fault and its
+// stack.
+func TestRC29AFaultInTheRulesOfOneDescriptorIsThatDescriptorsAlone(t *testing.T) {
+	sample := declares(t, addonV1, "")
+	other := declares(t, strings.Replace(addonV1, `"service": "sample"`, `"service": "other"`, 1), "")
+	manager := declares(t, "", catalogV2)
+	was := beforeRules
+	defer func() { beforeRules = was }()
+	beforeRules = func(rd *readDescriptor) {
+		if rd.d.Service == "sample" || rd.d.Service == "catalog" {
+			panic("a fault in the rules")
+		}
+	}
+	in := newInstance(t, config.Config{KatalogManagerURL: manager.URL}, proxied("sample", sample.URL), proxied("other", other.URL))
+	found := in.read()
+	_, v2 := in.documents()
+	if v2.service("sample") != nil || v2.service("other") == nil || v2.service("portal") == nil {
+		t.Errorf("an addon whose rules stopped on a fault is left out, and nothing else: %v", v2.names())
+	}
+	if got := namedIn(t, found.v2, "catalog"); got != `{"service":"catalog","kind":"platform","answered":false,"why":"no answer"}` {
+		t.Errorf("a platform service whose rules stopped on a fault is named as not answered: %s", got)
+	}
+	lines := faultLines(t, in.said())
+	if len(lines) != 2 || !strings.Contains(strings.Join(lines, " "), `the rules of the descriptor of the app "sample"`) ||
+		!strings.Contains(strings.Join(lines, " "), `the rules of the descriptor of the platform's "catalog"`) {
+		t.Errorf("the log names whose rules stopped on a fault: %q", lines)
+	}
+
+	// A fault in filing what a read came to: at an address, and at an origin.
+	beforeRules = was
+	under := served(t, map[string]string{})
+	wasAddress, wasOrigin := readAtAddress, readAtOrigin
+	defer func() { readAtAddress, readAtOrigin = wasAddress, wasOrigin }()
+	readAtAddress = func(ctx context.Context, c *http.Client, v2, v1 string, limit int64) (Descriptor, int, error) {
+		if v2 == sample.URL+wellKnownCapabilityV2 {
+			return Descriptor{}, 0, panicky{}
+		}
+		return fetchDescriptor(ctx, c, v2, v1, limit)
+	}
+	readAtOrigin = func(ctx context.Context, c *http.Client, root string, limit int64) (Descriptor, int, error) {
+		if root == under.URL {
+			return Descriptor{}, 0, panicky{}
+		}
+		return originDescriptor(ctx, c, root, limit)
+	}
+	in = newInstance(t, config.Config{}, proxied("sample", sample.URL), proxied("other", other.URL), proxied("under", under.URL+"/console"))
+	if _, v2 = in.documents(); v2.service("sample") != nil || v2.service("other") == nil {
+		t.Errorf("a descriptor whose filing stopped on a fault counts as not read: %v", v2.names())
+	}
+	lines = faultLines(t, in.said())
+	if len(lines) != 2 || !strings.Contains(strings.Join(lines, " "), `of the app "sample"`) || !strings.Contains(strings.Join(lines, " "), `of the app "under"`) {
+		t.Errorf("the log names whose descriptor it was: %q", lines)
+	}
+}

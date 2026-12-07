@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -284,7 +285,7 @@ func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *d
 		capabilitySource: capabilitySource{platform: &platformService{name: portalServiceName, base: portalServiceBase}},
 		d:                ownDescriptor(), version: capabilityVersion,
 	})
-	v1, v2 := assembleDocuments(read, notes)
+	v1, v2 := assembleDocuments(read, notes, unread)
 
 	found = &discovered{descs: []Descriptor{}}
 	for _, rd := range read {
@@ -364,11 +365,11 @@ func platformNamed(v2 []Descriptor, read []readDescriptor, sources []capabilityS
 	}
 	for _, src := range sources {
 		if src.platform != nil {
-			if w, ok := unread[src.platform.name]; ok {
-				why[src.platform.name] = w
-			}
 			known = append(known, src.platform.name)
 		}
+	}
+	for name, w := range unread {
+		why[name] = w
 	}
 	no := false
 	for _, name := range known {
@@ -647,7 +648,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 			return -1, true
 		case errors.As(err, &fault):
 			came(whyNoAnswer)
-			notes.addf("the read of the descriptor of %s at %q stopped on a fault, so it counts as not read: %q", whose(src), at, fault.fault)
+			notes.addf("the read of the descriptor of %s at %q stopped on a fault, so it counts as not read: %q at %q", whose(src), at, fault.fault, fault.stack)
 		case errors.As(err, &unreachable) && src.platform == nil:
 			// Nobody home: normal for an addon.
 		case errors.As(err, &unreachable):
@@ -674,6 +675,23 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 			return len(out) - 1, false
 		}
 		return -1, false
+	}
+	// file is keep, with a fault in it that descriptor's alone (R.C29): it
+	// counts as not read, and the log names whose it is.
+	file := func(src capabilitySource, at string, d Descriptor, version int, err error) (kept int, none bool) {
+		defer func() {
+			if fault := recover(); fault != nil {
+				kept, none = -1, false
+				mu.Lock() // keep's own lock is let go as the fault leaves it
+				defer mu.Unlock()
+				if src.platform != nil {
+					unread[src.platform.name] = whyNoAnswer
+				}
+				notes.addf("what the read of the descriptor of %s at %q came to stopped on a fault, so it counts as not read: %q at %q",
+					whose(src), at, fmt.Sprint(fault), string(debug.Stack()))
+			}
+		}()
+		return keep(src, at, d, version, err)
 	}
 	client := func(src capabilitySource) (*http.Client, int64) {
 		if src.platform != nil {
@@ -709,7 +727,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 	var order []string
 	for i, src := range sources {
 		r := readings[i]
-		kept, none := keep(src, src.address, r.d, r.version, r.err)
+		kept, none := file(src, src.address, r.d, r.version, r.err)
 		atOrigin := sameAddress(src.address, src.root)
 		switch {
 		case atOrigin && src.platform == nil:
@@ -757,7 +775,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 				c, limit := client(src)
 				d, version, err = readAtOrigin(ctx, c, src.root, limit)
 			}()
-			keep(src, src.root, d, version, err)
+			file(src, src.root, d, version, err)
 		}(group)
 	}
 	wg.Wait()
@@ -776,7 +794,7 @@ var (
 // descriptor that could not be read. It is deferred where the read runs.
 func recovered(err *error) {
 	if fault := recover(); fault != nil {
-		*err = &descriptorFault{fault: fmt.Sprint(fault)}
+		*err = &descriptorFault{fault: fmt.Sprint(fault), stack: string(debug.Stack())}
 	}
 }
 
@@ -813,7 +831,7 @@ func (e *descriptorNone) Error() string {
 
 // descriptorFault: the read stopped on a fault, which was recovered. It is
 // that descriptor's alone, and counts as one that could not be read.
-type descriptorFault struct{ fault string }
+type descriptorFault struct{ fault, stack string }
 
 func (e *descriptorFault) Error() string { return "its read stopped on a fault: " + e.fault }
 
@@ -966,58 +984,113 @@ func getDescriptor(ctx context.Context, client *http.Client, address string, lim
 // In both, kind and proxyKey are written here, whatever a descriptor says of
 // itself: platform for the services portal-api knows, addon for every other,
 // and for an addon the key of the app it was read at.
-func assembleDocuments(read []readDescriptor, notes *discoveryNotes) (v1, v2 []Descriptor) {
-	var keep1, keep2 []*readDescriptor
+//
+// A fault in the rules of one descriptor is that descriptor's alone (R.C29):
+// an addon's is left out, and a platform service's is named in unread as one
+// that did not answer.
+func assembleDocuments(read []readDescriptor, notes *discoveryNotes, unread map[string]string) (v1, v2 []Descriptor) {
+	ruled := make([]ruling, 0, len(read))
 	for i := range read {
 		rd := &read[i]
-		svc := rd.d.Service
-		why, all := rd.d.leftOut(rd.platform)
-		if why != "" && all {
-			notes.addf("the descriptor of %q at %q is left out: %s", svc, rd.where(), why)
+		r, ok := rd.rule(notes)
+		if !ok {
+			if rd.platform != nil {
+				unread[rd.platform.name] = whyNoAnswer
+			}
+			continue
+		}
+		ruled = append(ruled, r)
+	}
+	var keep1, keep2 []*ruling
+	for i := range ruled {
+		r := &ruled[i]
+		svc := r.rd.d.Service
+		if r.why != "" && r.all {
+			notes.addf("the descriptor of %q at %q is left out: %s", svc, r.rd.where(), r.why)
 			continue
 		}
 		// The document of version 1 holds the addons alone.
-		if rd.platform == nil {
-			keep1 = append(keep1, rd)
+		if r.rd.platform == nil {
+			keep1 = append(keep1, r)
 		}
-		if why != "" {
-			notes.addf("the descriptor of %q at %q is left out of the document of version 2: %s", svc, rd.where(), why)
+		if r.why != "" {
+			notes.addf("the descriptor of %q at %q is left out of the document of version 2: %s", svc, r.rd.where(), r.why)
 			continue
 		}
-		keep2 = append(keep2, rd)
+		keep2 = append(keep2, r)
 	}
 	v1, v2 = []Descriptor{}, []Descriptor{}
-	for _, rd := range oneName(keep1, notes) {
-		entry, left := rd.version1Entry()
-		for _, name := range left {
+	for _, r := range oneName(keep1, notes) {
+		for _, name := range r.left {
 			notes.addf("the command %q of %q at %q is left out of the document of version 1: its name is more than one word, and a CLI of version 1 takes one",
-				name, rd.d.Service, rd.where())
+				name, r.rd.d.Service, r.rd.where())
 		}
-		v1 = append(v1, entry)
+		v1 = append(v1, r.v1)
 	}
-	for _, rd := range oneName(keep2, notes) {
-		v2 = append(v2, rd.version2Entry())
+	for _, r := range oneName(keep2, notes) {
+		v2 = append(v2, r.v2)
 	}
 	sort.Slice(v1, func(i, j int) bool { return v1[i].Service < v1[j].Service })
 	sort.Slice(v2, func(i, j int) bool { return v2[i].Service < v2[j].Service })
 	return v1, v2
 }
 
+// ruling is what the rules make of one descriptor: why it is left out, of
+// both documents or of the one of version 2 alone, and its entries.
+type ruling struct {
+	rd     *readDescriptor
+	why    string
+	all    bool
+	v1, v2 Descriptor
+	// left are the commands the document of version 1 leaves out of it.
+	left []string
+}
+
+// beforeRules is called as the rules begin on a descriptor: a test makes
+// them stop on a fault there.
+var beforeRules = func(*readDescriptor) {}
+
+// rule holds one descriptor to the rules and writes its entries. A fault in
+// it is that descriptor's alone (R.C29): ok is false, and the log names
+// whose it is, with the fault and where it was.
+func (rd *readDescriptor) rule(notes *discoveryNotes) (r ruling, ok bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			r, ok = ruling{}, false
+			notes.addf("the rules of the descriptor of %s at %q stopped on a fault, so it is left out: %q at %q",
+				whose(rd.capabilitySource), rd.where(), fmt.Sprint(fault), string(debug.Stack()))
+		}
+	}()
+	beforeRules(rd)
+	r.rd = rd
+	r.why, r.all = rd.d.leftOut(rd.platform)
+	if r.why != "" && r.all {
+		return r, true
+	}
+	if rd.platform == nil {
+		r.v1, r.left = rd.version1Entry()
+	}
+	if r.why == "" {
+		r.v2 = rd.version2Entry()
+	}
+	return r, true
+}
+
 // oneName leaves out every descriptor whose name another one claims too: a
 // name is one service's, and neither shadows the other.
-func oneName(kept []*readDescriptor, notes *discoveryNotes) []*readDescriptor {
+func oneName(kept []*ruling, notes *discoveryNotes) []*ruling {
 	claims := map[string][]string{}
-	for _, rd := range kept {
-		claims[rd.d.Service] = append(claims[rd.d.Service], strconv.Quote(rd.where()))
+	for _, r := range kept {
+		claims[r.rd.d.Service] = append(claims[r.rd.d.Service], strconv.Quote(r.rd.where()))
 	}
-	var out []*readDescriptor
-	for _, rd := range kept {
-		if at := claims[rd.d.Service]; len(at) > 1 {
+	var out []*ruling
+	for _, r := range kept {
+		if at := claims[r.rd.d.Service]; len(at) > 1 {
 			sort.Strings(at)
-			notes.addf("the name %q is claimed by the descriptors at %s; all of them are left out", rd.d.Service, strings.Join(at, " and "))
+			notes.addf("the name %q is claimed by the descriptors at %s; all of them are left out", r.rd.d.Service, strings.Join(at, " and "))
 			continue
 		}
-		out = append(out, rd)
+		out = append(out, r)
 	}
 	return out
 }
