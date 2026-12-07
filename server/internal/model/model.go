@@ -166,8 +166,10 @@ type Addon struct {
 
 	// Read-side joins, not columns of the addons table.
 	Title string `json:"title"`
-	Tiles int    `json:"tiles"`
-	Rows  int    `json:"rows"`
+	// AppEnabled is whether the addon's app is switched on.
+	AppEnabled bool `json:"-"`
+	Tiles      int  `json:"tiles"`
+	Rows       int  `json:"rows"`
 	// Contributions are what the addon adds to the apps, each with its
 	// approval, in the order its manifest declares them, as they hold for the
 	// manifest the registry keeps.

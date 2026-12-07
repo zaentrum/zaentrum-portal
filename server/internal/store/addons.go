@@ -471,7 +471,7 @@ func (s *Store) RemoveAddon(ctx context.Context, key, declaredSpace string) (Add
 
 const addonCols = `
 	ad.key, ad.address, ad.version, ad.manifest, ad.manifest_sha256, ad.installed_at, ad.refreshed_at,
-	ad.chart_ref, ad.chart_version, ad.space, ad.contributions_for, ad.contributions_off, a.title,
+	ad.chart_ref, ad.chart_version, ad.space, ad.contributions_for, ad.contributions_off, a.title, a.enabled,
 	(SELECT count(*) FROM tiles WHERE ` + ownedTilesOf + `),
 	(SELECT count(*) FROM ui_extensions e WHERE e.addon = ad.key)`
 
@@ -489,7 +489,7 @@ func scanAddon(r rowScanner, decidedFor *string, off *[]string) (model.Addon, er
 		tiles, extRows int64
 	)
 	err := r.Scan(&ad.Key, &ad.Address, &ad.Version, &manifest, &ad.ManifestSHA256,
-		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, decidedFor, off, &ad.Title, &tiles, &extRows)
+		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, decidedFor, off, &ad.Title, &ad.AppEnabled, &tiles, &extRows)
 	ad.Manifest, ad.Tiles, ad.Rows = manifest, int(tiles), int(extRows)
 	return ad, err
 }

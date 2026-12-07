@@ -1,0 +1,638 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
+	"github.com/zaentrum/zaentrum-portal/server/internal/catalog"
+	"github.com/zaentrum/zaentrum-portal/server/internal/model"
+	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+)
+
+// What the addons add to the apps, served to a signed-in person (19.C4,
+// chapter 19, sections 19.4.1 and 19.4.5 to 19.4.7) on three routes, and a
+// picture's sealed address:
+//
+//	GET  /api/portal/contributions/chino?schema=1                       the person's contributions
+//	GET  /api/portal/contributions/chino/{addon}/{key}                  one's content, prepared
+//	POST /api/portal/contributions/chino/{addon}/{key}/actions/{action} a declared action
+//	GET  /api/portal/contributions/chino/{addon}/pictures/{seal}        a picture, without a sign-in
+//
+// An app never holds an addon's path and never builds an address: it names a
+// contribution and sends typed values, and portal-api makes the declared
+// call, with a pass (pass.go), within its bounds (appscall.go), and maps the
+// answer onto the template's fields (appsshow.go). Only what is approved and
+// on, of an addon installed and switched on, is answered, and to whom its
+// role says; an account with a rating cap is answered nothing.
+
+// slotOrder is the order of the slots in the list; showLimit how many
+// contributions to a slot an app shows of all addons, those of the addons
+// installed first (19.3.5). A page for one thing is opened from a card of
+// its own addon, and has no limit beyond the addon's.
+var (
+	slotOrder = map[string]int{"search.group": 0, "title.section": 1, "page": 2, "detail": 3}
+	showLimit = map[string]int{"search.group": 2, "title.section": 3, "page": 4}
+)
+
+// personsContribution is one contribution the person is answered: the
+// addon's, its section and its declaration.
+type personsContribution struct {
+	ad      *model.Addon
+	section *AppsSection
+	c       *Contribution
+}
+
+// appsPerson is who asks: their subject and their role, user or admin.
+type appsPerson struct {
+	sub, role string
+}
+
+// person is who r is signed in as, where the routes answer them anything: a
+// signed-in person, not a client's service account, without a rating cap —
+// the catalog can't rate an addon's titles — while portal-api has a key to
+// sign a pass with.
+func (a *API) person(r *http.Request) (appsPerson, bool) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if p == nil || p.Subject == "" || auth.IsServiceAccount(p) || p.RatingCapped {
+		return appsPerson{}, false
+	}
+	if a.pass == nil || !a.pass.Has() {
+		return appsPerson{}, false
+	}
+	return appsPerson{sub: p.Subject, role: a.passRole(p)}, true
+}
+
+// contributionsFor are the contributions who is answered, in the order an
+// app shows them: by slot, then the addons in the order they were installed,
+// then each addon's by its ord and the order it declares them. Each is one
+// that counts as approved for what the manifest declares of it now and is
+// on (model.Answerable), of an addon installed and switched on, and for
+// admins only where who is one; and of a slot, only as many as an app shows.
+func (a *API) contributionsFor(ctx context.Context, who appsPerson) ([]personsContribution, error) {
+	addons, err := a.addons.ListAddons(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(addons, func(i, j int) bool { return addons[i].InstalledAt.Before(addons[j].InstalledAt) })
+	type ranked struct {
+		personsContribution
+		addon, ord, declared int
+	}
+	var all []ranked
+	for i := range addons {
+		ad := &addons[i]
+		if !ad.AppEnabled {
+			continue
+		}
+		section, ok := storedApps(ad.Manifest)
+		if !ok {
+			continue
+		}
+		now := map[string]model.AddonContribution{}
+		for _, c := range model.ContributionsOf(ad.Manifest) {
+			now[c.Key] = c
+		}
+		kept := map[string]model.AddonContribution{}
+		for _, c := range ad.Contributions {
+			kept[c.Key] = c
+		}
+		for j := range section.Contributions {
+			c := &section.Contributions[j]
+			declared, isDeclared := now[c.Key]
+			if !isDeclared || !model.Answerable(kept[c.Key], declared) {
+				continue
+			}
+			if model.ContributionRole(c.Role) == model.ContributionForAdmins && who.role != pass.RoleAdmin {
+				continue
+			}
+			all = append(all, ranked{personsContribution{ad: ad, section: section, c: c}, i, c.Ord, j})
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		x, y := all[i], all[j]
+		switch {
+		case slotOrder[x.c.Slot] != slotOrder[y.c.Slot]:
+			return slotOrder[x.c.Slot] < slotOrder[y.c.Slot]
+		case x.addon != y.addon:
+			return x.addon < y.addon
+		case x.ord != y.ord:
+			return x.ord < y.ord
+		}
+		return x.declared < y.declared
+	})
+	shown := map[string]int{}
+	out := []personsContribution{}
+	for _, c := range all {
+		if limit, ok := showLimit[c.c.Slot]; ok && shown[c.c.Slot] >= limit {
+			continue
+		}
+		shown[c.c.Slot]++
+		out = append(out, c.personsContribution)
+	}
+	return out, nil
+}
+
+// listedContribution is one contribution as the list answers it.
+type listedContribution struct {
+	Addon      string `json:"addon"`
+	AddonTitle string `json:"addonTitle"`
+	Key        string `json:"key"`
+	Slot       string `json:"slot"`
+	Template   string `json:"template"`
+	Title      string `json:"title"`
+	Icon       string `json:"icon"`
+}
+
+// newerContribution names one left out of the list because it needs a newer
+// schema than the app asked with.
+type newerContribution struct {
+	Addon string `json:"addon"`
+	Key   string `json:"key"`
+}
+
+// listContributionsForApps handles GET
+// /api/portal/contributions/chino?schema=1: the person's contributions, in
+// the order an app shows them, with the schema it is answered with — the
+// highest the app asked with that the platform knows — when it was read, and
+// in newer those left out because they need a newer schema than the app
+// asked with. It carries a tag, and answers 304 to a request that names it.
+// An account the routes answer nothing gets an empty list.
+func (a *API) listContributionsForApps(w http.ResponseWriter, r *http.Request) {
+	asked, err := strconv.Atoi(r.URL.Query().Get("schema"))
+	if err != nil || asked < 1 {
+		refuseApps(w, errBadValue)
+		return
+	}
+	schema := min(asked, appsSchema)
+	list := []listedContribution{}
+	if who, ok := a.person(r); ok {
+		mine, err := a.contributionsFor(r.Context(), who)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		for _, c := range mine {
+			list = append(list, listedContribution{Addon: c.ad.Key, AddonTitle: c.ad.Title, Key: c.c.Key, Slot: c.c.Slot,
+				Template: c.c.Show.Template, Title: c.c.Title, Icon: c.c.Icon})
+		}
+	}
+	// Every section kept is of schema 1, which every app that asks knows: no
+	// contribution needs a newer one than an app asks with.
+	newer := []newerContribution{}
+	tagged, _ := json.Marshal(map[string]any{"schema": schema, "contributions": list, "newer": newer})
+	sum := sha256.Sum256(tagged)
+	tag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if inm := r.Header.Get("If-None-Match"); inm != "" && slices.Contains(splitTags(inm), tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schema": schema, "readAt": a.clock().UTC().Format(time.RFC3339),
+		"contributions": list, "newer": newer})
+}
+
+// splitTags are the tags an If-None-Match names.
+func splitTags(header string) []string {
+	var out []string
+	for _, t := range strings.Split(header, ",") {
+		out = append(out, strings.TrimPrefix(strings.TrimSpace(t), "W/"))
+	}
+	return out
+}
+
+// contributionAsked is the contribution a request names, of the person's
+// own; errNoSuch where they have none of that addon and key.
+func (a *API) contributionAsked(r *http.Request) (appsPerson, *personsContribution, *model.App, error) {
+	who, ok := a.person(r)
+	if !ok {
+		return who, nil, nil, errNoSuch
+	}
+	mine, err := a.contributionsFor(r.Context(), who)
+	if err != nil {
+		return who, nil, nil, err
+	}
+	addon, key := chi.URLParam(r, "addon"), chi.URLParam(r, "key")
+	for i := range mine {
+		if mine[i].ad.Key == addon && mine[i].c.Key == key {
+			app, err := a.addons.GetApp(r.Context(), addon)
+			if err != nil || !app.Enabled {
+				return who, nil, nil, errNoSuch
+			}
+			return who, &mine[i], app, nil
+		}
+	}
+	return who, nil, nil, errNoSuch
+}
+
+// readValues are the values a contribution's read takes, from the request's
+// query: what its slot hands over — the words typed, as words; the title, by
+// its catalog id as title, read at the catalog with the person's token — or,
+// for a page for one thing, each value by its name. Each held to its type
+// and its values. skip is true where the read is not asked for: a title that
+// lacks an identity the contribution takes.
+func (a *API) readValues(r *http.Request, c *Contribution) (values map[string]any, skip bool, err error) {
+	q := r.URL.Query()
+	handed := map[string]string{}
+	switch c.Slot {
+	case "search.group":
+		words, ok := searchWords(q.Get("words"))
+		if !ok {
+			return nil, false, errBadValue
+		}
+		handed["search.words"] = words
+	case "title.section":
+		id := q.Get("title")
+		if strings.TrimSpace(id) == "" {
+			return nil, false, errBadValue
+		}
+		if a.catalog == nil {
+			return nil, false, errNoSuch
+		}
+		title, err := a.catalog.Title(r.Context(), r.Header.Get("Authorization"), id)
+		switch {
+		case errors.Is(err, catalog.ErrNoTitle):
+			return nil, false, errNoSuch
+		case err != nil:
+			log.Printf("apps: the catalog didn't answer the title of a section: %v", err)
+			return nil, false, errAddonFailed
+		}
+		handed["title.kind"], handed["title.id"] = title.Kind, title.ID
+		for source, v := range title.IDs {
+			handed["title."+source] = v
+		}
+	}
+	values = map[string]any{}
+	for _, p := range c.Params {
+		var given string
+		switch {
+		case p.From != "":
+			v, ok := handed[p.From]
+			if !ok {
+				return nil, true, nil
+			}
+			given = v
+		case !q.Has(p.Name):
+			return nil, false, errBadValue
+		default:
+			given = q.Get(p.Name)
+		}
+		v, ok := typed(p, given)
+		if !ok {
+			return nil, false, errBadValue
+		}
+		values[p.Name] = v
+	}
+	return values, false, nil
+}
+
+// contributionContent handles GET
+// /api/portal/contributions/chino/{addon}/{key}: the contribution's content,
+// prepared — the declared read made at the addon with the values the request
+// gives, and its answer mapped as show says onto the template's fields.
+func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
+	who, pc, app, err := a.contributionAsked(r)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	c := pc.c
+	values, skip, err := a.readValues(r, c)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	bound := a.calls.readBound
+	if c.Slot == "search.group" {
+		bound = a.calls.searchBound
+	}
+	s := &shower{picture: a.sealer(r, pc, who)}
+	out := map[string]any{"template": c.Show.Template, "addon": pc.ad.Key, "key": c.Key}
+	if c.Title != "" {
+		out["title"] = c.Title
+	}
+	read := func(rd *ContributionRead) (any, error) {
+		path, q, err := filled(rd.Path, c.Params, values, nil)
+		if err != nil {
+			return nil, err
+		}
+		return a.readAt(r, app, who.sub, who.role, path, q, bound)
+	}
+	var answer any
+	if c.Read != nil && !skip {
+		if answer, err = read(c.Read); err != nil {
+			refuseApps(w, err)
+			return
+		}
+	}
+	show := &c.Show
+	switch show.Template {
+	case "cards":
+		out["items"] = []map[string]any{}
+		if !skip {
+			rows, ok := rowsOf(answer, show.Items)
+			if !ok {
+				refuseApps(w, errAddonFailed)
+				return
+			}
+			out["items"] = s.cards(rows, show.When, show.Card)
+		}
+	case "facts":
+		out["facts"] = []map[string]any{}
+		if !skip {
+			out["facts"] = s.facts(show.Facts, answer, maxFactText)
+		}
+	case "list":
+		rows, ok := rowsOf(answer, show.Items)
+		if !ok {
+			refuseApps(w, errAddonFailed)
+			return
+		}
+		items := []map[string]any{}
+		for _, row := range rows {
+			if len(items) == maxListRows {
+				break
+			}
+			if holds(show.When, row) {
+				items = append(items, s.listRow(show.Row, row))
+			}
+		}
+		out["items"] = items
+		if show.Empty != "" {
+			out["empty"] = plain(show.Empty, maxEmpty)
+		}
+	case "rows":
+		rows, err := a.pageRows(show, answer, read, s)
+		if err != nil {
+			refuseApps(w, err)
+			return
+		}
+		out["rows"] = rows
+		if show.Empty != "" {
+			out["empty"] = plain(show.Empty, maxEmpty)
+		}
+	case "detail":
+		detail, err := s.detail(show, answer)
+		if err != nil {
+			refuseApps(w, err)
+			return
+		}
+		for k, v := range detail {
+			out[k] = v
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+// pageRows are a page's rows of cards: each from a read of its own or from
+// items in the page's answer, those whose when holds, with something in
+// them. A row that failed is left out, as one with nothing in it; where
+// every row failed, the page did.
+func (a *API) pageRows(show *ContributionShow, answer any, read func(*ContributionRead) (any, error), s *shower) ([]map[string]any, error) {
+	out := []map[string]any{}
+	var failed error
+	failures := 0
+	for i := range show.Rows {
+		row := &show.Rows[i]
+		from := answer
+		if row.Read != nil {
+			v, err := read(row.Read)
+			if err != nil {
+				failed, failures = err, failures+1
+				continue
+			}
+			from = v
+		}
+		if !holds(row.When, from) {
+			continue
+		}
+		list, ok := rowsOf(from, row.Items)
+		if !ok {
+			failed, failures = errAddonFailed, failures+1
+			continue
+		}
+		cards := s.cards(list, nil, row.Card)
+		if len(cards) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{"title": plain(row.Title, maxTitle), "items": cards})
+	}
+	if len(show.Rows) > 0 && failures == len(show.Rows) {
+		return nil, failed
+	}
+	return out, nil
+}
+
+// actionOf is the action key declares among a contribution's: on its page
+// for one thing, or on its list's rows.
+func actionOf(c *Contribution, key string) *ContributionAction {
+	var all []ContributionAction
+	all = append(all, c.Show.Actions...)
+	if c.Show.Row != nil {
+		all = append(all, c.Show.Row.Actions...)
+	}
+	for i := range all {
+		if all[i].Key == key {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// runAction handles POST
+// /api/portal/contributions/chino/{addon}/{key}/actions/{action}: the
+// declared action, its call a POST at the addon with the values of its with,
+// which the body gives, typed and mapped as declared. It answers what done
+// declares, its sentence filled; 409 where the addon refused it.
+func (a *API) runAction(w http.ResponseWriter, r *http.Request) {
+	who, pc, app, err := a.contributionAsked(r)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	action := actionOf(pc.c, chi.URLParam(r, "action"))
+	if action == nil || action.Call == nil {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxActionBody))
+	if err != nil {
+		refuseApps(w, errBadValue)
+		return
+	}
+	given := map[string]any{}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		v, err := decodeAnswer(raw)
+		obj, isObject := v.(map[string]any)
+		if err != nil || !isObject {
+			refuseApps(w, errBadValue)
+			return
+		}
+		given = obj
+	}
+	values := map[string]any{}
+	for _, p := range action.Params {
+		in, ok := given[p.Name]
+		if _, isText := in.(string); !ok || (p.Type == "int" && isText) {
+			// What with gave is sent back as it was given: a whole number
+			// as a number.
+			refuseApps(w, errBadValue)
+			return
+		}
+		v, ok := typed(p, in)
+		if !ok {
+			refuseApps(w, errBadValue)
+			return
+		}
+		values[p.Name] = v
+	}
+	bodyNames := bodyPlaceholders(action.Call.Body)
+	path, q, err := filled(action.Call.Path, action.Params, values, bodyNames)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	body, err := bodyFilled(action.Call.Body, values)
+	if err != nil {
+		refuseApps(w, errAddonFailed)
+		return
+	}
+	if ok, _ := a.calls.actions.Allow(callsOf(who.sub, app.Key)); !ok {
+		refuseApps(w, errTooMany)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), a.calls.actionBound)
+	defer cancel()
+	resp, err := a.callAddonAs(ctx, r, app, who.sub, who.role, addonCall{Method: http.MethodPost, Path: path, Query: q, Body: body})
+	answerBody, err := addonAnswer(ctx, resp, err, answerBound, errAddonRefused)
+	// What the person read of the addon is read again: the page shows what
+	// is true now.
+	a.calls.forget(who.sub, app.Key)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	out := map[string]any{}
+	if action.Done != nil {
+		fill := map[string]any{}
+		if answer, err := decodeAnswer(answerBody); err == nil {
+			if obj, ok := answer.(map[string]any); ok {
+				fill = obj
+			}
+		}
+		for name, v := range values {
+			fill[name] = v
+		}
+		if toast, ok := text(action.Done.Toast, fill, nil, maxActionToast); ok {
+			out["done"] = map[string]any{"toast": toast}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sealer seals the pictures of one contribution's content for who: a path
+// the answer names that lies under the section's pictures becomes an
+// address of portal-api's own, under the content route; any other is left
+// out, and the card shows the app's stand-in.
+func (a *API) sealer(r *http.Request, pc *personsContribution, who appsPerson) func(string) string {
+	pictures := pc.section.Pictures
+	return func(p string) string {
+		if pictures == "" || !underPictures(p, pictures) {
+			return ""
+		}
+		token, err := a.pass.SignSeal(pass.SealFor(pc.ad.Key, p, who.sub, who.role, a.pass.Now()))
+		if err != nil {
+			return ""
+		}
+		return "/api/portal/contributions/chino/" + url.PathEscape(pc.ad.Key) + "/pictures/" + token
+	}
+}
+
+// underPictures reports whether a picture an answer names is a path under
+// the section's pictures, as it is decoded: no scheme, no host, none of
+// another host's.
+func underPictures(p, pictures string) bool {
+	if namesAddress(p) || capabilityPath(p) != nil {
+		return false
+	}
+	path, _, _ := strings.Cut(p, "?")
+	decoded, err := decodePath(path)
+	if err != nil {
+		return false
+	}
+	under, err := decodePath(strings.TrimSuffix(pictures, "/") + "/")
+	return err == nil && strings.HasPrefix(decoded, under)
+}
+
+// picture handles GET
+// /api/portal/contributions/chino/{addon}/pictures/{seal}, without a
+// sign-in: the picture its seal names, fetched at the addon with a pass for
+// whom the seal was made, while it holds and the addon's section still
+// covers it, and passed on: JPEG, PNG or WebP, 2 MiB at the most.
+func (a *API) picture(w http.ResponseWriter, r *http.Request) {
+	if a.pass == nil {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	seal, err := a.pass.OpenSeal(r.Context(), chi.URLParam(r, "seal"))
+	if err != nil || seal.Addon != chi.URLParam(r, "addon") {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	ad, err := a.addons.GetAddon(r.Context(), seal.Addon)
+	if err != nil || !ad.AppEnabled {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	section, ok := storedApps(ad.Manifest)
+	if !ok || section.Pictures == "" || !underPictures(seal.Path, section.Pictures) {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	app, err := a.addons.GetApp(r.Context(), seal.Addon)
+	if err != nil || !app.Enabled {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	path, rawQuery, _ := strings.Cut(seal.Path, "?")
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		refuseApps(w, errNoSuch)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), a.calls.pictureBound)
+	defer cancel()
+	resp, err := a.callAddonAs(ctx, r, app, seal.Sub, seal.Role, addonCall{Method: http.MethodGet, Path: path, Query: q})
+	body, err := addonAnswer(ctx, resp, err, maxPictureBytes, nil)
+	if err != nil {
+		refuseApps(w, err)
+		return
+	}
+	kind := http.DetectContentType(body)
+	if kind != "image/jpeg" && kind != "image/png" && kind != "image/webp" {
+		refuseApps(w, errAddonFailed)
+		return
+	}
+	left := time.Until(time.Unix(seal.Exp, 0)) / time.Second
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, max-age="+strconv.FormatInt(int64(max(left, 0)), 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	_, _ = w.Write(body)
+}

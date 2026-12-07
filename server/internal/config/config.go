@@ -83,6 +83,12 @@ type Config struct {
 	// unknown.
 	KatalogManagerURL string // PORTAL_KATALOG_MANAGER_URL (default http://katalog-manager-api)
 
+	// KatalogAPIURL is katalog-api's in-cluster address, where a library
+	// title is read with the person's own bearer for an addon's section on
+	// its page (chapter 19, 19.4.1). "-" for none: then no section is
+	// answered.
+	KatalogAPIURL string // PORTAL_KATALOG_API_URL (default http://katalog-api)
+
 	// People: the People page manages the platform's own realm through its
 	// people client — a confidential client that may view, query and manage
 	// the realm's users and nothing else — reached in-cluster at
@@ -228,6 +234,7 @@ func Load() Config {
 		ChinoPublicURL: env("CHINO_PUBLIC_URL"),
 
 		KatalogManagerURL: katalogManagerURL(envDefault("http://katalog-manager-api", "PORTAL_KATALOG_MANAGER_URL")),
+		KatalogAPIURL:     katalogManagerURL(envDefault("http://katalog-api", "PORTAL_KATALOG_API_URL")),
 
 		PeopleKeycloakURL:  env("PORTAL_PEOPLE_KEYCLOAK_URL"),
 		PeopleRealm:        envDefault("zaentrum", "PORTAL_PEOPLE_REALM"),
@@ -280,7 +287,8 @@ func envDuration(def time.Duration, keys ...string) time.Duration {
 	return d
 }
 
-// katalogManagerURL is PORTAL_KATALOG_MANAGER_URL as given, or none for "-".
+// katalogManagerURL is PORTAL_KATALOG_MANAGER_URL as given, or none for "-";
+// and PORTAL_KATALOG_API_URL so.
 func katalogManagerURL(raw string) string {
 	if raw == "-" {
 		return ""

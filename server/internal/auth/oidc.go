@@ -46,6 +46,10 @@ type Principal struct {
 	// anonymous: authentication is disabled and this is the synthetic dev
 	// principal, which no token stands behind.
 	anonymous bool
+
+	// RatingCapped: the token carries a rating cap, the max_rating claim,
+	// whatever its value; a token without it is not capped.
+	RatingCapped bool
 }
 
 // HasRole reports whether the principal carries the named realm role.
@@ -88,11 +92,14 @@ type claims struct {
 	RealmAccess struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`
+	// MaxRating is the rating cap, kept raw: its presence is what counts,
+	// and one that is no whole number caps all the same.
+	MaxRating json.RawMessage `json:"max_rating"`
 }
 
 // principalOf reads a verified token's claims.
 func principalOf(subject string, c claims) *Principal {
-	p := &Principal{Subject: subject, Username: c.PreferredUsername, Roles: c.RealmAccess.Roles}
+	p := &Principal{Subject: subject, Username: c.PreferredUsername, Roles: c.RealmAccess.Roles, RatingCapped: len(c.MaxRating) > 0}
 	p.Client = strings.TrimSpace(c.AuthorizedParty)
 	if p.Client == "" {
 		p.Client = strings.TrimSpace(c.ClientID)
@@ -225,7 +232,13 @@ func (j *JWTVerifier) verifyBearer(ctx context.Context, r *http.Request) (*Princ
 	}
 	var c claims
 	if err := tok.Claims(&c); err != nil {
-		return &Principal{Subject: tok.Subject, Expiry: tok.Expiry}, true
+		// A cap is read on its own: claims gone wrong show less, never
+		// more.
+		var capped struct {
+			MaxRating json.RawMessage `json:"max_rating"`
+		}
+		_ = tok.Claims(&capped)
+		return &Principal{Subject: tok.Subject, Expiry: tok.Expiry, RatingCapped: len(capped.MaxRating) > 0}, true
 	}
 	p := principalOf(tok.Subject, c)
 	p.Expiry = tok.Expiry

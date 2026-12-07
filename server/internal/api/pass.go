@@ -107,11 +107,11 @@ func (a *API) passRole(p *auth.Principal) string {
 // pass for.
 var errNoPerson = errors.New("no person is signed in to sign a pass for")
 
-// passFor signs the pass of one call at addon, for the person r is signed in
-// as.
-func (a *API) passFor(r *http.Request, addon string) (string, error) {
-	p, _ := auth.PrincipalFrom(r.Context())
-	if p == nil || p.Subject == "" {
+// passFor signs the pass of one call at addon, for the person sub in role;
+// r is the request the call serves, whose origin is the issuer's where
+// portal-api is given no public address.
+func (a *API) passFor(r *http.Request, addon, sub, role string) (string, error) {
+	if sub == "" {
 		return "", errNoPerson
 	}
 	if a.pass == nil {
@@ -121,7 +121,7 @@ func (a *API) passFor(r *http.Request, addon string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return a.pass.Sign(pass.For(iss, addon, p.Subject, a.passRole(p), a.pass.Now()))
+	return a.pass.Sign(pass.For(iss, addon, sub, role, a.pass.Now()))
 }
 
 // addonCall is one call portal-api makes at an addon for a contribution: a
@@ -148,11 +148,21 @@ var addonHTTP = &http.Client{
 // not another of its headers. The addon is reached at its in-cluster address
 // alone, as the app proxy reaches it.
 func (a *API) callAddon(r *http.Request, app *model.App, c addonCall) (*http.Response, error) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if p == nil {
+		return nil, errNoPerson
+	}
+	return a.callAddonAs(r.Context(), r, app, p.Subject, a.passRole(p), c)
+}
+
+// callAddonAs is callAddon for the person sub in role, within ctx: a
+// picture's call is made for whom its seal names.
+func (a *API) callAddonAs(ctx context.Context, r *http.Request, app *model.App, sub, role string, c addonCall) (*http.Response, error) {
 	target, err := embedTarget(app.ProxyURL)
 	if err != nil {
 		return nil, err
 	}
-	token, err := a.passFor(r, app.Key)
+	token, err := a.passFor(r, app.Key, sub, role)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +172,7 @@ func (a *API) callAddon(r *http.Request, app *model.App, c addonCall) (*http.Res
 		return nil, err
 	}
 	u := url.URL{Scheme: target.Scheme, Host: target.Host, Path: decoded, RawPath: escaped, RawQuery: c.Query.Encode()}
-	req, err := http.NewRequestWithContext(r.Context(), c.Method, u.String(), bytes.NewReader(c.Body))
+	req, err := http.NewRequestWithContext(ctx, c.Method, u.String(), bytes.NewReader(c.Body))
 	if err != nil {
 		return nil, err
 	}

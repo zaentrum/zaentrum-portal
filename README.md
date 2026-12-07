@@ -177,6 +177,43 @@ minutes. each key the registry holds is read again before it is served: only a p
 key on P-256 named by its own thumbprint, and only its public fields.
 without the file portal-api signs no pass, and calls no addon for the apps.
 
+## the apps
+
+what the installed addons add to the apps people watch in (chino, chapter 19) is served to
+a signed-in person on three routes, and an app never holds an addon's path: it names a
+contribution and sends typed values. portal-api makes the declared read or action at the
+addon, with a pass, and answers the template's fields.
+
+| route | who | what |
+|---|---|---|
+| `GET /api/portal/contributions/chino?schema=1` | a person | their contributions, in the order an app shows them: `addon`, `addonTitle`, `key`, `slot`, `template`, `title`, `icon`; `schema`, `readAt`, `newer`. an `ETag`, and `304` to `If-None-Match` |
+| `GET /api/portal/contributions/chino/{addon}/{key}` | a person | one's content: `words` for a group in search, `title` (a catalog id) for a section, and what `open.with` gave for a page for one thing |
+| `POST /api/portal/contributions/chino/{addon}/{key}/actions/{action}` | a person | a declared action with the values of its `with`, typed, as the content gave them; answers `{"done": {"toast": …}}` |
+| `GET /api/portal/contributions/chino/{addon}/pictures/{seal}` | anyone with the address | a picture the content named, fetched at the addon with a pass for whom the seal was made |
+
+- **who is answered what.** a signed-in person, not a client's service account; nothing to
+  an account with a rating cap (the `max_rating` claim, whatever its value). only what
+  `model.Answerable` holds for, of an addon installed and switched on, and to admins alone
+  what is for them (the admin role, whichever app). of all addons an app is answered two
+  groups in search, three sections on a title's page and four pages, those of the addons
+  installed first. without a key to sign a pass with, nothing.
+- **values.** only what a contribution declares is called, with the values it declares,
+  each held to its type and its `values`; a section's title is read at katalog-api
+  (`PORTAL_KATALOG_API_URL`, `http://katalog-api`) with the person's own token, for its
+  kind and its identities; a section that takes one the title lacks is answered empty.
+- **the bounds.** a read 5 s, 3 s for a group in search; an action 10 s; an answer 256
+  KiB; 60 reads and 10 actions a minute for one person at one addon. a read's answer is
+  kept 10 s for the person, so two contributions with one read are one call; an action
+  drops the person's kept reads of its addon.
+- **the answer** is mapped as `show` says and passed on as plain text: control and
+  bidirectional formatting characters as spaces, each value cut to its field's limit with
+  "…", 20 cards, 50 rows of a list. nothing of the answer the template names no field for
+  reaches the app. a picture is a path under the section's `pictures`; any other is left
+  out. its address is sealed with the pass key, for 24 hours; the picture is a JPEG, PNG or
+  WebP of 2 MiB at the most.
+- **refusals** carry a code and no sentence: `400 bad_value`, `404 no_such_contribution`,
+  `409 addon_refused`, `429 too_many`, `502 addon_failed`, `504 addon_timeout`.
+
 ## mail
 
 portal-api sends the platform's own mails, the test mail so far, through the SMTP server

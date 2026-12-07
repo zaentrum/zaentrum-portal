@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
+	"github.com/zaentrum/zaentrum-portal/server/internal/catalog"
 	"github.com/zaentrum/zaentrum-portal/server/internal/chino"
 	"github.com/zaentrum/zaentrum-portal/server/internal/config"
 	"github.com/zaentrum/zaentrum-portal/server/internal/dbbrowse"
@@ -79,6 +80,11 @@ type API struct {
 	// issuer is the request's origin, without PORTAL_PUBLIC_URL.
 	pass           *pass.Keeper
 	issuerFallback sync.Once
+	// calls are the bounds of the calls for the apps, and the reads kept
+	// (appscall.go); catalog the katalog-api a section's title is read at,
+	// nil when none is configured.
+	calls   *appsCalls
+	catalog *catalog.Client
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
 }
@@ -132,6 +138,8 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 	a.inviteIP, a.inviteToken = newInviteLimits()
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
 	a.pass = pass.NewKeeper(cfg.PassKeyFile, st)
+	a.calls = newAppsCalls()
+	a.catalog = catalog.New(cfg.KatalogAPIURL)
 	if cfg.PeopleClientID != "" {
 		kc := keycloak.New(keycloak.Config{
 			URL: cfg.PeopleKeycloakURL, Realm: cfg.PeopleRealm, ClientID: cfg.PeopleClientID, ClientSecret: cfg.PeopleClientSecret,
@@ -183,6 +191,12 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 		// signs in nowhere (pass.go).
 		r.Get("/pass/keys", a.passKeys)
 
+		// A picture of what an addon adds to the apps, at the sealed
+		// address the content names — open too: an app's request for a
+		// picture carries no sign-in, and the seal says whom it was made
+		// for and when it ends (apps.go).
+		r.Get("/contributions/chino/{addon}/pictures/{seal}", a.picture)
+
 		// Everything below needs a signed-in user.
 		r.Group(func(r chi.Router) {
 			r.Use(mw.Authn)
@@ -197,6 +211,13 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 			// Product apps read the enabled extension contributions for a slot
 			// (chino forwards the user's bearer here). Any signed-in user.
 			r.Get("/slots/{slot}", a.slotExtensions)
+
+			// What the addons add to the apps: the person's contributions,
+			// one's content prepared from its declared read, and a declared
+			// action (apps.go).
+			r.Get("/contributions/chino", a.listContributionsForApps)
+			r.Get("/contributions/chino/{addon}/{key}", a.contributionContent)
+			r.Post("/contributions/chino/{addon}/{key}/actions/{action}", a.runAction)
 
 			// Notices: what addons tell the signed-in person — their own and
 			// nobody else's, read, marked read and deleted (chino-api
