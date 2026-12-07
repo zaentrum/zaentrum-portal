@@ -17,6 +17,7 @@ package pass
 
 import (
 	"crypto"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
@@ -74,6 +75,8 @@ type Key struct {
 	ID   string
 	priv *ecdsa.PrivateKey
 	sign jose.Signer
+	// seal is the key a picture's address is sealed with (seal.go).
+	seal cipher.AEAD
 }
 
 // ErrNotAKey is a key file that holds no ECDSA key on P-256 in PEM.
@@ -125,7 +128,11 @@ func newKey(priv *ecdsa.PrivateKey) (*Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Key{ID: id, priv: priv, sign: signer}, nil
+	k := &Key{ID: id, priv: priv, sign: signer}
+	if k.seal, err = sealAEAD(k); err != nil {
+		return nil, err
+	}
+	return k, nil
 }
 
 // Public is the key's public half as a JWK: kty, crv, x and y, its kid, alg

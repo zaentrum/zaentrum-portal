@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,9 +37,14 @@ const (
 	readKept         = 10 * time.Second
 	maxSearchWords   = 200
 	maxActionBody    = 16 << 10
-	maxKeptReads     = 10_000
+	keptBytes        = 16 << 20
 	maxPictureBytes  = 2 << 20
 	pictureCallBound = readBound
+	// A picture: at most so many fetched at once on one replica, so many a
+	// minute of one address, and of one person's.
+	picturesAtOnce         = 8
+	picturesASealAMinute   = 10
+	picturesAPersonAMinute = 300
 )
 
 // appsRefusal is a refusal of the routes for the apps: a status and a code,
@@ -73,20 +79,31 @@ func refuseApps(w http.ResponseWriter, err error) {
 }
 
 // appsCalls keeps the bounds of the calls for the apps across requests: how
-// often one person calls one addon, and a read's answer for readKept.
+// often one person calls one addon, how many pictures are fetched at once,
+// and a read's answer for readKept.
 type appsCalls struct {
 	reads, actions *ratelimit.Limiter
-	now            func() time.Time
+	// pictureSeals and pictureSubjects bound how often one picture's address,
+	// and one person's pictures, are fetched; pictures how many are fetched
+	// at once (19.4.6).
+	pictureSeals, pictureSubjects *ratelimit.Limiter
+	pictures                      chan struct{}
+	now                           func() time.Time
 	// The bounds of a call's time: a read's, a group in search's, an
-	// action's and a picture's (19.4.7).
-	readBound, searchBound, actionBound, pictureBound time.Duration
+	// action's, a picture's and a page's rows' (19.4.7).
+	readBound, searchBound, actionBound, pictureBound, pageBound time.Duration
+	// keptBytes is how many bytes of answers are kept at the most.
+	keptBytes int
 
 	mu     sync.Mutex
-	kept   map[string]keptRead
+	kept   map[string]*list.Element // of *keptRead, oldest first in order
+	order  *list.List
+	size   int
 	flight map[string]*flightRead
 }
 
 type keptRead struct {
+	key  string
 	body []byte
 	at   time.Time
 }
@@ -95,17 +112,24 @@ type flightRead struct {
 	done chan struct{}
 	body []byte
 	err  error
+	// forgotten: an action ran while it was read, so it is not kept.
+	forgotten bool
 }
 
 func newAppsCalls() *appsCalls {
 	return &appsCalls{
-		reads:   ratelimit.New(readsAMinute, time.Minute/readsAMinute),
-		actions: ratelimit.New(actionsAMinute, time.Minute/actionsAMinute),
-		now:     time.Now,
+		reads:           ratelimit.New(readsAMinute, time.Minute/readsAMinute),
+		actions:         ratelimit.New(actionsAMinute, time.Minute/actionsAMinute),
+		pictureSeals:    ratelimit.New(picturesASealAMinute, time.Minute/picturesASealAMinute),
+		pictureSubjects: ratelimit.New(picturesAPersonAMinute, time.Minute/picturesAPersonAMinute),
+		pictures:        make(chan struct{}, picturesAtOnce),
+		now:             time.Now,
 
 		readBound: readBound, searchBound: searchReadBound, actionBound: actionBound, pictureBound: pictureCallBound,
+		pageBound: readBound, keptBytes: keptBytes,
 
-		kept:   map[string]keptRead{},
+		kept:   map[string]*list.Element{},
+		order:  list.New(),
 		flight: map[string]*flightRead{},
 	}
 }
@@ -116,12 +140,15 @@ func callsOf(sub, addon string) string { return sub + "\x00" + addon + "\x00" }
 // read answers the read key names: as kept, where it was made less than
 // readKept ago, else from the call it is waiting for, else from call. Two
 // contributions that name the same read with the same values, for one
-// person, are so one call. Only an answer is kept, never a failure.
+// person, are so one call. Only an answer is kept, never a failure, and not
+// one an action made old while it was read (forget).
 func (c *appsCalls) read(key string, call func() ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
-	if k, ok := c.kept[key]; ok && c.now().Sub(k.at) < readKept {
+	c.expire()
+	if e, ok := c.kept[key]; ok {
+		body := e.Value.(*keptRead).body
 		c.mu.Unlock()
-		return k.body, nil
+		return body, nil
 	}
 	if f, ok := c.flight[key]; ok {
 		c.mu.Unlock()
@@ -135,38 +162,67 @@ func (c *appsCalls) read(key string, call func() ([]byte, error)) ([]byte, error
 	f.body, f.err = call()
 
 	c.mu.Lock()
-	delete(c.flight, key)
-	if f.err == nil {
-		c.sweep()
-		c.kept[key] = keptRead{body: f.body, at: c.now()}
+	if c.flight[key] == f {
+		delete(c.flight, key)
+	}
+	if f.err == nil && !f.forgotten {
+		c.keep(key, f.body)
 	}
 	c.mu.Unlock()
 	close(f.done)
 	return f.body, f.err
 }
 
-// sweep drops the answers kept longer than readKept, and all of them where
-// there are too many. Called with mu held.
-func (c *appsCalls) sweep() {
-	if len(c.kept) < maxKeptReads/2 {
+// keep keeps an answer, and drops the oldest where the answers kept would be
+// more than keptBytes. Called with mu held.
+func (c *appsCalls) keep(key string, body []byte) {
+	if e, ok := c.kept[key]; ok {
+		c.drop(e)
+	}
+	if len(body) > c.keptBytes {
 		return
 	}
-	for key, k := range c.kept {
-		if c.now().Sub(k.at) >= readKept || len(c.kept) >= maxKeptReads {
-			delete(c.kept, key)
+	for c.size+len(body) > c.keptBytes && c.order.Len() > 0 {
+		c.drop(c.order.Front())
+	}
+	c.kept[key] = c.order.PushBack(&keptRead{key: key, body: body, at: c.now()})
+	c.size += len(body)
+}
+
+// expire drops every answer kept readKept or longer: they are oldest first.
+// Called with mu held.
+func (c *appsCalls) expire() {
+	for e := c.order.Front(); e != nil; e = c.order.Front() {
+		if c.now().Sub(e.Value.(*keptRead).at) < readKept {
+			return
 		}
+		c.drop(e)
 	}
 }
 
-// forget drops the answers kept for one person of one addon: after an
-// action, the contribution is read again as it is now.
+func (c *appsCalls) drop(e *list.Element) {
+	k := e.Value.(*keptRead)
+	c.order.Remove(e)
+	delete(c.kept, k.key)
+	c.size -= len(k.body)
+}
+
+// forget drops the answers kept for one person of one addon, and any read of
+// theirs at it in flight is kept nowhere and asked again by whoever asks
+// next: after an action, the contribution is read again as it is now.
 func (c *appsCalls) forget(sub, addon string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	prefix := callsOf(sub, addon)
-	for key := range c.kept {
+	for key, e := range c.kept {
 		if strings.HasPrefix(key, prefix) {
-			delete(c.kept, key)
+			c.drop(e)
+		}
+	}
+	for key, f := range c.flight {
+		if strings.HasPrefix(key, prefix) {
+			f.forgotten = true
+			delete(c.flight, key)
 		}
 	}
 }
@@ -219,7 +275,7 @@ func decodeAnswer(body []byte) (any, error) {
 // in readKept for that person and that language, and within the person's
 // reads a minute at that addon.
 func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path string, q url.Values, bound time.Duration) (any, error) {
-	key := callsOf(sub, app.Key) + path + "?" + q.Encode() + "\x00" + lang
+	key := callsOf(sub, app.Key) + role + "\x00" + lang + "\x00" + path + "?" + q.Encode()
 	body, err := a.calls.read(key, func() ([]byte, error) {
 		if ok, _ := a.calls.reads.Allow(callsOf(sub, app.Key)); !ok {
 			return nil, errTooMany
@@ -241,6 +297,33 @@ func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path stri
 // an int is a whole number, sent as a number; a value with values is one of
 // those given, sent as it maps; ok false where it is none of these.
 func typed(p ContributionValue, in any) (any, bool) {
+	v, ok := givenAs(p, in)
+	if !ok {
+		return nil, false
+	}
+	if !given(p.Values) {
+		return v, true
+	}
+	var mapped map[string]json.RawMessage
+	if json.Unmarshal(p.Values, &mapped) != nil {
+		return nil, false
+	}
+	sent, ok := mapped[sentText(v)]
+	if !ok {
+		return nil, false
+	}
+	out, err := decodeAnswer(sent)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// givenAs is a value as it is given, held to its declared type alone: an
+// int a whole number written as one is (7, never +7, 07 or 7.0), as a
+// number; a string a text. ok false for anything else. It is what with gives
+// an app to send back.
+func givenAs(p ContributionValue, in any) (any, bool) {
 	var text string
 	switch v := in.(type) {
 	case string:
@@ -253,30 +336,22 @@ func typed(p ContributionValue, in any) (any, bool) {
 	default:
 		return nil, false
 	}
-	if p.Type == "int" {
-		if _, err := strconv.ParseInt(text, 10, 64); err != nil {
-			return nil, false
-		}
-	}
-	if !given(p.Values) {
-		if p.Type == "int" {
-			return json.Number(text), true
-		}
+	if p.Type != "int" {
 		return text, true
 	}
-	var mapped map[string]json.RawMessage
-	if json.Unmarshal(p.Values, &mapped) != nil {
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || strconv.FormatInt(n, 10) != text {
 		return nil, false
 	}
-	sent, ok := mapped[text]
-	if !ok {
-		return nil, false
-	}
-	v, err := decodeAnswer(sent)
-	if err != nil {
-		return nil, false
-	}
-	return v, true
+	return json.Number(text), true
+}
+
+// fitsSegment reports whether a value fills one segment of a path and
+// nothing more: not empty, ., .. or ..;x, no / or \ — which a proxy that
+// decodes would read as another route — and nothing the rule of a path
+// refuses.
+func fitsSegment(v string) bool {
+	return v != "" && !strings.ContainsAny(v, "/\\") && capabilityPath("/"+v) == nil
 }
 
 // sentText is a value sent as text: in a path's segment or a query.
@@ -306,7 +381,7 @@ func filled(declared string, params []ContributionValue, values map[string]any, 
 	var bad bool
 	path = pathPlaceholder.ReplaceAllStringFunc(path, func(m string) string {
 		v := sentText(values[m[1:len(m)-1]])
-		if v == "" || v == "." || v == ".." {
+		if !fitsSegment(v) {
 			bad = true
 		}
 		return url.PathEscape(v)

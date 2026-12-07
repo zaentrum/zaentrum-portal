@@ -397,13 +397,20 @@ func (s *shower) status(st *ContributionStatus, v any) map[string]any {
 }
 
 // actions are the actions offered on v whose when holds, each with the
-// values its call takes, typed, as the app sends them back: one that lacks
-// one is not offered.
+// values its call takes, typed as its params declare — a whole number as a
+// number — as the app sends them back: one that lacks one, or has one that
+// can't be typed so or that fills no segment of its call's path, is not
+// offered.
 func (s *shower) actions(actions []ContributionAction, v any) []map[string]any {
 	out := []map[string]any{}
 	for _, a := range actions {
-		if !holds(a.When, v) {
+		if !holds(a.When, v) || a.Call == nil {
 			continue
+		}
+		callPath, _, _ := strings.Cut(a.Call.Path, "?")
+		inPath := map[string]bool{}
+		for _, m := range pathPlaceholder.FindAllStringSubmatch(callPath, -1) {
+			inPath[m[1]] = true
 		}
 		with := map[string]any{}
 		complete := true
@@ -422,15 +429,17 @@ func (s *shower) actions(actions []ContributionAction, v any) []map[string]any {
 			} else if t, ok := text(declared, v, nil, 0); ok {
 				given = t
 			}
-			if given == nil {
+			typedGiven, ok := givenAs(p, given)
+			if given == nil || !ok {
 				complete = false
 				break
 			}
-			if _, ok := typed(p, given); !ok {
+			sent, ok := typed(p, typedGiven)
+			if !ok || (inPath[p.Name] && !fitsSegment(sentText(sent))) {
 				complete = false
 				break
 			}
-			with[p.Name] = given
+			with[p.Name] = typedGiven
 		}
 		if !complete {
 			continue

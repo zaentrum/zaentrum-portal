@@ -267,3 +267,25 @@ func httptestRequest(method, target, body string) *http.Request {
 	r.Header.Set("Content-Type", "application/json")
 	return r
 }
+
+// aborted is the status fetchPicture answers for a picture whose connection
+// was ended mid-way.
+const aborted = -1
+
+// fetchPicture asks for a picture without a sign-in, as an app does; a
+// handler that ends the connection mid-way, as net/http does for
+// ErrAbortHandler, answers aborted.
+func fetchPicture(t *testing.T, e *appsEnv, target string) (resp *http.Response) {
+	t.Helper()
+	rec := newRecorder()
+	defer func() {
+		if v := recover(); v != nil {
+			if v != http.ErrAbortHandler {
+				panic(v)
+			}
+			resp = &http.Response{StatusCode: aborted, Header: rec.Header(), Body: http.NoBody}
+		}
+	}()
+	e.h.ServeHTTP(rec, mustRequest(t, target))
+	return rec.Result()
+}

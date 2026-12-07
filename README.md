@@ -198,22 +198,31 @@ addon, with a pass, and answers the template's fields.
   groups in search, three sections on a title's page and four pages, those of the addons
   installed first. without a key to sign a pass with, nothing.
 - **values.** only what a contribution declares is called, with the values it declares,
-  each held to its type and its `values`, and the person's language: the first five ranges
+  each held to its type (a whole number as it is written: `7`, never `+7` or `07`) and its
+  `values`; a value that fills a segment of a path fills that one alone — one with `/` or
+  `\`, or one the rule of a path refuses, is `bad_value`, and an action whose value from
+  the answer is such is not offered; and the person's language: the first five ranges
   of the app's `Accept-Language`, each a language range with its weight, and nothing else
   of it, as the read's and the action's `Accept-Language`; a section's title is read at katalog-api
   (`PORTAL_KATALOG_API_URL`, `http://katalog-api`) with the person's own token, for its
   kind and its identities; a section that takes one the title lacks is answered empty.
 - **the bounds.** a read 5 s, 3 s for a group in search; an action 10 s; an answer 256
   KiB; 60 reads and 10 actions a minute for one person at one addon. a read's answer is
-  kept 10 s for the person and the language, so two contributions with one read are one
-  call; an action
+  kept 10 s for the person, the role and the language, so two contributions with one read
+  are one call; what is kept is 16 MiB at the most, the oldest dropped first, and an
+  answer is dropped as it ends; a page's rows are read at once, and a row not read within
+  5 s is left out; an action
   drops the person's kept reads of its addon.
 - **the answer** is mapped as `show` says and passed on as plain text: control and
   bidirectional formatting characters as spaces, each value cut to its field's limit with
   "…", 20 cards, 50 rows of a list. nothing of the answer the template names no field for
   reaches the app. a picture is a path under the section's `pictures`; any other is left
-  out. its address is sealed with the pass key, for 24 hours; the picture is a JPEG, PNG or
-  WebP of 2 MiB at the most.
+  out. its address is sealed for 24 hours: the addon, the contribution, the path, whom it
+  was made for and when it ends, encrypted under a key of its own derived from the pass key
+  (AES-GCM; no token an addon could take for a pass). the picture is fetched while that
+  contribution is still answered — approved and on — and passed on as it comes, a JPEG,
+  PNG or WebP of 2 MiB at the most; eight at once on a replica (more: `503`, with
+  `Retry-After`), one address ten times a minute, one person's pictures 300.
 - **refusals** carry a code and no sentence: `400 bad_value`, `404 no_such_contribution`,
   `409 addon_refused`, `429 too_many`, `502 addon_failed`, `504 addon_timeout`.
 

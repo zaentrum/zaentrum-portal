@@ -120,6 +120,11 @@ func (a *API) contributionsFor(ctx context.Context, who appsPerson) ([]personsCo
 			if model.ContributionRole(c.Role) == model.ContributionForAdmins && who.role != pass.RoleAdmin {
 				continue
 			}
+			if c.Slot == "title.section" && a.catalog == nil {
+				// Without a catalog to read a title at, no section is
+				// answered.
+				continue
+			}
 			all = append(all, ranked{personsContribution{ad: ad, section: section, c: c}, i, c.Ord, j})
 		}
 	}
@@ -199,7 +204,7 @@ func (a *API) listContributionsForApps(w http.ResponseWriter, r *http.Request) {
 	tag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("ETag", tag)
 	w.Header().Set("Cache-Control", "private, no-cache")
-	if inm := r.Header.Get("If-None-Match"); inm != "" && slices.Contains(splitTags(inm), tag) {
+	if inm := r.Header.Get("If-None-Match"); inm != "" && (slices.Contains(splitTags(inm), tag) || slices.Contains(splitTags(inm), "*")) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -403,27 +408,52 @@ func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
 
 // pageRows are a page's rows of cards: each from a read of its own or from
 // items in the page's answer, those whose when holds, with something in
-// them. A row that failed is left out, as one with nothing in it; where
-// every row failed, the page did.
+// them. The rows' reads are made at once, and the page waits for them for
+// pageBound at the most: a row that failed, or is not read by then, is left
+// out, as one with nothing in it; where every row failed, the page did.
 func (a *API) pageRows(show *ContributionShow, answer any, read func(*ContributionRead) (any, error), s *shower) ([]map[string]any, error) {
+	type rowRead struct {
+		v   any
+		err error
+	}
+	reads := make([]chan rowRead, len(show.Rows))
+	for i := range show.Rows {
+		row := &show.Rows[i]
+		reads[i] = make(chan rowRead, 1)
+		if row.Read == nil {
+			reads[i] <- rowRead{v: answer}
+			continue
+		}
+		go func(ch chan rowRead) {
+			v, err := read(row.Read)
+			ch <- rowRead{v, err}
+		}(reads[i])
+	}
+	budget, cancel := context.WithTimeout(context.Background(), a.calls.pageBound)
+	defer cancel()
 	out := []map[string]any{}
 	var failed error
 	failures := 0
 	for i := range show.Rows {
 		row := &show.Rows[i]
-		from := answer
-		if row.Read != nil {
-			v, err := read(row.Read)
-			if err != nil {
-				failed, failures = err, failures+1
-				continue
+		var got rowRead
+		select {
+		case got = <-reads[i]:
+		default:
+			select {
+			case got = <-reads[i]:
+			case <-budget.Done():
+				got = rowRead{err: errAddonTimeout}
 			}
-			from = v
 		}
-		if !holds(row.When, from) {
+		if got.err != nil {
+			failed, failures = got.err, failures+1
 			continue
 		}
-		list, ok := rowsOf(from, row.Items)
+		if !holds(row.When, got.v) {
+			continue
+		}
+		list, ok := rowsOf(got.v, row.Items)
 		if !ok {
 			failed, failures = errAddonFailed, failures+1
 			continue
@@ -558,7 +588,7 @@ func (a *API) sealer(r *http.Request, pc *personsContribution, who appsPerson) f
 		if pictures == "" || !underPictures(p, pictures) {
 			return ""
 		}
-		token, err := a.pass.SignSeal(pass.SealFor(pc.ad.Key, p, who.sub, who.role, a.pass.Now()))
+		token, err := a.pass.SealPicture(pass.SealFor(pc.ad.Key, pc.c.Key, p, who.sub, who.role, a.pass.Now()))
 		if err != nil {
 			return ""
 		}
@@ -585,31 +615,42 @@ func underPictures(p, pictures string) bool {
 // picture handles GET
 // /api/portal/contributions/chino/{addon}/pictures/{seal}, without a
 // sign-in: the picture its seal names, fetched at the addon with a pass for
-// whom the seal was made, while it holds and the addon's section still
-// covers it, and passed on: JPEG, PNG or WebP, 2 MiB at the most.
+// whom the seal was made, while the seal holds, the contribution it was made
+// for is still answered — approved for what the manifest declares of it now,
+// on, and to whom it was made for — and the addon's section still covers it;
+// and passed on as it comes, a JPEG, PNG or WebP of 2 MiB at the most. One
+// address and one person's are fetched only so often, and one replica
+// fetches only so many at once: past that, 503 and when to ask again.
 func (a *API) picture(w http.ResponseWriter, r *http.Request) {
 	if a.pass == nil {
 		refuseApps(w, errNoSuch)
 		return
 	}
-	seal, err := a.pass.OpenSeal(r.Context(), chi.URLParam(r, "seal"))
+	token := chi.URLParam(r, "seal")
+	seal, err := a.pass.OpenPicture(token)
 	if err != nil || seal.Addon != chi.URLParam(r, "addon") {
 		refuseApps(w, errNoSuch)
 		return
 	}
-	ad, err := a.addons.GetAddon(r.Context(), seal.Addon)
-	if err != nil || !ad.AppEnabled {
+	if ok, _ := a.calls.pictureSeals.Allow(token); !ok {
+		refuseApps(w, errTooMany)
+		return
+	}
+	if ok, _ := a.calls.pictureSubjects.Allow(seal.Sub); !ok {
+		refuseApps(w, errTooMany)
+		return
+	}
+	app, ok := a.pictureAllowed(r.Context(), seal)
+	if !ok {
 		refuseApps(w, errNoSuch)
 		return
 	}
-	section, ok := storedApps(ad.Manifest)
-	if !ok || section.Pictures == "" || !underPictures(seal.Path, section.Pictures) {
-		refuseApps(w, errNoSuch)
-		return
-	}
-	app, err := a.addons.GetApp(r.Context(), seal.Addon)
-	if err != nil || !app.Enabled {
-		refuseApps(w, errNoSuch)
+	select {
+	case a.calls.pictures <- struct{}{}:
+		defer func() { <-a.calls.pictures }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "too_many"})
 		return
 	}
 	path, rawQuery, _ := strings.Cut(seal.Path, "?")
@@ -621,20 +662,99 @@ func (a *API) picture(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), a.calls.pictureBound)
 	defer cancel()
 	resp, err := a.callAddonAs(ctx, r, app, seal.Sub, seal.Role, addonCall{Method: http.MethodGet, Path: path, Query: q})
-	body, err := addonAnswer(ctx, resp, err, maxPictureBytes, nil)
 	if err != nil {
-		refuseApps(w, err)
+		refuseApps(w, callFailed(ctx, err))
 		return
 	}
-	kind := http.DetectContentType(body)
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || resp.ContentLength > maxPictureBytes {
+		refuseApps(w, errAddonFailed)
+		return
+	}
+	// The first bytes say what it is; the rest is passed on as it comes,
+	// never held whole.
+	head := make([]byte, 512)
+	n, err := io.ReadFull(resp.Body, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		refuseApps(w, callFailed(ctx, err))
+		return
+	}
+	head = head[:n]
+	kind := http.DetectContentType(head)
 	if kind != "image/jpeg" && kind != "image/png" && kind != "image/webp" {
 		refuseApps(w, errAddonFailed)
 		return
 	}
-	left := time.Until(time.Unix(seal.Exp, 0)) / time.Second
+	left := time.Unix(seal.Exp, 0).Sub(a.clock()) / time.Second
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Cache-Control", "private, max-age="+strconv.FormatInt(int64(max(left, 0)), 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
-	_, _ = w.Write(body)
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	if _, err := w.Write(head); err != nil {
+		return
+	}
+	rest := maxPictureBytes - int64(len(head))
+	copied, err := io.Copy(w, io.LimitReader(resp.Body, rest+1))
+	if err != nil || copied > rest {
+		// Larger than it may be, or cut off: the picture the app has is
+		// broken, and it is told so by a connection that ends, not by bytes
+		// that look whole.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// callFailed is what a call that failed is: too late, else the addon's
+// failure.
+func callFailed(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return errAddonTimeout
+	}
+	return errAddonFailed
+}
+
+// pictureAllowed is the addon's app a seal's picture is fetched at, while the
+// contribution it was made for is still answered to whom it was made for —
+// approved for what the manifest declares of it now and on, of an addon
+// installed and switched on, for admins only where they are one — and the
+// section still covers the picture's path.
+func (a *API) pictureAllowed(ctx context.Context, seal pass.Seal) (*model.App, bool) {
+	ad, err := a.addons.GetAddon(ctx, seal.Addon)
+	if err != nil || !ad.AppEnabled {
+		return nil, false
+	}
+	section, ok := storedApps(ad.Manifest)
+	if !ok || section.Pictures == "" || !underPictures(seal.Path, section.Pictures) {
+		return nil, false
+	}
+	var c *Contribution
+	for i := range section.Contributions {
+		if section.Contributions[i].Key == seal.Key {
+			c = &section.Contributions[i]
+		}
+	}
+	if c == nil {
+		return nil, false
+	}
+	var kept, now model.AddonContribution
+	for _, k := range ad.Contributions {
+		if k.Key == seal.Key {
+			kept = k
+		}
+	}
+	for _, d := range model.ContributionsOf(ad.Manifest) {
+		if d.Key == seal.Key {
+			now = d
+		}
+	}
+	if !model.Answerable(kept, now) || (model.ContributionRole(c.Role) == model.ContributionForAdmins && seal.Role != pass.RoleAdmin) {
+		return nil, false
+	}
+	app, err := a.addons.GetApp(ctx, seal.Addon)
+	if err != nil || !app.Enabled {
+		return nil, false
+	}
+	return app, true
 }

@@ -584,9 +584,7 @@ func TestRC19C4PicturesAreSealedAndEnd(t *testing.T) {
 	}
 	e.addon.seen()
 	get := func(target string) *http.Response {
-		rec := newRecorder()
-		e.h.ServeHTTP(rec, mustRequest(t, target))
-		return rec.Result()
+		return fetchPicture(t, e, target)
 	}
 	resp := get(pictures["/api/pictures/4711.png"])
 	body := new(bytes.Buffer)
@@ -621,8 +619,11 @@ func TestRC19C4PicturesAreSealedAndEnd(t *testing.T) {
 	} {
 		resp := get(target)
 		want := http.StatusNotFound
-		if name == "no picture" || name == "larger than 2 MiB" {
+		switch name {
+		case "no picture":
 			want = http.StatusBadGateway
+		case "larger than 2 MiB":
+			want = aborted
 		}
 		if resp.StatusCode != want {
 			t.Errorf("%s: %d", name, resp.StatusCode)
