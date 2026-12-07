@@ -334,32 +334,71 @@ func (a *API) getMail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// mailRecipients are the admins with their addresses — the placeholder
-// counts as none — and the further addresses.
+// recipient is one whom alert mail goes to, as the mail page lists them and
+// as the alert mail reaches them: an admin, by name, with their address — ""
+// where they have none mail is sent to — or a further address.
+type recipient struct {
+	Admin   bool
+	Name    string
+	Address string
+}
+
+// recipientsOf are whom alert mail goes to: every admin of list whose
+// account is enabled, with their address where it is one bare address and
+// no placeholder, then the further addresses that are one and no
+// placeholder. One address is there once, whatever its letters: a further
+// address an admin has, or a second admin's, is left out. The mail page lists
+// them, and the alert mail goes to their addresses.
+func recipientsOf(list []people.Person, further []string) []recipient {
+	seen := map[string]bool{}
+	usable := func(raw string) string {
+		address, ok := mail.Address(raw)
+		if !ok || placeholder(address) || seen[strings.ToLower(address)] {
+			return ""
+		}
+		seen[strings.ToLower(address)] = true
+		return address
+	}
+	var out []recipient
+	for _, p := range list {
+		if p.Role == people.RoleAdmin && p.Enabled {
+			out = append(out, recipient{Admin: true, Name: p.DisplayName, Address: usable(p.Email)})
+		}
+	}
+	for _, raw := range further {
+		if address := usable(raw); address != "" {
+			out = append(out, recipient{Address: address})
+		}
+	}
+	return out
+}
+
+// mailRecipients are whom alert mail goes to, as recipientsOf says: the
+// admins with their addresses, and the further addresses.
 func (a *API) mailRecipients(ctx context.Context, further []string) mailRecipients {
-	out := mailRecipients{Further: nonNil(further)}
+	var list []people.Person
+	admins := true
 	switch a.peopleMode() {
 	case peopleExternal:
-		out.Admins = []mailAdmin{}
-		return out
 	case peopleUnavailable:
-		return out
-	}
-	list, err := a.people.List(ctx)
-	if err != nil {
-		log.Printf("mail: the admins could not be read: %v", err)
-		return out
-	}
-	out.Admins = []mailAdmin{}
-	for _, p := range list {
-		if p.Role != people.RoleAdmin {
-			continue
+		admins = false
+	default:
+		var err error
+		if list, err = a.people.List(ctx); err != nil {
+			log.Printf("mail: the admins could not be read: %v", err)
+			admins = false
 		}
-		address := strings.TrimSpace(p.Email)
-		if placeholder(address) {
-			address = ""
+	}
+	out := mailRecipients{Further: []string{}}
+	if admins {
+		out.Admins = []mailAdmin{}
+	}
+	for _, r := range recipientsOf(list, further) {
+		if r.Admin {
+			out.Admins = append(out.Admins, mailAdmin{Name: r.Name, Address: r.Address})
+		} else {
+			out.Further = append(out.Further, r.Address)
 		}
-		out.Admins = append(out.Admins, mailAdmin{Name: p.DisplayName, Address: address})
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -88,6 +89,9 @@ type alertMail struct {
 	// decision could not be made three times: not-set-up, off, no-address,
 	// sent-recently, ended-before-mail, failed.
 	State string `json:"state,omitempty"`
+	// Allowed: when the check wrote the start, mail was set up, alert mail
+	// on, and no start of the same alert mailed in the last 24 hours.
+	Allowed bool `json:"allowed,omitempty"`
 	// Decided: whom it goes to is decided. Subject and Text are the title
 	// and the text as they were then, which the start mail carries.
 	Decided bool   `json:"decided,omitempty"`
@@ -151,7 +155,7 @@ type alertMailEnv struct {
 	state      mailState
 	stateErr   error
 	stateRead  bool
-	admins     []string
+	people     []people.Person
 	adminsErr  error
 	adminsRead bool
 }
@@ -163,9 +167,8 @@ func (a *API) loadMailState(ctx context.Context, env *alertMailEnv) {
 	}
 }
 
-// loadAdmins reads the addresses of the admins whose account is enabled; a
-// placeholder counts as none. With an external identity provider there are
-// none to read.
+// loadAdmins reads the realm's people, whose admins alert mail goes to.
+// With an external identity provider there are none to read.
 func (a *API) loadAdmins(ctx context.Context, env *alertMailEnv) {
 	if env.adminsRead {
 		return
@@ -178,27 +181,21 @@ func (a *API) loadAdmins(ctx context.Context, env *alertMailEnv) {
 		env.adminsErr = errors.New(notSetUp)
 		return
 	}
-	list, err := a.people.List(ctx)
-	if err != nil {
-		env.adminsErr = err
-		return
-	}
-	for _, p := range list {
-		if p.Role != people.RoleAdmin || !p.Enabled {
-			continue
-		}
-		if address, ok := mail.Address(p.Email); ok && !placeholder(address) {
-			env.admins = append(env.admins, address)
-		}
-	}
+	env.people, env.adminsErr = a.people.List(ctx)
 }
 
-// further are the addresses of spec.mail.alertsTo that are no placeholder.
-func (env *alertMailEnv) further() []string {
+// addresses are the addresses alert mail goes to, as the mail page lists
+// them (recipientsOf): the admins' where they could be read, with admins,
+// and the further addresses.
+func (env *alertMailEnv) addresses(admins bool) []string {
+	var list []people.Person
+	if admins && env.adminsErr == nil {
+		list = env.people
+	}
 	var out []string
-	for _, raw := range env.state.saved.AlertsTo {
-		if address, ok := mail.Address(raw); ok && !placeholder(address) {
-			out = append(out, address)
+	for _, r := range recipientsOf(list, env.state.saved.AlertsTo) {
+		if r.Address != "" {
+			out = append(out, r.Address)
 		}
 	}
 	return out
@@ -247,7 +244,7 @@ func (a *API) mailAlert(ctx context.Context, env *alertMailEnv, snapshot store.A
 	if snapshot.EndedAt == nil && (!m.Decided && m.State == "" || m.AdminsUnread && m.AdminTries < alertMailTries) {
 		a.loadMailState(ctx, env)
 		a.loadAdmins(ctx, env)
-		if !m.Decided {
+		if !m.Decided && !m.Allowed {
 			since := a.clock().Add(-alertMailRecent)
 			var err error
 			if recent, err = a.alerts.AlertMailedSince(ctx, snapshot.Kind, snapshot.About, snapshot.ID, since); err != nil {
@@ -274,31 +271,44 @@ func (a *API) mailAlert(ctx context.Context, env *alertMailEnv, snapshot store.A
 			}
 			return
 		}
-		if !held || send == nil {
-			return
-		}
-		why := a.sendAlertMail(ctx, env, send)
-		if ctx.Err() != nil && why != nil {
-			// Stopped while it sent: the claim runs out, and another
-			// portal-api tries again.
-			return
-		}
-		now = a.clock()
-		var sentAt *time.Time
-		if why == nil && !send.end {
-			sentAt = ptrTime(now)
-		}
-		if _, err := a.alerts.UpdateAlertMail(ctx, snapshot.ID, true, func(al store.Alert) store.AlertMailWrite {
-			m := readAlertMail(al.Mail)
-			m.record(al, send, why, now)
-			return m.write(al, now, sentAt)
-		}); err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				log.Printf("alerts: what became of an alert's mail could not be kept: %v", err)
-			}
+		if !held || send == nil || !a.sendAndRecord(ctx, env, snapshot.ID, send) {
 			return
 		}
 	}
+}
+
+// alertMailRecord bounds the write of what became of a try.
+const alertMailRecord = 10 * time.Second
+
+// sendAndRecord sends a try claimed and writes what became of it — on a
+// context of its own once the mail went, so that a portal-api that stops
+// after the server took a mail still writes that it did. false where it
+// stopped, or the write failed.
+func (a *API) sendAndRecord(ctx context.Context, env *alertMailEnv, id string, send *alertSend) bool {
+	why := a.sendAlertMail(ctx, env, send)
+	if ctx.Err() != nil && why != nil {
+		// Stopped while it sent: the claim runs out, and another
+		// portal-api tries again.
+		return false
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertMailRecord)
+	defer cancel()
+	now := a.clock()
+	var sentAt *time.Time
+	if why == nil && !send.end {
+		sentAt = ptrTime(now)
+	}
+	if _, err := a.alerts.UpdateAlertMail(rctx, id, true, func(al store.Alert) store.AlertMailWrite {
+		m := readAlertMail(al.Mail)
+		m.record(al, send, why, now)
+		return m.write(al, now, sentAt)
+	}); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("alerts: what became of an alert's mail could not be kept: %v", err)
+		}
+		return false
+	}
+	return ctx.Err() == nil
 }
 
 // step brings the mail up to now: it decides whom it goes to where that is
@@ -330,7 +340,7 @@ func (m *alertMail) step(al store.Alert, env *alertMailEnv, recent bool, now tim
 			}
 		} else {
 			m.AdminsUnread, m.AdminsNext = false, nil
-			m.add(env.admins, now)
+			m.add(env.addresses(true), now)
 		}
 	}
 	if ended {
@@ -339,9 +349,10 @@ func (m *alertMail) step(al store.Alert, env *alertMailEnv, recent bool, now tim
 			switch {
 			case d.Start.State == trySent && d.End.State == "":
 				d.End = alertTry{State: tryPending, Next: ptrTime(now)}
-			case d.Start.State == tryPending:
+			case d.Start.State == tryPending && d.Start.free(now):
 				// The start mail has not reached it: neither goes. A try
-				// that is being made now is written when it is over.
+				// that another portal-api makes now stays pending until it
+				// writes what became of it, or its claim runs out.
 				d.Start.State, d.Start.Next = tryDropped, nil
 			}
 		}
@@ -367,7 +378,10 @@ func (m *alertMail) decide(al store.Alert, env *alertMailEnv, recent bool, now t
 		return
 	}
 	m.Tries, m.Next, m.Reason = 0, nil, nil
+	// What the check decided when it wrote the start stands; where it could
+	// not read the mail settings, it is decided now.
 	switch {
+	case m.Allowed:
 	case !env.state.setUp:
 		m.State = alertMailNotSetUp
 		return
@@ -379,12 +393,11 @@ func (m *alertMail) decide(al store.Alert, env *alertMailEnv, recent bool, now t
 		m.State = alertMailSentRecently
 		return
 	}
-	further := env.further()
 	if env.adminsErr != nil {
 		log.Printf("mail: the admins could not be read, so an alert went to the further addresses alone: %v", env.adminsErr)
 		m.AdminsUnread, m.AdminTries, m.AdminsNext = true, 1, ptrTime(now.Add(alertMailRetry))
 	}
-	m.add(append(slices.Clone(env.admins), further...), now)
+	m.add(env.addresses(true), now)
 	if len(m.To) == 0 && !m.AdminsUnread {
 		m.State = alertMailNoAddress
 		return
@@ -450,8 +463,10 @@ func (m *alertMail) record(al store.Alert, s *alertSend, why *refusal, now time.
 		log.Printf("mail: %s was sent", withArticle(kind))
 		return
 	}
-	if t.State == tryDropped {
-		// The alert ended before it reached the address: not tried again.
+	if t.State == tryDropped || !s.end && al.EndedAt != nil {
+		// The alert ended before the start mail reached the address: it
+		// is not tried again, and no end mail goes there.
+		t.State, t.Next = tryDropped, nil
 		return
 	}
 	t.Reason, t.Next = why, nil
@@ -483,12 +498,11 @@ func logReason(why *refusal) string {
 // number stays.
 func (m *alertMail) write(al store.Alert, now time.Time, mailedAt *time.Time) store.AlertMailWrite {
 	if al.EndedAt != nil && !m.Done && m.pending() == nil {
-		// The addresses go: a refusal that named one no longer does.
+		// The addresses go: a refusal that named one no longer does, and
+		// the server's own words keep none.
 		for i := range m.To {
 			for _, t := range []*alertTry{&m.To[i].Start, &m.To[i].End} {
-				if t.Reason != nil && t.Reason.Error == refusedAddress.Error {
-					t.Reason = &refusedAddress
-				}
+				t.Reason = scrubbed(t.Reason)
 			}
 		}
 		v := m.view()
@@ -583,6 +597,28 @@ func (a *API) sendAlertMail(ctx context.Context, env *alertMailEnv, s *alertSend
 // refusedAddress is a refused address's sentence once the address is no
 // longer kept.
 var refusedAddress = refusal{Error: (&mail.Failure{Reason: mail.RecipientRefused}).Code(), Message: "The mail server refused an address."}
+
+// anAddress is an address in the mail server's own words.
+var anAddress = regexp.MustCompile(`[^\s<>()\[\],;:"@]+@[^\s<>()\[\],;:"@]+`)
+
+// scrubbed is a refusal as it is kept once the addresses go: a refused
+// address's sentence names none, and the server's own words keep none — each
+// written as “an address”.
+func scrubbed(why *refusal) *refusal {
+	if why == nil {
+		return nil
+	}
+	answered := (&mail.Failure{Reason: mail.Answered}).Code()
+	switch why.Error {
+	case refusedAddress.Error:
+		return &refusedAddress
+	case answered:
+		words, _ := why.Values["words"].(string)
+		words = anAddress.ReplaceAllString(words, "an address")
+		return &refusal{Error: answered, Values: map[string]any{"words": words}, Message: "The mail server answered: " + words}
+	}
+	return why
+}
 
 // ─── the column mail ─────────────────────────────────────────────────────────
 

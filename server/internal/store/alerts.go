@@ -87,11 +87,12 @@ func collectAlerts(rows pgx.Rows) ([]Alert, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Alert, error) { return scanAlert(r) })
 }
 
-// AlertStart is an alert a check starts.
+// AlertStart is an alert a check starts, with what was decided of its mail
+// then.
 type AlertStart struct {
-	Kind, About  string
-	Title, Text  string
-	Values, Memo json.RawMessage
+	Kind, About        string
+	Title, Text        string
+	Values, Memo, Mail json.RawMessage
 }
 
 // AlertEnd is an active alert a check ends, with the sentence of its end.
@@ -108,11 +109,35 @@ type AlertRewrite struct {
 	Values, Memo    json.RawMessage
 }
 
-// AlertWrites are what a check writes.
+// AlertWrites are what a check writes, at At.
 type AlertWrites struct {
+	At       time.Time
 	Starts   []AlertStart
 	Ends     []AlertEnd
 	Rewrites []AlertRewrite
+}
+
+// AlertCheck is what a check sees once it holds the lock: the active alerts,
+// and whether the mail server took the start mail of an alert of kind about
+// about after since — read in the check's own transaction.
+type AlertCheck struct {
+	Active      []Alert
+	MailedSince func(kind, about string, since time.Time) (bool, error)
+}
+
+// The bounds of an alert's transaction: how long it waits for a lock, and
+// how long it may stand idle — a cluster that does not answer while a check
+// holds its transaction.
+const (
+	alertLockWait = "10s"
+	alertIdle     = "60s"
+)
+
+// bound sets the bounds of the transaction tx.
+func bound(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $2, true)`,
+		alertLockWait, alertIdle)
+	return err
 }
 
 // AlertWriteFailure is a write of a check that failed: start, end or
@@ -131,19 +156,24 @@ type AlertWritten struct {
 	Failed  []AlertWriteFailure
 }
 
-// CheckAlerts makes one check at now: it reads the active alerts, has decide
-// say what changes, and writes it, in one transaction. ran is false where
-// another portal-api checks at the moment, which then writes in its stead.
-// Each write is a savepoint of its own: one that fails is named in Failed and
-// keeps none of the others from being written. ErrAlertsUnread, wrapped,
-// where the active alerts could not be read.
-func (s *Store) CheckAlerts(ctx context.Context, now time.Time, decide func(active []Alert) AlertWrites) (AlertWritten, bool, error) {
+// CheckAlerts makes one check: once it holds the lock it reads the active
+// alerts, has decide read the status and say what changes, and writes it, in
+// one transaction — so a status read before another portal-api's check
+// cannot undo it. ran is false where another portal-api checks at the
+// moment, which then writes in its stead. Each write is a savepoint of its
+// own: one that fails is named in Failed and keeps none of the others from
+// being written. ErrAlertsUnread, wrapped, where the active alerts could not
+// be read; decide's error as it is, and nothing written.
+func (s *Store) CheckAlerts(ctx context.Context, decide func(AlertCheck) (AlertWrites, error)) (AlertWritten, bool, error) {
 	var (
 		out AlertWritten
 		ran bool
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		out = AlertWritten{}
+		if err := bound(ctx, tx); err != nil {
+			return fmt.Errorf("%w: %w", ErrAlertsUnread, err)
+		}
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, alertLock).Scan(&ran); err != nil {
 			return fmt.Errorf("%w: %w", ErrAlertsUnread, err)
 		}
@@ -158,16 +188,28 @@ func (s *Store) CheckAlerts(ctx context.Context, now time.Time, decide func(acti
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrAlertsUnread, err)
 		}
-		w := decide(active)
-		at := now.UTC()
+		w, err := decide(AlertCheck{Active: active, MailedSince: func(kind, about string, since time.Time) (bool, error) {
+			// A savepoint: a read that fails leaves the check's own
+			// transaction as it was.
+			var yes bool
+			err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+				return sp.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alerts WHERE kind = $1 AND about = $2 AND mailed_at > $3)`,
+					kind, about, since.UTC()).Scan(&yes)
+			})
+			return yes, err
+		}})
+		if err != nil {
+			return err
+		}
+		at := w.At.UTC()
 		for _, st := range w.Starts {
 			var started []Alert
 			err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 				rows, err := sp.Query(ctx, `
-					INSERT INTO alerts AS a (kind, about, title, text, vals, memo, started_at, mail_due)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+					INSERT INTO alerts AS a (kind, about, title, text, vals, memo, mail, started_at, mail_due)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 					ON CONFLICT (kind, about) WHERE ended_at IS NULL DO NOTHING
-					RETURNING `+alertCols, st.Kind, st.About, st.Title, st.Text, jsonOr(st.Values), jsonOr(st.Memo), at)
+					RETURNING `+alertCols, st.Kind, st.About, st.Title, st.Text, jsonOr(st.Values), jsonOr(st.Memo), jsonOr(st.Mail), at)
 				if err != nil {
 					return err
 				}
@@ -263,6 +305,9 @@ func (s *Store) UpdateAlertMail(ctx context.Context, id string, wait bool, fn fu
 	}
 	held := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := bound(ctx, tx); err != nil {
+			return err
+		}
 		a, err := scanAlert(tx.QueryRow(ctx, `SELECT `+alertCols+` FROM alerts a WHERE a.id = $1::uuid `+lock, id))
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):

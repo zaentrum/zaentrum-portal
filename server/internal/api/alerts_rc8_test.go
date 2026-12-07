@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/k8s/k8sfake"
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak/kctest"
 	zmail "github.com/zaentrum/zaentrum-portal/server/internal/mail"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail/mailtest"
@@ -29,11 +30,13 @@ import (
 // active alert of a kind for one subject, each alert's mail changed under a
 // lock. The store's own tests hold Postgres to the same.
 type fakeAlerts struct {
-	mu       sync.Mutex
-	checking bool
-	n        int
-	rows     []*store.Alert
-	seen     map[string]map[string]time.Time
+	mu sync.Mutex
+	// beforeLock, where a test sets it, runs as a check comes to the lock.
+	beforeLock func()
+	checking   bool
+	n          int
+	rows       []*store.Alert
+	seen       map[string]map[string]time.Time
 }
 
 func newFakeAlerts() *fakeAlerts { return &fakeAlerts{seen: map[string]map[string]time.Time{}} }
@@ -46,7 +49,10 @@ func (f *fakeAlerts) copyOf(a *store.Alert) store.Alert {
 	return c
 }
 
-func (f *fakeAlerts) CheckAlerts(_ context.Context, now time.Time, decide func([]store.Alert) store.AlertWrites) (store.AlertWritten, bool, error) {
+func (f *fakeAlerts) CheckAlerts(_ context.Context, decide func(store.AlertCheck) (store.AlertWrites, error)) (store.AlertWritten, bool, error) {
+	if f.beforeLock != nil {
+		f.beforeLock()
+	}
 	f.mu.Lock()
 	if f.checking {
 		f.mu.Unlock()
@@ -60,19 +66,32 @@ func (f *fakeAlerts) CheckAlerts(_ context.Context, now time.Time, decide func([
 		}
 	}
 	f.mu.Unlock()
-	w := decide(active)
+	defer func() {
+		f.mu.Lock()
+		f.checking = false
+		f.mu.Unlock()
+	}()
+	w, err := decide(store.AlertCheck{Active: active, MailedSince: func(kind, about string, since time.Time) (bool, error) {
+		return f.AlertMailedSince(context.Background(), kind, about, "", since)
+	}})
+	if err != nil {
+		return store.AlertWritten{}, true, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.checking = false
 	var out store.AlertWritten
-	at := now.UTC()
+	at := w.At.UTC()
 	for _, s := range w.Starts {
 		if slices.ContainsFunc(f.rows, func(a *store.Alert) bool { return a.EndedAt == nil && a.Kind == s.Kind && a.About == s.About }) {
 			continue
 		}
 		f.n++
+		mail := s.Mail
+		if len(mail) == 0 {
+			mail = json.RawMessage(`{}`)
+		}
 		a := &store.Alert{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.n), Kind: s.Kind, About: s.About, Title: s.Title, Text: s.Text,
-			Values: s.Values, Memo: s.Memo, Mail: json.RawMessage(`{}`), StartedAt: at, MailDue: &at}
+			Values: s.Values, Memo: s.Memo, Mail: mail, StartedAt: at, MailDue: &at}
 		f.rows = append(f.rows, a)
 		out.Started = append(out.Started, f.copyOf(a))
 	}
@@ -110,7 +129,10 @@ func (f *fakeAlerts) AlertsMailDue(_ context.Context, now time.Time, limit int) 
 	return out, nil
 }
 
-func (f *fakeAlerts) UpdateAlertMail(_ context.Context, id string, _ bool, fn func(store.Alert) store.AlertMailWrite) (bool, error) {
+func (f *fakeAlerts) UpdateAlertMail(ctx context.Context, id string, _ bool, fn func(store.Alert) store.AlertMailWrite) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, a := range f.rows {
@@ -924,5 +946,221 @@ func TestRC8TheAlertMailsWords(t *testing.T) {
 	}
 	if withArticle(end.Kind) != "an alert's end" || withArticle(start.Kind) != "an alert" {
 		t.Errorf("articles")
+	}
+}
+
+// ─── the review's fixes ──────────────────────────────────────────────────────
+
+// claimStart claims, as a portal-api would, the first start mail that is
+// due, and answers it.
+func (e *alertEnv) claimStart(id string) (*alertSend, *alertMailEnv) {
+	e.t.Helper()
+	env := &alertMailEnv{}
+	e.api.loadMailState(context.Background(), env)
+	e.api.loadAdmins(context.Background(), env)
+	var send *alertSend
+	if _, err := e.alerts.UpdateAlertMail(context.Background(), id, false, func(al store.Alert) store.AlertMailWrite {
+		m := readAlertMail(al.Mail)
+		m.step(al, env, false, e.clock())
+		send = m.claim(al, e.clock())
+		return m.write(al, e.clock(), nil)
+	}); err != nil || send == nil {
+		e.t.Fatalf("claim = %+v, %v", send, err)
+	}
+	return send, env
+}
+
+// A start mail one portal-api is sending as the alert ends is not dropped by
+// another: once the server took it, its address gets the end mail too, and
+// the column says it was sent.
+func TestRC8AStartBeingSentAsTheAlertEndsGetsItsEndMail(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.status(nil, e.notReady(time.Hour))
+	a := e.api
+	other := &API{reg: a.reg, addons: a.addons, notices: a.notices, cfg: a.cfg, op: a.op, people: a.people, alerts: a.alerts, now: a.now}
+	other.alertWatch.kick = make(chan struct{}, 1)
+	a.checkAlerts(context.Background())
+	id := e.alerts.rows[0].ID
+	// The first claims a start, and sends it while the alert ends and the
+	// other portal-api looks at its mail.
+	send, env := e.claimStart(id)
+	e.pass(time.Minute)
+	e.status(nil, e.allReady())
+	other.checkAlerts(context.Background())
+	other.mailAlerts(context.Background())
+	if n := len(e.smtp.Mails()); n != 0 {
+		t.Fatalf("%d mails while the first one sends", n)
+	}
+	if !a.sendAndRecord(context.Background(), env, id, send) {
+		t.Fatal("not recorded")
+	}
+	other.mailAlerts(context.Background())
+	sent := e.sent()
+	if got := sent["A part is not ready: chino-api"]; !slices.Equal(got, []string{send.address}) {
+		t.Errorf("start = %v, want %s alone", got, send.address)
+	}
+	if got := sent["Ended: A part is not ready: chino-api"]; !slices.Equal(got, []string{send.address}) {
+		t.Errorf("end = %v, want %s alone", got, send.address)
+	}
+	if m := e.list().Alerts[0].Mail; m.State != "sent" || m.Message != "sent to 1 address" {
+		t.Errorf("mail = %+v", m)
+	}
+}
+
+// The mail page lists whom alert mail goes to, and the alert mail goes to
+// those addresses and no other: enabled admins with an address that is one
+// and no placeholder, then the further addresses, each address once.
+func TestRC8TheMailPageAndTheAlertMailAgreeOnWhomItGoesTo(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.kc.Add(kctest.Seed{Username: "ida", FirstName: "Ida", Email: "not an address", Roles: []string{kctest.AdminRole}})
+	e.status(nil, e.notReady(time.Hour))
+	e.setFurther([]string{"ops@example.org", "LEA@example.org", "noc@zaentrum.local", "no address", "OPS@example.org"})
+	doc := e.getMail()
+	var listed []string
+	names := map[string]string{}
+	for _, adm := range doc.Recipients.Admins {
+		names[adm.Name] = adm.Address
+		if adm.Address != "" {
+			listed = append(listed, adm.Address)
+		}
+	}
+	listed = append(listed, doc.Recipients.Further...)
+	sort.Strings(listed)
+	if _, ok := names["Ben"]; ok || names["Ida"] != "" || names["Max"] != "" || !slices.Equal(doc.Recipients.Further, []string{"ops@example.org"}) {
+		t.Errorf("recipients = %+v", doc.Recipients)
+	}
+	e.round()
+	if got := e.sent()["A part is not ready: chino-api"]; !slices.Equal(got, listed) || !slices.Equal(listed, everyone) {
+		t.Errorf("mailed %v, listed %v", got, listed)
+	}
+}
+
+// What is decided of a start's mail is decided as the check writes it: alert
+// mail switched on before the mail loop came to it mails it no more.
+func TestRC8TheMailIsDecidedWhenTheCheckWritesTheStart(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.status(map[string]any{"mail": false}, e.notReady(time.Hour))
+	e.api.checkAlerts(context.Background())
+	e.status(nil, e.notReady(time.Hour))
+	e.api.mailAlerts(context.Background())
+	if n := len(e.smtp.Mails()); n != 0 {
+		t.Errorf("%d mails", n)
+	}
+	if m := e.list().Alerts[0].Mail; m.State != "off" {
+		t.Errorf("mail = %+v", m)
+	}
+}
+
+// A check reads the status once it holds the lock: one read before another
+// portal-api's check cannot undo that check.
+func TestRC8TheStatusIsReadOnceTheCheckHoldsItsLock(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.status(nil, e.notReady(time.Hour))
+	arrived, release := make(chan struct{}), make(chan struct{})
+	e.alerts.beforeLock = func() {
+		close(arrived)
+		<-release
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.api.checkAlerts(context.Background())
+	}()
+	<-arrived
+	// Meanwhile the part is ready again.
+	e.status(nil, e.allReady())
+	e.alerts.beforeLock = nil
+	close(release)
+	<-done
+	if doc := e.list(); len(doc.Alerts) != 0 {
+		t.Errorf("a check started %+v from the status it would have read before the lock", doc.Alerts)
+	}
+}
+
+// Where no check has run for 5 minutes, the log says so, once.
+func TestRC8NoCheckForFiveMinutesIsSaidOnce(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	logs := captureLog(t)
+	e.status(nil, e.allReady())
+	e.api.checkAlerts(context.Background())
+	e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+		return http.StatusServiceUnavailable, "unavailable", c.Method == http.MethodGet
+	}
+	for i := 0; i < 7; i++ {
+		e.pass(time.Minute)
+		e.api.checkAlerts(context.Background())
+	}
+	if n := strings.Count(logs.String(), "alerts: no check has run for 5 minutes; the last stopped at: "); n != 1 {
+		t.Errorf("said %d times: %s", n, logs)
+	}
+	e.kube.Fail = nil
+	e.pass(time.Minute)
+	e.api.checkAlerts(context.Background())
+	e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+		return http.StatusServiceUnavailable, "unavailable", c.Method == http.MethodGet
+	}
+	for i := 0; i < 6; i++ {
+		e.pass(time.Minute)
+		e.api.checkAlerts(context.Background())
+	}
+	if n := strings.Count(logs.String(), "alerts: no check has run for 5 minutes"); n != 2 {
+		t.Errorf("said %d times after a check ran again", n)
+	}
+
+	// The alerts kept are answered while the cluster cannot be read, and
+	// what is watched says the status cannot be read.
+	rec := e.do(adminPortal, http.MethodGet, "/api/portal/alerts", nil)
+	doc := decodeAs[alertsDoc](t, rec)
+	if rec.Code != http.StatusOK || !doc.Available || len(doc.Watched) != 5 || doc.Watched[0].Now.State != "status-unreadable" || doc.Watched[0].Setting != nil {
+		t.Errorf("GET = %d %+v", rec.Code, doc)
+	}
+}
+
+// What the server took is written even where the portal-api stops right
+// after.
+func TestRC8WhatBecameOfAMailIsWrittenAsPortalAPIStops(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.status(nil, e.notReady(time.Hour))
+	e.api.checkAlerts(context.Background())
+	id := e.alerts.rows[0].ID
+	send, env := e.claimStart(id)
+	ctx, cancel := context.WithCancel(context.Background())
+	clock := e.api.now
+	e.api.now = func() time.Time { cancel(); return clock() } // it stops once the mail went
+	e.api.sendAndRecord(ctx, env, id, send)
+	e.api.now = clock
+	if len(e.smtp.Mails()) != 1 {
+		t.Fatalf("%d mails", len(e.smtp.Mails()))
+	}
+	m := readAlertMail(e.alerts.rows[0].Mail)
+	i := slices.IndexFunc(m.To, func(d alertDelivery) bool { return d.Address == send.address })
+	if i < 0 || m.To[i].Start.State != trySent || e.alerts.rows[0].MailedAt == nil {
+		t.Errorf("kept = %+v", m.To)
+	}
+}
+
+// The server's own words keep no address once the addresses go.
+func TestRC8TheServersWordsKeepNoAddressOnceTheAddressesGo(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{Replies: map[string]string{".": "554 5.7.1 <ops@example.org> rejected"}})
+	e.status(nil, e.notReady(time.Hour))
+	for i := 0; i < 3; i++ {
+		e.round()
+		e.pass(5 * time.Minute)
+	}
+	if m := e.list().Alerts[0].Mail; m.State != "failed" || !strings.Contains(m.Message, "<ops@example.org>") {
+		t.Fatalf("while kept = %+v", m)
+	}
+	e.status(nil, e.allReady())
+	e.round()
+	m := e.list().Alerts[0].Mail
+	if m.Message != "could not be sent: The mail server answered: 5.7.1 <an address> rejected" || m.Reason == nil ||
+		fmt.Sprint(m.Reason.Values["words"]) != "5.7.1 <an address> rejected" {
+		t.Errorf("after = %+v", m)
+	}
+	e.alerts.mu.Lock()
+	row := string(e.alerts.rows[0].Mail)
+	e.alerts.mu.Unlock()
+	if strings.Contains(row, "@") {
+		t.Errorf("kept = %s", row)
 	}
 }

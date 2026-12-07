@@ -38,7 +38,8 @@ func partStart(part string) AlertStart {
 // active — as two portal-apis that read the status at once decide.
 func check(t *testing.T, st *Store, at time.Time, w AlertWrites) (AlertWritten, bool) {
 	t.Helper()
-	out, ran, err := st.CheckAlerts(context.Background(), at, func([]Alert) AlertWrites { return w })
+	w.At = at
+	out, ran, err := st.CheckAlerts(context.Background(), func(AlertCheck) (AlertWrites, error) { return w, nil })
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -63,9 +64,9 @@ func TestRC8TwoPortalAPIsThatCheckAtOnceStartOneAlert(t *testing.T) {
 			defer wg.Done()
 			<-gate
 			for {
-				out, ran, err := st.CheckAlerts(ctx, alertNow, func([]Alert) AlertWrites {
+				out, ran, err := st.CheckAlerts(ctx, func(AlertCheck) (AlertWrites, error) {
 					time.Sleep(50 * time.Millisecond) // the other one comes meanwhile
-					return AlertWrites{Starts: []AlertStart{partStart("chino-api")}}
+					return AlertWrites{At: alertNow, Starts: []AlertStart{partStart("chino-api")}}, nil
 				})
 				if err != nil {
 					t.Error(err)
@@ -100,10 +101,10 @@ func TestRC8TwoPortalAPIsThatCheckAtOnceStartOneAlert(t *testing.T) {
 	held := make(chan struct{})
 	release := make(chan struct{})
 	go func() {
-		_, _, _ = st.CheckAlerts(ctx, alertNow, func([]Alert) AlertWrites {
+		_, _, _ = st.CheckAlerts(ctx, func(AlertCheck) (AlertWrites, error) {
 			close(held)
 			<-release
-			return AlertWrites{}
+			return AlertWrites{At: alertNow}, nil
 		})
 	}()
 	<-held
@@ -132,6 +133,18 @@ func TestRC8TwoPortalAPIsThatCheckAtOnceStartOneAlert(t *testing.T) {
 	// And it can start again, as a new alert.
 	if again, _ := check(t, st, alertNow.Add(4*time.Minute), AlertWrites{Starts: []AlertStart{partStart("katalog-manager")}}); len(again.Started) != 1 || again.Started[0].ID == id {
 		t.Errorf("started again = %+v", again.Started)
+	}
+
+	// A check whose decision failed — the status could not be read once the
+	// lock was held — writes nothing.
+	failed := errors.New("the status could not be read")
+	if _, ran, err := st.CheckAlerts(ctx, func(AlertCheck) (AlertWrites, error) {
+		return AlertWrites{At: alertNow, Starts: []AlertStart{partStart("chino-stream")}}, failed
+	}); !ran || !errors.Is(err, failed) {
+		t.Errorf("failed decision = %v, %v", ran, err)
+	}
+	if list, _, _ := st.Alerts(ctx, "admin", alertNow.Add(-time.Hour), 500); len(list) != 3 {
+		t.Errorf("after a failed decision: %d alerts", len(list))
 	}
 
 	// A write that fails is named, and keeps none of the others from being
@@ -240,6 +253,27 @@ func TestRC8AnAlertsMailIsChangedUnderALockOfItsRow(t *testing.T) {
 	}
 	if due, _ := st.AlertsMailDue(ctx, alertNow.Add(time.Hour), 50); len(due) != 0 {
 		t.Errorf("due = %+v", due)
+	}
+
+	// The check asks the same in its own transaction, and writes what it
+	// decided of a start's mail with the start.
+	var recent, later bool
+	if _, err := st.UpdateAlertMail(ctx, id, true, func(a Alert) AlertMailWrite { return AlertMailWrite{} }); err != nil {
+		t.Fatal(err)
+	}
+	check(t, st, alertNow.Add(time.Hour), AlertWrites{Ends: []AlertEnd{{ID: id, Text: "chino-api is ready again."}}})
+	out2, _, err := st.CheckAlerts(ctx, func(c AlertCheck) (AlertWrites, error) {
+		var err error
+		if recent, err = c.MailedSince("part-not-ready", "chino-api", alertNow.Add(-time.Minute)); err != nil {
+			return AlertWrites{}, err
+		}
+		later, err = c.MailedSince("part-not-ready", "chino-api", alertNow)
+		start := partStart("chino-api")
+		start.Mail = json.RawMessage(`{"state":"sent-recently"}`)
+		return AlertWrites{At: alertNow.Add(2 * time.Hour), Starts: []AlertStart{start}}, err
+	})
+	if err != nil || !recent || later || len(out2.Started) != 1 || string(out2.Started[0].Mail) != `{"state": "sent-recently"}` {
+		t.Errorf("mailed since in the check = %v, %v; started %+v, %v", recent, later, out2.Started, err)
 	}
 
 	// Whether a start of the same alert was mailed in the last 24 hours.

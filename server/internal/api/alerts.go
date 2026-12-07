@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"net/http"
@@ -42,7 +43,7 @@ import (
 // alertStore is where the alerts are kept. *store.Store implements it; tests
 // substitute an in-memory one.
 type alertStore interface {
-	CheckAlerts(ctx context.Context, now time.Time, decide func(active []store.Alert) store.AlertWrites) (store.AlertWritten, bool, error)
+	CheckAlerts(ctx context.Context, decide func(store.AlertCheck) (store.AlertWrites, error)) (store.AlertWritten, bool, error)
 	AlertsMailDue(ctx context.Context, now time.Time, limit int) ([]store.Alert, error)
 	UpdateAlertMail(ctx context.Context, id string, wait bool, fn func(store.Alert) store.AlertMailWrite) (bool, error)
 	AlertMailedSince(ctx context.Context, kind, about, except string, since time.Time) (bool, error)
@@ -64,13 +65,23 @@ const (
 	alertMailEvery = 30 * time.Second
 	// alertsLearned is how long what was learned of the operator holds.
 	alertsLearned = 10 * time.Minute
+	// alertCheckReads bounds what a check reads of the cluster while it
+	// holds its transaction.
+	alertCheckReads = 30 * time.Second
+	// alertStale is how long without a check before it is said.
+	alertStale = 5 * time.Minute
 )
 
 // alertWatch is what the alerts' loop keeps between checks: the log line
 // said once while it is so, and what was learned of the operator.
 type alertWatch struct {
-	mu      sync.Mutex
-	said    string
+	mu   sync.Mutex
+	said string
+	// lastRun is when a check last ran, or found another portal-api
+	// checking, or found none needed; stale that it was said that none has
+	// run for alertStale.
+	lastRun time.Time
+	stale   bool
 	learned struct {
 		resource string
 		at       time.Time
@@ -87,6 +98,20 @@ func (w *alertWatch) once(line string) {
 		log.Print(line)
 	}
 	w.said = line
+}
+
+// checked notes a check that ended at now: err where it stopped at one.
+// Where none has run for alertStale, that is said once.
+func (w *alertWatch) checked(now time.Time, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case err == nil || w.lastRun.IsZero():
+		w.lastRun, w.stale = now, false
+	case !w.stale && now.Sub(w.lastRun) >= alertStale:
+		w.stale = true
+		log.Printf("alerts: no check has run for 5 minutes; the last stopped at: %v", err)
+	}
 }
 
 // wake has the mail loop look at once.
@@ -175,41 +200,58 @@ func (a *API) runAlertMail(ctx context.Context) {
 	}
 }
 
-// checkAlerts makes one check: it reads the status, and starts, ends and
-// writes again the alerts as the rules say.
+// statusUnread is a status that could not be read once the check held its
+// lock.
+type statusUnread struct{ err error }
+
+func (e *statusUnread) Error() string { return e.err.Error() }
+
+// checkAlerts makes one check: once it holds the check's lock it reads the
+// status, and starts, ends and writes again the alerts as the rules say,
+// with what is decided of each start's mail.
 func (a *API) checkAlerts(ctx context.Context) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", r)
-		}
-	}()
 	if a.alerts == nil || a.op == nil {
 		return
 	}
-	st, err := a.op.AlertStatus(ctx)
+	var err error
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", r)
+		}
+		a.alertWatch.checked(a.clock(), err)
+	}()
+	var said string
+	written, ran, err := a.alerts.CheckAlerts(ctx, func(c store.AlertCheck) (store.AlertWrites, error) {
+		rctx, cancel := context.WithTimeout(ctx, alertCheckReads)
+		defer cancel()
+		st, err := a.op.AlertStatus(rctx)
+		switch {
+		case errors.Is(err, operator.ErrNoResource):
+			said = "alerts: the platform is not run by the operator, so no alert is raised"
+			return store.AlertWrites{}, nil
+		case err != nil:
+			return store.AlertWrites{}, &statusUnread{err}
+		}
+		now := a.clock()
+		if now.Sub(st.Facts.Created) < alerts.Grace {
+			said = "alerts: the resource is younger than 1 hour, so no alert is raised yet"
+			return store.AlertWrites{}, nil
+		}
+		st.Facts.Since = a.alertsSince(rctx, st)
+		w := unchanged(c.Active, writesOf(alerts.Decide(now, st.Facts, st.Spec.Settings(), activeOf(c.Active))))
+		w.At = now
+		a.mailAtStart(rctx, c, w.Starts, now)
+		return w, nil
+	})
+	var unread *statusUnread
 	switch {
-	case errors.Is(err, operator.ErrNoResource):
-		a.alertWatch.once("alerts: the platform is not run by the operator, so no alert is raised")
-		return
-	case err != nil:
+	case errors.As(err, &unread):
 		if ctx.Err() == nil {
 			a.alertWatch.once("")
-			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", err)
+			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", unread.err)
 		}
 		return
-	}
-	now := a.clock()
-	if now.Sub(st.Facts.Created) < alerts.Grace {
-		a.alertWatch.once("alerts: the resource is younger than 1 hour, so no alert is raised yet")
-		return
-	}
-	a.alertWatch.once("")
-	st.Facts.Since = a.alertsSince(ctx, st)
-	settings := st.Spec.Settings()
-	written, _, err := a.alerts.CheckAlerts(ctx, now, func(active []store.Alert) store.AlertWrites {
-		return unchanged(active, writesOf(alerts.Decide(now, st.Facts, settings, activeOf(active))))
-	})
-	switch {
 	case errors.Is(err, store.ErrAlertsUnread):
 		log.Printf("alerts: the active alerts could not be read, so none starts or ends: %v", err)
 		return
@@ -218,9 +260,16 @@ func (a *API) checkAlerts(ctx context.Context) {
 			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", err)
 		}
 		return
+	case !ran:
+		// Another portal-api checks now.
+		return
 	}
+	a.alertWatch.once(said)
 	for _, al := range written.Started {
 		log.Printf("alerts: %s about %s started", al.Kind, alerts.Clean(al.About))
+		if readAlertMail(al.Mail).State == alertMailSentRecently {
+			log.Printf("mail: an alert was not sent: one was sent less than a day ago")
+		}
 	}
 	for _, al := range written.Ended {
 		log.Printf("alerts: %s about %s ended", al.Kind, alerts.Clean(al.About))
@@ -231,6 +280,39 @@ func (a *API) checkAlerts(ctx context.Context) {
 	}
 	if len(written.Started)+len(written.Ended) > 0 {
 		a.alertWatch.wake()
+	}
+}
+
+// mailAtStart decides, as the check writes the starts, what is decided of
+// their mail then: none while mail is not set up or alert mail is off, nor
+// where a start of the same alert was mailed in the last 24 hours; else it
+// may be mailed, and the mail loop decides to whom. Where the mail settings
+// cannot be read, the mail loop decides it all, and tries again.
+func (a *API) mailAtStart(ctx context.Context, c store.AlertCheck, starts []store.AlertStart, now time.Time) {
+	if len(starts) == 0 {
+		return
+	}
+	st, err := a.mailState(ctx)
+	for i := range starts {
+		var m alertMail
+		switch {
+		case err != nil:
+		case !st.setUp:
+			m.State = alertMailNotSetUp
+		case !st.alertMail:
+			m.State = alertMailOff
+		default:
+			recent, err := c.MailedSince(starts[i].Kind, starts[i].About, now.Add(-alertMailRecent))
+			if err != nil {
+				log.Printf("alerts: whether a start was mailed in the last 24 hours could not be read, so it is mailed: %v", err)
+			}
+			if recent {
+				m.State = alertMailSentRecently
+			} else {
+				m.Allowed = true
+			}
+		}
+		starts[i].Mail, _ = json.Marshal(m)
 	}
 }
 
@@ -398,13 +480,25 @@ func (a *API) notRunByOperator(w http.ResponseWriter, write bool) {
 	writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": "no-operator"})
 }
 
-// getAlerts handles GET /alerts.
+// getAlerts handles GET /alerts. Where the cluster cannot be read, the
+// alerts kept are answered all the same, and what is watched says that the
+// status cannot be read.
 func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
-	st, ok := a.alertStatus(w, r, false)
-	if !ok {
+	if a.op == nil || a.alerts == nil {
+		a.notRunByOperator(w, false)
 		return
 	}
-	ctx, sub, now := r.Context(), caller(r), a.clock()
+	ctx, sub := r.Context(), caller(r)
+	st, err := a.op.AlertStatus(ctx)
+	switch {
+	case errors.Is(err, operator.ErrNoResource):
+		a.notRunByOperator(w, false)
+		return
+	case err != nil:
+		log.Printf("alerts: the platform's resource could not be read: %v", err)
+		st = nil
+	}
+	now := a.clock()
 	list, more, err := a.alerts.Alerts(ctx, sub, now.Add(-alerts.Kept), alertsListed)
 	if err != nil {
 		serverError(w, err)
@@ -415,9 +509,11 @@ func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	st.Facts.Since = a.alertsSince(ctx, st)
-	doc := alertsDoc{Available: true, Alerts: []alertView{}, More: more, Unseen: unseen,
-		Watched: alerts.Watch(now, st.Facts, st.Spec.Settings())}
+	doc := alertsDoc{Available: true, Alerts: []alertView{}, More: more, Unseen: unseen, Watched: alerts.Unwatched()}
+	if st != nil {
+		st.Facts.Since = a.alertsSince(ctx, st)
+		doc.Watched = alerts.Watch(now, st.Facts, st.Spec.Settings())
+	}
 	for _, al := range list {
 		doc.Alerts = append(doc.Alerts, viewOf(al))
 	}
