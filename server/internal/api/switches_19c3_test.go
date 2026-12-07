@@ -535,7 +535,7 @@ func TestRC19C3PortalDeclaresTheSwitchesAndTheirRoutes(t *testing.T) {
 			t.Errorf("approve's plan: %s, want %s", approve.Confirm, want)
 		}
 	}
-	if !strings.Contains(words(approve.Output), `{"text":"nothing waits for your approval","when":{"path":"approved","set":false}}`) {
+	if !strings.Contains(words(approve.Output), `{"text":"nothing was approved","when":{"path":"approved","set":false}}`) {
 		t.Errorf("approve's answer says where nothing was approved: %s", approve.Output)
 	}
 

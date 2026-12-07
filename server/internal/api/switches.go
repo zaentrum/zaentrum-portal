@@ -310,7 +310,7 @@ func contributionCommands() []Command {
 					{"heading": "handed", "path": "handed"}, {"heading": "", "path": "role", "values": {"admin": "admins only", "user": ""}}]},
 				{"lines": [{"text": "` + nothingWaits + `", "when": {"path": "contributions", "set": false}},
 					{"text": "approve what {addon} adds to the apps?", "when": {"path": "contributions", "set": true}}]}]}}}`),
-			Output: raw(`{"lines": [{"text": "` + nothingWaits + `", "when": {"path": "approved", "set": false}}],
+			Output: raw(`{"lines": [{"text": "` + nothingApproved + `", "when": {"path": "approved", "set": false}}],
 				"items": "contributions", "columns": [{"heading": "key", "path": "key"}, {"heading": "where", "path": "where"},
 				{"heading": "title", "path": "title"}, ` + approved + `, ` + on + `]}`),
 		},
@@ -318,8 +318,12 @@ func contributionCommands() []Command {
 }
 
 // nothingWaits is what approve's plan says where nothing of the addon waits
-// for approval, and its answer where it approved nothing (19.13).
-const nothingWaits = "nothing waits for your approval"
+// for approval, and nothingApproved what its answer says where it approved
+// nothing (19.13).
+const (
+	nothingWaits    = "nothing waits for your approval"
+	nothingApproved = "nothing was approved"
+)
 
 // raw is a part of a declared command, written as JSON in the code: compact,
 // as a descriptor is served.
