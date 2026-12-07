@@ -78,13 +78,19 @@ var (
 // it and share it.
 type discoveryCache struct {
 	mu sync.Mutex
-	// found is the last complete reading: one made to its end, whatever
-	// answered in it. A reading that broke off or stopped on a fault is never
-	// kept, and found is what a request is answered with while a new reading
-	// fails (R.C29), once it is no longer fresh too.
+	// found is what a request is answered with while it is fresh: the last
+	// reading made to its end or, where the registry could not be listed in
+	// it, the complete reading kept.
 	found *discovered
 	// until is when found stops being fresh.
 	until time.Time
+	// complete is the last complete reading: one made to its end with the
+	// registry listed, whatever platform service answered in it (R.C28). A
+	// reading that broke off or stopped on a fault is never kept, nor one
+	// that could not list the registry, which would hold no addon: complete
+	// is what a request is answered with while a new reading fails (R.C29),
+	// and what a reading that could not list the registry gives way to.
+	complete *discovered
 	// invalidated counts the times the cache was dropped, so that a reading
 	// begun before an install is not kept as fresh after it.
 	invalidated int
@@ -207,7 +213,7 @@ func (a *API) discover(ctx context.Context) (found *discovered, ok bool) {
 func (c *discoveryCache) kept() (found *discovered, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.found, c.found != nil
+	return c.complete, c.complete != nil
 }
 
 // read makes one reading of the instance and files it: in the cache, unless
@@ -216,8 +222,8 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 	c := &discCache
 	var notes discoveryNotes
 	// whole: everything that must answer did. A reading that is complete but
-	// not whole is kept for a moment only.
-	whole := false
+	// not whole is kept for a moment only. listed: the registry was listed.
+	whole, listed := false, false
 	defer func() {
 		// Whatever became of the reading, nobody waits for it for ever — and
 		// it runs beside the requests, where nothing else would catch it.
@@ -235,8 +241,18 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 		for _, line := range notes.lines {
 			c.said[line] = true
 		}
+		// A reading that could not list the registry holds no addon: where a
+		// complete reading is kept, that one is answered, with its readAt, and
+		// stays; where none is, this one is answered as it is, for a moment,
+		// and is never kept as the complete one.
+		if !b.failed && !listed && c.complete != nil {
+			b.found = c.complete
+		}
 		if c.invalidated == b.started && !b.failed {
 			c.found = b.found
+			if listed {
+				c.complete = b.found
+			}
 			if whole {
 				c.until = time.Now().Add(discoveryTTL)
 			} else {
@@ -252,14 +268,15 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 
 	ctx, cancel := context.WithTimeout(parent, discoveryBuildTimeout)
 	defer cancel()
-	found, all := a.readInstance(ctx, &notes)
-	b.found, whole = found, all
+	found, registry, answered := a.readInstance(ctx, &notes)
+	b.found, whole, listed = found, registry && answered, registry
 }
 
-// readInstance reads every descriptor and writes both documents. whole is
-// false where something that must answer did not: such a reading is kept for
-// a moment only.
-func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *discovered, whole bool) {
+// readInstance reads every descriptor and writes both documents. listed is
+// false where the registry could not be listed, and answered where a
+// platform service did not answer: a reading that is not both is kept for a
+// moment only.
+func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *discovered, listed, answered bool) {
 	sources, listed := a.capabilitySources(ctx, notes)
 	read, unread := readDescriptors(ctx, sources, notes)
 	// portal-api's own descriptor is in its code: nothing is fetched for it.
@@ -291,11 +308,11 @@ func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *d
 	}
 	found.v1, _ = json.Marshal(doc1)
 	found.v2, _ = json.Marshal(doc2)
-	answered := true
+	answered = true
 	for _, why := range unread {
 		answered = answered && why != whyNoAnswer
 	}
-	return found, listed && answered
+	return found, listed, answered
 }
 
 // What the document of version 2 says of a platform service portal-api could

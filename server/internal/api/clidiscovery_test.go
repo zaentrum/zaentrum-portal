@@ -200,7 +200,7 @@ func newInstance(t *testing.T, cfg config.Config, apps ...model.App) *instance {
 	invalidateDiscovery()
 	discCache.mu.Lock()
 	discCache.said = nil
-	discCache.found = nil // no reading of another test's instance is kept for this one
+	discCache.found, discCache.complete = nil, nil // no reading of another test's instance is kept for this one
 	discCache.mu.Unlock()
 	t.Cleanup(invalidateDiscovery)
 	st := newFakeStore()

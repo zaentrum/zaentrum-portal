@@ -517,3 +517,50 @@ func TestRC29AnInstallAtASharedOriginReadsWhatDiscoveryReads(t *testing.T) {
 		t.Errorf("an install under an origin no app is registered at reads its descriptor of version 1: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// R.C29: a reading in which the registry could not be listed holds no addon,
+// and counts as failed. Where a complete reading is kept, that one is
+// answered, with its readAt, and is not replaced: a blip of the database
+// does not take every addon's commands away, nor keep them away through a
+// failure after it. Where none is kept, the reading without the registry is
+// answered as it is, for a moment, and never kept as the complete one.
+func TestRC29AReadingWithoutTheRegistryGivesWayToTheLastCompleteOne(t *testing.T) {
+	addon := declares(t, addonV1, "")
+	in := newInstance(t, config.Config{}, proxied("sample", addon.URL))
+	ctx := context.Background()
+	first := discoveryOf(ctx, in.api, false)
+	if first.Code != http.StatusOK || namedIn(t, first.Body.Bytes(), "sample") == "" {
+		t.Fatalf("a first reading holds the addon: %d %s", first.Code, first.Body)
+	}
+	whole := in.api.addons
+
+	// The registry cannot be listed.
+	invalidateDiscovery()
+	in.api.addons = noApps{newFakeStore()}
+	if rec := discoveryOf(ctx, in.api, false); rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() {
+		t.Errorf("a reading without the registry answers the complete one kept, as it was made:\n got %d %s\nwant %s", rec.Code, rec.Body, first.Body)
+	}
+	if rec := discoveryOf(ctx, in.api, true); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"service":"sample"`) {
+		t.Errorf("in either version: %d %s", rec.Code, rec.Body)
+	}
+	// And then a reading breaks off: still the complete one.
+	invalidateDiscovery()
+	in.api.addons = brokenApps{newFakeStore()}
+	if rec := discoveryOf(ctx, in.api, false); rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() {
+		t.Errorf("a reading that breaks off after it still answers the complete one: %d %s", rec.Code, rec.Body)
+	}
+
+	// No complete reading kept: the reading without the registry is answered
+	// as it is, and is not kept for a failure after it.
+	in = newInstance(t, config.Config{}, proxied("sample", addon.URL))
+	in.api.addons = noApps{newFakeStore()}
+	if rec := discoveryOf(ctx, in.api, false); rec.Code != http.StatusOK || namedIn(t, rec.Body.Bytes(), "portal") == "" || namedIn(t, rec.Body.Bytes(), "sample") != "" {
+		t.Errorf("without a complete reading kept, the reading without the registry is answered as it is: %d %s", rec.Code, rec.Body)
+	}
+	invalidateDiscovery()
+	in.api.addons = brokenApps{newFakeStore()}
+	if rec := discoveryOf(ctx, in.api, false); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("a reading without the registry is never kept as the complete one: %d %s", rec.Code, rec.Body)
+	}
+	in.api.addons = whole
+}
