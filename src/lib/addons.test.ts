@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADDS_TO_THE_APPS,
+  ADMINS_ONLY,
   WAITS_FOR_APPROVAL,
   addsToTheApps,
   approval,
   changesPlanned,
+  checkedInstall,
   contributionLine,
   restorePatch,
   valuesPatch,
@@ -88,7 +90,7 @@ const find: AppContribution = {
 };
 const asked: AppContribution = {
   key: 'asked', slot: 'title.section', where: "a section on a title's page", title: 'who asked',
-  handed: ['the title a person has open', 'who the person is'], waits: true,
+  handed: ['the title a person has open', 'who the person is'], role: 'admin', waits: true,
 };
 const title: AppContribution = {
   key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], waits: false,
@@ -97,10 +99,11 @@ const title: AppContribution = {
 test('19.C2: the check lists each contribution with where it goes, its title and what it is handed, in the Words', () => {
   assert.equal(ADDS_TO_THE_APPS, 'adds to the apps');
   assert.equal(WAITS_FOR_APPROVAL, 'waits for your approval');
+  assert.equal(ADMINS_ONLY, 'admins only');
   assert.deepEqual(addsToTheApps({ adds: [find, asked, title] }).map(contributionLine), [
-    { where: 'a group in search', title: 'not in the library', handed: 'the words people type in search \u00b7 who the person is' },
-    { where: "a section on a title's page", title: 'who asked', handed: 'the title a person has open \u00b7 who the person is' },
-    { where: 'a page for one thing', title: '', handed: 'who the person is' },
+    { where: 'a group in search', title: 'not in the library', handed: 'the words people type in search \u00b7 who the person is', only: '' },
+    { where: "a section on a title's page", title: 'who asked', handed: 'the title a person has open \u00b7 who the person is', only: 'admins only' },
+    { where: 'a page for one thing', title: '', handed: 'who the person is', only: '' },
   ]);
   // A portal-api older than approval lists nothing.
   assert.deepEqual(addsToTheApps({}), []);
@@ -118,4 +121,17 @@ test('19.C2: confirming the check approves what it listed, naming the manifest i
 test('19.C2: after an install or a refresh, the list says which contributions wait for approval', () => {
   assert.deepEqual(waiting({ adds: [find, asked, title] }).map((c) => c.key), ['asked']);
   assert.deepEqual(waiting({}), []);
+});
+
+test('19.C2: confirming the check installs from the address and into the space it was made with, approving what it listed', () => {
+  const hash = 'b'.repeat(64);
+  const check = { adds: [find, asked], manifestSha256: hash, previousAddress: '' };
+  assert.deepEqual(checkedInstall({ proxyUrl: 'http://example', space: 'tools' }, check), {
+    proxyUrl: 'http://example', space: 'tools', approveContributions: true, manifestSha256: hash,
+  });
+  // A move the check named is the admin's to confirm there; a check that
+  // listed nothing approves nothing.
+  assert.deepEqual(checkedInstall({ proxyUrl: 'http://example-next', space: '' }, { adds: [], previousAddress: 'http://example' }), {
+    proxyUrl: 'http://example-next', replaceAddress: true,
+  });
 });

@@ -166,7 +166,8 @@ type Addon struct {
 	Tiles int    `json:"tiles"`
 	Rows  int    `json:"rows"`
 	// Contributions are what the addon adds to the apps, each with its
-	// approval, in the order its manifest declares them.
+	// approval, in the order its manifest declares them, as they hold for the
+	// manifest the registry keeps.
 	Contributions []AddonContribution `json:"contributions"`
 }
 
@@ -236,12 +237,71 @@ func ApproveContributions(before, next []AddonContribution, approve bool) []Addo
 		case approve:
 			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = c.Slot, append([]string{}, c.Handed...), c.Role
 		case ok && prev.ApprovedSlot != "":
-			c.ApprovedSlot, c.ApprovedHanded = prev.ApprovedSlot, append([]string{}, prev.ApprovedHanded...)
-			c.ApprovedRole = ContributionRole(prev.ApprovedRole)
+			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = prev.ApprovedSlot, append([]string{}, prev.ApprovedHanded...), prev.ApprovedRole
 		}
-		c.Approved = c.ApprovedSlot != "" && c.ApprovedSlot == c.Slot && within(c.Handed, c.ApprovedHanded) &&
-			(c.Role == c.ApprovedRole || c.Role == ContributionForAdmins)
+		c.Approved = c.covers(c)
 		out = append(out, c)
+	}
+	return out
+}
+
+// CountsAsApproved reports whether a contribution the registry keeps counts as
+// approved for what the addon's manifest declares of it now: it is approved,
+// and what was approved of it — its slot, its handover and its role — covers
+// the slot it goes to, what it is handed and who is answered it. Whoever
+// answers a contribution asks this of the row and the manifest together, so a
+// row that drifted from the manifest is not taken for approval.
+func CountsAsApproved(kept, now AddonContribution) bool {
+	return kept.Approved && kept.Key == now.Key && kept.covers(now)
+}
+
+// covers reports whether what was approved of c — nothing where its slot or
+// its role is empty — covers now.
+func (c AddonContribution) covers(now AddonContribution) bool {
+	if c.ApprovedSlot == "" || c.ApprovedSlot != now.Slot || !within(now.Handed, c.ApprovedHanded) {
+		return false
+	}
+	switch c.ApprovedRole {
+	case ContributionForUsers:
+		return true // everyone signed in, the admins among them
+	case ContributionForAdmins:
+		return ContributionRole(now.Role) == ContributionForAdmins
+	}
+	return false // no role approved: nothing is
+}
+
+// ContributionsOf are the contributions of the section an addon's manifest
+// keeps (extends.chino, as an install accepted it), as the registry keeps
+// them: each one's key, slot, what it is handed — the from of its values, in
+// their order, each once — and its role. None where the manifest keeps no
+// section.
+func ContributionsOf(manifest json.RawMessage) []AddonContribution {
+	var d struct {
+		Extends struct {
+			Chino struct {
+				Contributions []struct {
+					Key    string `json:"key"`
+					Slot   string `json:"slot"`
+					Role   string `json:"role"`
+					Params []struct {
+						From string `json:"from"`
+					} `json:"params"`
+				} `json:"contributions"`
+			} `json:"chino"`
+		} `json:"extends"`
+	}
+	if len(manifest) == 0 || json.Unmarshal(manifest, &d) != nil {
+		return nil
+	}
+	var out []AddonContribution
+	for _, c := range d.Extends.Chino.Contributions {
+		handed := []string{}
+		for _, p := range c.Params {
+			if p.From != "" && !slices.Contains(handed, p.From) {
+				handed = append(handed, p.From)
+			}
+		}
+		out = append(out, AddonContribution{Key: c.Key, Slot: c.Slot, Handed: handed, Role: ContributionRole(c.Role)})
 	}
 	return out
 }

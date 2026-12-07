@@ -258,7 +258,7 @@ func (a *API) registerChartAddon(ctx context.Context, ca operator.ChartAddon) er
 	// keeps what was approved (19.C2).
 	in := plan.install()
 	in.Addon.ChartRef, in.Addon.ChartVersion = chart.Ref, chart.Version
-	if err := a.addons.InstallAddon(ctx, in); err != nil {
+	if _, err := a.addons.InstallAddon(ctx, in); err != nil {
 		return err
 	}
 	invalidateDiscovery()

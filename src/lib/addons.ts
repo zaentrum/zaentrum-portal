@@ -52,6 +52,7 @@ export function withAddonDefaults(a: Partial<InstalledAddon> & { key: string }):
 // it portal-api answers in the same words.
 export const ADDS_TO_THE_APPS = 'adds to the apps';
 export const WAITS_FOR_APPROVAL = 'waits for your approval';
+export const ADMINS_ONLY = 'admins only';
 
 // addsToTheApps is what an install's check, or its answer, lists of what the
 // addon adds to the apps; nothing from a portal-api older than approval.
@@ -60,15 +61,38 @@ export function addsToTheApps(r: Pick<InstallResult, 'adds'> | null | undefined)
 }
 
 // contributionLine is one contribution as the list writes it: where it goes,
-// its title — a page for one thing has none — and what the addon is handed.
-export function contributionLine(c: AppContribution): { where: string; title: string; handed: string } {
-  return { where: c.where, title: c.title, handed: (c.handed ?? []).join(' · ') };
+// its title — a page for one thing has none — what the addon is handed, and
+// "admins only" for one only the admins are answered, so the role an admin
+// approves is one they were shown.
+export function contributionLine(c: AppContribution): { where: string; title: string; handed: string; only: string } {
+  return {
+    where: c.where,
+    title: c.title,
+    handed: (c.handed ?? []).join(' · '),
+    only: c.role === 'admin' ? ADMINS_ONLY : '',
+  };
 }
 
 // waiting are the contributions an install or a refresh left waiting for an
 // admin's approval.
 export function waiting(r: Pick<InstallResult, 'adds'> | null | undefined): AppContribution[] {
   return addsToTheApps(r).filter((c) => c.waits);
+}
+
+// checkedInstall is the call that confirms an install in the check's dialog:
+// from the address and into the space the check was made with — not what the
+// form holds now — moving the addon where the check said it moves, and
+// approving what it listed (approval).
+export function checkedInstall(
+  checkedWith: { proxyUrl: string; space: string },
+  check: Pick<InstallResult, 'adds' | 'manifestSha256' | 'previousAddress'>,
+): Record<string, unknown> {
+  return {
+    proxyUrl: checkedWith.proxyUrl,
+    ...(checkedWith.space ? { space: checkedWith.space } : {}),
+    ...(check.previousAddress ? { replaceAddress: true } : {}),
+    ...approval(check),
+  };
 }
 
 // approval is what confirming an install in the check's dialog adds to its

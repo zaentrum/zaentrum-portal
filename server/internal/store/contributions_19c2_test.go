@@ -44,7 +44,7 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 		},
 		ApproveContributions: true,
 	}
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	ad, err := st.GetAddon(ctx, "requests")
@@ -66,7 +66,7 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 		{Key: "discover", Slot: "detail", Role: "admin"},
 		{Key: "soon", Slot: "page"},
 	}
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	got := contributionsByKey(t, st, "requests")
@@ -83,7 +83,7 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 	// asked, widened to everyone signed in, waits with the role approved kept.
 	in.Addon.ManifestSHA256 = "cc"
 	in.Contributions[0].Role = "user"
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	if c := contributionsByKey(t, st, "requests")["asked"]; c.Approved || c.Role != "user" || c.ApprovedRole != "admin" {
@@ -106,9 +106,10 @@ func TestRC19C2TheRegistryKeepsEachContributionsApproval(t *testing.T) {
 	}
 }
 
-// 19.C2: an addon installed with a section before approval was kept boots
-// into one whose contributions each wait, with their slot and what they are
-// handed; a boot after that changes nothing an install wrote.
+// 19.C2: an addon installed with a section before approval was kept reads,
+// and boots, as one whose contributions each wait, with their slot, what they
+// are handed and their role; a boot after that changes nothing an install
+// wrote.
 func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
@@ -123,10 +124,20 @@ func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 			{"key":"find","slot":"search.group","params":[{"name":"q","from":"search.words"},{"name":"r","from":"search.words"}]},
 			{"key":"like","slot":"title.section","role":"admin","params":[{"name":"kind","from":"title.kind"},{"name":"x"},{"name":"tmdb","from":"title.tmdb"}]},
 			{"key":"discover","slot":"page"}]}}}`)
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if ad, err := st.GetAddon(ctx, "requests"); err != nil || len(ad.Contributions) != 3 || ad.Contributions[0].Approved {
+		t.Fatalf("read before the boot decides them, each waits: %+v, %v", ad, err)
+	}
 	for boot := 1; boot <= 2; boot++ {
-		if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		if err := st.ReconcileContributions(ctx); err != nil {
 			t.Fatalf("boot %d: %v", boot, err)
 		}
+	}
+	var rows int
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM addon_contributions WHERE addon_key = 'requests'`).Scan(&rows); err != nil || rows != 3 {
+		t.Fatalf("the boot writes each contribution once: %d, %v", rows, err)
 	}
 	ad, err := st.GetAddon(ctx, "requests")
 	if err != nil || len(ad.Contributions) != 3 {
@@ -148,7 +159,7 @@ func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 	}
 
 	// Approved by an install since, a boot keeps it so.
-	if err := st.InstallAddon(ctx, AddonInstall{
+	if _, err := st.InstallAddon(ctx, AddonInstall{
 		App:           model.App{Key: "requests", Title: "requests", Kind: "tool", Enabled: true},
 		Addon:         model.Addon{Key: "requests", Address: "http://requests", Manifest: []byte(`{"service":"requests"}`), ManifestSHA256: "cc"},
 		Contributions: want, ApproveContributions: true,
@@ -158,9 +169,90 @@ func TestRC19C2AnAddonInstalledBeforeApprovalWasKeptWaits(t *testing.T) {
 	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.ReconcileContributions(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for key, c := range contributionsByKey(t, st, "requests") {
 		if !c.Approved {
 			t.Errorf("%s: a boot keeps what an install approved: %+v", key, c)
 		}
+	}
+}
+
+// requestsManifest is a stored manifest whose section holds these
+// contributions, as an install keeps it.
+func requestsManifest(contributions string) []byte {
+	return []byte(`{"service":"requests","extends":{"chino":{"schema":1,"contributions":[` + contributions + `]}}}`)
+}
+
+const (
+	findStored = `{"key":"find","slot":"search.group","params":[{"name":"q","from":"search.words"}]}`
+	likeStored = `{"key":"like","slot":"title.section","params":[{"name":"id","from":"title.id"}]}`
+)
+
+// 19.C2, the review's probe: a writer that knows no contributions — an older
+// image in a rolling update, or after a rollback — changes the manifest and
+// leaves the rows. Read, and decided again at boot, they hold for the manifest
+// kept: what it dropped is gone, what it moved waits; a refresh that brings
+// the dropped one back finds it new, and it waits.
+func TestRC19C2RowsAnOlderWriterLeftAreDecidedAgainForTheManifestKept(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	both := model.ContributionsOf(requestsManifest(findStored + "," + likeStored))
+	in := AddonInstall{
+		App:           model.App{Key: "requests", Title: "requests", Kind: "tool", Enabled: true},
+		Addon:         model.Addon{Key: "requests", Address: "http://requests", Manifest: requestsManifest(findStored + "," + likeStored), ManifestSHA256: "h1"},
+		Contributions: both, ApproveContributions: true,
+	}
+	decided, err := st.InstallAddon(ctx, in)
+	if err != nil || len(decided) != 2 || !decided[0].Approved || !decided[1].Approved {
+		t.Fatalf("installed, both approved, as the install answers: %+v, %v", decided, err)
+	}
+
+	// The older writer's install: the manifest without like, the rows as they were.
+	exec(t, st, `UPDATE addons SET manifest = $1, manifest_sha256 = 'h2', refreshed_at = now() WHERE key = 'requests'`,
+		string(requestsManifest(findStored)))
+	if got := contributionsByKey(t, st, "requests"); len(got) != 1 || !got["find"].Approved {
+		t.Errorf("read, they hold for the manifest kept: like is gone, find stays approved: %+v", got)
+	}
+	if err := st.ReconcileContributions(ctx); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+	var keys []string
+	rows, _ := st.pool.Query(ctx, `SELECT key FROM addon_contributions WHERE addon_key = 'requests' ORDER BY ord`)
+	for rows.Next() {
+		var k string
+		_ = rows.Scan(&k)
+		keys = append(keys, k)
+	}
+	rows.Close()
+	if !slices.Equal(keys, []string{"find"}) {
+		t.Fatalf("the boot deletes what the manifest no longer has: %v", keys)
+	}
+
+	// A refresh by this image brings like back: it is new, and waits.
+	in.Addon.ManifestSHA256, in.ApproveContributions = "h3", false
+	decided, err = st.InstallAddon(ctx, in)
+	if err != nil || len(decided) != 2 || !decided[0].Approved || decided[1].Approved {
+		t.Fatalf("find stays approved, like comes back waiting: %+v, %v", decided, err)
+	}
+	if got := contributionsByKey(t, st, "requests"); !got["find"].Approved || got["like"].Approved {
+		t.Errorf("as written: %+v", got)
+	}
+
+	// The older writer moves find to a title's page, and a refresh by this
+	// image reads the rows before the boot has: find moved, and waits.
+	exec(t, st, `UPDATE addons SET manifest = $1, manifest_sha256 = 'h4' WHERE key = 'requests'`,
+		string(requestsManifest(`{"key":"find","slot":"title.section","params":[{"name":"id","from":"title.id"}]}`)))
+	if c := contributionsByKey(t, st, "requests")["find"]; c.Approved || c.Slot != "title.section" || c.ApprovedSlot != "search.group" {
+		t.Errorf("moved by the older writer, it waits, with what was approved kept: %+v", c)
+	}
+	in.Addon.ManifestSHA256 = "h5"
+	in.Contributions = model.ContributionsOf(requestsManifest(`{"key":"find","slot":"title.section","params":[{"name":"id","from":"title.id"}]}`))
+	if decided, err := st.InstallAddon(ctx, in); err != nil || len(decided) != 1 || decided[0].Approved {
+		t.Errorf("a refresh decides against the rows as they hold for the manifest kept: %+v, %v", decided, err)
 	}
 }

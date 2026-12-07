@@ -215,7 +215,7 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 			{Name: "worker", Workload: "example-worker", Role: "optional", Summary: "processes the queue", Order: 1},
 		},
 	}
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	first, err := st.GetAddon(ctx, "example")
@@ -231,7 +231,7 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 		t.Errorf("space = %q, want apps", first.Space)
 	}
 	in.Addon.Space = "manage"
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	if moved, err := st.GetAddon(ctx, "example"); err != nil || moved.Space != "manage" {
@@ -247,7 +247,7 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 	in.Tiles = in.Tiles[:1]
 	in.Components = in.Components[:1]
 	in.Addon.Version, in.Addon.ManifestSHA256 = "1.1.0", "bb"
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	second, err := st.GetAddon(ctx, "example")
@@ -265,18 +265,18 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 	// registration of another chart version replaces it.
 	charted := in
 	charted.Addon.ChartRef, charted.Addon.ChartVersion = "oci://registry.example.org/charts/example", "1.2.0"
-	if err := st.InstallAddon(ctx, charted); err != nil {
+	if _, err := st.InstallAddon(ctx, charted); err != nil {
 		t.Fatalf("chart registration: %v", err)
 	}
 	charted.Addon.ChartVersion = "1.3.0"
-	if err := st.InstallAddon(ctx, charted); err != nil {
+	if _, err := st.InstallAddon(ctx, charted); err != nil {
 		t.Fatalf("chart upgrade: %v", err)
 	}
 	list, err := st.ListAddons(ctx)
 	if err != nil || len(list) != 1 || list[0].ChartRef != charted.Addon.ChartRef || list[0].ChartVersion != "1.3.0" {
 		t.Fatalf("chart source = %+v, %v", list, err)
 	}
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 
@@ -287,7 +287,7 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 		Addon:      model.Addon{Key: "other"},
 		Components: []model.AddonComponent{{Name: "other", Workload: "example", Role: "primary"}},
 	}
-	if err := st.InstallAddon(ctx, other); !errors.Is(err, ErrWorkloadClaimed) {
+	if _, err := st.InstallAddon(ctx, other); !errors.Is(err, ErrWorkloadClaimed) {
 		t.Fatalf("claimed workload: err = %v, want ErrWorkloadClaimed", err)
 	}
 	if _, err := st.GetApp(ctx, "other"); !errors.Is(err, ErrNotFound) {
@@ -313,7 +313,7 @@ func TestInstallRefreshAndRemoveAddon(t *testing.T) {
 
 	// Once the space is empty, removing the addon that brought it removes it.
 	exec(t, st, `DELETE FROM tiles WHERE key = 'mine.open'`)
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	removed, err = st.RemoveAddon(ctx, "example", "example")
@@ -381,7 +381,7 @@ func TestConcurrentInstallOfTheSameAddon(t *testing.T) {
 		exec(t, st, `DELETE FROM apps WHERE key = 'example'`)
 		errs := make(chan error, 2)
 		for r := 0; r < 2; r++ {
-			go func() { errs <- st.InstallAddon(ctx, in) }()
+			go func() { _, err := st.InstallAddon(ctx, in); errs <- err }()
 		}
 		for r := 0; r < 2; r++ {
 			if err := <-errs; err != nil {

@@ -48,11 +48,22 @@ type AddonInstall struct {
 // Refresh replaces, never merges — tiles, slot rows and components the
 // manifest no longer declares are deleted. installed_at survives a refresh;
 // refreshed_at does not.
-func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) error {
+//
+// It answers what the addon adds to the apps as it wrote it, each
+// contribution with the approval it decided in the transaction.
+func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) ([]model.AddonContribution, error) {
 	key := in.App.Key
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var decided []model.AddonContribution
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := upsertApp(ctx, tx, in.App); err != nil {
 			return fmt.Errorf("app: %w", err)
+		}
+		// What the addon added before, as it holds for the manifest kept: read
+		// once the app's row is locked by the write above, so a second install
+		// of the addon waits for this one and decides against what it wrote.
+		before, err := keptContributions(ctx, tx, key)
+		if err != nil {
+			return fmt.Errorf("contributions: %w", err)
 		}
 		if in.Space != nil {
 			// An addon's space: created, or retitled — never a core space,
@@ -84,13 +95,15 @@ func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) error {
 				return fmt.Errorf("row %s: %w", row.Key, err)
 			}
 		}
+		// contributions_for: the rows written below are decided for this manifest.
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO addons (key, address, version, manifest, manifest_sha256, chart_ref, chart_version, space, installed_at, refreshed_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), now())
+			INSERT INTO addons (key, address, version, manifest, manifest_sha256, chart_ref, chart_version, space, contributions_for, installed_at, refreshed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $5, now(), now())
 			ON CONFLICT (key) DO UPDATE SET
 				address = EXCLUDED.address, version = EXCLUDED.version, manifest = EXCLUDED.manifest,
 				manifest_sha256 = EXCLUDED.manifest_sha256, chart_ref = EXCLUDED.chart_ref,
-				chart_version = EXCLUDED.chart_version, space = EXCLUDED.space, refreshed_at = now()`,
+				chart_version = EXCLUDED.chart_version, space = EXCLUDED.space,
+				contributions_for = EXCLUDED.contributions_for, refreshed_at = now()`,
 			key, in.Addon.Address, in.Addon.Version, manifestParam(in.Addon.Manifest), in.Addon.ManifestSHA256,
 			in.Addon.ChartRef, in.Addon.ChartVersion, in.Addon.Space); err != nil {
 			return fmt.Errorf("addon: %w", err)
@@ -110,24 +123,23 @@ func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) error {
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
-		return writeContributions(ctx, tx, key, in.Contributions, in.ApproveContributions)
+		decided = model.ApproveContributions(before, in.Contributions, in.ApproveContributions)
+		return writeContributions(ctx, tx, key, decided)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return decided, nil
 }
 
 // writeContributions writes what an addon adds to the apps, each with its
-// approval decided against what the registry held. The addon's row was
-// written above in the same transaction, so a second install of the addon
-// waits for this one and decides against what it wrote. A contribution the
+// approval as decided, in place of what the registry held: a contribution the
 // manifest no longer declares goes.
-func writeContributions(ctx context.Context, tx pgx.Tx, key string, next []model.AddonContribution, approve bool) error {
-	before, err := contributionsOf(ctx, tx, key)
-	if err != nil {
-		return fmt.Errorf("contributions: %w", err)
-	}
+func writeContributions(ctx context.Context, tx pgx.Tx, key string, decided []model.AddonContribution) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM addon_contributions WHERE addon_key = $1`, key); err != nil {
 		return fmt.Errorf("contributions: %w", err)
 	}
-	for i, c := range model.ApproveContributions(before[key], next, approve) {
+	for i, c := range decided {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO addon_contributions (addon_key, key, slot, handed, role, approved, approved_slot, approved_handed, approved_role, ord)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -136,6 +148,72 @@ func writeContributions(ctx context.Context, tx pgx.Tx, key string, next []model
 		}
 	}
 	return nil
+}
+
+// keptContributions is what an addon adds to the apps as it holds for the
+// manifest the registry keeps; none for an addon the registry doesn't hold.
+func keptContributions(ctx context.Context, tx pgx.Tx, key string) ([]model.AddonContribution, error) {
+	var (
+		manifest                []byte
+		manifestSHA, decidedFor string
+	)
+	err := tx.QueryRow(ctx, `SELECT manifest, manifest_sha256, contributions_for FROM addons WHERE key = $1`, key).
+		Scan(&manifest, &manifestSHA, &decidedFor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := contributionsOf(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	return asKept(rows[key], manifest, manifestSHA, decidedFor), nil
+}
+
+// asKept is an addon's contribution rows as they hold for the manifest the
+// registry keeps. Rows decided for another manifest — one a writer that knows
+// no contributions wrote since, in a rolling update or after a rollback — are
+// decided again by the rule of a refresh: what the manifest no longer
+// declares goes, what it declares takes its slot, handover and role from it,
+// and what is new, moved, handed more or widened waits.
+func asKept(rows []model.AddonContribution, manifest []byte, manifestSHA, decidedFor string) []model.AddonContribution {
+	if decidedFor == manifestSHA {
+		return rows
+	}
+	return model.ApproveContributions(rows, model.ContributionsOf(manifest), false)
+}
+
+// ReconcileContributions decides again, at boot, the contribution rows of
+// every addon whose manifest is not the one they were decided for (asKept),
+// and writes them with the manifest they are now decided for. An addon
+// installed before contributions were kept boots with each one waiting.
+func (s *Store) ReconcileContributions(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT key FROM addons WHERE contributions_for <> manifest_sha256 ORDER BY key FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			kept, err := keptContributions(ctx, tx, key)
+			if err != nil {
+				return fmt.Errorf("addon %s: %w", key, err)
+			}
+			if err := writeContributions(ctx, tx, key, kept); err != nil {
+				return fmt.Errorf("addon %s: %w", key, err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE addons SET contributions_for = manifest_sha256 WHERE key = $1`, key); err != nil {
+				return fmt.Errorf("addon %s: %w", key, err)
+			}
+		}
+		return nil
+	})
 }
 
 // nonNil is a list as a text[] column takes it: an empty one, never NULL.
@@ -261,7 +339,7 @@ func (s *Store) RemoveAddon(ctx context.Context, key, declaredSpace string) (Add
 
 const addonCols = `
 	ad.key, ad.address, ad.version, ad.manifest, ad.manifest_sha256, ad.installed_at, ad.refreshed_at,
-	ad.chart_ref, ad.chart_version, ad.space, a.title,
+	ad.chart_ref, ad.chart_version, ad.space, ad.contributions_for, a.title,
 	(SELECT count(*) FROM tiles WHERE ` + ownedTilesOf + `),
 	(SELECT count(*) FROM ui_extensions e WHERE e.addon = ad.key)`
 
@@ -269,80 +347,109 @@ const addonCols = `
 // parameter.
 const ownedTilesOf = `(key = 'addon.' || ad.key OR left(key, length(ad.key) + 7) = 'addon.' || ad.key || '.')`
 
-func scanAddon(r rowScanner) (model.Addon, error) {
+// scanAddon reads an addon's row, and the manifest hash its contribution rows
+// were decided for into decidedFor.
+func scanAddon(r rowScanner, decidedFor *string) (model.Addon, error) {
 	var (
 		ad             model.Addon
 		manifest       []byte
 		tiles, extRows int64
 	)
 	err := r.Scan(&ad.Key, &ad.Address, &ad.Version, &manifest, &ad.ManifestSHA256,
-		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, &ad.Title, &tiles, &extRows)
+		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, decidedFor, &ad.Title, &tiles, &extRows)
 	ad.Manifest, ad.Tiles, ad.Rows = manifest, int(tiles), int(extRows)
 	return ad, err
 }
 
-// ListAddons returns every installed addon with its components, oldest first.
+// readOnly runs reads in one read-only transaction of repeatable read, so an
+// addon's row, its components and its contributions are one moment's.
+func (s *Store) readOnly(ctx context.Context, read func(tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, read)
+}
+
+// ListAddons returns every installed addon with its components and what it
+// adds to the apps, oldest first, read in one transaction.
 func (s *Store) ListAddons(ctx context.Context) ([]model.Addon, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+addonCols+`
-		FROM addons ad JOIN apps a ON a.key = ad.key
-		ORDER BY ad.installed_at, ad.key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []model.Addon
-	for rows.Next() {
-		ad, err := scanAddon(rows)
+	err := s.readOnly(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+addonCols+`
+			FROM addons ad JOIN apps a ON a.key = ad.key
+			ORDER BY ad.installed_at, ad.key`)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, ad)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	components, err := s.addonComponents(ctx, "")
+		var decidedFor []string
+		for rows.Next() {
+			var d string
+			ad, err := scanAddon(rows, &d)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			out, decidedFor = append(out, ad), append(decidedFor, d)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		components, err := addonComponents(ctx, tx, "")
+		if err != nil {
+			return err
+		}
+		contributions, err := contributionsOf(ctx, tx, "")
+		if err != nil {
+			return err
+		}
+		for i := range out {
+			ad := &out[i]
+			ad.Components = components[ad.Key]
+			ad.Contributions = asKept(contributions[ad.Key], ad.Manifest, ad.ManifestSHA256, decidedFor[i])
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	contributions, err := contributionsOf(ctx, s.pool, "")
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Components = components[out[i].Key]
-		out[i].Contributions = contributions[out[i].Key]
 	}
 	return out, nil
 }
 
-// GetAddon returns one installed addon with its components.
+// GetAddon returns one installed addon with its components and what it adds
+// to the apps, read in one transaction.
 func (s *Store) GetAddon(ctx context.Context, key string) (*model.Addon, error) {
-	ad, err := scanAddon(s.pool.QueryRow(ctx, `SELECT `+addonCols+`
-		FROM addons ad JOIN apps a ON a.key = ad.key
-		WHERE ad.key = $1`, key))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	var ad model.Addon
+	err := s.readOnly(ctx, func(tx pgx.Tx) error {
+		var decidedFor string
+		var err error
+		ad, err = scanAddon(tx.QueryRow(ctx, `SELECT `+addonCols+`
+			FROM addons ad JOIN apps a ON a.key = ad.key
+			WHERE ad.key = $1`, key), &decidedFor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		components, err := addonComponents(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		contributions, err := contributionsOf(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		ad.Components = components[key]
+		ad.Contributions = asKept(contributions[key], ad.Manifest, ad.ManifestSHA256, decidedFor)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	components, err := s.addonComponents(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	ad.Components = components[key]
-	contributions, err := contributionsOf(ctx, s.pool, key)
-	if err != nil {
-		return nil, err
-	}
-	ad.Contributions = contributions[key]
 	return &ad, nil
 }
 
 // addonComponents loads components by addon key; key "" loads all.
-func (s *Store) addonComponents(ctx context.Context, key string) (map[string][]model.AddonComponent, error) {
-	rows, err := s.pool.Query(ctx, `
+func addonComponents(ctx context.Context, q querier, key string) (map[string][]model.AddonComponent, error) {
+	rows, err := q.Query(ctx, `
 		SELECT addon_key, name, workload, role, summary, ord FROM addon_components
 		WHERE $1 = '' OR addon_key = $1
 		ORDER BY addon_key, ord, name`, key)

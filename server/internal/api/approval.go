@@ -1,7 +1,12 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -61,13 +66,15 @@ func handedInWords(handed []string) []string {
 // contributionView is one contribution as an install's check and its answer
 // list it, under "adds to the apps": its key and slot, where it goes and what
 // the addon is handed for it in words, its title — a page for one thing has
-// none — and whether it waits for an admin's approval.
+// none — its role, which the portal and zae write as "admins only" where it
+// is admin, and whether it waits for an admin's approval.
 type contributionView struct {
 	Key    string   `json:"key"`
 	Slot   string   `json:"slot"`
 	Where  string   `json:"where"`
 	Title  string   `json:"title"`
 	Handed []string `json:"handed"`
+	Role   string   `json:"role"`
 	Waits  bool     `json:"waits"`
 }
 
@@ -91,6 +98,19 @@ func (r appsReading) kept() []model.AddonContribution {
 // what an admin saw.
 const changedSinceCheck = "the addon changed since the check: it serves another manifest than the one the check listed, so nothing is approved — check it again, and approve what that check lists"
 
+// manifestHash is the shape of the hash a check answers: SHA-256, in
+// lowercase hexadecimal.
+var manifestHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// badHash says why a manifestSha256 an install names is none a check
+// answers, "" where it is one or none is named.
+func badHash(h string) string {
+	if h == "" || manifestHash.MatchString(h) {
+		return ""
+	}
+	return "manifestSha256 is no hash a check answers: 64 lowercase hexadecimal digits"
+}
+
 // approvedUnseen says why an install's approval is not of what a check
 // listed, "" where it is: an install that approves names the hash of the
 // manifest its check answered, and that is the manifest it installs.
@@ -106,20 +126,52 @@ func approvedUnseen(approve bool, checked, installs string) (status int, why str
 	return 0, ""
 }
 
+// maxInstallBody bounds the body of an install.
+const maxInstallBody = 64 << 10
+
+// readInstallBody reads an install's body, at most maxInstallBody, into body,
+// and says why it can't: a field of another type than it takes, by its name;
+// a body too large; or one that is no JSON. 0 where it reads.
+func readInstallBody(w http.ResponseWriter, r *http.Request, body any) (status int, why string) {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInstallBody)).Decode(body)
+	var (
+		typed    *json.UnmarshalTypeError
+		tooLarge *http.MaxBytesError
+	)
+	switch {
+	case err == nil:
+		return 0, ""
+	case errors.As(err, &tooLarge):
+		return http.StatusRequestEntityTooLarge, fmt.Sprintf("the body of an install is %d KiB at the most", maxInstallBody>>10)
+	case errors.As(err, &typed) && typed.Field != "":
+		takes := "a string"
+		if typed.Type.Kind() == reflect.Bool {
+			takes = "true or false"
+		}
+		return http.StatusBadRequest, fmt.Sprintf("%s is a %s, and it takes %s", typed.Field, typed.Value, takes)
+	}
+	return http.StatusBadRequest, "the body of an install is no JSON object: " + err.Error()
+}
+
 // adds is what the install adds to the apps, as its check and its answer list
-// it: each contribution, and whether it waits once the install is written
-// over what the registry holds, before, with approve or without.
-func (r appsReading) adds(before []model.AddonContribution, approve bool) []contributionView {
+// it: each contribution, and whether it waits, as decided — by the store, for
+// an install it wrote, or for a check as it would — and as the decided row
+// counts for what the manifest declares of it (model.CountsAsApproved).
+func (r appsReading) adds(decided []model.AddonContribution) []contributionView {
 	out := []contributionView{}
 	if r.section == nil {
 		return out
 	}
-	decided := model.ApproveContributions(before, r.kept(), approve)
-	for i := range r.section.Contributions {
+	rows := make(map[string]model.AddonContribution, len(decided))
+	for _, row := range decided {
+		rows[row.Key] = row
+	}
+	for i, now := range r.kept() {
 		c := &r.section.Contributions[i]
 		out = append(out, contributionView{
 			Key: c.Key, Slot: c.Slot, Where: slotWords[c.Slot], Title: c.Title,
-			Handed: handedInWords(c.Handed()), Waits: !decided[i].Approved,
+			Handed: handedInWords(c.Handed()), Role: now.Role,
+			Waits: !model.CountsAsApproved(rows[c.Key], now),
 		})
 	}
 	return out

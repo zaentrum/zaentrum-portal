@@ -21,30 +21,15 @@ CREATE TABLE IF NOT EXISTS addon_contributions (
   approved        boolean NOT NULL DEFAULT false,  -- approved as it is now; else it waits
   approved_slot   text    NOT NULL DEFAULT '',     -- what was approved; '' while nothing of it ever was
   approved_handed text[]  NOT NULL DEFAULT '{}',
-  approved_role   text    NOT NULL DEFAULT '',
+  approved_role   text    NOT NULL DEFAULT '',     -- '': no role approved, so nothing is
   ord             int     NOT NULL DEFAULT 0,      -- its place in the manifest's section
   PRIMARY KEY (addon_key, key)
 );
 
--- An addon installed with a section before approval was kept: each of its
--- contributions waits, as one a scripted install did not approve. What an
--- install wrote since stays as it is.
-INSERT INTO addon_contributions (addon_key, key, slot, role, handed, ord)
-SELECT ad.key, c.value->>'key', c.value->>'slot',
-       CASE WHEN c.value->>'role' = 'admin' THEN 'admin' ELSE 'user' END,
-       ARRAY(
-         SELECT p.value->>'from'
-         FROM jsonb_array_elements(
-                CASE WHEN jsonb_typeof(c.value->'params') = 'array' THEN c.value->'params' ELSE '[]'::jsonb END
-              ) WITH ORDINALITY AS p(value, n)
-         WHERE coalesce(p.value->>'from', '') <> ''
-         GROUP BY p.value->>'from'
-         ORDER BY min(p.n)),
-       c.n - 1
-FROM addons ad
-CROSS JOIN LATERAL jsonb_array_elements(
-  CASE WHEN jsonb_typeof(ad.manifest->'extends'->'chino'->'contributions') = 'array'
-       THEN ad.manifest->'extends'->'chino'->'contributions' ELSE '[]'::jsonb END
-) WITH ORDINALITY AS c(value, n)
-WHERE coalesce(c.value->>'key', '') <> '' AND coalesce(c.value->>'slot', '') <> ''
-ON CONFLICT (addon_key, key) DO NOTHING;
+-- The hash of the manifest the addon's contribution rows were decided for. A
+-- writer that knows no contributions — an image before this one, during a
+-- rolling update or after a rollback — changes the manifest and not this, so
+-- where the two differ the rows are decided again for the manifest kept, by
+-- the rule of a refresh: at boot (Store.ReconcileContributions) and on every
+-- read. An addon installed before this boots with each contribution waiting.
+ALTER TABLE addons ADD COLUMN IF NOT EXISTS contributions_for text NOT NULL DEFAULT '';

@@ -31,7 +31,7 @@ func noticeStore(t *testing.T) *Store {
 
 func installNoticeAddon(t *testing.T, st *Store, key, title string) {
 	t.Helper()
-	if err := st.InstallAddon(context.Background(), AddonInstall{
+	if _, err := st.InstallAddon(context.Background(), AddonInstall{
 		App:   model.App{Key: key, Title: title, Icon: "puzzle", Kind: "tool", Enabled: true, BaseURL: "/portal/app/" + key, ProxyURL: "http://" + key},
 		Addon: model.Addon{Key: key, Address: "http://" + key, Version: "1.0.0"},
 	}); err != nil {

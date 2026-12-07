@@ -399,13 +399,15 @@ export interface InstallResult {
 // AppContribution is one thing an addon adds to the apps, as an install's
 // check and its answer list it (mirror contributionView in
 // server/internal/api/approval.go): where it goes and what the addon is
-// handed for it, in words, its title, and whether it waits for approval.
+// handed for it, in words, its title, its role (user or admin), and whether
+// it waits for approval.
 export interface AppContribution {
   key: string;
   slot: string;
   where: string;
   title: string;
   handed: string[];
+  role?: string;
   waits: boolean;
 }
 export interface RemoveResult {

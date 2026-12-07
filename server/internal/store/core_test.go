@@ -80,7 +80,7 @@ func TestAddonsLeaveCoreSpacesAlone(t *testing.T) {
 		Tiles: []model.Tile{{Key: "addon.squat", AppKey: "squat", SpaceKey: "apps", Title: "squat", Enabled: true}},
 		Addon: model.Addon{Key: "squat"},
 	}
-	if err := st.InstallAddon(ctx, in); err != nil {
+	if _, err := st.InstallAddon(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	if sp, _ := st.GetSpace(ctx, "apps"); sp.Title != "apps" || sp.Order != 10 {

@@ -323,16 +323,17 @@ const setup = {
   ],
 };
 // What example adds to the apps, as an install's check and its answer list it
-// (19.C2): a group in search and a page were approved when it was installed;
+// (19.C2): a group in search and a page, the page for the admins only, were
+// approved when it was installed;
 // the manifest it serves now adds a section on a title's page, which a
 // refresh leaves waiting for approval and a confirmed install approves.
 const exampleAdds = (approve) => [
   { key: 'find', slot: 'search.group', where: 'a group in search', title: 'not in the library',
-    handed: ['the words people type in search', 'who the person is'], waits: false },
+    handed: ['the words people type in search', 'who the person is'], role: 'user', waits: false },
   { key: 'like', slot: 'title.section', where: "a section on a title's page", title: 'like this, not in the library',
-    handed: ['the title a person has open', 'who the person is'], waits: !approve },
-  { key: 'discover', slot: 'page', where: 'a page', title: 'discover', handed: ['who the person is'], waits: false },
-  { key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], waits: false },
+    handed: ['the title a person has open', 'who the person is'], role: 'user', waits: !approve },
+  { key: 'discover', slot: 'page', where: 'a page', title: 'discover', handed: ['who the person is'], role: 'admin', waits: false },
+  { key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], role: 'user', waits: false },
 ];
 const exampleManifestSha256 = '5'.repeat(64);
 const addons = [

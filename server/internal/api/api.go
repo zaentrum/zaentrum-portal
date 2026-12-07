@@ -81,7 +81,7 @@ type addonStore interface {
 	ListAddons(ctx context.Context) ([]model.Addon, error)
 	GetAddon(ctx context.Context, key string) (*model.Addon, error)
 	WorkloadClaims(ctx context.Context) (map[string]string, error)
-	InstallAddon(ctx context.Context, in store.AddonInstall) error
+	InstallAddon(ctx context.Context, in store.AddonInstall) ([]model.AddonContribution, error)
 	RemoveAddon(ctx context.Context, key, declaredSpace string) (store.AddonRemoval, error)
 	SetRegistrationError(ctx context.Context, name, msg string) error
 	RegistrationErrors(ctx context.Context) (map[string]string, error)

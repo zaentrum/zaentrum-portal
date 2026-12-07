@@ -18,9 +18,9 @@ import (
 // registry held as the store decides it, so the next install reads it back.
 type approvingStore struct{ *fakeAddonStore }
 
-func (f approvingStore) InstallAddon(ctx context.Context, in store.AddonInstall) error {
-	if err := f.fakeAddonStore.InstallAddon(ctx, in); err != nil {
-		return err
+func (f approvingStore) InstallAddon(ctx context.Context, in store.AddonInstall) ([]model.AddonContribution, error) {
+	if _, err := f.fakeAddonStore.InstallAddon(ctx, in); err != nil {
+		return nil, err
 	}
 	ad := in.Addon
 	ad.Components = in.Components
@@ -30,7 +30,7 @@ func (f approvingStore) InstallAddon(ctx context.Context, in store.AddonInstall)
 	for _, c := range in.Components {
 		f.claims[c.Workload] = ad.Key
 	}
-	return nil
+	return ad.Contributions, nil
 }
 
 // kept is what the registry keeps of each contribution of an addon, by key.
@@ -543,5 +543,124 @@ func TestRC19C2TheApprovalOfAContributionsRole(t *testing.T) {
 		if got[0].Approved == tc.waits || got[0].ApprovedRole != model.ContributionRole(tc.approved) {
 			t.Errorf("%s: %+v, want waits %v", name, got[0], tc.waits)
 		}
+	}
+}
+
+// 19.C2, for whoever answers a contribution (19.C4) and for the answer's
+// waits: a row counts as approved only where it is approved and what was
+// approved of it covers what the manifest declares of it now; a row with no
+// role approved counts as nothing approved.
+func TestRC19C2ARowCountsAsApprovedWhereWhatWasApprovedCoversTheManifest(t *testing.T) {
+	now := model.AddonContribution{Key: "asked", Slot: "title.section", Handed: []string{"title.id"}, Role: "user"}
+	row := func(change func(r *model.AddonContribution)) model.AddonContribution {
+		r := model.AddonContribution{Key: "asked", Slot: "title.section", Handed: []string{"title.id"}, Role: "user",
+			Approved: true, ApprovedSlot: "title.section", ApprovedHanded: []string{"title.kind", "title.id"}, ApprovedRole: "user"}
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	for name, tc := range map[string]struct {
+		row    model.AddonContribution
+		counts bool
+	}{
+		"approved, covering":          {row(nil), true},
+		"not approved":                {row(func(r *model.AddonContribution) { r.Approved = false }), false},
+		"approved in another slot":    {row(func(r *model.AddonContribution) { r.ApprovedSlot = "page" }), false},
+		"approved handed less":        {row(func(r *model.AddonContribution) { r.ApprovedHanded = []string{"title.kind"} }), false},
+		"approved for the admins":     {row(func(r *model.AddonContribution) { r.ApprovedRole = "admin" }), false},
+		"no role approved":            {row(func(r *model.AddonContribution) { r.ApprovedRole = "" }), false},
+		"nothing approved":            {row(func(r *model.AddonContribution) { r.ApprovedSlot = "" }), false},
+		"another contribution's row":  {row(func(r *model.AddonContribution) { r.Key = "like" }), false},
+		"the row of nothing (no row)": {model.AddonContribution{}, false},
+	} {
+		if got := model.CountsAsApproved(tc.row, now); got != tc.counts {
+			t.Errorf("%s: counts %v, want %v", name, got, tc.counts)
+		}
+	}
+	admins := now
+	admins.Role = "admin"
+	if !model.CountsAsApproved(row(nil), admins) || !model.CountsAsApproved(row(func(r *model.AddonContribution) { r.ApprovedRole = "admin" }), admins) {
+		t.Error("for the admins, it is covered by a role approved for users or for admins")
+	}
+	// A refresh over a row with no role approved fails closed: it waits.
+	got := model.ApproveContributions([]model.AddonContribution{row(func(r *model.AddonContribution) { r.ApprovedRole = "" })}, []model.AddonContribution{now}, false)
+	if got[0].Approved {
+		t.Errorf("no role approved, nothing is: %+v", got[0])
+	}
+}
+
+// decidingStore is a registry whose rows an install decides otherwise than a
+// read before it showed: an admin approved them meanwhile, say.
+type decidingStore struct{ approvingStore }
+
+func (f decidingStore) GetAddon(ctx context.Context, key string) (*model.Addon, error) {
+	ad, err := f.approvingStore.GetAddon(ctx, key)
+	if ad != nil {
+		ad.Contributions = nil
+	}
+	return ad, err
+}
+
+func (f decidingStore) InstallAddon(ctx context.Context, in store.AddonInstall) ([]model.AddonContribution, error) {
+	in.ApproveContributions = true
+	return f.approvingStore.InstallAddon(ctx, in)
+}
+
+// 19.C2: an install answers what the store decided in its transaction, not
+// what a read before it showed; a check answers what an install would decide.
+func TestRC19C2AnInstallAnswersWhatTheStoreDecided(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	st := decidingStore{a.store}
+	a.api.addons = st
+	if w := waiting(adds(t, a.post(map[string]any{"dryRun": true}))); len(w) != 6 {
+		t.Errorf("a check answers what an install without approval would decide: %v", w)
+	}
+	if w := waiting(adds(t, a.post(map[string]any{}))); len(w) != 0 {
+		t.Errorf("the install answers the rows the store decided: %v", w)
+	}
+}
+
+// 19.C2: the body of an install: a hash of another shape than a check answers
+// is refused, 400, not taken for a changed addon; a field of another type is
+// refused naming it; a body over 64 KiB is refused; and each writes nothing.
+func TestRC19C2AnInstallsBodyIsHeldToItsShape(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	for name, c := range map[string]struct {
+		body   string
+		status int
+		says   string
+	}{
+		"a hash too short":      {`{"proxyUrl":"` + a.address + `","approveContributions":true,"manifestSha256":"abc"}`, http.StatusBadRequest, "64 lowercase hexadecimal digits"},
+		"a hash in capitals":    {`{"proxyUrl":"` + a.address + `","approveContributions":true,"manifestSha256":"` + strings.Repeat("A", 64) + `"}`, http.StatusBadRequest, "64 lowercase hexadecimal digits"},
+		"a hash, checking":      {`{"proxyUrl":"` + a.address + `","dryRun":true,"manifestSha256":"x"}`, http.StatusBadRequest, "64 lowercase hexadecimal digits"},
+		"approval as a string":  {`{"proxyUrl":"` + a.address + `","approveContributions":"true"}`, http.StatusBadRequest, "approveContributions is a string, and it takes true or false"},
+		"a hash as a number":    {`{"proxyUrl":"` + a.address + `","approveContributions":true,"manifestSha256":7}`, http.StatusBadRequest, "manifestSha256 is a number, and it takes a string"},
+		"no JSON":               {`proxyUrl=` + a.address, http.StatusBadRequest, "no JSON object"},
+		"a body over 64 KiB":    {`{"proxyUrl":"` + a.address + `","space":"` + strings.Repeat("a", 64<<10) + `"}`, http.StatusRequestEntityTooLarge, "64 KiB at the most"},
+		"no address, as before": {`{"dryRun":true}`, http.StatusBadRequest, "proxyUrl is required"},
+	} {
+		rec := httptest.NewRecorder()
+		a.api.installAddon(rec, httptest.NewRequest(http.MethodPost, "/api/portal/addons", strings.NewReader(c.body)))
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.says) {
+			t.Errorf("%s: want %d saying %q, got %d %s", name, c.status, c.says, rec.Code, rec.Body)
+		}
+	}
+	if len(a.store.installs) != 0 {
+		t.Errorf("nothing is written: %d installs", len(a.store.installs))
+	}
+}
+
+// 19.C2: the check names the role of each contribution, so the portal and zae
+// write "admins only" beside one for the admins, and the role approved is one
+// the admin was shown.
+func TestRC19C2TheCheckNamesTheRoleOfEachContribution(t *testing.T) {
+	rec, _ := installServed(t, "", withSection(requestsSection), true)
+	roles := map[string]string{}
+	for _, c := range adds(t, rec) {
+		roles[c.Key] = c.Role
+	}
+	if roles["asked"] != "admin" || roles["find"] != "user" || roles["title"] != "user" {
+		t.Errorf("each contribution's role, user where it names none: %v", roles)
 	}
 }

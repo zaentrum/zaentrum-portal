@@ -38,8 +38,8 @@ import {
   WAITS_FOR_APPROVAL,
   addsToTheApps,
   appRoute,
-  approval,
   changesPlanned,
+  checkedInstall,
   contributionLine,
   chartPhaseTone,
   componentPhase,
@@ -103,6 +103,11 @@ export function AddonsPanel() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<InstallResult | null>(null);
+  // checkedWith: the address and space the check in the dialog was made
+  // with, which confirming it installs from; previewErr: why confirming was
+  // refused, shown in the dialog.
+  const [checkedWith, setCheckedWith] = useState<{ proxyUrl: string; space: string } | null>(null);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
   // done: what the last install or refresh wrote, for what it adds to the
   // apps and which of it waits for approval.
   const [done, setDone] = useState<InstallResult | null>(null);
@@ -187,6 +192,8 @@ export function AddonsPanel() {
         return;
       }
       setPreview(r);
+      setCheckedWith({ proxyUrl, space });
+      setPreviewErr(null);
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -194,12 +201,9 @@ export function AddonsPanel() {
     }
   }
 
-  // install writes what check showed. confirmMove is the admin's consent,
-  // given in the check preview, to move an installed addon to this address.
-  // Confirmed in the check's dialog, it approves what the check listed of
-  // what the addon adds to the apps; installed without a check, it approves
-  // nothing.
-  async function install(confirmMove = false, checked: InstallResult | null = null) {
+  // install installs from the form without a check: it moves nothing and
+  // approves nothing of what the addon adds to the apps.
+  async function install() {
     const proxyUrl = url.trim();
     if (!proxyUrl) {
       setErr('the addon address is required');
@@ -210,17 +214,50 @@ export function AddonsPanel() {
     setMsg(null);
     setDone(null);
     try {
-      const r = await post(proxyUrl, { ...(confirmMove ? { replaceAddress: true } : {}), ...approval(checked) });
+      const r = await post(proxyUrl, {});
       setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
       setDone(r);
       setUrl('');
-      setPreview(null);
       reload();
     } catch (e) {
       setErr(errText(e));
     } finally {
       setBusy(null);
     }
+  }
+
+  // confirmCheck installs what the check's dialog shows (checkedInstall): the
+  // admin's consent to the move it names, and their approval of what it
+  // lists of what the addon adds to the apps. A refusal — the addon changed
+  // since the check, say — is said in the dialog.
+  async function confirmCheck() {
+    if (!preview || !checkedWith) return;
+    setBusy('install');
+    setPreviewErr(null);
+    setErr(null);
+    setMsg(null);
+    setDone(null);
+    try {
+      const r = await api<InstallResult>('/addons', {
+        method: 'POST',
+        body: JSON.stringify(checkedInstall(checkedWith, preview)),
+      });
+      setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+      setDone(r);
+      setUrl('');
+      closePreview();
+      reload();
+    } catch (e) {
+      setPreviewErr(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function closePreview() {
+    setPreview(null);
+    setCheckedWith(null);
+    setPreviewErr(null);
   }
 
   async function refresh(row: InstalledAddon) {
@@ -443,18 +480,18 @@ export function AddonsPanel() {
         <Modal
           open
           width={760}
-          onClose={() => setPreview(null)}
+          onClose={closePreview}
           title={`check ${preview.key}`}
           footer={
             <>
-              <Button variant="ghost" size="sm" onClick={() => setPreview(null)}>
+              <Button variant="ghost" size="sm" onClick={closePreview}>
                 cancel
               </Button>
               <Button
                 size="sm"
                 variant={preview.previousAddress ? 'danger' : undefined}
                 loading={busy === 'install'}
-                onClick={() => install(!!preview.previousAddress, preview)}
+                onClick={confirmCheck}
               >
                 {preview.previousAddress ? 'move and refresh' : preview.refresh ? 'refresh' : 'install'}
               </Button>
@@ -462,6 +499,7 @@ export function AddonsPanel() {
           }
         >
           <div className="set__form">
+            {previewErr && <span className="set__err">{previewErr}</span>}
             <Text as="p">
               <b>{preview.app?.title || preview.key}</b>
               {preview.version ? ` ${preview.version}` : ''} —{' '}
@@ -474,7 +512,7 @@ export function AddonsPanel() {
             {preview.previousAddress && (
               <span className="set__err">
                 installed from <span className="set__mono">{preview.previousAddress}</span>. Installing from{' '}
-                <span className="set__mono">{preview.app?.proxyUrl || url.trim()}</span> moves it: the portal proxy
+                <span className="set__mono">{checkedWith?.proxyUrl || preview.app?.proxyUrl}</span> moves it: the portal proxy
                 then sends every request for {preview.key}, with the caller&apos;s token, to the new address.
               </span>
             )}
@@ -704,7 +742,12 @@ function AddsToTheApps({ adds, note, showWaits = false }: { adds: AppContributio
             <li key={c.key} className="set__check set__adds">
               <span>{line.where}</span>
               <span className="set__check-text">
-                {line.title && <b>{line.title}</b>}
+                {(line.title || line.only) && (
+                  <span className="set__addon">
+                    {line.title && <b>{line.title}</b>}
+                    {line.only && <Badge tone="neutral">{line.only}</Badge>}
+                  </span>
+                )}
                 <Text variant="dim">{line.handed}</Text>
                 {showWaits && c.waits && (
                   <span>

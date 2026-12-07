@@ -904,8 +904,17 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		ApproveContributions bool   `json:"approveContributions"`
 		ManifestSHA256       string `json:"manifestSha256"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ProxyURL) == "" {
+	if status, why := readInstallBody(w, r, &body); why != "" {
+		http.Error(w, why, status)
+		return
+	}
+	if strings.TrimSpace(body.ProxyURL) == "" {
 		http.Error(w, "proxyUrl is required (the addon's in-cluster address, e.g. http://example)", http.StatusBadRequest)
+		return
+	}
+	body.ManifestSHA256 = strings.TrimSpace(body.ManifestSHA256)
+	if why := badHash(body.ManifestSHA256); why != "" {
+		badRequest(w, why)
 		return
 	}
 	ctx := r.Context()
@@ -1000,6 +1009,8 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// What it would add, for a check: decided as an install would, over what
+	// the registry holds. An install answers what the store decided.
 	var before []model.AddonContribution
 	if reg.addon != nil {
 		before = reg.addon.Contributions
@@ -1009,7 +1020,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		"tiles": len(plan.Tiles), "slots": len(plan.Rows),
 		"commands": len(d.Commands), "checks": len(d.Checks),
 		"contributions":   plan.Apps.contributions(),
-		"adds":            plan.Apps.adds(before, body.ApproveContributions),
+		"adds":            plan.Apps.adds(model.ApproveContributions(before, plan.Apps.kept(), body.ApproveContributions)),
 		"manifestSha256":  plan.SHA256,
 		"version":         plan.Version,
 		"components":      componentViews(plan.Components, plan.Topics, live, known),
@@ -1029,13 +1040,14 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What is approved is what a check listed: the manifest it read.
-	if status, why := approvedUnseen(body.ApproveContributions, strings.TrimSpace(body.ManifestSHA256), plan.SHA256); why != "" {
+	if status, why := approvedUnseen(body.ApproveContributions, body.ManifestSHA256, plan.SHA256); why != "" {
 		http.Error(w, why, status)
 		return
 	}
 	in := plan.install()
 	in.ApproveContributions = body.ApproveContributions
-	if err := a.addons.InstallAddon(ctx, in); err != nil {
+	decided, err := a.addons.InstallAddon(ctx, in)
+	if err != nil {
 		if errors.Is(err, store.ErrWorkloadClaimed) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -1043,6 +1055,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	out["adds"] = plan.Apps.adds(decided)
 	plan.logSetAside()
 	invalidateDiscovery() // the CLI surface changed
 	writeJSON(w, http.StatusOK, out)

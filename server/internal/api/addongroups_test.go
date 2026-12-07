@@ -497,9 +497,9 @@ func (f *fakeAddonStore) WorkloadClaims(context.Context) (map[string]string, err
 	return f.claims, nil
 }
 
-func (f *fakeAddonStore) InstallAddon(_ context.Context, in store.AddonInstall) error {
+func (f *fakeAddonStore) InstallAddon(_ context.Context, in store.AddonInstall) ([]model.AddonContribution, error) {
 	f.installs = append(f.installs, in)
-	return nil
+	return model.ApproveContributions(nil, in.Contributions, in.ApproveContributions), nil
 }
 
 func (f *fakeAddonStore) RemoveAddon(_ context.Context, key, declaredSpace string) (store.AddonRemoval, error) {
