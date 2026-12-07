@@ -558,6 +558,10 @@ func (a *API) upsertApp(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "app requires key and title")
 		return
 	}
+	if err := appKey(app.Key); err != nil {
+		badRequest(w, badAppKey(app.Key, err))
+		return
+	}
 	if app.Kind == "" {
 		app.Kind = "tool"
 	}
@@ -576,6 +580,10 @@ func (a *API) patchApp(w http.ResponseWriter, r *http.Request) {
 	app.Key = chi.URLParam(r, "key")
 	if strings.TrimSpace(app.Title) == "" {
 		badRequest(w, "app requires title")
+		return
+	}
+	if err := appKey(app.Key); err != nil {
+		badRequest(w, badAppKey(app.Key, err))
 		return
 	}
 	if app.Kind == "" {

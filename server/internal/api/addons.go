@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -219,33 +220,10 @@ func validTarget(target string) error {
 }
 
 // validSetupPath is the rule for setup.path: a relative GET path on the addon
-// itself, which the browser reaches through the portal's app proxy.
-func validSetupPath(p string) error {
-	switch {
-	case !strings.HasPrefix(p, "/"):
-		return errors.New("must start with '/'")
-	case strings.Contains(p, "//"):
-		return errors.New("must not contain '//'")
-	case strings.Contains(p, ".."):
-		return errors.New("must not contain '..'")
-	case strings.Contains(p, "://") || schemePrefix.MatchString(p):
-		return errors.New("must not carry a scheme")
-	case hasControl(p) || strings.ContainsAny(p, "\\# "):
-		return errors.New("must not contain spaces, fragments, backslashes or control characters")
-	}
-	path := p
-	if i := strings.IndexByte(path, '?'); i >= 0 {
-		path = path[:i]
-	}
-	decoded, err := decodePath(path)
-	if err != nil {
-		return err
-	}
-	if strings.Contains(decoded, "..") {
-		return errors.New("must not contain '..'")
-	}
-	return nil
-}
+// itself, which the browser reaches through the portal's app proxy. It is
+// the rule of a path (capabilityPath), which every path a descriptor declares
+// holds to: so a '.' segment, /./x, is refused too (R.C29).
+func validSetupPath(p string) error { return capabilityPath(p) }
 
 // decodePath is the path part of a target or setup path as a browser resolves
 // it. A browser treats "%2e%2e", ".%2e" and "%2E." as "..", so a path that
@@ -450,6 +428,10 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 	key := strings.TrimSpace(d.Service)
 	if key == "" {
 		return addonPlan{}, errNoService
+	}
+	// Its service is its app's key, which is one segment of a path (R.C29).
+	if err := appKey(key); err != nil {
+		return addonPlan{}, invalid("its service is its app's key, and %s", badAppKey(key, err))
 	}
 	// An install follows discovery: a manifest that discovery would leave out
 	// is refused here, with the reason discovery's log would give. Installed,
@@ -681,6 +663,34 @@ func installConflict(p addonPlan, reg registered, replaceAddress bool, platform 
 // portal-api connects to — and a redirect is not followed: the address a
 // chart's author names answers for itself, or not at all.
 func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
+	return readManifest(ctx, proxyURL, nil)
+}
+
+// installManifest is the manifest an install by address reads: at the places
+// discovery reads, and none it leaves out (R.C29). Where an app whose
+// descriptor discovery reads is registered at the origin itself of an address
+// that has a path and serves no descriptor under it, what that app's read
+// comes to is the origin's answer, as it is in discovery: a descriptor of
+// version 1 there is the one the address shares, and for anything else
+// discovery reads none for the address — so the install is refused, and says
+// why, rather than record an addon whose commands are never offered.
+func (a *API) installManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
+	return readManifest(ctx, proxyURL, func(root string) ([]string, error) {
+		apps, err := a.readableApps(ctx, &discoveryNotes{})
+		var at []string
+		for _, app := range apps {
+			if address, _ := readAddresses(app.target); sameAddress(address, root) {
+				at = append(at, app.key)
+			}
+		}
+		sort.Strings(at)
+		return at, err
+	})
+}
+
+// readManifest reads a manifest as fetchManifest says. atOrigin, where it is
+// given, names the apps discovery reads at an origin itself.
+func readManifest(ctx context.Context, proxyURL string, atOrigin func(root string) ([]string, error)) (Descriptor, error) {
 	target, err := embedTarget(proxyURL)
 	if err != nil {
 		return Descriptor{}, fmt.Errorf("proxy url: %w", err)
@@ -697,6 +707,27 @@ func fetchManifest(ctx context.Context, proxyURL string) (Descriptor, error) {
 	)
 	if errors.As(err, &none) && !sameAddress(address, root) {
 		d, _, err = originDescriptor(ctx, client, root, addonDescriptorLimit)
+		if err == nil && atOrigin != nil {
+			apps, listErr := atOrigin(root)
+			if listErr != nil {
+				return Descriptor{}, fmt.Errorf("the registry could not be read to tell whose descriptor the origin %s serves: %w", root, listErr)
+			}
+			// The app an install writes is keyed by its service: one of that
+			// key at the origin is the app that moves, and not another's.
+			if others := slices.DeleteFunc(apps, func(key string) bool { return key == strings.TrimSpace(d.Service) }); len(others) > 0 {
+				shared, version, sharedErr := fetchDescriptor(ctx, client, root+wellKnownCapabilityV2, root+wellKnownCapability, addonDescriptorLimit)
+				switch {
+				case errors.As(sharedErr, &unreachable):
+					err = sharedErr
+				case sharedErr != nil || version != 1:
+					return Descriptor{}, &conflictError{msg: fmt.Sprintf(
+						"the addon serves no capability descriptor under %s, and its origin %s is the app %q's, which is read there for itself, not for an address under it: discovery would offer none of this addon's commands — serve the descriptor under the address, or remove that app first",
+						address, root, others[0])}
+				default:
+					d = shared
+				}
+			}
+		}
 	}
 	switch {
 	case errors.As(err, &unreachable):
@@ -845,8 +876,13 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	proxyURL := strings.TrimSpace(body.ProxyURL)
-	d, err := fetchManifest(ctx, proxyURL)
-	if err != nil {
+	d, err := a.installManifest(ctx, proxyURL)
+	var conflict *conflictError
+	switch {
+	case errors.As(err, &conflict):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

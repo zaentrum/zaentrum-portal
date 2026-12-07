@@ -310,6 +310,30 @@ func capabilityPath(p string) error {
 	return nil
 }
 
+// appKey is the rule of an app's key (R.C29): one segment of a path, as the
+// app proxy builds /api/portal/apps/<key>/ from it. It is printable ASCII,
+// with no '/', '\', '%', space or control character, and neither '.' nor
+// '..'. The registry takes no other key, and discovery reads no descriptor of
+// an app whose key is another, an app kept from before included.
+func appKey(key string) error {
+	switch {
+	case key == "":
+		return errors.New("is empty")
+	case key == "." || key == "..":
+		return errors.New("is '.' or '..'")
+	case !printableASCII(key):
+		return errors.New("holds a character that is no printable ASCII, a control character among them")
+	case strings.ContainsAny(key, `/\% `):
+		return errors.New(`holds a '/', a '\', a '%' or a space`)
+	}
+	return nil
+}
+
+// badAppKey is the sentence the registry refuses a key with.
+func badAppKey(key string, err error) string {
+	return fmt.Sprintf("the key %q %v: an app's key is one segment of a path, printable ASCII without '/', '\\', '%%', a space or a control character, and neither '.' nor '..'", key, err)
+}
+
 // printableASCII reports whether s holds nothing but the characters from the
 // space to the tilde: no control character, and no byte past ASCII.
 func printableASCII(s string) bool {

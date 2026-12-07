@@ -94,10 +94,46 @@ func readAt(addr string, apps ...string) capabilitySource {
 type document struct {
 	CapabilityVersion int               `json:"capabilityVersion"`
 	Auth              map[string]string `json:"auth"`
-	Services          []Descriptor      `json:"services"`
+	// Services are the services the document offers: those it names as not
+	// answered are in Unanswered alone.
+	Services []Descriptor `json:"services"`
 	// Newer is a pointer, so that a document without the list is told from
 	// one whose list is empty.
 	Newer *[]string `json:"newer"`
+	// ReadAt is when the reading was made.
+	ReadAt string `json:"readAt"`
+	// Unanswered are the services the document names as not answered (R.C28),
+	// each with its why.
+	Unanswered map[string]string `json:"-"`
+}
+
+// UnmarshalJSON reads a document, and keeps the services it names as not
+// answered apart from those it offers.
+func (d *document) UnmarshalJSON(b []byte) error {
+	type plain document
+	var doc plain
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return err
+	}
+	var named struct {
+		Services []struct {
+			Answered *bool  `json:"answered"`
+			Why      string `json:"why"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(b, &named); err != nil {
+		return err
+	}
+	*d = document(doc)
+	d.Services, d.Unanswered = nil, map[string]string{}
+	for i, s := range doc.Services {
+		if a := named.Services[i].Answered; a != nil && !*a {
+			d.Unanswered[s.Service] = named.Services[i].Why
+			continue
+		}
+		d.Services = append(d.Services, s)
+	}
+	return nil
 }
 
 func (d document) service(name string) *Descriptor {
@@ -164,6 +200,7 @@ func newInstance(t *testing.T, cfg config.Config, apps ...model.App) *instance {
 	invalidateDiscovery()
 	discCache.mu.Lock()
 	discCache.said = nil
+	discCache.found = nil // no reading of another test's instance is kept for this one
 	discCache.mu.Unlock()
 	t.Cleanup(invalidateDiscovery)
 	st := newFakeStore()
@@ -1347,9 +1384,9 @@ func TestReadDescriptorsKeepsOnlyWhatCanBeRead(t *testing.T) {
 	} {
 		sources = append(sources, readAt(addr, fmt.Sprint("app", i)))
 	}
-	got, answered := readDescriptors(context.Background(), sources, &discoveryNotes{})
-	if !answered {
-		t.Errorf("an addon that does not answer is normal: the reading is whole")
+	got, unread := readDescriptors(context.Background(), sources, &discoveryNotes{})
+	if len(unread) != 0 {
+		t.Errorf("an addon that does not answer is normal: the reading is whole: %v", unread)
 	}
 	if len(got) != 1 {
 		t.Fatalf("want exactly the one descriptor that can be read, got %d: %+v", len(got), got)
