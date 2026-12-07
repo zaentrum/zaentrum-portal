@@ -44,7 +44,8 @@ fetches through the app proxy (one summary carries markup on purpose, to show
 it renders as text). `example` adds to the apps a group in search, a section
 on a title's page, a page and a page for one thing: **check** lists them,
 **refresh** leaves the section waiting for approval, and installing from the
-check's dialog approves it. Expanded, its row lists them with their switches:
+check's dialog approves it. Its row says **waits for your approval** while one of them waits, and,
+expanded, lists them with their switches:
 the section waits for approval, with **approve** beside it, and the page for
 the admins is switched off. A switch and **approve** change them; with the
 cookie `mock-contributions=changed`, **approve** is refused as an approval of

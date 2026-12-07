@@ -16,6 +16,7 @@ import {
   contributionControls,
   contributionLine,
   restorePatch,
+  rowWaits,
   switchCall,
   valuesPatch,
   waiting,
@@ -171,4 +172,12 @@ test('19.C3: a switch changes that contribution alone, and approve names the man
   assert.deepEqual(JSON.parse(String(approve.init.body)), { manifestSha256: hash, key: 'asked' });
   // A key is one segment of the address.
   assert.equal(switchCall({ addon: 'a b', key: 'find' }, true).path, '/addons/a%20b/contributions/find');
+});
+
+test('19.C3: an addon\'s row, collapsed, says "waits for your approval" while any of its contributions waits', () => {
+  assert.equal(rowWaits({ contributions: [listed, waitsListed] }), 'waits for your approval');
+  assert.equal(rowWaits({ contributions: [listed, { ...waitsListed, waits: false }] }), '');
+  assert.equal(rowWaits({ contributions: [] }), '');
+  // A portal-api older than the switches lists no contributions: nothing waits.
+  assert.equal(rowWaits(withAddonDefaults({ key: 'example' })), '');
 });

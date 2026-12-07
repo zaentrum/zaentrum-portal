@@ -46,6 +46,7 @@ import {
   contributionControls,
   contributionLine,
   chartPhaseTone,
+  rowWaits,
   componentPhase,
   containersSummary,
   isPlanOnly,
@@ -431,6 +432,7 @@ export function AddonsPanel() {
                         <span className="set__addon">
                           <b>{a.title || a.key}</b>
                           {a.chart && <ChartBadges addon={a} />}
+                          {rowWaits(a) && <Badge tone="amber">{rowWaits(a)}</Badge>}
                           {a.refreshAvailable && (
                             <Badge tone="blue" title="the addon now serves a different manifest — refresh to apply it">
                               refresh available

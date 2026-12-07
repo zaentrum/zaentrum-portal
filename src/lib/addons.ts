@@ -128,6 +128,13 @@ export function contributionControls(c: AddonContribution): { waits: string; app
   };
 }
 
+// rowWaits is what an addon's row says while it is collapsed: "waits for your
+// approval" while any of its contributions waits, as a chart addon's upgrade
+// may leave one, so it is seen without opening the row; nothing otherwise.
+export function rowWaits(a: Pick<InstalledAddon, 'contributions'>): string {
+  return (a.contributions ?? []).some((c) => c.waits) ? WAITS_FOR_APPROVAL : '';
+}
+
 // contributionsPath is where an addon's contributions are switched and
 // approved, under the portal's API.
 function contributionsPath(addon: string): string {
