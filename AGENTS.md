@@ -4,8 +4,8 @@ The portal of zaentrum: the shell a person signs in to, the launchpad of spaces 
 the apps open from, and the admin's consoles (settings, operator, People, logs, events,
 database, export). Two components, each its own image: the front end (React, Vite,
 TypeScript), served by nginx under `/portal/`, and portal-api in `server/` (Go), the registry
-of apps, spaces and tiles behind `/api/portal`, which also keeps invites and the notices
-addons post. The front end reads the sign-in service from the platform's `GET /api/config`
+of apps, spaces and tiles behind `/api/portal`, which also keeps invites, the notices
+addons post and the platform's alerts. The front end reads the sign-in service from the platform's `GET /api/config`
 (chino-api answers it) and calls portal-api; portal-api uses Postgres, the sign-in service,
 the cluster's API, Kafka, chino-api and katalog-manager.
 How a change is proposed and what a pull request has to pass is in the

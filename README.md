@@ -225,6 +225,49 @@ configuration: `PORTAL_MAIL_HOST`, `PORTAL_MAIL_PORT`, `PORTAL_MAIL_ENCRYPTION`,
 `PORTAL_MAIL_USERNAME`, `PORTAL_MAIL_PASSWORD`, `PORTAL_MAIL_SECRET` (the name of the
 password's Secret) and `PORTAL_PUBLIC_URL`. the operator sets them from `spec.mail`.
 
+## alerts
+
+portal-api reads the status of the platform's resource every 60 seconds, as itself, and
+starts and ends the platform's five alerts: a part is not ready, a volume is almost full,
+the certificate ends soon, no good backup, an update failed. one alert of a kind is active
+for one subject; where portal-api runs more than once, one checks at a time, under an
+advisory lock, and the table's unique index on the active ones keeps it to one alert. a
+check writes every start and every end before any mail goes, and the mails go on a loop
+of their own. an alert is kept 90 days after it ended, swept every hour. a resource younger
+than an hour raises none, and a platform the operator does not run has no status to read.
+the thresholds are `spec.alerts`, with their defaults where it names none; whether the
+operator says since when a part is not ready is learned from a dry run of a write of
+`spec.alerts`, validated strictly.
+
+an alert is mailed when it starts, once to every admin whose account is enabled and has an
+address and to every further address of `spec.mail.alertsTo` that is no placeholder, and
+when it ends to the addresses the start reached. not while mail is not set up, alert mail is
+off or nobody has an address, nor when a start of the same alert was mailed in the last 24
+hours: then never, its end neither. a mail the server does not take, or one held back while
+mail is not ready, is tried again after 5 minutes, three times in all; each try is claimed
+under a lock of the alert's row, so an address gets each mail once.
+
+| route | who | what |
+|---|---|---|
+| `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, mail, seen}`; `watched`, the five with their `setting` (`value`, `least`, `most`) and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform |
+| `PATCH /api/portal/alerts/settings` | admin | any of `{partNotReadyMinutes, volumeFullPercent, certificateDays, backupAgeDays, mail}` into `spec.alerts`, with strict field validation; answers `{generation}` |
+| `POST /api/portal/alerts/{id}/read` | admin | the alert, seen by the admin who asks; answers `{unseen}` |
+| `POST /api/portal/alerts/read-all` | admin | every alert, seen by the admin who asks; answers `{read, unseen}` |
+
+`mail` of an alert is `{state, addresses, sent, reason, message}`, `state` one of `sent`,
+`sending`, `not-set-up`, `off`, `no-address`, `admins-unread`, `sent-recently`,
+`ended-before-mail` and `failed`, with `failed` the reason as a refusal.
+
+| code | status | route | the case |
+|---|---|---|---|
+| `alerts_threshold_invalid` | 400 | `PATCH` | a threshold that is no whole number in its range, in `values.field`, `.least` and `.most` |
+| `alerts_value_invalid` | 400 | `PATCH` | `mail` that is not true or false |
+| `alerts_not_run_by_operator` | 409 | `PATCH` | the platform has no resource |
+| `alerts_settings_unknown` | 503 | `PATCH` | the cluster does not know `spec.alerts`, as under an operator from before them: nothing is written |
+| `alerts_write_forbidden` | 503 | `PATCH` | the cluster does not let portal-api change the resource |
+| `alerts_write_refused` | 422 | `PATCH` | the cluster refuses the settings |
+| `platform_read_forbidden`, `cluster_unexpected_answer` | 503, 502 | `GET`, `PATCH` | as on the mail routes |
+
 ## develop
 
 ```bash
