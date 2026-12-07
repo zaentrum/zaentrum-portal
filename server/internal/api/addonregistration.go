@@ -253,6 +253,9 @@ func (a *API) registerChartAddon(ctx context.Context, ca operator.ChartAddon) er
 	if err := installConflict(plan, reg, moves, platformWorkloads(live), claims); err != nil {
 		return err
 	}
+	// No admin saw what it adds to the apps: a chart's plan holds no
+	// manifest. Its contributions wait, and a new manifest is a refresh that
+	// keeps what was approved (19.C2).
 	in := plan.install()
 	in.Addon.ChartRef, in.Addon.ChartVersion = chart.Ref, chart.Version
 	if err := a.addons.InstallAddon(ctx, in); err != nil {

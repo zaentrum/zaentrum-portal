@@ -322,6 +322,18 @@ const setup = {
     { key: 'policy', title: 'policy', required: false, target: '#/settings', ord: 30 },
   ],
 };
+// What example adds to the apps, as an install's check and its answer list it
+// (19.C2): a group in search and a page were approved when it was installed;
+// the manifest it serves now adds a section on a title's page, which a
+// refresh leaves waiting for approval and a confirmed install approves.
+const exampleAdds = (approve) => [
+  { key: 'find', slot: 'search.group', where: 'a group in search', title: 'not in the library',
+    handed: ['the words people type in search', 'who the person is'], waits: false },
+  { key: 'like', slot: 'title.section', where: "a section on a title's page", title: 'like this, not in the library',
+    handed: ['the title a person has open', 'who the person is'], waits: !approve },
+  { key: 'discover', slot: 'page', where: 'a page', title: 'discover', handed: ['who the person is'], waits: false },
+  { key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], waits: false },
+];
 const addons = [
   {
     key: 'example', title: 'Example', proxyUrl: 'http://example', version: '2.0.0',
@@ -1154,6 +1166,7 @@ createServer(async (req, res) => {
       key: a.key, app: { ...apps[3], proxyUrl: body.proxyUrl }, space: null, tiles: a.tiles, slots: a.slots, commands: 2, checks: 1,
       version: a.version, components: a.components, setup, refresh: true, adopt: false,
       previousAddress: moved ? a.proxyUrl : '', dryRun: !!body.dryRun,
+      contributions: 3, adds: exampleAdds(!!body.approveContributions),
     });
   }
   if (url.startsWith('/api/portal/addons/') && req.method === 'DELETE') {

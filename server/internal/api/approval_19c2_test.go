@@ -1,0 +1,411 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/model"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// approvingStore is the registry as the store writes an install: what an
+// addon adds to the apps is kept with its approval, decided against what the
+// registry held as the store decides it, so the next install reads it back.
+type approvingStore struct{ *fakeAddonStore }
+
+func (f approvingStore) InstallAddon(ctx context.Context, in store.AddonInstall) error {
+	if err := f.fakeAddonStore.InstallAddon(ctx, in); err != nil {
+		return err
+	}
+	ad := in.Addon
+	ad.Components = in.Components
+	ad.Contributions = model.ApproveContributions(f.addons[ad.Key].Contributions, in.Contributions, in.ApproveContributions)
+	f.addons[ad.Key] = ad
+	f.apps[in.App.Key] = in.App
+	for _, c := range in.Components {
+		f.claims[c.Workload] = ad.Key
+	}
+	return nil
+}
+
+// kept is what the registry keeps of each contribution of an addon, by key.
+func (f approvingStore) kept(t *testing.T, addon string) map[string]model.AddonContribution {
+	t.Helper()
+	out := map[string]model.AddonContribution{}
+	for _, c := range f.addons[addon].Contributions {
+		out[c.Key] = c
+	}
+	return out
+}
+
+// adds is the list an install's check and its answer carry.
+func adds(t *testing.T, rec *httptest.ResponseRecorder) []contributionView {
+	t.Helper()
+	var a struct {
+		Adds *[]contributionView `json:"adds"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || a.Adds == nil {
+		t.Fatalf("the answer lists what the addon adds to the apps: %v %s", err, rec.Body)
+	}
+	return *a.Adds
+}
+
+func waiting(list []contributionView) []string {
+	var out []string
+	for _, c := range list {
+		if c.Waits {
+			out = append(out, c.Key)
+		}
+	}
+	return out
+}
+
+// addonAt serves descriptor at an address an install takes, and installs from
+// it into a registry that keeps approvals.
+type addonAt struct {
+	t       *testing.T
+	serving *servingAddon
+	address string
+	store   approvingStore
+	api     *API
+}
+
+func newAddonAt(t *testing.T, descriptor string) *addonAt {
+	t.Helper()
+	s := &servingAddon{body: descriptor}
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	st := approvingStore{newFakeStore()}
+	return &addonAt{t: t, serving: s, address: strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), store: st, api: &API{addons: st}}
+}
+
+func (a *addonAt) post(body map[string]any) *httptest.ResponseRecorder {
+	a.t.Helper()
+	body["proxyUrl"] = a.address
+	return postInstall(a.t, a.api, body)
+}
+
+// 19.C2, 19.4.3 and the Words of 19.13: the install's check lists each
+// contribution — where it goes, its title, and what the addon is handed for
+// it — in the words of the portal and of zae, and writes nothing.
+func TestRC19C2TheCheckListsEachContributionInWords(t *testing.T) {
+	rec, fake := installServed(t, "", withSection(requestsSection), true)
+	if rec.Code != http.StatusOK || len(fake.installs) != 0 {
+		t.Fatalf("a check writes nothing: %d %s, %d installs", rec.Code, rec.Body, len(fake.installs))
+	}
+	person := "who the person is"
+	want := []contributionView{
+		{Key: "find", Slot: "search.group", Where: "a group in search", Title: "not in the library",
+			Handed: []string{"the words people type in search", person}},
+		{Key: "asked", Slot: "title.section", Where: "a section on a title's page", Title: "who asked",
+			Handed: []string{"the title a person has open", person}},
+		{Key: "like", Slot: "title.section", Where: "a section on a title's page", Title: "like this, not in the library",
+			Handed: []string{"the title a person has open", person}},
+		{Key: "discover", Slot: "page", Where: "a page", Title: "discover", Handed: []string{person}},
+		{Key: "mine", Slot: "page", Where: "a page", Title: "asked for", Handed: []string{person}},
+		{Key: "title", Slot: "detail", Where: "a page for one thing", Title: "", Handed: []string{person}},
+	}
+	got := adds(t, rec)
+	if len(got) != len(want) {
+		t.Fatalf("the check lists %d contributions, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.Key != w.Key || g.Slot != w.Slot || g.Where != w.Where || g.Title != w.Title || !slices.Equal(g.Handed, w.Handed) {
+			t.Errorf("contribution %d: %+v, want %+v", i, g, w)
+		}
+	}
+	// Not installed yet: without approval each would wait.
+	if w := waiting(got); len(w) != 6 {
+		t.Errorf("a check without approveContributions says each would wait: %v", w)
+	}
+
+	// A check with the approval the install will carry says none waits.
+	a := newAddonAt(t, withSection(requestsSection))
+	if w := waiting(adds(t, a.post(map[string]any{"dryRun": true, "approveContributions": true}))); len(w) != 0 {
+		t.Errorf("a check with approveContributions says none would wait: %v", w)
+	}
+
+	// An addon that adds nothing to the apps lists nothing; a section of a
+	// schema the platform doesn't know lists nothing and says the sentence.
+	rec, _ = installServed(t, "", `{"capabilityVersion": 2, "service": "requests", "version": "1.0.0"}`, true)
+	if got := adds(t, rec); len(got) != 0 {
+		t.Errorf("no section, nothing listed: %+v", got)
+	}
+	rec, _ = installServed(t, "", withSection(`{"schema": 2, "contributions": [{"key": "x", "slot": "home.row"}]}`), true)
+	if got := adds(t, rec); len(got) != 0 || answered(t, rec).ContributionsNote != appsSetAside {
+		t.Errorf("a section set aside lists nothing and says so: %s", rec.Body)
+	}
+}
+
+// 19.C2: confirming the install approves what the check listed — the portal
+// and zae send approveContributions — and a scripted install without it
+// installs the addon, and its contributions wait.
+func TestRC19C2ConfirmingApprovesAndAScriptedInstallLeavesThemWaiting(t *testing.T) {
+	confirmed := newAddonAt(t, withSection(requestsSection))
+	rec := confirmed.post(map[string]any{"approveContributions": true})
+	if rec.Code != http.StatusOK || len(confirmed.store.installs) != 1 {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	if w := waiting(adds(t, rec)); len(w) != 0 {
+		t.Errorf("confirmed, none waits: %v", w)
+	}
+	in := confirmed.store.installs[0]
+	if !in.ApproveContributions || len(in.Contributions) != 6 {
+		t.Fatalf("the store is told the contributions and their approval: %+v", in.Contributions)
+	}
+	for key, c := range confirmed.store.kept(t, "requests") {
+		if !c.Approved || c.ApprovedSlot != c.Slot || !slices.Equal(c.ApprovedHanded, c.Handed) {
+			t.Errorf("%s is approved as it is: %+v", key, c)
+		}
+	}
+	if c := confirmed.store.kept(t, "requests")["asked"]; c.Slot != "title.section" || !slices.Equal(c.Handed, []string{"title.kind", "title.id"}) {
+		t.Errorf("the registry keeps its slot and what it is handed: %+v", c)
+	}
+
+	scripted := newAddonAt(t, withSection(requestsSection))
+	rec = scripted.post(map[string]any{})
+	if rec.Code != http.StatusOK || len(scripted.store.installs) != 1 {
+		t.Fatalf("a scripted install without approval installs the addon: %d %s", rec.Code, rec.Body)
+	}
+	if w := waiting(adds(t, rec)); len(w) != 6 {
+		t.Errorf("its answer says each waits: %v", w)
+	}
+	for key, c := range scripted.store.kept(t, "requests") {
+		if c.Approved || c.ApprovedSlot != "" {
+			t.Errorf("%s waits, nothing of it approved: %+v", key, c)
+		}
+	}
+	// Installed again, unchanged and still without approval: they still wait.
+	if w := waiting(adds(t, scripted.post(map[string]any{}))); len(w) != 6 {
+		t.Errorf("a refresh approves nothing that waits: %v", w)
+	}
+	// Confirmed later, they are approved.
+	if w := waiting(adds(t, scripted.post(map[string]any{"approveContributions": true}))); len(w) != 0 {
+		t.Errorf("an install confirmed later approves them: %v", w)
+	}
+}
+
+// 19.C2: a refresh approves nothing. What asks for nothing more stays
+// approved — unchanged, handed less, or retitled, as nothing but its slot and
+// what it is handed is approved — with what was approved kept; what is new or
+// handed more waits; what the manifest no longer declares goes. Its check
+// says which would wait.
+func TestRC19C2ARefreshKeepsWhatWasApprovedAndWhatAsksForMoreWaits(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+
+	s := requests(t)
+	asked := contribution(s, "asked") // handed less: the title's id alone
+	asked["params"] = []any{map[string]any{"name": "id", "in": "path", "from": "title.id"}}
+	set(s, "/api/requests/{id}", "contributions", 1, "read", "path")
+	like := contribution(s, "like") // handed more: its identity outside the library too
+	like["params"] = append(like["params"].([]any), map[string]any{"name": "imdb", "in": "query", "from": "title.imdb"})
+	contribution(s, "discover")["title"] = "discover more" // retitled
+	soon := copied(s, "discover", "soon")                  // new
+	soon["title"] = "coming soon"
+	var kept []any // mine goes
+	for _, c := range s["contributions"].([]any) {
+		if c.(map[string]any)["key"] != "mine" {
+			kept = append(kept, c)
+		}
+	}
+	s["contributions"] = kept
+	add(s, soon)
+	a.serving.set(withSection(encoded(s)))
+
+	check := a.post(map[string]any{"dryRun": true})
+	if w := waiting(adds(t, check)); !slices.Equal(w, []string{"like", "soon"}) || len(a.store.installs) != 1 {
+		t.Errorf("the refresh's check says which would wait, and writes nothing: %v, %d installs", w, len(a.store.installs))
+	}
+
+	rec := a.post(map[string]any{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
+	}
+	if w := waiting(adds(t, rec)); !slices.Equal(w, []string{"like", "soon"}) {
+		t.Errorf("the refresh's answer says which wait: %v", w)
+	}
+	got := a.store.kept(t, "requests")
+	for _, key := range []string{"find", "asked", "discover", "title"} {
+		if !got[key].Approved {
+			t.Errorf("%s asks for nothing more and stays approved: %+v", key, got[key])
+		}
+	}
+	if c := got["asked"]; !slices.Equal(c.Handed, []string{"title.id"}) || !slices.Equal(c.ApprovedHanded, []string{"title.kind", "title.id"}) {
+		t.Errorf("handed less, what was approved is kept as it was approved: %+v", c)
+	}
+	if c := got["like"]; c.Approved || c.ApprovedSlot != "title.section" || !slices.Equal(c.ApprovedHanded, []string{"title.kind", "title.tmdb"}) ||
+		!slices.Equal(c.Handed, []string{"title.kind", "title.tmdb", "title.imdb"}) {
+		t.Errorf("handed more, it waits, and what was approved of it stays: %+v", c)
+	}
+	if c := got["soon"]; c.Approved || c.ApprovedSlot != "" {
+		t.Errorf("new, it waits: %+v", c)
+	}
+	if _, ok := got["mine"]; ok || len(got) != 6 {
+		t.Errorf("one the manifest no longer declares goes: %+v", got)
+	}
+
+	// Declared again, what went is new, and waits.
+	a.serving.set(withSection(requestsSection))
+	if w := waiting(adds(t, a.post(map[string]any{}))); !slices.Contains(w, "mine") {
+		t.Errorf("what went and came back is new, and waits: %v", w)
+	}
+}
+
+// 19.C2: a contribution that moved to another slot waits, with the slot it
+// was approved in kept; back in that slot, it asks for nothing more.
+func TestRC19C2AContributionThatMovedWaits(t *testing.T) {
+	section := func(slot string) string {
+		return withSection(`{"schema": 1, "contributions": [{"key": "news", "slot": "` + slot + `", "title": "news",
+		  "read": {"path": "/api/news"}, "show": {"template": "cards", "card": {"title": "{title}"}}}]}`)
+	}
+	a := newAddonAt(t, section("title.section"))
+	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	a.serving.set(section("search.group"))
+	if w := waiting(adds(t, a.post(map[string]any{}))); !slices.Equal(w, []string{"news"}) {
+		t.Errorf("moved to another slot, it waits: %v", w)
+	}
+	if c := a.store.kept(t, "requests")["news"]; c.Slot != "search.group" || c.ApprovedSlot != "title.section" {
+		t.Errorf("the slot it was approved in is kept: %+v", c)
+	}
+	a.serving.set(section("title.section"))
+	if w := waiting(adds(t, a.post(map[string]any{}))); len(w) != 0 {
+		t.Errorf("back in the slot it was approved in, it waits no more: %v", w)
+	}
+}
+
+// 19.C2: a refresh whose section breaks a rule is refused and writes nothing
+// (19.C1), so what was approved stays as it was.
+func TestRC19C2ARefreshThatBreaksARuleKeepsWhatWasApproved(t *testing.T) {
+	a := newAddonAt(t, withSection(requestsSection))
+	if rec := a.post(map[string]any{"approveContributions": true}); rec.Code != http.StatusOK {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	before := a.store.addons["requests"]
+	s := requests(t)
+	contribution(s, "find")["params"] = []any{map[string]any{"name": "q", "from": "title.id"}}
+	a.serving.set(withSection(encoded(s)))
+	for _, approve := range []bool{false, true} {
+		rec := a.post(map[string]any{"approveContributions": approve})
+		if rec.Code != http.StatusUnprocessableEntity || len(a.store.installs) != 1 {
+			t.Fatalf("a refresh that breaks a rule is refused: %d %s, %d installs", rec.Code, rec.Body, len(a.store.installs))
+		}
+	}
+	after := a.store.addons["requests"]
+	if after.ManifestSHA256 != before.ManifestSHA256 || len(after.Contributions) != 6 {
+		t.Fatalf("the old section is kept: %+v", after.Contributions)
+	}
+	for _, c := range after.Contributions {
+		if !c.Approved {
+			t.Errorf("%s stays approved: %+v", c.Key, c)
+		}
+	}
+}
+
+// 19.C2: a chart addon's registration is an install nobody confirmed — its
+// chart's plan holds no manifest — so what it adds waits; its upgrade is a
+// refresh: what was approved stays, and what is new waits.
+func TestRC19C2AChartAddonsUpgradeIsARefresh(t *testing.T) {
+	e := newChartEnv(t)
+	st := approvingStore{e.store}
+	e.api.addons = st
+	e.api.workloads = fakeWorkloads{available: true}
+	e.kube.Put("zaentrums", map[string]any{"metadata": map[string]any{"name": "zaentrum"}, "spec": map[string]any{"hostname": "zaentrum.example.org"}})
+	served := decodeManifest(t, chartManifest)
+	served.CapabilityVersion = 2
+	served.Extends = json.RawMessage(`{"chino": ` + requestsSection + `}`)
+	e.api.registration.fetch = func(context.Context, string) (Descriptor, error) { return served, nil }
+	e.seed("example", map[string]any{"chart": map[string]any{"ref": "oci://registry.example.org/charts/example", "version": "1.2.0"}}, nil)
+	e.kube.SetStatus(addonPlural, "example", readyStatus(e, "1.2.0", "example"))
+	e.api.syncChartAddons(context.Background())
+	if len(st.installs) != 1 || st.installs[0].ApproveContributions {
+		t.Fatalf("registered once, approving nothing: %d installs", len(st.installs))
+	}
+	for key, c := range st.kept(t, "example") {
+		if c.Approved {
+			t.Errorf("%s of a chart addon nobody approved waits: %+v", key, c)
+		}
+	}
+
+	// An admin approves them (as settings and zae portal contributions
+	// approve will), and the chart is upgraded: its new manifest adds a page.
+	ad := st.addons["example"]
+	ad.Contributions = model.ApproveContributions(nil, ad.Contributions, true)
+	st.addons["example"] = ad
+	s := requests(t)
+	soon := copied(s, "discover", "soon")
+	soon["title"] = "coming soon"
+	s["contributions"] = slices.DeleteFunc(s["contributions"].([]any), func(c any) bool { return c.(map[string]any)["key"] == "discover" })
+	add(s, soon)
+	served.Extends = json.RawMessage(`{"chino": ` + encoded(s) + `}`)
+	e.kube.SetStatus(addonPlural, "example", readyStatus(e, "1.3.0", "example"))
+	e.api.syncChartAddons(context.Background())
+	if len(st.installs) != 2 || st.installs[1].ApproveContributions {
+		t.Fatalf("the upgrade registers it again, approving nothing: %d installs", len(st.installs))
+	}
+	got := st.kept(t, "example")
+	for _, key := range []string{"find", "asked", "like", "mine", "title"} {
+		if !got[key].Approved {
+			t.Errorf("%s was approved before and stays: %+v", key, got[key])
+		}
+	}
+	if got["soon"].Approved {
+		t.Errorf("what the upgrade adds waits: %+v", got["soon"])
+	}
+	if _, ok := got["discover"]; ok {
+		t.Errorf("what the upgrade dropped goes: %+v", got)
+	}
+}
+
+// 19.C2: the approval of each contribution, as the store decides it when an
+// install or a refresh writes them.
+func TestRC19C2TheApprovalOfEachContribution(t *testing.T) {
+	c := func(key, slot string, handed ...string) model.AddonContribution {
+		return model.AddonContribution{Key: key, Slot: slot, Handed: handed}
+	}
+	approved := model.ApproveContributions(nil, []model.AddonContribution{
+		c("find", "search.group", "search.words"), c("asked", "title.section", "title.kind", "title.id"), c("discover", "page"),
+	}, true)
+	for _, a := range approved {
+		if !a.Approved || a.ApprovedSlot != a.Slot || !slices.Equal(a.ApprovedHanded, a.Handed) {
+			t.Errorf("approved as it is: %+v", a)
+		}
+	}
+	for name, tc := range map[string]struct {
+		next  model.AddonContribution
+		waits bool
+	}{
+		"unchanged":                {c("find", "search.group", "search.words"), false},
+		"handed less":              {c("asked", "title.section", "title.id"), false},
+		"handed the same, reorder": {c("asked", "title.section", "title.id", "title.kind"), false},
+		"handed more":              {c("asked", "title.section", "title.kind", "title.id", "title.tvdb"), true},
+		"handed another":           {c("asked", "title.section", "title.tmdb"), true},
+		"moved":                    {c("discover", "detail"), true},
+		"new":                      {c("soon", "page"), true},
+		"a page, as ever":          {c("discover", "page"), false},
+	} {
+		got := model.ApproveContributions(approved, []model.AddonContribution{tc.next}, false)
+		if len(got) != 1 || got[0].Approved == tc.waits {
+			t.Errorf("%s: %+v, want waits %v", name, got, tc.waits)
+		}
+	}
+	// What is gone is not kept, and what was approved of a contribution that
+	// waits is kept until it is approved again.
+	moved := model.ApproveContributions(approved, []model.AddonContribution{c("discover", "detail")}, false)
+	if len(moved) != 1 || moved[0].ApprovedSlot != "page" {
+		t.Errorf("only what next holds, with what was approved of it: %+v", moved)
+	}
+	if again := model.ApproveContributions(moved, []model.AddonContribution{c("discover", "detail")}, true); !again[0].Approved || again[0].ApprovedSlot != "detail" {
+		t.Errorf("approved again where it is now: %+v", again)
+	}
+}

@@ -25,6 +25,7 @@ import {
   type AddonChartsStatus,
   type AddonComponent,
   type AddonSetup,
+  type AppContribution,
   type InstallResult,
   type InstalledAddon,
   type RemoveResult,
@@ -32,9 +33,14 @@ import {
   type Space,
 } from '../lib/api';
 import {
+  ADDS_TO_THE_APPS,
   UNKNOWN_SETUP,
+  WAITS_FOR_APPROVAL,
+  addsToTheApps,
   appRoute,
+  approval,
   changesPlanned,
+  contributionLine,
   chartPhaseTone,
   componentPhase,
   containersSummary,
@@ -97,6 +103,9 @@ export function AddonsPanel() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<InstallResult | null>(null);
+  // done: what the last install or refresh wrote, for what it adds to the
+  // apps and which of it waits for approval.
+  const [done, setDone] = useState<InstallResult | null>(null);
   const [removing, setRemoving] = useState<InstalledAddon | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [setup, setSetup] = useState<Record<string, SetupStatus | undefined>>({});
@@ -166,11 +175,13 @@ export function AddonsPanel() {
     setBusy('check');
     setErr(null);
     setMsg(null);
+    setDone(null);
     try {
       const r = await post(proxyUrl, { dryRun: true });
       if (r.dryRun !== true) {
         // An older portal-api does not know dryRun and installed the addon.
         setMsg(`this portal-api cannot check first — it ${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+        setDone(r);
         setUrl('');
         reload();
         return;
@@ -185,7 +196,10 @@ export function AddonsPanel() {
 
   // install writes what check showed. confirmMove is the admin's consent,
   // given in the check preview, to move an installed addon to this address.
-  async function install(confirmMove = false) {
+  // Confirmed in the check's dialog, it approves what the check listed of
+  // what the addon adds to the apps; installed without a check, it approves
+  // nothing.
+  async function install(confirmMove = false, checked: InstallResult | null = null) {
     const proxyUrl = url.trim();
     if (!proxyUrl) {
       setErr('the addon address is required');
@@ -194,9 +208,11 @@ export function AddonsPanel() {
     setBusy('install');
     setErr(null);
     setMsg(null);
+    setDone(null);
     try {
-      const r = await post(proxyUrl, confirmMove ? { replaceAddress: true } : {});
+      const r = await post(proxyUrl, { ...(confirmMove ? { replaceAddress: true } : {}), ...approval(checked) });
       setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+      setDone(r);
       setUrl('');
       setPreview(null);
       reload();
@@ -209,16 +225,20 @@ export function AddonsPanel() {
 
   async function refresh(row: InstalledAddon) {
     // Re-pull the manifest: the addon shipped a new version and declares
-    // different contributions. Same call as install; rows are replaced.
+    // different contributions. Same call as install; rows are replaced. It
+    // approves nothing: what it adds to the apps anew, moves or hands more
+    // waits for approval.
     setBusy(row.key);
     setMsg(null);
     setErr(null);
+    setDone(null);
     try {
       const r = await api<InstallResult>('/addons', {
         method: 'POST',
         body: JSON.stringify({ proxyUrl: row.proxyUrl }),
       });
       setMsg(`refreshed ${r.key}: ${summarise(r)}`);
+      setDone(r);
       reload();
     } catch (e) {
       setErr(errText(e));
@@ -231,6 +251,7 @@ export function AddonsPanel() {
     setBusy(row.key);
     setMsg(null);
     setErr(null);
+    setDone(null);
     try {
       // 200 with what was removed; an older portal-api answers 204.
       const r = await api<RemoveResult | undefined>(`/addons/${encodeURIComponent(row.key)}`, { method: 'DELETE' });
@@ -297,6 +318,7 @@ export function AddonsPanel() {
           {msg && <span className="set__ok">{msg}</span>}
         </div>
         {err && <span className="set__err">{err}</span>}
+        {done && <AddsToTheApps adds={addsToTheApps(done)} note={done.contributionsNote} showWaits />}
       </div>
 
       {error && <span className="set__err">error: {error}</span>}
@@ -432,7 +454,7 @@ export function AddonsPanel() {
                 size="sm"
                 variant={preview.previousAddress ? 'danger' : undefined}
                 loading={busy === 'install'}
-                onClick={() => install(!!preview.previousAddress)}
+                onClick={() => install(!!preview.previousAddress, preview)}
               >
                 {preview.previousAddress ? 'move and refresh' : preview.refresh ? 'refresh' : 'install'}
               </Button>
@@ -459,6 +481,7 @@ export function AddonsPanel() {
             <Text variant="muted" as="p">
               creates: {summarise(preview)}
             </Text>
+            <AddsToTheApps adds={addsToTheApps(preview)} note={preview.contributionsNote} />
             <ComponentTable components={preview.components ?? []} />
             {preview.setup && <SetupChecklist setup={preview.setup} />}
           </div>
@@ -657,6 +680,43 @@ function ComponentTable({ components }: { components: AddonComponent[] }) {
   ];
   return (
     <Table columns={cols} rows={components} rowKey={(c) => c.name} dense empty={<Text variant="muted">no containers declared.</Text>} />
+  );
+}
+
+// AddsToTheApps lists what an addon adds to the apps, as the install's check
+// and its answer have it (chapter 19, 19.4.3): each contribution, where it
+// goes, its title and what the addon is handed for it. In the check the list
+// is what confirming approves; after an install or a refresh, showWaits marks
+// each that waits for an admin's approval. Titles are the addon's own words,
+// plain text.
+function AddsToTheApps({ adds, note, showWaits = false }: { adds: AppContribution[]; note?: string; showWaits?: boolean }) {
+  if (adds.length === 0 && !note) return null;
+  return (
+    <div className="set__checklist">
+      <div className="set__checklist-head">
+        <b>{ADDS_TO_THE_APPS}</b>
+      </div>
+      {note && <Text variant="muted">{note}</Text>}
+      <ul className="set__list">
+        {adds.map((c) => {
+          const line = contributionLine(c);
+          return (
+            <li key={c.key} className="set__check set__adds">
+              <span>{line.where}</span>
+              <span className="set__check-text">
+                {line.title && <b>{line.title}</b>}
+                <Text variant="dim">{line.handed}</Text>
+                {showWaits && c.waits && (
+                  <span>
+                    <Badge tone="amber">{WAITS_FOR_APPROVAL}</Badge>
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

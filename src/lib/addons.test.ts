@@ -3,8 +3,20 @@
 // app's tsc program.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesPlanned, restorePatch, valuesPatch, writeState, withAddonDefaults } from './addons.ts';
-import type { AddonChart } from './api.ts';
+import {
+  ADDS_TO_THE_APPS,
+  WAITS_FOR_APPROVAL,
+  addsToTheApps,
+  approval,
+  changesPlanned,
+  contributionLine,
+  restorePatch,
+  valuesPatch,
+  waiting,
+  writeState,
+  withAddonDefaults,
+} from './addons.ts';
+import type { AddonChart, AppContribution } from './api.ts';
 
 // Saving suspends the addon, whatever the server's default: the operator
 // plans the new spec and applies nothing until the plan is installed.
@@ -64,4 +76,45 @@ test('an installed addon with changes waiting says so', () => {
   assert.equal(changesPlanned(installed), true);
   assert.equal(changesPlanned({ ...installed, suspended: false }), false);
   assert.equal(changesPlanned({ ...installed, chart: { ...installed.chart!, lastApplied: null } }), false); // planned, never installed
+});
+
+// ─── 19.C2: what an addon adds to the apps, and its approval ─────────────────
+
+// As portal-api answers them: where each goes and what the addon is handed
+// for it in chapter 19's words (server/internal/api/approval.go).
+const find: AppContribution = {
+  key: 'find', slot: 'search.group', where: 'a group in search', title: 'not in the library',
+  handed: ['the words people type in search', 'who the person is'], waits: false,
+};
+const asked: AppContribution = {
+  key: 'asked', slot: 'title.section', where: "a section on a title's page", title: 'who asked',
+  handed: ['the title a person has open', 'who the person is'], waits: true,
+};
+const title: AppContribution = {
+  key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], waits: false,
+};
+
+test('19.C2: the check lists each contribution with where it goes, its title and what it is handed, in the Words', () => {
+  assert.equal(ADDS_TO_THE_APPS, 'adds to the apps');
+  assert.equal(WAITS_FOR_APPROVAL, 'waits for your approval');
+  assert.deepEqual(addsToTheApps({ adds: [find, asked, title] }).map(contributionLine), [
+    { where: 'a group in search', title: 'not in the library', handed: 'the words people type in search \u00b7 who the person is' },
+    { where: "a section on a title's page", title: 'who asked', handed: 'the title a person has open \u00b7 who the person is' },
+    { where: 'a page for one thing', title: '', handed: 'who the person is' },
+  ]);
+  // A portal-api older than approval lists nothing.
+  assert.deepEqual(addsToTheApps({}), []);
+  assert.deepEqual(addsToTheApps(null), []);
+});
+
+test('19.C2: confirming the check approves what it listed, and an install without a check approves nothing', () => {
+  assert.deepEqual(approval({ adds: [find, title] }), { approveContributions: true });
+  assert.deepEqual(approval({ adds: [] }), {});
+  assert.deepEqual(approval({}), {});
+  assert.deepEqual(approval(null), {});
+});
+
+test('19.C2: after an install or a refresh, the list says which contributions wait for approval', () => {
+  assert.deepEqual(waiting({ adds: [find, asked, title] }).map((c) => c.key), ['asked']);
+  assert.deepEqual(waiting({}), []);
 });

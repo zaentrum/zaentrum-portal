@@ -41,7 +41,10 @@ unclaimed workload, so every section of the operator console renders. The
 settings console's addons tab reads the same fixture: a refresh-available
 badge, the containers column, and a setup checklist whose status the browser
 fetches through the app proxy (one summary carries markup on purpose, to show
-it renders as text).
+it renders as text). `example` adds to the apps a group in search, a section
+on a title's page, a page and a page for one thing: **check** lists them,
+**refresh** leaves the section waiting for approval, and installing from the
+check's dialog approves it.
 
 Chart addons are served by an in-memory stand-in for the operator: settings →
 addons → **add from a chart** walks the whole wizard. Any chart reference plans

@@ -572,7 +572,8 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 	return plan, nil
 }
 
-// install is the plan as the store writes it.
+// install is the plan as the store writes it. What it adds to the apps is
+// approved by nobody: an install the admin confirmed says so itself.
 func (p addonPlan) install() store.AddonInstall {
 	return store.AddonInstall{
 		App: p.App, Space: p.Space, Tiles: p.Tiles, Rows: p.Rows,
@@ -580,7 +581,8 @@ func (p addonPlan) install() store.AddonInstall {
 			Key: p.App.Key, Address: p.App.ProxyURL, Version: p.Version,
 			Manifest: p.Manifest, ManifestSHA256: p.SHA256, Space: p.InstallSpace,
 		},
-		Components: p.Components,
+		Components:    p.Components,
+		Contributions: p.Apps.kept(),
 	}
 }
 
@@ -875,7 +877,7 @@ func platformWorkloads(live map[string]operator.Instance) map[string]bool {
 
 // ─── handlers ────────────────────────────────────────────────────────────────
 
-// installAddon handles POST /api/portal/addons {proxyUrl, space?, publicBase?, dryRun?, replaceAddress?}.
+// installAddon handles POST /api/portal/addons {proxyUrl, space?, publicBase?, dryRun?, replaceAddress?, approveContributions?}.
 //
 // dryRun answers "what would installing this do" — the plan, the live state of
 // each declared workload and any conflict — and writes nothing. A move to
@@ -883,13 +885,20 @@ func platformWorkloads(live map[string]operator.Instance) map[string]bool {
 // so the admin sees it before confirming it with replaceAddress. A real
 // install writes the app, space, tiles, rows, the addon and its components in
 // one transaction.
+//
+// adds lists what the addon adds to the apps, each contribution in the words
+// of chapter 19, and whether it waits for an admin's approval.
+// approveContributions approves what the check listed, as confirming the
+// install does. Without it nothing is approved: a contribution that is new,
+// moved or handed more waits, and what was approved stays (approval.go).
 func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ProxyURL       string `json:"proxyUrl"`
-		Space          string `json:"space"`
-		PublicBase     string `json:"publicBase"`
-		DryRun         bool   `json:"dryRun"`
-		ReplaceAddress bool   `json:"replaceAddress"`
+		ProxyURL             string `json:"proxyUrl"`
+		Space                string `json:"space"`
+		PublicBase           string `json:"publicBase"`
+		DryRun               bool   `json:"dryRun"`
+		ReplaceAddress       bool   `json:"replaceAddress"`
+		ApproveContributions bool   `json:"approveContributions"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ProxyURL) == "" {
 		http.Error(w, "proxyUrl is required (the addon's in-cluster address, e.g. http://example)", http.StatusBadRequest)
@@ -987,11 +996,16 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var before []model.AddonContribution
+	if reg.addon != nil {
+		before = reg.addon.Contributions
+	}
 	out := map[string]any{
 		"key": plan.App.Key, "app": plan.App, "space": plan.Space, "installSpace": plan.InstallSpace,
 		"tiles": len(plan.Tiles), "slots": len(plan.Rows),
 		"commands": len(d.Commands), "checks": len(d.Checks),
 		"contributions":   plan.Apps.contributions(),
+		"adds":            plan.Apps.adds(before, body.ApproveContributions),
 		"version":         plan.Version,
 		"components":      componentViews(plan.Components, plan.Topics, live, known),
 		"setup":           plan.Setup,
@@ -1009,7 +1023,9 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if err := a.addons.InstallAddon(ctx, plan.install()); err != nil {
+	in := plan.install()
+	in.ApproveContributions = body.ApproveContributions
+	if err := a.addons.InstallAddon(ctx, in); err != nil {
 		if errors.Is(err, store.ErrWorkloadClaimed) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

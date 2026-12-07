@@ -386,6 +386,25 @@ export interface InstallResult {
   // from this one moves it and must be confirmed with replaceAddress.
   previousAddress?: string;
   dryRun: boolean;
+  // contributions: how many contributions to the apps the manifest's section
+  // adds; contributionsNote: the sentence that says a section was set aside.
+  contributions?: number;
+  contributionsNote?: string;
+  // adds: what the addon adds to the apps, each contribution in the words of
+  // chapter 19; absent from a portal-api older than approval.
+  adds?: AppContribution[];
+}
+// AppContribution is one thing an addon adds to the apps, as an install's
+// check and its answer list it (mirror contributionView in
+// server/internal/api/approval.go): where it goes and what the addon is
+// handed for it, in words, its title, and whether it waits for approval.
+export interface AppContribution {
+  key: string;
+  slot: string;
+  where: string;
+  title: string;
+  handed: string[];
+  waits: boolean;
 }
 export interface RemoveResult {
   removed: { tiles: number; rows: number; space: string };

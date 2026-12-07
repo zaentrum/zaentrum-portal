@@ -114,6 +114,11 @@
   gap: 2px;
   overflow-wrap: anywhere;
 }
+/* what an addon adds to the apps: where it goes, then its title, what it is
+   handed and whether it waits. */
+.set__adds {
+  grid-template-columns: minmax(96px, 180px) minmax(0, 1fr);
+}
 
 /* chart addons: the wizard, the plan the operator reports, the values form. */
 .set__steps {

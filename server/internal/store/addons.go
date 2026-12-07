@@ -32,6 +32,13 @@ type AddonInstall struct {
 	Rows       []model.Extension
 	Addon      model.Addon // key, address, version, manifest and its hash
 	Components []model.AddonComponent
+	// Contributions are what the addon adds to the apps, as its manifest
+	// declares them: each one's key, slot and what it is handed. Their
+	// approval is decided as they are written (model.ApproveContributions):
+	// ApproveContributions approves them all, as the admin who confirmed the
+	// install did; without it, what was approved before stays.
+	Contributions        []model.AddonContribution
+	ApproveContributions bool
 }
 
 // InstallAddon writes an install in ONE transaction. An install lands whole or
@@ -103,8 +110,70 @@ func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) error {
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
-		return nil
+		return writeContributions(ctx, tx, key, in.Contributions, in.ApproveContributions)
 	})
+}
+
+// writeContributions writes what an addon adds to the apps, each with its
+// approval decided against what the registry held. The addon's row was
+// written above in the same transaction, so a second install of the addon
+// waits for this one and decides against what it wrote. A contribution the
+// manifest no longer declares goes.
+func writeContributions(ctx context.Context, tx pgx.Tx, key string, next []model.AddonContribution, approve bool) error {
+	before, err := contributionsOf(ctx, tx, key)
+	if err != nil {
+		return fmt.Errorf("contributions: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM addon_contributions WHERE addon_key = $1`, key); err != nil {
+		return fmt.Errorf("contributions: %w", err)
+	}
+	for i, c := range model.ApproveContributions(before[key], next, approve) {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO addon_contributions (addon_key, key, slot, handed, approved, approved_slot, approved_handed, ord)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			key, c.Key, c.Slot, nonNil(c.Handed), c.Approved, c.ApprovedSlot, nonNil(c.ApprovedHanded), i); err != nil {
+			return fmt.Errorf("contribution %s: %w", c.Key, err)
+		}
+	}
+	return nil
+}
+
+// nonNil is a list as a text[] column takes it: an empty one, never NULL.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// querier is what reads the contributions: the pool, or a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// contributionsOf loads what addons add to the apps, by addon key, in the
+// order of their manifests; key "" loads every addon's.
+func contributionsOf(ctx context.Context, q querier, key string) (map[string][]model.AddonContribution, error) {
+	rows, err := q.Query(ctx, `
+		SELECT addon_key, key, slot, handed, approved, approved_slot, approved_handed FROM addon_contributions
+		WHERE $1 = '' OR addon_key = $1
+		ORDER BY addon_key, ord, key`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]model.AddonContribution{}
+	for rows.Next() {
+		var (
+			addon string
+			c     model.AddonContribution
+		)
+		if err := rows.Scan(&addon, &c.Key, &c.Slot, &c.Handed, &c.Approved, &c.ApprovedSlot, &c.ApprovedHanded); err != nil {
+			return nil, err
+		}
+		out[addon] = append(out[addon], c)
+	}
+	return out, rows.Err()
 }
 
 // manifestParam hands jsonb a NULL for an absent manifest rather than an
@@ -236,8 +305,13 @@ func (s *Store) ListAddons(ctx context.Context) ([]model.Addon, error) {
 	if err != nil {
 		return nil, err
 	}
+	contributions, err := contributionsOf(ctx, s.pool, "")
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		out[i].Components = components[out[i].Key]
+		out[i].Contributions = contributions[out[i].Key]
 	}
 	return out, nil
 }
@@ -258,6 +332,11 @@ func (s *Store) GetAddon(ctx context.Context, key string) (*model.Addon, error) 
 		return nil, err
 	}
 	ad.Components = components[key]
+	contributions, err := contributionsOf(ctx, s.pool, key)
+	if err != nil {
+		return nil, err
+	}
+	ad.Contributions = contributions[key]
 	return &ad, nil
 }
 

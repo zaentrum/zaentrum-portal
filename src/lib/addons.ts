@@ -1,5 +1,14 @@
 import type { BadgeTone } from '@nalet/design-system';
-import type { AddonChart, AddonComponent, ChartComponentStatus, InstalledAddon, SetupState, SetupStatus } from './api';
+import type {
+  AddonChart,
+  AddonComponent,
+  AppContribution,
+  ChartComponentStatus,
+  InstallResult,
+  InstalledAddon,
+  SetupState,
+  SetupStatus,
+} from './api';
 
 // The SPA ships in its own image, so during a rollout it can run against an
 // older portal-api. That one answers GET /addons with 200 and rows of
@@ -34,6 +43,39 @@ export function withAddonDefaults(a: Partial<InstalledAddon> & { key: string }):
     registered: a.registered ?? true,
     registrationError: a.registrationError ?? '',
   };
+}
+
+// ─── what an addon adds to the apps (chapter 19, 19.4.3) ─────────────────────
+
+// The portal's words over the install's list and for a contribution that
+// waits (chapter 19, 19.13). Where each goes and what the addon is handed for
+// it portal-api answers in the same words.
+export const ADDS_TO_THE_APPS = 'adds to the apps';
+export const WAITS_FOR_APPROVAL = 'waits for your approval';
+
+// addsToTheApps is what an install's check, or its answer, lists of what the
+// addon adds to the apps; nothing from a portal-api older than approval.
+export function addsToTheApps(r: Pick<InstallResult, 'adds'> | null | undefined): AppContribution[] {
+  return Array.isArray(r?.adds) ? r.adds : [];
+}
+
+// contributionLine is one contribution as the list writes it: where it goes,
+// its title — a page for one thing has none — and what the addon is handed.
+export function contributionLine(c: AppContribution): { where: string; title: string; handed: string } {
+  return { where: c.where, title: c.title, handed: (c.handed ?? []).join(' · ') };
+}
+
+// waiting are the contributions an install or a refresh left waiting for an
+// admin's approval.
+export function waiting(r: Pick<InstallResult, 'adds'> | null | undefined): AppContribution[] {
+  return addsToTheApps(r).filter((c) => c.waits);
+}
+
+// approval is what confirming an install in the check's dialog adds to its
+// call: it approves what the check listed. A check that listed nothing
+// approves nothing.
+export function approval(check: Pick<InstallResult, 'adds'> | null | undefined): { approveContributions?: true } {
+  return addsToTheApps(check).length > 0 ? { approveContributions: true } : {};
 }
 
 // ─── chart addons ────────────────────────────────────────────────────────────
