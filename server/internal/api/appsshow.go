@@ -36,6 +36,9 @@ var inText = regexp.MustCompile(`\{([^{}|]+)(?:\|([^{}]*))?\}`)
 // shower maps one contribution's answers; picture seals a picture's path.
 type shower struct {
 	picture func(path string) string
+	// details are the addon's pages for one thing, by key, which an open
+	// names: a value of its with is held to what the page takes.
+	details map[string]*Contribution
 }
 
 // answerAt is the value at a dotted path of an answer: "" is the answer itself.
@@ -335,7 +338,7 @@ func (s *shower) open(o *ContributionOpen, row any) map[string]any {
 		complete := true
 		for _, name := range sortedKeys(o.With) {
 			v, ok := text(o.With[name], row, nil, 0)
-			if !ok {
+			if !ok || !s.takes(o.Key, name, v) {
 				complete = false
 				break
 			}
@@ -350,6 +353,28 @@ func (s *shower) open(o *ContributionOpen, row any) map[string]any {
 		}
 	}
 	return s.open(o.Else, row)
+}
+
+// takes reports whether the page for one thing key takes v as its value
+// name: of its type and its values, and where it fills a segment of its
+// read's path, one that fits it. A card whose open it doesn't take opens its
+// else, or nothing, never a page that would refuse it.
+func (s *shower) takes(key, name, v string) bool {
+	d := s.details[key]
+	if d == nil {
+		return true
+	}
+	for _, p := range d.Params {
+		if p.Name != name {
+			continue
+		}
+		sent, ok := typed(p, v)
+		if !ok {
+			return false
+		}
+		return d.Read == nil || !pathValue(p, d.Read.Path) || fitsSegment(sentText(sent))
+	}
+	return true
 }
 
 // facts are the facts whose when holds and that say something: a label and

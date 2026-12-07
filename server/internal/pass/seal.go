@@ -4,7 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
-	"crypto/rand"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -25,12 +25,22 @@ import (
 // it, and nobody who reads it learns whom it was made for. A seal made under
 // a key since replaced is no seal: the app reads its content again, and gets
 // new ones.
+//
+// One picture has one address for one person and one contribution, for an
+// hour: its end is rounded down to the hour, and its nonce is an HMAC of
+// what it seals under a key of its own (derived as the seal's), so sealing
+// the same again is the same seal. A browser keeps it, and the bound of a
+// seal's fetches counts it once.
 
 // SealLifetime is how long a picture's address holds.
 const SealLifetime = 24 * time.Hour
 
-// sealType names what a seal is, inside it, and is what it is bound to.
-const sealType = "zaentrum-picture-seal"
+// sealType names what a seal is, inside it, and is what it is bound to;
+// sealNonceLabel names the key its nonce is made with.
+const (
+	sealType       = "zaentrum-picture-seal"
+	sealNonceLabel = "zaentrum-picture-seal-nonce"
+)
 
 // sealPrefix starts every seal: its version.
 const sealPrefix = "s1."
@@ -66,26 +76,33 @@ type sealed struct {
 var ErrSeal = errors.New("no seal of portal-api's that holds")
 
 // SealFor is the seal of a picture at addon's path, for its contribution key,
-// made for sub in role at now.
+// made for sub in role at now: it ends 24 hours on, rounded down to the hour.
 func SealFor(addon, key, path, sub, role string, now time.Time) Seal {
-	return Seal{Addon: addon, Key: key, Path: path, Sub: sub, Role: role, Exp: now.Add(SealLifetime).Unix()}
+	return Seal{Addon: addon, Key: key, Path: path, Sub: sub, Role: role,
+		Exp: now.Add(SealLifetime).Truncate(time.Hour).Unix()}
 }
 
-// sealAEAD is the seal's key, derived from the pass key: AES-256-GCM.
-func sealAEAD(k *Key) (cipher.AEAD, error) {
+// sealKeys are the seal's keys, derived from the pass key: AES-256-GCM, and
+// the HMAC key its nonce is made with.
+func sealKeys(k *Key) (cipher.AEAD, []byte, error) {
 	priv, err := k.priv.ECDH()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key, err := hkdf.Key(sha256.New, priv.Bytes(), nil, sealType, 32)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	nonceKey, err := hkdf.Key(sha256.New, priv.Bytes(), nil, sealNonceLabel, 32)
+	if err != nil {
+		return nil, nil, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return cipher.NewGCM(block)
+	aead, err := cipher.NewGCM(block)
+	return aead, nonceKey, err
 }
 
 // SealPicture seals s under the key in use; ErrNoKey where there is none.
@@ -100,10 +117,9 @@ func (k *Keeper) SealPicture(s Seal) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	nonce := make([]byte, key.seal.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
+	mac := hmac.New(sha256.New, key.sealNonce)
+	mac.Write(payload)
+	nonce := mac.Sum(nil)[:key.seal.NonceSize()]
 	out := key.seal.Seal(nonce, nonce, payload, []byte(sealType))
 	return sealPrefix + base64.RawURLEncoding.EncodeToString(out), nil
 }

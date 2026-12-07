@@ -75,8 +75,10 @@ type Key struct {
 	ID   string
 	priv *ecdsa.PrivateKey
 	sign jose.Signer
-	// seal is the key a picture's address is sealed with (seal.go).
-	seal cipher.AEAD
+	// seal is the key a picture's address is sealed with, and sealNonce the
+	// key its nonce is made with (seal.go).
+	seal      cipher.AEAD
+	sealNonce []byte
 }
 
 // ErrNotAKey is a key file that holds no ECDSA key on P-256 in PEM.
@@ -129,7 +131,7 @@ func newKey(priv *ecdsa.PrivateKey) (*Key, error) {
 		return nil, err
 	}
 	k := &Key{ID: id, priv: priv, sign: signer}
-	if k.seal, err = sealAEAD(k); err != nil {
+	if k.seal, k.sealNonce, err = sealKeys(k); err != nil {
 		return nil, err
 	}
 	return k, nil

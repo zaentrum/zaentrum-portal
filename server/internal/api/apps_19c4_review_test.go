@@ -51,14 +51,15 @@ func newPathsEnv(t *testing.T) *appsEnv {
 
 // 19.C4, after the review: a value that fills a segment of a path fills that
 // one segment and nothing more. A value with a slash or a backslash — which
-// a proxy that decodes would read as another route — or one the rule of a
-// path refuses (., .., ..;x, a space, a percent sign) is bad_value, whatever
-// it comes from: the words typed, a page for one thing's values, an action's
-// values; and an action whose value from the addon's answer is such is not
-// offered. The addon is called for none of them.
+// a proxy that decodes would read as another route — a control character,
+// or a dot segment (., .., ..;x) is bad_value, whatever it comes from: the
+// words typed, a page for one thing's values or an action's values; and an
+// action whose value from the addon's answer is such is not offered. The
+// addon is called for none of them. Ordinary words fill one segment,
+// escaped: a space, a percent sign, a letter of another script.
 func TestRC19C4AValueFillsOneSegmentOfAPath(t *testing.T) {
 	e := newPathsEnv(t)
-	bad := []string{"x/../../admin/users", `a\..\b`, "..", ".", "..;x", "a b", "50%", "x/y"}
+	bad := []string{"x/../../admin/users", `a\..\b`, "..", ".", "..;x", ".;y", "x/y", "a\x01b", "a\u0085b"}
 	for _, v := range bad {
 		for _, target := range []string{
 			"/api/portal/contributions/chino/paths/find?words=" + url.QueryEscape(v),
@@ -93,9 +94,19 @@ func TestRC19C4AValueFillsOneSegmentOfAPath(t *testing.T) {
 	if fmt.Sprint(page["actions"]) != "[map[key:drop label:drop with:map[id:thing-2]]]" {
 		t.Errorf("an action whose value fits: %v", page["actions"])
 	}
-	e.addon.json("/api/find/ee", []any{})
-	if rec := e.get(viewerMedia, "/api/portal/contributions/chino/paths/find?words=ee", nil); rec.Code != http.StatusOK {
-		t.Errorf("words that fit: %d", rec.Code)
+	for words, escaped := range map[string]string{
+		"ee": "/api/find/ee", "the matrix": "/api/find/the%20matrix", "Am\u00e9lie": "/api/find/Am%C3%A9lie",
+		"100%": "/api/find/100%25", "a#b": "/api/find/a%23b", "...x": "/api/find/...x",
+	} {
+		decoded, _ := url.PathUnescape(escaped)
+		e.addon.json(decoded, []any{})
+		e.addon.seen()
+		if rec := e.get(viewerMedia, "/api/portal/contributions/chino/paths/find?words="+url.QueryEscape(words), nil); rec.Code != http.StatusOK {
+			t.Errorf("words %q: %d %s", words, rec.Code, rec.Body)
+		}
+		if got := e.addon.seen(); len(got) != 1 || got[0].Path != escaped {
+			t.Errorf("words %q reached the addon as %+v", words, got)
+		}
 	}
 }
 
@@ -307,18 +318,21 @@ func TestRC19C4APictureIsHeldToItsContributionsApprovalAndSwitch(t *testing.T) {
 	}
 }
 
-// 19.C4, after the review: a replica fetches eight pictures at once at the
-// most, and answers more 503 with when to ask again; one address is fetched
-// ten times a minute, one person's pictures 300 times. A picture is passed on
-// as it comes, never held whole: one that says it is larger than 2 MiB is
-// refused before anything is sent, one that turns out so is cut off. Its
-// lifetime in the app's cache is the API's clock's.
+// 19.C4, after the review: a replica fetches 32 pictures at once at the most,
+// eight of one person's, and one more waits for a slot, 128 of them for 3
+// seconds at the most: only past the queue or the wait, 503 with when to ask
+// again. One address is fetched ten times a minute, one person's pictures
+// 300 times. A picture is passed on as it comes, never held whole: one that
+// says it is larger than 2 MiB is refused before anything is sent, one that
+// turns out so is cut off. Its lifetime in the app's cache is the API's
+// clock's.
 func TestRC19C4PicturesAreBounded(t *testing.T) {
 	c := newAppsCalls()
-	if cap(c.pictures) != 8 || c.pictureSeals.Burst != 10 || c.pictureSeals.Every != 6*time.Second ||
+	if c.pictures.most != 32 || c.pictures.perPerson != 8 || c.pictures.waiting != 128 || c.pictures.wait != 3*time.Second ||
+		c.pictureSeals.Burst != 10 || c.pictureSeals.Every != 6*time.Second ||
 		c.pictureSubjects.Burst != 300 || c.pictureSubjects.Every != 200*time.Millisecond {
-		t.Errorf("the bounds are %d at once, %d/%s a seal, %d/%s a person", cap(c.pictures), c.pictureSeals.Burst, c.pictureSeals.Every,
-			c.pictureSubjects.Burst, c.pictureSubjects.Every)
+		t.Errorf("the bounds are %d, %d a person, %d waiting %s; %d/%s a seal, %d/%s a person", c.pictures.most, c.pictures.perPerson,
+			c.pictures.waiting, c.pictures.wait, c.pictureSeals.Burst, c.pictureSeals.Every, c.pictureSubjects.Burst, c.pictureSubjects.Every)
 	}
 	e := newAppsEnv(t)
 	e.api.calls.pictureSeals = ratelimit.New(1000, time.Millisecond)
@@ -337,34 +351,44 @@ func TestRC19C4PicturesAreBounded(t *testing.T) {
 	var out struct{ Items []map[string]any }
 	e.get(viewerMedia, "/api/portal/contributions/chino/requests/find?words=ee", &out)
 	addr := out.Items[0]["picture"].(string)
-	var wg sync.WaitGroup
-	codes := make([]int, 64)
-	retry := make([]string, 64)
-	for i := range codes {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			resp := fetchPicture(t, e, addr)
-			codes[i], retry[i] = resp.StatusCode, resp.Header.Get("Retry-After")
-		}(i)
-	}
-	time.Sleep(500 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-	ok, busy := 0, 0
-	for i, c := range codes {
-		switch c {
-		case http.StatusOK:
-			ok++
-		case http.StatusServiceUnavailable:
-			busy++
-			if retry[i] == "" {
-				t.Error("a 503 without Retry-After")
+	burst := func(n int) (ok, busy int, retry bool) {
+		var wg sync.WaitGroup
+		codes := make([]int, n)
+		retries := make([]string, n)
+		for i := range codes {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				resp := fetchPicture(t, e, addr)
+				codes[i], retries[i] = resp.StatusCode, resp.Header.Get("Retry-After")
+			}(i)
+		}
+		time.Sleep(500 * time.Millisecond)
+		close(gate)
+		wg.Wait()
+		retry = true
+		for i, c := range codes {
+			switch c {
+			case http.StatusOK:
+				ok++
+			case http.StatusServiceUnavailable:
+				busy++
+				retry = retry && retries[i] != ""
 			}
 		}
+		return ok, busy, retry
 	}
-	if most.Load() > 8 || busy == 0 || ok+busy != 64 {
-		t.Errorf("64 at once: %d fetched at the most at once, %d answered, %d told to wait", most.Load(), ok, busy)
+	// 64 of one person's at once: eight fetched at a time, the rest wait,
+	// and every one is answered.
+	if ok, busy, _ := burst(64); most.Load() > 8 || ok != 64 || busy != 0 {
+		t.Errorf("64 of one person's: %d at once at the most, %d answered, %d told to wait", most.Load(), ok, busy)
+	}
+	// Past the queue, and past the wait: 503 with Retry-After.
+	gate = make(chan struct{})
+	most.Store(0)
+	e.api.calls.pictures = newSlots(2, 2, 3, 200*time.Millisecond)
+	if ok, busy, retry := burst(10); most.Load() > 2 || ok != 2 || busy != 8 || !retry {
+		t.Errorf("two at once, three waiting 200 ms: %d at once at the most, %d answered, %d told to wait (Retry-After %v)", most.Load(), ok, busy, retry)
 	}
 
 	// One address ten times a minute; one person's pictures 300.
@@ -407,12 +431,16 @@ func TestRC19C4PicturesAreBounded(t *testing.T) {
 
 	// The app keeps it until the seal ends, by the API's clock.
 	e.addon.answer("/api/pictures/a.png", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(img) })
-	later := time.Now().Add(23 * time.Hour)
+	sealed, err := e.api.pass.OpenPicture(addr[strings.LastIndex(addr, "/")+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Unix(sealed.Exp, 0).Add(-1500 * time.Second)
 	e.api.now = func() time.Time { return later }
 	resp := fetchPicture(t, e, addr)
 	maxAge, _ := strconv.Atoi(strings.TrimPrefix(resp.Header.Get("Cache-Control"), "private, max-age="))
-	if resp.StatusCode != http.StatusOK || maxAge < 3500 || maxAge > 3600 {
-		t.Errorf("23 hours on: %d, %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	if resp.StatusCode != http.StatusOK || maxAge != 1500 {
+		t.Errorf("25 minutes before the seal ends: %d, %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 }
 
@@ -474,5 +502,123 @@ func TestRC19C4TheListHonoursAnyTagAndNeedsACatalogForSections(t *testing.T) {
 	}
 	if len(l.Contributions) != 4 {
 		t.Errorf("the list holds %v", l.keys())
+	}
+}
+
+// 19.C4, after the second look: one person's twenty pictures of a group in
+// search, asked for at once from an addon that takes 100 ms for each, all
+// load: those past the eight a person has at once wait for a slot. Another
+// person's picture doesn't wait for them.
+func TestRC19C4AGroupsTwentyPicturesAllLoad(t *testing.T) {
+	e := newAppsEnv(t)
+	img := pngOf(t)
+	rows := []any{}
+	for i := 0; i < 20; i++ {
+		p := fmt.Sprintf("/api/pictures/%d.png", i)
+		e.addon.answer(p, func(w http.ResponseWriter, _ *http.Request) { time.Sleep(100 * time.Millisecond); _, _ = w.Write(img) })
+		rows = append(rows, map[string]any{"title": p, "held": false, "poster": p})
+	}
+	e.addon.json("/api/titles/find", rows)
+	var out, theirs struct{ Items []map[string]any }
+	e.get(viewerMedia, "/api/portal/contributions/chino/requests/find?words=ee", &out)
+	e.get(adminMedia, "/api/portal/contributions/chino/requests/find?words=ee", &theirs)
+	var wg sync.WaitGroup
+	codes := make([]int, len(out.Items))
+	for i, it := range out.Items {
+		wg.Add(1)
+		go func(i int, p string) {
+			defer wg.Done()
+			codes[i] = fetchPicture(t, e, p).StatusCode
+		}(i, it["picture"].(string))
+	}
+	time.Sleep(20 * time.Millisecond)
+	start := time.Now()
+	if code := fetchPicture(t, e, theirs.Items[0]["picture"].(string)).StatusCode; code != http.StatusOK || time.Since(start) > 250*time.Millisecond {
+		t.Errorf("another person's picture: %d after %s", code, time.Since(start))
+	}
+	wg.Wait()
+	for i, c := range codes {
+		if c != http.StatusOK {
+			t.Errorf("picture %d: %d", i, c)
+		}
+	}
+}
+
+// 19.C4, after the second look: one picture has one address for one person
+// and one contribution within the hour — sealing it again is the same seal —
+// so the bound of an address's fetches counts it once; another person's, or
+// the next hour's, is another. A limiter full of addresses drops the old
+// ones rather than refuse another person's first picture.
+func TestRC19C4OnePictureHasOneAddress(t *testing.T) {
+	e := newAppsEnv(t)
+	img := pngOf(t)
+	e.addon.answer("/api/pictures/a.png", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(img) })
+	at := time.Date(2026, 12, 7, 15, 10, 0, 0, time.UTC)
+	seal := func(sub string, now time.Time) string {
+		tok, err := e.api.pass.SealPicture(pass.SealFor("requests", "find", "/api/pictures/a.png", sub, "user", now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	one := seal("user-viewer", at)
+	if again := seal("user-viewer", at.Add(40*time.Minute)); again != one {
+		t.Error("the same picture, person and contribution within the hour is another address")
+	}
+	if seal("user-other", at) == one || seal("user-viewer", at.Add(time.Hour)) == one {
+		t.Error("another person's, or the next hour's, is the same address")
+	}
+	if s, err := e.api.pass.OpenPicture(one); err != nil || time.Unix(s.Exp, 0).UTC() != time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC) {
+		t.Errorf("it ends %v (%v), 24 hours on rounded down to the hour", time.Unix(s.Exp, 0).UTC(), err)
+	}
+
+	// The reviewer's probe: one viewer's 100,000 seals of one picture are one
+	// address, refused past its ten; another person's first picture loads.
+	e.api.pass.WithClock(func() time.Time { return at })
+	// The limiters on the same still clock: however long the fetches take,
+	// no bucket refills.
+	still := func() time.Time { return at }
+	e.api.calls.pictureSeals = ratelimit.New(picturesASealAMinute, time.Minute/picturesASealAMinute).WithClock(still).Evicting()
+	e.api.calls.pictureSubjects = ratelimit.New(picturesAPersonAMinute, time.Minute/picturesAPersonAMinute).WithClock(still)
+	codes := map[int]int{}
+	for i := 0; i < 100_000; i++ {
+		tok := seal("user-viewer", at)
+		codes[fetchPicture(t, e, "/api/portal/contributions/chino/requests/pictures/"+tok).StatusCode]++
+	}
+	if codes[http.StatusOK] != 10 {
+		t.Errorf("one address fetched 100,000 times: %v", codes)
+	}
+	if code := fetchPicture(t, e, "/api/portal/contributions/chino/requests/pictures/"+seal("user-admin", at)).StatusCode; code != http.StatusOK {
+		t.Errorf("then another person's first picture: %d", code)
+	}
+	// Addresses enough to fill the limiter: the old ones are dropped.
+	for i := 0; i < 100_000; i++ {
+		e.api.calls.pictureSeals.Allow(fmt.Sprintf("filler-%d", i))
+	}
+	if code := fetchPicture(t, e, "/api/portal/contributions/chino/requests/pictures/"+seal("user-third", at)).StatusCode; code != http.StatusOK {
+		t.Errorf("a full limiter refuses another person's picture: %d", code)
+	}
+}
+
+// 19.C4, after the second look: a card whose open names a page for one thing
+// with a value that page couldn't take — one that leaves its segment, or not
+// of its type — opens nothing, never a page that refuses it with 400.
+func TestRC19C4ACardOpensOnlyAPageThatTakesItsValues(t *testing.T) {
+	e := newPathsEnv(t)
+	e.addon.json("/api/find/ee", []any{
+		map[string]any{"title": "fits", "id": "thing-1"},
+		map[string]any{"title": "leaves", "id": "../admin"},
+		map[string]any{"title": "dots", "id": ".."},
+		map[string]any{"title": "words", "id": "the thing"},
+	})
+	var out struct{ Items []map[string]any }
+	e.get(viewerMedia, "/api/portal/contributions/chino/paths/find?words=ee", &out)
+	opens := map[string]bool{}
+	for _, it := range out.Items {
+		_, ok := it["open"]
+		opens[it["title"].(string)] = ok
+	}
+	if fmt.Sprint(opens) != "map[dots:false fits:true leaves:false words:true]" {
+		t.Errorf("what opens: %v", opens)
 	}
 }

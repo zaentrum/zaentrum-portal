@@ -25,6 +25,9 @@ type Limiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
 	swept   time.Time
+	// evict: full, the limiter drops buckets to take a key it has not seen,
+	// rather than refuse it (Evicting).
+	evict bool
 }
 
 type bucket struct {
@@ -35,6 +38,15 @@ type bucket struct {
 // New is a limiter of burst requests at once, refilled one every every.
 func New(burst int, every time.Duration) *Limiter {
 	return &Limiter{Burst: burst, Every: every, now: time.Now, buckets: map[string]*bucket{}}
+}
+
+// Evicting is the limiter that, holding as many keys as it may, drops the
+// buckets not used for a refill's time, and all of them where that is none,
+// rather than refuse a key it has not seen: for keys anybody can make many
+// of, where refusing would refuse everybody.
+func (l *Limiter) Evicting() *Limiter {
+	l.evict = true
+	return l
 }
 
 // WithClock is the limiter on a clock of a test's.
@@ -54,6 +66,9 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	}
 	b := l.buckets[key]
 	if b == nil {
+		if len(l.buckets) >= maxKeys && l.evict {
+			l.dropOld(now)
+		}
 		if len(l.buckets) >= maxKeys {
 			return false, l.Every
 		}
@@ -71,6 +86,19 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	}
 	b.tokens--
 	return true, 0
+}
+
+// dropOld drops the buckets not used for Every, and every bucket where that
+// frees none.
+func (l *Limiter) dropOld(now time.Time) {
+	for k, b := range l.buckets {
+		if now.Sub(b.at) >= l.Every {
+			delete(l.buckets, k)
+		}
+	}
+	if len(l.buckets) >= maxKeys {
+		l.buckets = map[string]*bucket{}
+	}
 }
 
 // sweep drops the buckets that are full again: a key seen next is as new.

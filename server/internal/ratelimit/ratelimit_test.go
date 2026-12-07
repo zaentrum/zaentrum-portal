@@ -59,3 +59,34 @@ func TestKeysAreBounded(t *testing.T) {
 		t.Errorf("%d buckets kept", n)
 	}
 }
+
+// 19.C4: an evicting limiter that holds as many keys as it may drops the
+// buckets not used for a refill's time, and all where that frees none, to
+// take a key it has not seen; one that does not evict refuses it.
+func TestRC19C4AnEvictingLimiterTakesANewKeyWhenFull(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { return now }
+	for _, evict := range []bool{false, true} {
+		l := New(10, 6*time.Second).WithClock(clock)
+		if evict {
+			l.Evicting()
+		}
+		for i := 0; i < maxKeys; i++ {
+			l.Allow(fmt.Sprintf("k%d", i))
+		}
+		if ok, _ := l.Allow("new"); ok != evict {
+			t.Errorf("evict %v: a new key at once: %v", evict, ok)
+		}
+	}
+	l := New(10, 6*time.Second).WithClock(clock).Evicting()
+	for i := 0; i < maxKeys; i++ {
+		l.Allow(fmt.Sprintf("k%d", i))
+	}
+	now = now.Add(7 * time.Second)
+	for i := 0; i < 10; i++ {
+		l.Allow("busy")
+	}
+	if ok, _ := l.Allow("busy"); ok {
+		t.Error("a busy key's bucket is dropped with the old ones")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
@@ -40,9 +41,13 @@ const (
 	keptBytes        = 16 << 20
 	maxPictureBytes  = 2 << 20
 	pictureCallBound = readBound
-	// A picture: at most so many fetched at once on one replica, so many a
-	// minute of one address, and of one person's.
-	picturesAtOnce         = 8
+	// A picture: at most so many fetched at once on one replica, and of one
+	// person's; so many waiting for one to end, for so long at the most; so
+	// many a minute of one address, and of one person's.
+	picturesAtOnce         = 32
+	picturesAPersonAtOnce  = 8
+	picturesWaiting        = 128
+	pictureWait            = 3 * time.Second
 	picturesASealAMinute   = 10
 	picturesAPersonAMinute = 300
 )
@@ -87,7 +92,7 @@ type appsCalls struct {
 	// and one person's pictures, are fetched; pictures how many are fetched
 	// at once (19.4.6).
 	pictureSeals, pictureSubjects *ratelimit.Limiter
-	pictures                      chan struct{}
+	pictures                      *slots
 	now                           func() time.Time
 	// The bounds of a call's time: a read's, a group in search's, an
 	// action's, a picture's and a page's rows' (19.4.7).
@@ -120,9 +125,9 @@ func newAppsCalls() *appsCalls {
 	return &appsCalls{
 		reads:           ratelimit.New(readsAMinute, time.Minute/readsAMinute),
 		actions:         ratelimit.New(actionsAMinute, time.Minute/actionsAMinute),
-		pictureSeals:    ratelimit.New(picturesASealAMinute, time.Minute/picturesASealAMinute),
+		pictureSeals:    ratelimit.New(picturesASealAMinute, time.Minute/picturesASealAMinute).Evicting(),
 		pictureSubjects: ratelimit.New(picturesAPersonAMinute, time.Minute/picturesAPersonAMinute),
-		pictures:        make(chan struct{}, picturesAtOnce),
+		pictures:        newSlots(picturesAtOnce, picturesAPersonAtOnce, picturesWaiting, pictureWait),
 		now:             time.Now,
 
 		readBound: readBound, searchBound: searchReadBound, actionBound: actionBound, pictureBound: pictureCallBound,
@@ -132,6 +137,82 @@ func newAppsCalls() *appsCalls {
 		order:  list.New(),
 		flight: map[string]*flightRead{},
 	}
+}
+
+// slots are how many of a thing are done at once: so many in all, and of
+// one person's; one more waits for a slot, so many at the most and for so
+// long at the most.
+type slots struct {
+	most, perPerson, waiting int
+	wait                     time.Duration
+
+	mu      sync.Mutex
+	inUse   int
+	byWho   map[string]int
+	waiters int
+	freed   chan struct{} // closed, and made anew, as a slot is freed
+}
+
+func newSlots(most, perPerson, waiting int, wait time.Duration) *slots {
+	return &slots{most: most, perPerson: perPerson, waiting: waiting, wait: wait,
+		byWho: map[string]int{}, freed: make(chan struct{})}
+}
+
+// take takes a slot for who: at once where one is free, of all and of
+// theirs; else it waits for one, while fewer than waiting wait, for wait at
+// the most or until ctx ends. false where it got none.
+func (s *slots) take(ctx context.Context, who string) bool {
+	timer := time.NewTimer(s.wait)
+	defer timer.Stop()
+	s.mu.Lock()
+	queued := false
+	for {
+		if s.inUse < s.most && s.byWho[who] < s.perPerson {
+			s.inUse++
+			s.byWho[who]++
+			if queued {
+				s.waiters--
+			}
+			s.mu.Unlock()
+			return true
+		}
+		if !queued {
+			if s.waiters >= s.waiting {
+				s.mu.Unlock()
+				return false
+			}
+			s.waiters++
+			queued = true
+		}
+		freed := s.freed
+		s.mu.Unlock()
+		select {
+		case <-freed:
+		case <-timer.C:
+			s.mu.Lock()
+			s.waiters--
+			s.mu.Unlock()
+			return false
+		case <-ctx.Done():
+			s.mu.Lock()
+			s.waiters--
+			s.mu.Unlock()
+			return false
+		}
+		s.mu.Lock()
+	}
+}
+
+// give gives back a slot of who's, and wakes those who wait.
+func (s *slots) give(who string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inUse--
+	if s.byWho[who]--; s.byWho[who] <= 0 {
+		delete(s.byWho, who)
+	}
+	close(s.freed)
+	s.freed = make(chan struct{})
 }
 
 // callsOf is the key of one person's calls at one addon.
@@ -347,11 +428,36 @@ func givenAs(p ContributionValue, in any) (any, bool) {
 }
 
 // fitsSegment reports whether a value fills one segment of a path and
-// nothing more: not empty, ., .. or ..;x, no / or \ — which a proxy that
-// decodes would read as another route — and nothing the rule of a path
-// refuses.
+// nothing more: not empty, no / or \ — which a proxy that decodes would read
+// as another route — no control character, and no dot segment, ., .. or the
+// ..;x form. Anything else is a word of the segment, which url.PathEscape
+// escapes: "the matrix", "100%" and a letter of any script fill one.
 func fitsSegment(v string) bool {
-	return v != "" && !strings.ContainsAny(v, "/\\") && capabilityPath("/"+v) == nil
+	if v == "" || strings.ContainsAny(v, "/\\") {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	name, _, _ := strings.Cut(v, ";")
+	return name != "." && name != ".."
+}
+
+// pathValue reports whether a declared value goes into a segment of path:
+// in says path, or says nothing and path names it.
+func pathValue(p ContributionValue, path string) bool {
+	if p.In != "" && p.In != "path" {
+		return false
+	}
+	path, _, _ = strings.Cut(path, "?")
+	for _, m := range pathPlaceholder.FindAllStringSubmatch(path, -1) {
+		if m[1] == p.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // sentText is a value sent as text: in a path's segment or a query.

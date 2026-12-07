@@ -326,7 +326,12 @@ func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
 	if c.Slot == "search.group" {
 		bound = a.calls.searchBound
 	}
-	s := &shower{picture: a.sealer(r, pc, who)}
+	s := &shower{picture: a.sealer(r, pc, who), details: map[string]*Contribution{}}
+	for i := range pc.section.Contributions {
+		if d := &pc.section.Contributions[i]; d.Slot == "detail" {
+			s.details[d.Key] = d
+		}
+	}
 	out := map[string]any{"template": c.Show.Template, "addon": pc.ad.Key, "key": c.Key}
 	if c.Title != "" {
 		out["title"] = c.Title
@@ -619,8 +624,9 @@ func underPictures(p, pictures string) bool {
 // for is still answered — approved for what the manifest declares of it now,
 // on, and to whom it was made for — and the addon's section still covers it;
 // and passed on as it comes, a JPEG, PNG or WebP of 2 MiB at the most. One
-// address and one person's are fetched only so often, and one replica
-// fetches only so many at once: past that, 503 and when to ask again.
+// address and one person's are fetched only so often; one replica fetches
+// only so many at once, and so many of one person's, and one more waits for
+// a slot a while: past the queue or the wait, 503 and when to ask again.
 func (a *API) picture(w http.ResponseWriter, r *http.Request) {
 	if a.pass == nil {
 		refuseApps(w, errNoSuch)
@@ -645,14 +651,12 @@ func (a *API) picture(w http.ResponseWriter, r *http.Request) {
 		refuseApps(w, errNoSuch)
 		return
 	}
-	select {
-	case a.calls.pictures <- struct{}{}:
-		defer func() { <-a.calls.pictures }()
-	default:
+	if !a.calls.pictures.take(r.Context(), seal.Sub) {
 		w.Header().Set("Retry-After", "1")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "too_many"})
 		return
 	}
+	defer a.calls.pictures.give(seal.Sub)
 	path, rawQuery, _ := strings.Cut(seal.Path, "?")
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {

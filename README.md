@@ -200,8 +200,9 @@ addon, with a pass, and answers the template's fields.
 - **values.** only what a contribution declares is called, with the values it declares,
   each held to its type (a whole number as it is written: `7`, never `+7` or `07`) and its
   `values`; a value that fills a segment of a path fills that one alone — one with `/` or
-  `\`, or one the rule of a path refuses, is `bad_value`, and an action whose value from
-  the answer is such is not offered; and the person's language: the first five ranges
+  `\`, a control character, or a dot segment (`.`, `..`, `..;x`) is `bad_value`, and the
+  rest is escaped; an action, or a card's `open`, whose value from the answer doesn't fit
+  is not offered; and the person's language: the first five ranges
   of the app's `Accept-Language`, each a language range with its weight, and nothing else
   of it, as the read's and the action's `Accept-Language`; a section's title is read at katalog-api
   (`PORTAL_KATALOG_API_URL`, `http://katalog-api`) with the person's own token, for its
@@ -221,8 +222,11 @@ addon, with a pass, and answers the template's fields.
   was made for and when it ends, encrypted under a key of its own derived from the pass key
   (AES-GCM; no token an addon could take for a pass). the picture is fetched while that
   contribution is still answered — approved and on — and passed on as it comes, a JPEG,
-  PNG or WebP of 2 MiB at the most; eight at once on a replica (more: `503`, with
-  `Retry-After`), one address ten times a minute, one person's pictures 300.
+  PNG or WebP of 2 MiB at the most. one picture has one address for one person and one
+  contribution within the hour (its end rounded down to the hour, its nonce an HMAC of what
+  it seals), so a browser keeps it. 32 at once on a replica, 8 of one person's; one more
+  waits for a slot, 128 of them for 3 s at the most, and only past that is `503`, with
+  `Retry-After`. one address is fetched ten times a minute, one person's pictures 300.
 - **refusals** carry a code and no sentence: `400 bad_value`, `404 no_such_contribution`,
   `409 addon_refused`, `429 too_many`, `502 addon_failed`, `504 addon_timeout`.
 
