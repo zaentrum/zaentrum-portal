@@ -6,19 +6,23 @@ import assert from 'node:assert/strict';
 import {
   ADDS_TO_THE_APPS,
   ADMINS_ONLY,
+  APPROVE,
   WAITS_FOR_APPROVAL,
   addsToTheApps,
   approval,
+  approveCall,
   changesPlanned,
   checkedInstall,
+  contributionControls,
   contributionLine,
   restorePatch,
+  switchCall,
   valuesPatch,
   waiting,
   writeState,
   withAddonDefaults,
 } from './addons.ts';
-import type { AddonChart, AppContribution } from './api.ts';
+import type { AddonChart, AddonContribution, AppContribution } from './api.ts';
 
 // Saving suspends the addon, whatever the server's default: the operator
 // plans the new spec and applies nothing until the plan is installed.
@@ -134,4 +138,37 @@ test('19.C2: confirming the check installs from the address and into the space i
   assert.deepEqual(checkedInstall({ proxyUrl: 'http://example-next', space: '' }, { adds: [], previousAddress: 'http://example' }), {
     proxyUrl: 'http://example-next', replaceAddress: true,
   });
+});
+
+// ─── 19.C3: a switch for each contribution ───────────────────────────────────
+
+// As settings, addons lists an installed addon's (server/internal/api/switches.go).
+const listed: AddonContribution = { ...find, addon: 'requests', on: true };
+const waitsListed: AddonContribution = { ...asked, addon: 'requests', on: false };
+
+test('19.C3: an installed addon lists each contribution with its switch, and approve while it waits, in the Words', () => {
+  assert.equal(APPROVE, 'approve');
+  assert.deepEqual(contributionControls(waitsListed), {
+    waits: 'waits for your approval', approve: 'approve', on: false, label: 'who asked',
+  });
+  assert.deepEqual(contributionControls(listed), { waits: '', approve: '', on: true, label: 'not in the library' });
+  // A page for one thing has no title: its switch is named by where it goes.
+  assert.equal(contributionControls({ ...title, addon: 'requests', on: true }).label, 'a page for one thing');
+  // A portal-api older than the switches lists none.
+  assert.deepEqual(withAddonDefaults({ key: 'example' }).contributions, []);
+});
+
+test('19.C3: a switch changes that contribution alone, and approve names the manifest the list showed', () => {
+  const hash = 'c'.repeat(64);
+  const off = switchCall(listed, false);
+  assert.equal(off.path, '/addons/requests/contributions/find');
+  assert.equal(off.init.method, 'PATCH');
+  assert.deepEqual(JSON.parse(String(off.init.body)), { on: false });
+  assert.deepEqual(JSON.parse(String(switchCall(listed, true).init.body)), { on: true });
+  const approve = approveCall({ key: 'requests', manifestSha256: hash }, waitsListed);
+  assert.equal(approve.path, '/addons/requests/contributions/approve');
+  assert.equal(approve.init.method, 'POST');
+  assert.deepEqual(JSON.parse(String(approve.init.body)), { manifestSha256: hash, key: 'asked' });
+  // A key is one segment of the address.
+  assert.equal(switchCall({ addon: 'a b', key: 'find' }, true).path, '/addons/a%20b/contributions/find');
 });

@@ -15,6 +15,7 @@ import {
   Input,
   Select,
   Spinner,
+  Switch,
   Text,
 } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
@@ -24,6 +25,7 @@ import {
   usePortalApi,
   type AddonChartsStatus,
   type AddonComponent,
+  type AddonContribution,
   type AddonSetup,
   type AppContribution,
   type InstallResult,
@@ -38,8 +40,10 @@ import {
   WAITS_FOR_APPROVAL,
   addsToTheApps,
   appRoute,
+  approveCall,
   changesPlanned,
   checkedInstall,
+  contributionControls,
   contributionLine,
   chartPhaseTone,
   componentPhase,
@@ -49,6 +53,7 @@ import {
   phaseLabel,
   phaseTone,
   setupTone,
+  switchCall,
   upgradePlanned,
   withAddonDefaults,
 } from '../lib/addons';
@@ -118,6 +123,9 @@ export function AddonsPanel() {
   const [charts, setCharts] = useState<AddonChartsStatus | null>(null);
   const [wizard, setWizard] = useState<{ resume?: string } | null>(null);
   const [action, setAction] = useState<ChartAction | null>(null);
+  // contributionErr: why a switch or an approval of an addon's contribution
+  // was refused, shown with that addon's contributions.
+  const [contributionErr, setContributionErr] = useState<{ addon: string; text: string } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -308,6 +316,23 @@ export function AddonsPanel() {
     }
   }
 
+  // changeContribution switches one contribution of an addon, or approves
+  // one that waits (19.4.4), and reads the list again: what the addon adds
+  // to the apps is shown as portal-api keeps it, whether it was changed or
+  // refused — an approval of what changed since the list was shown is.
+  async function changeContribution(a: InstalledAddon, c: AddonContribution, call: { path: string; init: RequestInit }) {
+    setBusy(`${a.key}/${c.key}`);
+    setContributionErr(null);
+    try {
+      await api<unknown>(call.path, call.init);
+    } catch (e) {
+      setContributionErr({ addon: a.key, text: errText(e) });
+    } finally {
+      setBusy(null);
+      reload();
+    }
+  }
+
   const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
   const COLS = 7;
 
@@ -464,6 +489,12 @@ export function AddonsPanel() {
                             addon={a}
                             status={setup[a.key]}
                             onConfigure={(target) => navigate(appRoute(a.key, target))}
+                            contributions={{
+                              busy,
+                              error: contributionErr?.addon === a.key ? contributionErr.text : null,
+                              onSwitch: (c, on) => changeContribution(a, c, switchCall(c, on)),
+                              onApprove: (c) => changeContribution(a, c, approveCall(a, c)),
+                            }}
                           />
                         </td>
                       </tr>
@@ -639,10 +670,12 @@ function AddonDetail({
   addon,
   status,
   onConfigure,
+  contributions,
 }: {
   addon: InstalledAddon;
   status: SetupStatus | undefined;
   onConfigure: (target?: string) => void;
+  contributions: ContributionSwitches;
 }) {
   return (
     <div className="set__detail-body">
@@ -672,6 +705,7 @@ function AddonDetail({
       )}
       {addon.registrationError && <span className="set__err">registration: {addon.registrationError}</span>}
       <ComponentTable components={addon.components} />
+      <AddsToTheApps adds={addon.contributions} switches={contributions} />
       {addon.setup && <SetupChecklist setup={addon.setup} status={status} onConfigure={onConfigure} />}
     </div>
   );
@@ -721,13 +755,40 @@ function ComponentTable({ components }: { components: AddonComponent[] }) {
   );
 }
 
+// ContributionSwitches are what an installed addon's row offers of each of
+// its contributions (chapter 19, 19.4.4): its switch, and approve where it
+// waits. busy names the contribution being changed, addon/key; error says
+// why the last change of the addon's was refused.
+type ContributionSwitches = {
+  busy: string | null;
+  error: string | null;
+  onSwitch: (c: AddonContribution, on: boolean) => void;
+  onApprove: (c: AddonContribution) => void;
+};
+
+// isSwitched tells an installed addon's contribution, which has a switch,
+// from one an install's check lists.
+const isSwitched = (c: AppContribution): c is AddonContribution => 'on' in c && 'addon' in c;
+
 // AddsToTheApps lists what an addon adds to the apps, as the install's check
 // and its answer have it (chapter 19, 19.4.3): each contribution, where it
 // goes, its title and what the addon is handed for it. In the check the list
 // is what confirming approves; after an install or a refresh, showWaits marks
-// each that waits for an admin's approval. Titles are the addon's own words,
-// plain text.
-function AddsToTheApps({ adds, note, showWaits = false }: { adds: AppContribution[]; note?: string; showWaits?: boolean }) {
+// each that waits for an admin's approval. In an installed addon's row,
+// switches gives each its switch and, while it waits, "waits for your
+// approval" and approve (19.4.4). Titles are the addon's own words, plain
+// text.
+function AddsToTheApps({
+  adds,
+  note,
+  showWaits = false,
+  switches,
+}: {
+  adds: AppContribution[];
+  note?: string;
+  showWaits?: boolean;
+  switches?: ContributionSwitches;
+}) {
   if (adds.length === 0 && !note) return null;
   return (
     <div className="set__checklist">
@@ -735,11 +796,16 @@ function AddsToTheApps({ adds, note, showWaits = false }: { adds: AppContributio
         <b>{ADDS_TO_THE_APPS}</b>
       </div>
       {note && <Text variant="muted">{note}</Text>}
+      {switches?.error && <span className="set__err">{switches.error}</span>}
       <ul className="set__list">
         {adds.map((c) => {
           const line = contributionLine(c);
+          // An installed addon's contribution, with its switch.
+          const own = switches && isSwitched(c) ? c : null;
+          const controls = own ? contributionControls(own) : null;
+          const busy = !!own && switches?.busy === `${own.addon}/${own.key}`;
           return (
-            <li key={c.key} className="set__check set__adds">
+            <li key={c.key} className={`set__check set__adds${controls ? ' set__adds--switched' : ''}`}>
               <span>{line.where}</span>
               <span className="set__check-text">
                 {(line.title || line.only) && (
@@ -749,12 +815,26 @@ function AddsToTheApps({ adds, note, showWaits = false }: { adds: AppContributio
                   </span>
                 )}
                 <Text variant="dim">{line.handed}</Text>
-                {showWaits && c.waits && (
-                  <span>
+                {((showWaits && c.waits) || controls?.waits) && (
+                  <span className="set__addon">
                     <Badge tone="amber">{WAITS_FOR_APPROVAL}</Badge>
+                    {own && controls?.approve && switches && (
+                      <Button variant="ghost" size="sm" loading={busy} onClick={() => switches.onApprove(own)}>
+                        {controls.approve}
+                      </Button>
+                    )}
                   </span>
                 )}
               </span>
+              {own && controls && switches && (
+                <Switch
+                  size="sm"
+                  checked={controls.on}
+                  disabled={busy}
+                  aria-label={controls.label}
+                  onChange={(e) => switches.onSwitch(own, e.target.checked)}
+                />
+              )}
             </li>
           );
         })}

@@ -1090,6 +1090,13 @@ type installedAddon struct {
 	// has not made ready yet is listed with nothing registered.
 	Registered        bool   `json:"registered"`
 	RegistrationError string `json:"registrationError,omitempty"`
+
+	// Contributions are what the addon adds to the apps, each with where it
+	// goes, its title, whether it waits for approval and its switch (19.C3);
+	// ManifestSHA256 is the hash of the manifest they hold for, which an
+	// approval from this list names (switches.go).
+	Contributions  []contributionRow `json:"contributions"`
+	ManifestSHA256 string            `json:"manifestSha256,omitempty"`
 }
 
 // listAddons handles GET /api/portal/addons: what the addons table records,
@@ -1168,6 +1175,7 @@ func (a *API) addonRows(ctx context.Context, key string) ([]installedAddon, erro
 			Key: ad.Key, Title: ad.Title, ProxyURL: ad.Address, Version: ad.Version,
 			InstalledAt: ad.InstalledAt, RefreshedAt: ad.RefreshedAt,
 			Tiles: ad.Tiles, Slots: ad.Rows, Space: ad.Space, Registered: true,
+			Contributions: contributionRows(ad), ManifestSHA256: ad.ManifestSHA256,
 		}
 		if row.Title == "" {
 			row.Title = ad.Key

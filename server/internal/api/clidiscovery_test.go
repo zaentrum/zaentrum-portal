@@ -668,7 +668,7 @@ func TestRC23PortalAPIDecidesWhichDescriptorIsThePlatforms(t *testing.T) {
 	renamed := declares(t, "", strings.Replace(catalog, `"service": "catalog"`, `"service": "portal"`, 1))
 	in = newInstance(t, config.Config{KatalogManagerURL: renamed.URL})
 	_, v2 = in.documents()
-	if got := v2.service("portal"); got == nil || got.Base != "/api/portal" || len(got.Commands) != 0 {
+	if got := v2.service("portal"); got == nil || got.Base != "/api/portal" || !sameCommands(got.Commands, ownDescriptor().Commands) {
 		t.Errorf("a descriptor read where the catalog is never becomes portal: %+v", got)
 	}
 	if !strings.Contains(in.log.String(), `calls itself "portal"`) {
@@ -1263,6 +1263,20 @@ func TestRC23AManifestOfVersion1KeepsItsEncoding(t *testing.T) {
 	}
 }
 
+// sameCommands reports whether two lists name the same commands, in order,
+// with the same calls.
+func sameCommands(a, b []Command) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Method != b[i].Method || a[i].Path != b[i].Path {
+			return false
+		}
+	}
+	return true
+}
+
 // notServed are the calls of a descriptor that a router does not serve: each
 // command with its method, each read of a plan and a wait and each check as
 // a GET, all under the descriptor's base. It also names a command that
@@ -1306,9 +1320,9 @@ func notServed(d Descriptor, routes map[string]bool) []string {
 // R.C23: each service's tests hold its descriptor to what it serves. Every
 // command, read and check portal-api declares is a route its router serves,
 // with the declared method, under its base — and its descriptor holds to the
-// rules it holds every other to. The descriptor declares no command yet: the
-// changes that add its commands add them under this test, which is shown
-// here to fail for a call the router does not serve.
+// rules it holds every other to. The changes that add its commands, as 19.C3
+// adds what the addons add to the apps, add them under this test, which is
+// shown here to fail for a call the router does not serve.
 func TestRC23ItsOwnDescriptorIsHeldToWhatItServes(t *testing.T) {
 	closed, _ := auth.NewJWTVerifier(t.Context(), "http://127.0.0.1:1/realms/none", "", "zaentrum-admin", false, false)
 	r := chi.NewRouter()

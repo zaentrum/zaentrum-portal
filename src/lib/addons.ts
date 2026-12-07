@@ -2,6 +2,7 @@ import type { BadgeTone } from '@nalet/design-system';
 import type {
   AddonChart,
   AddonComponent,
+  AddonContribution,
   AppContribution,
   ChartComponentStatus,
   InstallResult,
@@ -42,6 +43,8 @@ export function withAddonDefaults(a: Partial<InstalledAddon> & { key: string }):
     suspended: a.suspended ?? false,
     registered: a.registered ?? true,
     registrationError: a.registrationError ?? '',
+    // A portal-api older than the switches lists no contributions.
+    contributions: Array.isArray(a.contributions) ? a.contributions : [],
   };
 }
 
@@ -104,6 +107,53 @@ export function approval(
 ): { approveContributions?: true; manifestSha256?: string } {
   if (!check || addsToTheApps(check).length === 0) return {};
   return { approveContributions: true, manifestSha256: check.manifestSha256 ?? '' };
+}
+
+// ─── the switch of each contribution (chapter 19, 19.4.4) ────────────────────
+
+// APPROVE is the button beside a contribution that waits (chapter 19, 19.13:
+// "waits for your approval · approve").
+export const APPROVE = 'approve';
+
+// contributionControls is what settings, addons shows beside a contribution
+// of an installed addon: "waits for your approval" and approve while it
+// waits, and its switch, on or off, which a screen reader names by the
+// contribution's title, or by where it goes where it has none.
+export function contributionControls(c: AddonContribution): { waits: string; approve: string; on: boolean; label: string } {
+  return {
+    waits: c.waits ? WAITS_FOR_APPROVAL : '',
+    approve: c.waits ? APPROVE : '',
+    on: c.on,
+    label: c.title || c.where,
+  };
+}
+
+// contributionsPath is where an addon's contributions are switched and
+// approved, under the portal's API.
+function contributionsPath(addon: string): string {
+  return `/addons/${encodeURIComponent(addon)}/contributions`;
+}
+
+// switchCall is the call that switches one contribution on or off, and
+// nothing else of it.
+export function switchCall(c: Pick<AddonContribution, 'addon' | 'key'>, on: boolean): { path: string; init: RequestInit } {
+  return {
+    path: `${contributionsPath(c.addon)}/${encodeURIComponent(c.key)}`,
+    init: { method: 'PATCH', body: JSON.stringify({ on }) },
+  };
+}
+
+// approveCall is the call behind approve: it approves that contribution as
+// the list showed it, naming the manifest the list holds for, so one that
+// changed since is refused rather than approved.
+export function approveCall(
+  addon: Pick<InstalledAddon, 'key' | 'manifestSha256'>,
+  c: Pick<AddonContribution, 'key'>,
+): { path: string; init: RequestInit } {
+  return {
+    path: `${contributionsPath(addon.key)}/approve`,
+    init: { method: 'POST', body: JSON.stringify({ manifestSha256: addon.manifestSha256 ?? '', key: c.key }) },
+  };
 }
 
 // ─── chart addons ────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -508,6 +509,50 @@ func (f *fakeAddonStore) RemoveAddon(_ context.Context, key, declaredSpace strin
 		return store.AddonRemoval{}, store.ErrNotFound
 	}
 	return f.removal, nil
+}
+
+// SetContributionOn and ApproveWaiting change what the registry keeps of an
+// addon's contributions as the store does: one switch, or the approval of
+// what waits for the manifest kept.
+func (f *fakeAddonStore) SetContributionOn(_ context.Context, addon, key string, on bool) ([]model.AddonContribution, error) {
+	return f.changeContributions(addon, func(ad model.Addon) ([]model.AddonContribution, error) {
+		for i := range ad.Contributions {
+			if ad.Contributions[i].Key == key {
+				ad.Contributions[i].On = on
+				return ad.Contributions, nil
+			}
+		}
+		return nil, store.ErrNoContribution
+	})
+}
+
+func (f *fakeAddonStore) ApproveWaiting(_ context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error) {
+	return f.changeContributions(addon, func(ad model.Addon) ([]model.AddonContribution, error) {
+		if manifestSHA != ad.ManifestSHA256 {
+			return nil, store.ErrManifestChanged
+		}
+		if key != "" && !slices.ContainsFunc(ad.Contributions, func(c model.AddonContribution) bool { return c.Key == key }) {
+			return nil, store.ErrNoContribution
+		}
+		return model.ApproveWaiting(ad.Contributions, key), nil
+	})
+}
+
+func (f *fakeAddonStore) changeContributions(addon string, change func(model.Addon) ([]model.AddonContribution, error)) ([]model.AddonContribution, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ad, ok := f.addons[addon]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	ad.Contributions = slices.Clone(ad.Contributions)
+	next, err := change(ad)
+	if err != nil {
+		return nil, err
+	}
+	ad.Contributions = next
+	f.addons[addon] = ad
+	return next, nil
 }
 
 // manifestServer serves a descriptor on a host name — localhost — that is a

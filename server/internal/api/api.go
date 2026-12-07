@@ -83,6 +83,8 @@ type addonStore interface {
 	WorkloadClaims(ctx context.Context) (map[string]string, error)
 	InstallAddon(ctx context.Context, in store.AddonInstall) ([]model.AddonContribution, error)
 	RemoveAddon(ctx context.Context, key, declaredSpace string) (store.AddonRemoval, error)
+	SetContributionOn(ctx context.Context, addon, key string, on bool) ([]model.AddonContribution, error)
+	ApproveWaiting(ctx context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error)
 	SetRegistrationError(ctx context.Context, name, msg string) error
 	RegistrationErrors(ctx context.Context) (map[string]string, error)
 }
@@ -201,6 +203,13 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Post("/addons", a.installAddon)
 				ar.Get("/addons/{key}", a.getAddon)
 				ar.Delete("/addons/{key}", a.removeAddon)
+
+				// What addons add to the apps: each contribution's switch, and
+				// an admin's approval of what waits — see switches.go.
+				ar.Get("/contributions", a.listContributions)
+				ar.Get("/addons/{addon}/contributions", a.getAddonContributions)
+				ar.Patch("/addons/{addon}/contributions/{key}", a.switchContribution)
+				ar.Post("/addons/{addon}/contributions/approve", a.approveContributions)
 
 				// Addons as Helm charts: portal-api writes the ZaentrumAddon
 				// and its values Secret; the operator plans and installs the

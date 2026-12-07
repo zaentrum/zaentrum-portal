@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -133,12 +134,14 @@ func (s *Store) InstallAddon(ctx context.Context, in AddonInstall) ([]model.Addo
 }
 
 // writeContributions writes what an addon adds to the apps, each with its
-// approval as decided, in place of what the registry held: a contribution the
-// manifest no longer declares goes.
+// approval as decided and its switch, in place of what the registry held: a
+// contribution the manifest no longer declares goes, with its switch. The
+// addon's row must be there: the switches are kept on it.
 func writeContributions(ctx context.Context, tx pgx.Tx, key string, decided []model.AddonContribution) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM addon_contributions WHERE addon_key = $1`, key); err != nil {
 		return fmt.Errorf("contributions: %w", err)
 	}
+	off := []string{}
 	for i, c := range decided {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO addon_contributions (addon_key, key, slot, handed, role, approved, approved_slot, approved_handed, approved_role, ord)
@@ -146,19 +149,27 @@ func writeContributions(ctx context.Context, tx pgx.Tx, key string, decided []mo
 			key, c.Key, c.Slot, nonNil(c.Handed), c.Role, c.Approved, c.ApprovedSlot, nonNil(c.ApprovedHanded), c.ApprovedRole, i); err != nil {
 			return fmt.Errorf("contribution %s: %w", c.Key, err)
 		}
+		if !c.On {
+			off = append(off, c.Key)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE addons SET contributions_off = $2 WHERE key = $1`, key, off); err != nil {
+		return fmt.Errorf("switches: %w", err)
 	}
 	return nil
 }
 
 // keptContributions is what an addon adds to the apps as it holds for the
-// manifest the registry keeps; none for an addon the registry doesn't hold.
+// manifest the registry keeps, each with its switch; none for an addon the
+// registry doesn't hold.
 func keptContributions(ctx context.Context, tx pgx.Tx, key string) ([]model.AddonContribution, error) {
 	var (
 		manifest                []byte
 		manifestSHA, decidedFor string
+		off                     []string
 	)
-	err := tx.QueryRow(ctx, `SELECT manifest, manifest_sha256, contributions_for FROM addons WHERE key = $1`, key).
-		Scan(&manifest, &manifestSHA, &decidedFor)
+	err := tx.QueryRow(ctx, `SELECT manifest, manifest_sha256, contributions_for, contributions_off FROM addons WHERE key = $1`, key).
+		Scan(&manifest, &manifestSHA, &decidedFor, &off)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -169,7 +180,103 @@ func keptContributions(ctx context.Context, tx pgx.Tx, key string) ([]model.Addo
 	if err != nil {
 		return nil, err
 	}
-	return asKept(rows[key], manifest, manifestSHA, decidedFor), nil
+	return switched(asKept(rows[key], manifest, manifestSHA, decidedFor), off), nil
+}
+
+// switched gives each contribution its switch: off where its key is among
+// those the addon's row keeps as off, and else on.
+func switched(contributions []model.AddonContribution, off []string) []model.AddonContribution {
+	for i := range contributions {
+		contributions[i].On = !slices.Contains(off, contributions[i].Key)
+	}
+	return contributions
+}
+
+// ErrNoContribution is a switch or an approval of a contribution the addon
+// doesn't add to the apps, as the manifest the registry keeps declares them.
+var ErrNoContribution = errors.New("the addon adds no contribution of that key to the apps")
+
+// ErrManifestChanged is an approval that names another manifest than the one
+// the registry keeps of the addon: what the admin was shown is not what the
+// addon adds to the apps now, and nothing is approved.
+var ErrManifestChanged = errors.New("the addon's manifest is not the one named")
+
+// SetContributionOn switches one contribution of an addon on or off (19.4.4),
+// and answers what the addon adds to the apps after it. Nothing else of any
+// contribution changes. ErrNotFound where the registry holds no such addon,
+// ErrNoContribution where it adds no contribution of that key.
+func (s *Store) SetContributionOn(ctx context.Context, addon, key string, on bool) ([]model.AddonContribution, error) {
+	return s.changeContributions(ctx, addon, func(_ string, kept []model.AddonContribution) ([]model.AddonContribution, error) {
+		for i := range kept {
+			if kept[i].Key == key {
+				kept[i].On = on
+				return kept, nil
+			}
+		}
+		return nil, ErrNoContribution
+	})
+}
+
+// ApproveWaiting approves the contributions of an addon that wait — every one,
+// or with key only that one — as the manifest the registry keeps declares
+// them (model.ApproveWaiting), and answers what the addon adds to the apps
+// after it. manifestSHA names the manifest the admin was shown them for: where
+// the registry keeps another, nothing is approved, ErrManifestChanged.
+// ErrNotFound where the registry holds no such addon, ErrNoContribution where
+// it adds no contribution of key.
+func (s *Store) ApproveWaiting(ctx context.Context, addon, manifestSHA, key string) ([]model.AddonContribution, error) {
+	return s.changeContributions(ctx, addon, func(kept string, contributions []model.AddonContribution) ([]model.AddonContribution, error) {
+		if manifestSHA != kept {
+			return nil, ErrManifestChanged
+		}
+		if key != "" && !slices.ContainsFunc(contributions, func(c model.AddonContribution) bool { return c.Key == key }) {
+			return nil, ErrNoContribution
+		}
+		return model.ApproveWaiting(contributions, key), nil
+	})
+}
+
+// changeContributions changes what an addon adds to the apps, as it holds for
+// the manifest the registry keeps, with its switches, and writes what change
+// answers as decided for that manifest. It locks the app's row first, as an
+// install does, and then the addon's, so an install, a refresh and another
+// change of the addon wait for this one and read what it wrote.
+func (s *Store) changeContributions(ctx context.Context, addon string,
+	change func(manifestSHA string, kept []model.AddonContribution) ([]model.AddonContribution, error)) ([]model.AddonContribution, error) {
+	var out []model.AddonContribution
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM apps WHERE key = $1 FOR UPDATE`, addon); err != nil {
+			return fmt.Errorf("app: %w", err)
+		}
+		var manifestSHA string
+		err := tx.QueryRow(ctx, `SELECT manifest_sha256 FROM addons WHERE key = $1 FOR UPDATE`, addon).Scan(&manifestSHA)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("addon: %w", err)
+		}
+		kept, err := keptContributions(ctx, tx, addon)
+		if err != nil {
+			return fmt.Errorf("contributions: %w", err)
+		}
+		next, err := change(manifestSHA, kept)
+		if err != nil {
+			return err
+		}
+		if err := writeContributions(ctx, tx, addon, next); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE addons SET contributions_for = manifest_sha256 WHERE key = $1`, addon); err != nil {
+			return fmt.Errorf("addon: %w", err)
+		}
+		out = next
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // asKept is an addon's contribution rows as they hold for the manifest the
@@ -339,7 +446,7 @@ func (s *Store) RemoveAddon(ctx context.Context, key, declaredSpace string) (Add
 
 const addonCols = `
 	ad.key, ad.address, ad.version, ad.manifest, ad.manifest_sha256, ad.installed_at, ad.refreshed_at,
-	ad.chart_ref, ad.chart_version, ad.space, ad.contributions_for, a.title,
+	ad.chart_ref, ad.chart_version, ad.space, ad.contributions_for, ad.contributions_off, a.title,
 	(SELECT count(*) FROM tiles WHERE ` + ownedTilesOf + `),
 	(SELECT count(*) FROM ui_extensions e WHERE e.addon = ad.key)`
 
@@ -347,16 +454,17 @@ const addonCols = `
 // parameter.
 const ownedTilesOf = `(key = 'addon.' || ad.key OR left(key, length(ad.key) + 7) = 'addon.' || ad.key || '.')`
 
-// scanAddon reads an addon's row, and the manifest hash its contribution rows
-// were decided for into decidedFor.
-func scanAddon(r rowScanner, decidedFor *string) (model.Addon, error) {
+// scanAddon reads an addon's row, the manifest hash its contribution rows
+// were decided for into decidedFor, and the keys of its contributions that
+// are off into off.
+func scanAddon(r rowScanner, decidedFor *string, off *[]string) (model.Addon, error) {
 	var (
 		ad             model.Addon
 		manifest       []byte
 		tiles, extRows int64
 	)
 	err := r.Scan(&ad.Key, &ad.Address, &ad.Version, &manifest, &ad.ManifestSHA256,
-		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, decidedFor, &ad.Title, &tiles, &extRows)
+		&ad.InstalledAt, &ad.RefreshedAt, &ad.ChartRef, &ad.ChartVersion, &ad.Space, decidedFor, off, &ad.Title, &tiles, &extRows)
 	ad.Manifest, ad.Tiles, ad.Rows = manifest, int(tiles), int(extRows)
 	return ad, err
 }
@@ -378,15 +486,21 @@ func (s *Store) ListAddons(ctx context.Context) ([]model.Addon, error) {
 		if err != nil {
 			return err
 		}
-		var decidedFor []string
+		var (
+			decidedFor []string
+			off        [][]string
+		)
 		for rows.Next() {
-			var d string
-			ad, err := scanAddon(rows, &d)
+			var (
+				d string
+				o []string
+			)
+			ad, err := scanAddon(rows, &d, &o)
 			if err != nil {
 				rows.Close()
 				return err
 			}
-			out, decidedFor = append(out, ad), append(decidedFor, d)
+			out, decidedFor, off = append(out, ad), append(decidedFor, d), append(off, o)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -403,7 +517,7 @@ func (s *Store) ListAddons(ctx context.Context) ([]model.Addon, error) {
 		for i := range out {
 			ad := &out[i]
 			ad.Components = components[ad.Key]
-			ad.Contributions = asKept(contributions[ad.Key], ad.Manifest, ad.ManifestSHA256, decidedFor[i])
+			ad.Contributions = switched(asKept(contributions[ad.Key], ad.Manifest, ad.ManifestSHA256, decidedFor[i]), off[i])
 		}
 		return nil
 	})
@@ -418,11 +532,14 @@ func (s *Store) ListAddons(ctx context.Context) ([]model.Addon, error) {
 func (s *Store) GetAddon(ctx context.Context, key string) (*model.Addon, error) {
 	var ad model.Addon
 	err := s.readOnly(ctx, func(tx pgx.Tx) error {
-		var decidedFor string
-		var err error
+		var (
+			decidedFor string
+			off        []string
+			err        error
+		)
 		ad, err = scanAddon(tx.QueryRow(ctx, `SELECT `+addonCols+`
 			FROM addons ad JOIN apps a ON a.key = ad.key
-			WHERE ad.key = $1`, key), &decidedFor)
+			WHERE ad.key = $1`, key), &decidedFor, &off)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -438,7 +555,7 @@ func (s *Store) GetAddon(ctx context.Context, key string) (*model.Addon, error) 
 			return err
 		}
 		ad.Components = components[key]
-		ad.Contributions = asKept(contributions[key], ad.Manifest, ad.ManifestSHA256, decidedFor)
+		ad.Contributions = switched(asKept(contributions[key], ad.Manifest, ad.ManifestSHA256, decidedFor), off)
 		return nil
 	})
 	if err != nil {

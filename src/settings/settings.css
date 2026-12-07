@@ -119,6 +119,10 @@
 .set__adds {
   grid-template-columns: minmax(96px, 180px) minmax(0, 1fr);
 }
+/* an installed addon's: its switch at the end of the line */
+.set__adds--switched {
+  grid-template-columns: minmax(96px, 180px) minmax(0, 1fr) auto;
+}
 
 /* chart addons: the wizard, the plan the operator reports, the values form. */
 .set__steps {

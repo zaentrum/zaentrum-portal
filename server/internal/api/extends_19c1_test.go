@@ -1087,8 +1087,21 @@ func TestRC19C1DiscoveryPassesNoSectionOn(t *testing.T) {
 			in := newInstance(t, config.Config{}, proxied("requests", addon.URL))
 			found := in.read()
 			for version, doc := range map[int][]byte{1: found.v1, 2: found.v2} {
-				if bytes.Contains(doc, []byte(`"extends"`)) || bytes.Contains(doc, []byte("chino")) || bytes.Contains(doc, []byte("contributions")) {
+				if bytes.Contains(doc, []byte(`"extends"`)) || bytes.Contains(doc, []byte("chino")) {
 					t.Errorf("the document of version %d holds the section: %s", version, doc)
+				}
+				// portal-api's own commands list what the addons add (19.C3):
+				// the word is its own there, and no addon's section.
+				var d struct {
+					Services []json.RawMessage `json:"services"`
+				}
+				if err := json.Unmarshal(doc, &d); err != nil {
+					t.Fatalf("the document of version %d: %v", version, err)
+				}
+				for _, s := range d.Services {
+					if !bytes.Contains(s, []byte(`"service":"portal"`)) && bytes.Contains(s, []byte("contributions")) {
+						t.Errorf("the document of version %d holds the section: %s", version, s)
+					}
 				}
 			}
 			v1, v2 := in.documents()

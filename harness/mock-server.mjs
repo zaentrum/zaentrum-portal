@@ -336,6 +336,13 @@ const exampleAdds = (approve) => [
   { key: 'title', slot: 'detail', where: 'a page for one thing', title: '', handed: ['who the person is'], role: 'user', waits: false },
 ];
 const exampleManifestSha256 = '5'.repeat(64);
+// What example adds to the apps as settings, addons lists it, each with its
+// switch (19.C3): the section on a title's page waits for approval, and the
+// page for the admins is switched off. A switch and an approval change it;
+// with the cookie mock-contributions=changed, an approval is refused as one
+// of a list whose addon was refreshed since.
+const exampleContributions = exampleAdds(false).map((c) => ({ ...c, addon: 'example', on: c.key !== 'discover' }));
+const contributionsMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-contributions=([a-z]*)/)?.[1] ?? '';
 const addons = [
   {
     key: 'example', title: 'Example', proxyUrl: 'http://example', version: '2.0.0',
@@ -347,6 +354,8 @@ const addons = [
     ],
     setup,
     refreshAvailable: true,
+    contributions: exampleContributions,
+    manifestSha256: exampleManifestSha256,
   },
   // Installed before the addons table existed: no manifest, one implicit
   // primary whose workload is not running here.
@@ -356,6 +365,7 @@ const addons = [
     components: [component('legacy', 'legacy', 'primary', '')],
     setup: null,
     refreshAvailable: false,
+    contributions: [],
   },
 ];
 
@@ -1148,6 +1158,39 @@ createServer(async (req, res) => {
     return json(res, 200, { name: i.name, generation: ++i.generation, restartedAt: i.restartedAt });
   }
   if (url.startsWith('/api/portal/operator')) return json(res, 200, operatorState(req));
+  // What the addons add to the apps: the list, a switch, an approval (19.C3).
+  if (pathname === '/api/portal/contributions' && req.method === 'GET') {
+    return json(res, 200, { contributions: addons.flatMap((a) => a.contributions ?? []) });
+  }
+  const contributionsAt = pathname.match(/^\/api\/portal\/addons\/([^/]+)\/contributions(?:\/([^/]+))?$/);
+  if (contributionsAt) {
+    const [, key, rest] = contributionsAt.map((p) => (p === undefined ? p : decodeURIComponent(p)));
+    const a = addons.find((x) => x.key === key);
+    if (!a) return text(res, 404, `no addon "${key}" is installed`);
+    const list = () => ({ addon: a.key, manifestSha256: a.manifestSha256 ?? '', contributions: a.contributions });
+    if (!rest && req.method === 'GET') {
+      const all = list();
+      return json(res, 200, searchParams.get('waits') === 'true' ? { ...all, contributions: all.contributions.filter((c) => c.waits) } : all);
+    }
+    const body = await readBody(req);
+    if (rest === 'approve' && req.method === 'POST') {
+      if (contributionsMode(req) === 'changed' || body?.manifestSha256 !== a.manifestSha256) {
+        return text(res, 409, 'what the addon adds to the apps changed since it was listed: its manifest is not the one the list showed, so nothing is approved — list it again, and approve what that list shows');
+      }
+      if (body.key && !a.contributions.some((c) => c.key === body.key)) {
+        return text(res, 404, `the addon "${a.key}" adds no contribution "${body.key}" to the apps`);
+      }
+      for (const c of a.contributions) if (!body.key || c.key === body.key) c.waits = false;
+      return json(res, 200, list());
+    }
+    if (rest && req.method === 'PATCH') {
+      const c = a.contributions.find((x) => x.key === rest);
+      if (!c) return text(res, 404, `the addon "${a.key}" adds no contribution "${rest}" to the apps`);
+      if (typeof body?.on !== 'boolean') return text(res, 400, "on is the contribution's switch: true or false");
+      c.on = body.on;
+      return json(res, 200, c);
+    }
+  }
   if (url.startsWith('/api/portal/addons') && req.method === 'GET') {
     // An older portal-api lists what the registry holds; this one merges the
     // chart addons, registered or not.
@@ -1168,6 +1211,9 @@ createServer(async (req, res) => {
     if (!body.dryRun && body.approveContributions && body.manifestSha256 !== exampleManifestSha256) {
       return text(res, 409, 'the addon changed since the check: it serves another manifest than the one the check listed, so nothing is approved — check it again, and approve what that check lists');
     }
+    // Installed, the section on a title's page is approved, or else waits;
+    // each switch stays as it is.
+    if (!body.dryRun) exampleContributions.find((c) => c.key === 'like').waits = !body.approveContributions;
     return json(res, 200, {
       key: a.key, app: { ...apps[3], proxyUrl: body.proxyUrl }, space: null, tiles: a.tiles, slots: a.slots, commands: 2, checks: 1,
       version: a.version, components: a.components, setup, refresh: true, adopt: false,

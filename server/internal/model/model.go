@@ -195,6 +195,11 @@ type AddonContribution struct {
 	ApprovedSlot   string   `json:"approvedSlot,omitempty"`
 	ApprovedHanded []string `json:"approvedHanded,omitempty"`
 	ApprovedRole   string   `json:"approvedRole,omitempty"`
+	// On is its switch (19.4.4): on once it is approved, and off where an
+	// admin switched it off. Off, no app is answered it, approved or not. A
+	// contribution an addon adds anew is on, and a refresh and an approval
+	// leave the switch as it is.
+	On bool `json:"on"`
 }
 
 // Contribution roles: who is answered a contribution.
@@ -222,7 +227,8 @@ func ContributionRole(role string) string {
 // and what they approved is kept as they approved it. One that is new, that
 // moved to another slot, that is handed more, or whose role widens from the
 // admins to everyone signed in waits, with what was approved of it before. A
-// contribution next no longer holds is gone, with its approval.
+// contribution next no longer holds is gone, with its approval and its
+// switch. Each keeps its switch as it was, and one that is new is on.
 func ApproveContributions(before, next []AddonContribution, approve bool) []AddonContribution {
 	was := make(map[string]AddonContribution, len(before))
 	for _, c := range before {
@@ -233,7 +239,9 @@ func ApproveContributions(before, next []AddonContribution, approve bool) []Addo
 		c.Handed = append([]string{}, c.Handed...)
 		c.Role = ContributionRole(c.Role)
 		c.Approved, c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = false, "", nil, ""
-		switch prev, ok := was[c.Key]; {
+		prev, ok := was[c.Key]
+		c.On = !ok || prev.On
+		switch {
 		case approve:
 			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = c.Slot, append([]string{}, c.Handed...), c.Role
 		case ok && prev.ApprovedSlot != "":
@@ -253,6 +261,36 @@ func ApproveContributions(before, next []AddonContribution, approve bool) []Addo
 // row that drifted from the manifest is not taken for approval.
 func CountsAsApproved(kept, now AddonContribution) bool {
 	return kept.Approved && kept.Key == now.Key && kept.covers(now)
+}
+
+// Answerable reports whether an app may be answered a contribution the
+// registry keeps, for what the addon's manifest declares of it now (19.4.4,
+// 19.4.5): it counts as approved, and its switch is on. Whoever answers the
+// apps asks this of the row and the manifest together; a contribution that is
+// off is answered to no app, and neither is one that waits.
+func Answerable(kept, now AddonContribution) bool {
+	return kept.On && CountsAsApproved(kept, now)
+}
+
+// ApproveWaiting is an admin's approval of the contributions of an addon that
+// wait, of what the registry keeps of them as they hold for the manifest now
+// (19.4.3, 19.4.4): each that waits is approved in its slot, with what it is
+// handed and for whom it is answered, as it is; with key, only the one of
+// that key. One that counts as approved stays as it was approved, and every
+// switch stays as it is.
+func ApproveWaiting(kept []AddonContribution, key string) []AddonContribution {
+	out := make([]AddonContribution, 0, len(kept))
+	for _, c := range kept {
+		c.Handed = append([]string{}, c.Handed...)
+		c.ApprovedHanded = append([]string{}, c.ApprovedHanded...)
+		if (key == "" || c.Key == key) && !CountsAsApproved(c, c) {
+			c.Role = ContributionRole(c.Role)
+			c.ApprovedSlot, c.ApprovedHanded, c.ApprovedRole = c.Slot, append([]string{}, c.Handed...), c.Role
+			c.Approved = c.covers(c)
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // covers reports whether what was approved of c — nothing where its slot or

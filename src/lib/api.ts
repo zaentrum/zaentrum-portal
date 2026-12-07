@@ -296,6 +296,11 @@ export interface InstalledAddon {
   // not made ready yet is listed with nothing registered.
   registered: boolean;
   registrationError: string;
+  // contributions: what the addon adds to the apps, each with its switch
+  // (19.C3); manifestSha256: the hash of the manifest they hold for, which
+  // an approval from this list names. Absent from an older portal-api.
+  contributions: AddonContribution[];
+  manifestSha256?: string;
 }
 
 // ─── addons as Helm charts (mirror server/internal/api/addoncharts.go) ───────
@@ -409,6 +414,13 @@ export interface AppContribution {
   handed: string[];
   role?: string;
   waits: boolean;
+}
+// AddonContribution is one contribution as settings, addons lists it (mirror
+// contributionRow in server/internal/api/switches.go): as the check lists it,
+// with the addon's key and its switch.
+export interface AddonContribution extends AppContribution {
+  addon: string;
+  on: boolean;
 }
 export interface RemoveResult {
   removed: { tiles: number; rows: number; space: string };

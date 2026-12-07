@@ -501,7 +501,7 @@ func chartComponentPhase(c operator.ChartComponent) string {
 // chartOnlyRow is an addons list row for a chart addon the registry does not
 // hold yet: planned, installing, failed — or ready and about to be registered.
 func chartOnlyRow(ca operator.ChartAddon, live map[string]operator.Instance, known bool, regErrors map[string]string) installedAddon {
-	row := installedAddon{Key: ca.Name, Title: ca.Name, RegistrationError: regErrors[ca.Name]}
+	row := installedAddon{Key: ca.Name, Title: ca.Name, RegistrationError: regErrors[ca.Name], Contributions: []contributionRow{}}
 	if ca.Plan != nil {
 		switch {
 		case ca.Plan.Chart.Annotations[operator.AnnotationTitle] != "":
