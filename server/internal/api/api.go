@@ -68,6 +68,10 @@ type API struct {
 	notices      noticeStore
 	noticeAddon  *ratelimit.Limiter
 	noticePerson *ratelimit.Limiter
+	// alerts are the platform's alerts (alerts.go), and alertWatch what
+	// their loop keeps between checks.
+	alerts     alertStore
+	alertWatch alertWatch
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
 }
@@ -115,8 +119,9 @@ type registryStore interface {
 }
 
 func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap.Tap, br *dbbrowse.Browser) *API {
-	a := &API{reg: st, addons: st, setup: st, invites: st, notices: st, cfg: cfg, op: op, tap: tap, br: br}
+	a := &API{reg: st, addons: st, setup: st, invites: st, notices: st, alerts: st, cfg: cfg, op: op, tap: tap, br: br}
 	a.registration.kick = make(chan struct{}, 1)
+	a.alertWatch.kick = make(chan struct{}, 1)
 	a.inviteIP, a.inviteToken = newInviteLimits()
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
 	if cfg.PeopleClientID != "" {
@@ -291,6 +296,14 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Put("/mail", a.putMail)
 				ar.Delete("/mail", a.deleteMail)
 				ar.Post("/mail/test", a.testMail)
+
+				// Alerts: the platform's five, raised from its status every
+				// 60 seconds, their thresholds, and which the admin has seen
+				// (alerts.go).
+				ar.Get("/alerts", a.getAlerts)
+				ar.Patch("/alerts/settings", a.patchAlertSettings)
+				ar.Post("/alerts/read-all", a.readAllAlerts)
+				ar.Post("/alerts/{id}/read", a.readAlert)
 			})
 
 			// UI extension registry — writable by a human admin OR an addon's

@@ -1,0 +1,570 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"math"
+	"net/http"
+	"reflect"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/alerts"
+	"github.com/zaentrum/zaentrum-portal/server/internal/k8s"
+	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// ─── alerts ──────────────────────────────────────────────────────────────────
+//
+// portal-api reads the status of the platform's resource every 60 seconds,
+// as itself, and starts and ends the platform's five alerts by the rules of
+// package alerts; it keeps them in a table of its own for 90 days after they
+// ended, and mails them (alertmail.go). A check writes every start and every
+// end before any mail is sent, and the mails go on a loop of their own, so a
+// mail server that does not answer delays no alert, and a check that fails
+// stops no later one.
+//
+//	GET   /alerts               admin   the alerts of the last 90 days, what is watched, and how many are unseen
+//	PATCH /alerts/settings      admin   writes spec.alerts
+//	POST  /alerts/{id}/read     admin   one alert, seen by the admin who asks
+//	POST  /alerts/read-all      admin   every alert, seen by the admin who asks
+//
+// Where portal-api runs more than once, one checks at a time, and the write
+// that starts or ends an alert decides which sends its mail (package store).
+
+// alertStore is where the alerts are kept. *store.Store implements it; tests
+// substitute an in-memory one.
+type alertStore interface {
+	CheckAlerts(ctx context.Context, now time.Time, decide func(active []store.Alert) store.AlertWrites) (store.AlertWritten, bool, error)
+	AlertsMailDue(ctx context.Context, now time.Time, limit int) ([]store.Alert, error)
+	UpdateAlertMail(ctx context.Context, id string, wait bool, fn func(store.Alert) store.AlertMailWrite) (bool, error)
+	AlertMailedSince(ctx context.Context, kind, about, except string, since time.Time) (bool, error)
+	Alerts(ctx context.Context, sub string, since time.Time, limit int) ([]store.Alert, bool, error)
+	UnseenAlerts(ctx context.Context, sub string, since time.Time) (int, error)
+	SeeAlert(ctx context.Context, sub, id string, at time.Time) error
+	SeeAllAlerts(ctx context.Context, sub string, at time.Time) (int, error)
+	SweepAlerts(ctx context.Context, cutoff time.Time) (int, error)
+}
+
+const (
+	// alertsListed is how many alerts that ended the list holds.
+	alertsListed = 500
+	// alertsInBell is how long an alert that ended stays in the bell.
+	alertsInBell = 7 * 24 * time.Hour
+	// alertSweepEvery is how often the alerts past their keeping go.
+	alertSweepEvery = time.Hour
+	// alertMailEvery is how often the mails are looked at between checks.
+	alertMailEvery = 30 * time.Second
+	// alertsLearned is how long what was learned of the operator holds.
+	alertsLearned = 10 * time.Minute
+)
+
+// alertWatch is what the alerts' loop keeps between checks: the log line
+// said once while it is so, and what was learned of the operator.
+type alertWatch struct {
+	mu      sync.Mutex
+	said    string
+	learned struct {
+		resource string
+		at       time.Time
+		known    bool
+	}
+	kick chan struct{}
+}
+
+// once logs line where it is not the line said last; "" forgets it.
+func (w *alertWatch) once(line string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if line != "" && line != w.said {
+		log.Print(line)
+	}
+	w.said = line
+}
+
+// wake has the mail loop look at once.
+func (w *alertWatch) wake() {
+	select {
+	case w.kick <- struct{}{}:
+	default:
+	}
+}
+
+// alertsSince is whether the operator says since when a part is not ready and
+// when the certificate ends: learned from the cluster, and held for a while.
+func (a *API) alertsSince(ctx context.Context, st *operator.AlertStatus) alerts.Knowledge {
+	w := &a.alertWatch
+	now := a.clock()
+	w.mu.Lock()
+	l := w.learned
+	w.mu.Unlock()
+	if l.resource == st.Resource && now.Sub(l.at) < alertsLearned && !l.at.After(now) {
+		if l.known {
+			return alerts.Known
+		}
+		return alerts.Older
+	}
+	known, err := a.op.AlertsKnown(ctx, st)
+	if err != nil {
+		return alerts.Unlearned
+	}
+	w.mu.Lock()
+	w.learned.resource, w.learned.at, w.learned.known = st.Resource, now, known
+	w.mu.Unlock()
+	if known {
+		return alerts.Known
+	}
+	return alerts.Older
+}
+
+// ─── the loop ────────────────────────────────────────────────────────────────
+
+// RunAlerts checks the alerts at once and then every 60 seconds, mails them
+// on a loop of its own, and sweeps those past their keeping every hour, until
+// ctx ends.
+func (a *API) RunAlerts(ctx context.Context) {
+	if a.alerts == nil || a.op == nil {
+		return
+	}
+	log.Printf("alerts: the platform's status is read every 60s; an alert is kept 90 days after it ends")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.runAlertMail(ctx)
+	}()
+	defer func() { <-done }()
+	a.checkAlerts(ctx)
+	a.sweepAlerts(ctx)
+	swept := time.Now()
+	t := time.NewTicker(alerts.Every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.checkAlerts(ctx)
+			if time.Since(swept) >= alertSweepEvery {
+				a.sweepAlerts(ctx)
+				swept = time.Now()
+			}
+		}
+	}
+}
+
+// runAlertMail looks at the alerts' mails every 30 seconds, and at once when
+// a check started or ended one.
+func (a *API) runAlertMail(ctx context.Context) {
+	t := time.NewTicker(alertMailEvery)
+	defer t.Stop()
+	for {
+		a.mailAlerts(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-a.alertWatch.kick:
+		}
+	}
+}
+
+// checkAlerts makes one check: it reads the status, and starts, ends and
+// writes again the alerts as the rules say.
+func (a *API) checkAlerts(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", r)
+		}
+	}()
+	if a.alerts == nil || a.op == nil {
+		return
+	}
+	st, err := a.op.AlertStatus(ctx)
+	switch {
+	case errors.Is(err, operator.ErrNoResource):
+		a.alertWatch.once("alerts: the platform is not run by the operator, so no alert is raised")
+		return
+	case err != nil:
+		if ctx.Err() == nil {
+			a.alertWatch.once("")
+			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", err)
+		}
+		return
+	}
+	now := a.clock()
+	if now.Sub(st.Facts.Created) < alerts.Grace {
+		a.alertWatch.once("alerts: the resource is younger than 1 hour, so no alert is raised yet")
+		return
+	}
+	a.alertWatch.once("")
+	st.Facts.Since = a.alertsSince(ctx, st)
+	settings := st.Spec.Settings()
+	written, _, err := a.alerts.CheckAlerts(ctx, now, func(active []store.Alert) store.AlertWrites {
+		return unchanged(active, writesOf(alerts.Decide(now, st.Facts, settings, activeOf(active))))
+	})
+	switch {
+	case errors.Is(err, store.ErrAlertsUnread):
+		log.Printf("alerts: the active alerts could not be read, so none starts or ends: %v", err)
+		return
+	case err != nil:
+		if ctx.Err() == nil {
+			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", err)
+		}
+		return
+	}
+	for _, al := range written.Started {
+		log.Printf("alerts: %s about %s started", al.Kind, alerts.Clean(al.About))
+	}
+	for _, al := range written.Ended {
+		log.Printf("alerts: %s about %s ended", al.Kind, alerts.Clean(al.About))
+	}
+	for _, f := range written.Failed {
+		what := map[string]string{"start": "started", "end": "ended", "rewrite": "written again"}[f.Op]
+		log.Printf("alerts: %s about %s could not be %s: %v", f.Kind, alerts.Clean(f.About), what, f.Err)
+	}
+	if len(written.Started)+len(written.Ended) > 0 {
+		a.alertWatch.wake()
+	}
+}
+
+// sweepAlerts deletes the alerts that ended more than 90 days ago.
+func (a *API) sweepAlerts(ctx context.Context) {
+	if a.alerts == nil {
+		return
+	}
+	n, err := a.alerts.SweepAlerts(ctx, a.clock().Add(-alerts.Kept))
+	switch {
+	case err != nil && ctx.Err() == nil:
+		log.Printf("alerts: the alerts past their keeping stay for now: %v", err)
+	case n > 0:
+		log.Printf("alerts: %d that ended more than 90 days ago went", n)
+	}
+}
+
+// activeOf are the active alerts as the rules read them.
+func activeOf(list []store.Alert) []alerts.Alert {
+	out := make([]alerts.Alert, 0, len(list))
+	for _, al := range list {
+		x := alerts.Alert{ID: al.ID, Kind: al.Kind, About: al.About, Title: al.Title, Text: al.Text, StartedAt: al.StartedAt}
+		_ = json.Unmarshal(al.Values, &x.Values)
+		_ = json.Unmarshal(al.Memo, &x.Memo)
+		out = append(out, x)
+	}
+	return out
+}
+
+// writesOf are the changes as the store writes them.
+func writesOf(c alerts.Changes) store.AlertWrites {
+	enc := func(v any) json.RawMessage {
+		raw, err := json.Marshal(v)
+		if err != nil || string(raw) == "null" {
+			return json.RawMessage(`{}`)
+		}
+		return raw
+	}
+	var w store.AlertWrites
+	for _, s := range c.Starts {
+		w.Starts = append(w.Starts, store.AlertStart{Kind: s.Kind, About: s.About, Title: s.Title, Text: s.Text, Values: enc(s.Values), Memo: enc(s.Memo)})
+	}
+	for _, e := range c.Ends {
+		w.Ends = append(w.Ends, store.AlertEnd{ID: e.ID, Kind: e.Kind, About: e.About, Text: e.Text, Values: enc(e.Values)})
+	}
+	for _, r := range c.Rewrites {
+		w.Rewrites = append(w.Rewrites, store.AlertRewrite{ID: r.ID, Kind: r.Kind, About: r.About, Title: r.Title, Text: r.Text, Values: enc(r.Values), Memo: enc(r.Memo)})
+	}
+	return w
+}
+
+// unchanged leaves out the rewrites of alerts whose title, text, values and
+// memo are as they are kept: an alert changes when it starts and when it
+// ends, not when its figures do, and figures that stay are not written again.
+func unchanged(active []store.Alert, w store.AlertWrites) store.AlertWrites {
+	kept := map[string]store.Alert{}
+	for _, al := range active {
+		kept[al.ID] = al
+	}
+	same := func(a, b json.RawMessage) bool {
+		var x, y any
+		return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+	}
+	rewrites := w.Rewrites[:0]
+	for _, r := range w.Rewrites {
+		al, ok := kept[r.ID]
+		if ok && al.Title == r.Title && al.Text == r.Text && same(al.Values, r.Values) && same(al.Memo, r.Memo) {
+			continue
+		}
+		rewrites = append(rewrites, r)
+	}
+	w.Rewrites = rewrites
+	return w
+}
+
+// ─── the routes ──────────────────────────────────────────────────────────────
+
+// The refusals of the alert routes: a case worded as on the mail page keeps
+// its code there (mail.go).
+var (
+	refuseAlertsNotRunByOperator = refusal{Error: "alerts_not_run_by_operator", Message: "This platform is not run by the operator, so nothing watches it from here."}
+	refuseAlertsMayNotChange     = refusal{Error: "alerts_write_forbidden", Message: "The portal is not allowed to change the alert settings. Update the operator, which gives the portal that right."}
+	refuseAlertsClusterRefused   = refusal{Error: "alerts_write_refused", Message: "The cluster refused the alert settings."}
+	refuseAlertsUnknown          = refusal{Error: "alerts_settings_unknown", Message: "The cluster does not know alert settings. Update the operator, which brings them."}
+)
+
+// refuseThreshold is a threshold outside its range, or no whole number.
+func refuseThreshold(r alerts.Range) refusal {
+	return refusal{Error: "alerts_threshold_invalid", Values: map[string]any{"field": r.Field, "least": r.Least, "most": r.Most},
+		Message: "A number from " + strconv.Itoa(r.Least) + " to " + strconv.Itoa(r.Most) + "."}
+}
+
+// refuseAlertValueKind is a value of the wrong kind in a field without a
+// sentence of its own: mail.
+func refuseAlertValueKind(field string) refusal {
+	return refusal{Error: "alerts_value_invalid", Values: map[string]any{"field": field}, Message: field + " has a value of the wrong kind."}
+}
+
+// alertsDoc is GET /alerts.
+type alertsDoc struct {
+	Available bool `json:"available"`
+	// Alerts are every active alert and the newest 500 that ended in the
+	// last 90 days; More where older ones are kept.
+	Alerts []alertView `json:"alerts"`
+	More   bool        `json:"more"`
+	// Unseen counts what the bell shows that the admin has not seen since it
+	// last changed.
+	Unseen  int              `json:"unseen"`
+	Watched []alerts.Watched `json:"watched"`
+}
+
+// alertView is one alert as the routes answer it.
+type alertView struct {
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	About     string          `json:"about"`
+	Title     string          `json:"title"`
+	Text      string          `json:"text"`
+	Values    json.RawMessage `json:"values"`
+	Link      string          `json:"link"`
+	StartedAt time.Time       `json:"startedAt"`
+	EndedAt   *time.Time      `json:"endedAt"`
+	Mail      alertMailView   `json:"mail"`
+	Seen      bool            `json:"seen"`
+}
+
+func viewOf(al store.Alert) alertView {
+	m := readAlertMail(al.Mail)
+	values := al.Values
+	if len(bytes.TrimSpace(values)) == 0 {
+		values = json.RawMessage(`{}`)
+	}
+	return alertView{ID: al.ID, Kind: al.Kind, About: al.About, Title: al.Title, Text: al.Text, Values: values,
+		Link: alerts.Link(al.Kind), StartedAt: al.StartedAt, EndedAt: al.EndedAt, Mail: m.view(), Seen: al.Seen()}
+}
+
+// alertStatus reads the platform's resource for a route; false once it
+// answered that there is none, or that it could not be read.
+func (a *API) alertStatus(w http.ResponseWriter, r *http.Request, write bool) (*operator.AlertStatus, bool) {
+	if a.op == nil || a.alerts == nil {
+		a.notRunByOperator(w, write)
+		return nil, false
+	}
+	st, err := a.op.AlertStatus(r.Context())
+	switch {
+	case errors.Is(err, operator.ErrNoResource):
+		a.notRunByOperator(w, write)
+	case err != nil:
+		log.Printf("alerts: the platform's resource could not be read: %v", err)
+		status, f := unreadable(err)
+		refuse(w, status, f)
+	default:
+		return st, true
+	}
+	return nil, false
+}
+
+// notRunByOperator answers a platform the operator does not run: a read
+// with available false and nothing else, a write with its refusal.
+func (a *API) notRunByOperator(w http.ResponseWriter, write bool) {
+	if write {
+		refuse(w, http.StatusConflict, refuseAlertsNotRunByOperator)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": "no-operator"})
+}
+
+// getAlerts handles GET /alerts.
+func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.alertStatus(w, r, false)
+	if !ok {
+		return
+	}
+	ctx, sub, now := r.Context(), caller(r), a.clock()
+	list, more, err := a.alerts.Alerts(ctx, sub, now.Add(-alerts.Kept), alertsListed)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell))
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	st.Facts.Since = a.alertsSince(ctx, st)
+	doc := alertsDoc{Available: true, Alerts: []alertView{}, More: more, Unseen: unseen,
+		Watched: alerts.Watch(now, st.Facts, st.Spec.Settings())}
+	for _, al := range list {
+		doc.Alerts = append(doc.Alerts, viewOf(al))
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// alertSettingsBody is what PATCH /alerts/settings takes, each field as it
+// came, so that a value of the wrong kind is refused with its field's
+// sentence.
+type alertSettingsBody struct {
+	PartNotReadyMinutes json.RawMessage `json:"partNotReadyMinutes"`
+	VolumeFullPercent   json.RawMessage `json:"volumeFullPercent"`
+	CertificateDays     json.RawMessage `json:"certificateDays"`
+	BackupAgeDays       json.RawMessage `json:"backupAgeDays"`
+	Mail                json.RawMessage `json:"mail"`
+}
+
+// wholeNumber reads a whole number; false for anything else.
+func wholeNumber(raw json.RawMessage) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return 0, false
+	}
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(n.String(), 64)
+	if err != nil || f != math.Trunc(f) || math.Abs(f) > 1e9 {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// spec is spec.alerts as the merge patch writes it: the settings given,
+// each checked against its range; a setting left out is kept.
+func (b alertSettingsBody) spec() (map[string]any, refusal) {
+	spec := map[string]any{}
+	for _, f := range []struct {
+		raw json.RawMessage
+		r   alerts.Range
+	}{
+		{b.PartNotReadyMinutes, alerts.PartNotReadyMinutes},
+		{b.VolumeFullPercent, alerts.VolumeFullPercent},
+		{b.CertificateDays, alerts.CertificateDays},
+		{b.BackupAgeDays, alerts.BackupAgeDays},
+	} {
+		if leftOut(f.raw) {
+			continue
+		}
+		n, ok := wholeNumber(f.raw)
+		if !ok || !f.r.Holds(n) {
+			return nil, refuseThreshold(f.r)
+		}
+		spec[f.r.Field] = n
+	}
+	if !leftOut(b.Mail) {
+		var on bool
+		if json.Unmarshal(b.Mail, &on) != nil {
+			return nil, refuseAlertValueKind("mail")
+		}
+		spec["mail"] = on
+	}
+	return spec, refusal{}
+}
+
+// patchAlertSettings handles PATCH /alerts/settings: the thresholds and mail
+// given, written into spec.alerts, and the generation that write made.
+func (a *API) patchAlertSettings(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxMailBody)
+	var body alertSettingsBody
+	if !decode(w, r, &body) {
+		return
+	}
+	spec, refused := body.spec()
+	if refused.Error != "" {
+		refuse(w, http.StatusBadRequest, refused)
+		return
+	}
+	st, ok := a.alertStatus(w, r, true)
+	if !ok {
+		return
+	}
+	if len(spec) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"generation": st.Generation})
+		return
+	}
+	generation, err := a.op.SetAlerts(r.Context(), st.Resource, spec, false)
+	if err != nil {
+		log.Printf("alerts: the settings were not saved: %v", err)
+		var ae *k8s.APIError
+		switch {
+		case errors.Is(err, operator.ErrAlertsUnknown):
+			refuse(w, http.StatusServiceUnavailable, refuseAlertsUnknown.with(err.Error()))
+		case k8s.IsNotFound(err):
+			refuse(w, http.StatusConflict, refuseAlertsNotRunByOperator)
+		case k8s.IsForbidden(err):
+			refuse(w, http.StatusServiceUnavailable, refuseAlertsMayNotChange.with(err.Error()))
+		case errors.As(err, &ae) && (ae.Code == http.StatusBadRequest || ae.Code == http.StatusUnprocessableEntity):
+			refuse(w, http.StatusUnprocessableEntity, refuseAlertsClusterRefused.with(err.Error()))
+		default:
+			refuse(w, http.StatusBadGateway, refuseClusterFailed.with(err.Error()))
+		}
+		return
+	}
+	log.Printf("alerts: %s saved the alert settings", requester(r))
+	writeJSON(w, http.StatusOK, map[string]any{"generation": generation})
+}
+
+// readAlert handles POST /alerts/{id}/read: one alert, seen by the admin who
+// asks, and how many they have not seen.
+func (a *API) readAlert(w http.ResponseWriter, r *http.Request) {
+	if a.alerts == nil {
+		http.Error(w, "no such alert", http.StatusNotFound)
+		return
+	}
+	ctx, sub, now := r.Context(), caller(r), a.clock()
+	err := a.alerts.SeeAlert(ctx, sub, chi.URLParam(r, "id"), now)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, "no such alert", http.StatusNotFound)
+		return
+	case err != nil:
+		serverError(w, err)
+		return
+	}
+	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell))
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unseen": unseen})
+}
+
+// readAllAlerts handles POST /alerts/read-all: every alert, seen by the admin
+// who asks.
+func (a *API) readAllAlerts(w http.ResponseWriter, r *http.Request) {
+	if a.alerts == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"read": 0, "unseen": 0})
+		return
+	}
+	n, err := a.alerts.SeeAllAlerts(r.Context(), caller(r), a.clock())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"read": n, "unseen": 0})
+}
