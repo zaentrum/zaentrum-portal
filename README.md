@@ -231,25 +231,30 @@ portal-api reads the status of the platform's resource every 60 seconds, as itse
 starts and ends the platform's five alerts: a part is not ready, a volume is almost full,
 the certificate ends soon, no good backup, an update failed. one alert of a kind is active
 for one subject; where portal-api runs more than once, one checks at a time, under an
-advisory lock, and the table's unique index on the active ones keeps it to one alert. a
-check writes every start and every end before any mail goes, and the mails go on a loop
-of their own. an alert is kept 90 days after it ended, swept every hour. a resource younger
+advisory lock, reading the status once it holds it, and the table's unique index on the
+active ones keeps it to one alert. a check's transaction waits at most 10 seconds for a
+lock and stands idle at most 60, and where no check has run for 5 minutes the log says
+so once. a check writes every start and every end before any mail goes, and the mails go
+on a loop of their own. an alert is kept 90 days after it ended, swept every hour. a resource younger
 than an hour raises none, and a platform the operator does not run has no status to read.
 the thresholds are `spec.alerts`, with their defaults where it names none; whether the
 operator says since when a part is not ready is learned from a dry run of a write of
 `spec.alerts`, validated strictly.
 
 an alert is mailed when it starts, once to every admin whose account is enabled and has an
-address and to every further address of `spec.mail.alertsTo` that is no placeholder, and
-when it ends to the addresses the start reached. not while mail is not set up, alert mail is
-off or nobody has an address, nor when a start of the same alert was mailed in the last 24
-hours: then never, its end neither. a mail the server does not take, or one held back while
+address and to every further address of `spec.mail.alertsTo` that is no placeholder, each
+address once — the people the mail page lists under alerts go to — and when it ends to
+the addresses the start reached. not while mail is not set up, alert mail is off or nobody
+has an address, nor when a start of the same alert was mailed in the last 24 hours, as the
+check that writes the start finds it: then never, its end neither. a mail the server does not take, or one held back while
 mail is not ready, is tried again after 5 minutes, three times in all; each try is claimed
-under a lock of the alert's row, so an address gets each mail once.
+under a lock of the alert's row, so an address gets each mail once; a start that is being
+sent as the alert ends is written when it is over, and gets its end mail where it went.
+once the end mail is done the addresses go, from the server's own words too.
 
 | route | who | what |
 |---|---|---|
-| `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, mail, seen}`; `watched`, the five with their `setting` (`value`, `least`, `most`) and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform |
+| `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, mail, seen}`; `watched`, the five with their `setting` (`value`, `least`, `most`) and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform; where the cluster cannot be read, the alerts kept, and each of `watched` with `now.state` `status-unreadable` |
 | `PATCH /api/portal/alerts/settings` | admin | any of `{partNotReadyMinutes, volumeFullPercent, certificateDays, backupAgeDays, mail}` into `spec.alerts`, with strict field validation; answers `{generation}` |
 | `POST /api/portal/alerts/{id}/read` | admin | the alert, seen by the admin who asks; answers `{unseen}` |
 | `POST /api/portal/alerts/read-all` | admin | every alert, seen by the admin who asks; answers `{read, unseen}` |
