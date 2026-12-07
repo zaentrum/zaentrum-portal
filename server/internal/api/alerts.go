@@ -356,7 +356,7 @@ func writesOf(c alerts.Changes) store.AlertWrites {
 		w.Starts = append(w.Starts, store.AlertStart{Kind: s.Kind, About: s.About, Title: s.Title, Text: s.Text, Values: enc(s.Values), Memo: enc(s.Memo)})
 	}
 	for _, e := range c.Ends {
-		w.Ends = append(w.Ends, store.AlertEnd{ID: e.ID, Kind: e.Kind, About: e.About, Text: e.Text, Values: enc(e.Values)})
+		w.Ends = append(w.Ends, store.AlertEnd{ID: e.ID, Kind: e.Kind, About: e.About, Text: e.Text, Values: enc(e.Values), NoEndMail: e.NoMail})
 	}
 	for _, r := range c.Rewrites {
 		w.Rewrites = append(w.Rewrites, store.AlertRewrite{ID: r.ID, Kind: r.Kind, About: r.About, Title: r.Title, Text: r.Text, Values: enc(r.Values), Memo: enc(r.Memo)})

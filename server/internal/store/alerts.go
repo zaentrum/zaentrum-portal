@@ -96,10 +96,13 @@ type AlertStart struct {
 }
 
 // AlertEnd is an active alert a check ends, with the sentence of its end.
+// NoEndMail: no end mail goes for it, which its mail says from the same
+// write on ({"noEnd": true}).
 type AlertEnd struct {
 	ID, Kind, About string
 	Text            string
 	Values          json.RawMessage
+	NoEndMail       bool
 }
 
 // AlertRewrite is an active alert a check writes again.
@@ -226,9 +229,10 @@ func (s *Store) CheckAlerts(ctx context.Context, decide func(AlertCheck) (AlertW
 			var ended []Alert
 			err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 				rows, err := sp.Query(ctx, `
-					UPDATE alerts AS a SET ended_at = $2, end_text = $3, end_vals = $4, mail_due = $2
+					UPDATE alerts AS a SET ended_at = $2, end_text = $3, end_vals = $4, mail_due = $2,
+						mail = CASE WHEN $5 THEN a.mail || '{"noEnd": true}'::jsonb ELSE a.mail END
 					WHERE a.id = $1::uuid AND a.ended_at IS NULL
-					RETURNING `+alertCols, e.ID, at, e.Text, jsonOr(e.Values))
+					RETURNING `+alertCols, e.ID, at, e.Text, jsonOr(e.Values), e.NoEndMail)
 				if err != nil {
 					return err
 				}

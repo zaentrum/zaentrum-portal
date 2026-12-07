@@ -154,6 +154,35 @@ func TestRC8APartsAlertEndsWhenItIsReadyStoppedOrGone(t *testing.T) {
 	none(t, Decide(now, f, s, []Alert{a}), "restoring")
 }
 
+// An operator that runs from latest says no release, and nothing else may be
+// not ready: a part's alert remembers the operator it started under, which
+// wrote notReadySince, and while that one runs a part without it was stopped.
+func TestRC8AStoppedPartEndsUnderTheOperatorItsAlertStartedUnder(t *testing.T) {
+	s := Defaults()
+	f := facts()
+	f.ControllerVersion, f.ControllerImage = "latest", "registry.example.org/zaentrum-operator:latest"
+	f.Parts[0] = Part{Name: "chino-api", NotReadySince: ago(time.Hour)}
+	st := only(t, Decide(now, f, s, nil), PartNotReady)
+	if st.Memo.Operator != "registry.example.org/zaentrum-operator:latest" {
+		t.Fatalf("memo = %+v", st.Memo)
+	}
+	a := active("a1", st)
+	f.Parts[0] = Part{Name: "chino-api"}
+	if f.WritesSince() {
+		t.Fatal("nothing else carries notReadySince here")
+	}
+	ended(t, Decide(now, f, s, []Alert{a}), "a1", "chino-api was stopped, so it is not watched now.")
+
+	// Another operator since, which says no release either: not proof.
+	g := f
+	g.ControllerImage = "registry.example.org/zaentrum-operator@sha256:0123456789abcdef"
+	none(t, Decide(now, g, s, []Alert{a}), "another operator")
+	// A digest is the operator's identity where the image names one.
+	if g.Operator() != "sha256:0123456789abcdef" {
+		t.Errorf("operator = %q", g.Operator())
+	}
+}
+
 func TestRC8WhetherTheOperatorThatRunsWritesSinceWhen(t *testing.T) {
 	for v, want := range map[string]bool{"v0.6.0": true, "0.6.0-rc.1": true, "v0.6.4": true, "v1.0.0": true, "v0.5.9": false,
 		"latest": false, "3f2a9c1b7d4e": false, "": false, "v0.6": false} {
@@ -228,12 +257,18 @@ func TestRC8VolumesOfOneFilesystemAreOneDiskAndOneAlert(t *testing.T) {
 	}
 
 	// One disk is one alert: two alerts whose volumes come to report one
-	// filesystem id become one, the first volume's; the other ends.
+	// filesystem id become one, the first volume's; the other ends with a
+	// sentence of its own, and no end mail.
 	b := Alert{ID: "v2", Kind: VolumeFull, About: "backups", Memo: Memo{Volumes: []string{"backups"}, Size: 200e9}}
 	single := Alert{ID: "v1", Kind: VolumeFull, About: "media", Memo: Memo{Volumes: []string{"media"}, Size: 500e9}}
 	f.Volumes = []Volume{vol("media", 500e9, 20e9, "n1:root"), vol("backups", 500e9, 20e9, "n1:root")}
 	c = Decide(now, f, s, []Alert{b, single})
-	ended(t, c, "v2", "The disk of library and backups is at 96 %.")
+	ended(t, c, "v2", "backups are on one disk with library; one alert watches it now.")
+	for _, e := range c.Ends {
+		if e.ID == "v2" && !e.NoMail {
+			t.Errorf("a merged alert's end is mailed: %+v", e)
+		}
+	}
 	if len(c.Rewrites) != 1 || c.Rewrites[0].ID != "v1" || c.Rewrites[0].Title != "A volume is almost full: library and backups" || len(c.Starts) != 0 {
 		t.Errorf("merged = %+v", c)
 	}

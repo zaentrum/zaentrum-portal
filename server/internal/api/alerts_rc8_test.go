@@ -99,6 +99,15 @@ func (f *fakeAlerts) CheckAlerts(_ context.Context, decide func(store.AlertCheck
 		for _, a := range f.rows {
 			if a.ID == e.ID && a.EndedAt == nil {
 				a.EndedAt, a.EndText, a.EndValues, a.MailDue = &at, e.Text, e.Values, &at
+				if e.NoEndMail {
+					var m map[string]any
+					_ = json.Unmarshal(a.Mail, &m)
+					if m == nil {
+						m = map[string]any{}
+					}
+					m["noEnd"] = true
+					a.Mail, _ = json.Marshal(m)
+				}
 				out.Ended = append(out.Ended, f.copyOf(a))
 			}
 		}
@@ -1162,5 +1171,78 @@ func TestRC8TheServersWordsKeepNoAddressOnceTheAddressesGo(t *testing.T) {
 	e.alerts.mu.Unlock()
 	if strings.Contains(row, "@") {
 		t.Errorf("kept = %s", row)
+	}
+}
+
+// A disk's alert that ended into another's sends no end mail; the other
+// goes on.
+func TestRC8AVolumeAlertThatEndsIntoAnotherSendsNoEndMail(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	volumes := func(backupsFS string) map[string]any {
+		at := e.clock().Add(-time.Minute).Format(time.RFC3339)
+		return map[string]any{"storage": map[string]any{"volumes": []any{
+			map[string]any{"name": "media", "claim": "media", "sizeBytes": 1000, "freeBytes": 40, "filesystem": "n1:a", "measuredAt": at},
+			map[string]any{"name": "backups", "claim": "backups", "sizeBytes": 1000, "freeBytes": 40, "filesystem": backupsFS, "measuredAt": at},
+		}}}
+	}
+	e.status(nil, volumes("n1:b"))
+	e.round()
+	if n := len(e.smtp.Mails()); n != 6 {
+		t.Fatalf("%d start mails, want 3 for each of two alerts", n)
+	}
+	e.pass(time.Minute)
+	e.status(nil, volumes("n1:a"))
+	e.round()
+	e.pass(10 * time.Minute)
+	e.round()
+	if n := len(e.smtp.Mails()); n != 6 {
+		t.Errorf("%d mails: a merged alert's end was mailed", n)
+	}
+	doc := e.list()
+	var merged, survivor *alertView
+	for i := range doc.Alerts {
+		switch doc.Alerts[i].About {
+		case "backups":
+			merged = &doc.Alerts[i]
+		case "media":
+			survivor = &doc.Alerts[i]
+		}
+	}
+	if merged == nil || merged.EndedAt == nil || survivor == nil || survivor.EndedAt != nil ||
+		survivor.Title != "A volume is almost full: library and backups" || merged.Mail.Message != "sent to 3 addresses" {
+		t.Errorf("alerts = %+v", doc.Alerts)
+	}
+	e.alerts.mu.Lock()
+	defer e.alerts.mu.Unlock()
+	for _, a := range e.alerts.rows {
+		if a.About == "backups" && a.EndText != "backups are on one disk with library; one alert watches it now." {
+			t.Errorf("end = %q", a.EndText)
+		}
+	}
+}
+
+// The same through the status as the operator writes it: an operator that
+// runs from latest, chino-api's alert active, the part stopped, nothing else
+// not ready.
+func TestRC8AStoppedPartEndsUnderAnOperatorFromLatest(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	controller := map[string]any{"image": "registry.example.org/zaentrum-operator:latest", "version": "latest"}
+	st := e.notReady(time.Hour)
+	st["controller"] = controller
+	e.status(nil, st)
+	e.round()
+	e.pass(time.Minute)
+	e.status(nil, map[string]any{"controller": controller, "components": []any{
+		map[string]any{"name": "chino-api", "ready": false}, map[string]any{"name": "katalog-manager", "ready": true},
+	}})
+	e.round()
+	if doc := e.list(); len(doc.Alerts) != 1 || doc.Alerts[0].EndedAt == nil {
+		t.Fatalf("alerts = %+v", doc.Alerts)
+	}
+	e.alerts.mu.Lock()
+	end := e.alerts.rows[0].EndText
+	e.alerts.mu.Unlock()
+	if end != "chino-api was stopped, so it is not watched now." {
+		t.Errorf("end = %q", end)
 	}
 }

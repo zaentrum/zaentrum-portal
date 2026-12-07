@@ -178,6 +178,12 @@ func volumeBelow(names []string, v Volume) string {
 	return volumeSentence(names, fmt.Sprintf("is at %d %%.", percentOf(v)))
 }
 
+// volumeMerged is the end of a disk's alert whose volumes came to be on the
+// disk of another alert, which watches them from then on.
+func volumeMerged(own, other []string) string {
+	return fit(MaxText, "", volumeNames(own), " are on one disk with "+volumeNames(other)+"; one alert watches it now.")
+}
+
 func volumeGone(names []string) string {
 	return volumeSentence(names, "is not measured any more.")
 }

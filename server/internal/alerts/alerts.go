@@ -130,10 +130,11 @@ type Facts struct {
 	Version string
 	// Since is whether the operator says since when a part is not ready and
 	// when the platform's certificate ends (R.C6), as the cluster's schema
-	// says; ControllerVersion is the version the operator's own controller
-	// reports, "" where it reports none.
+	// says; ControllerVersion and ControllerImage are the version and the
+	// image the operator's own controller reports, "" where it reports none.
 	Since             Knowledge
 	ControllerVersion string
+	ControllerImage   string
 	// Parts are status.components.
 	Parts []Part
 	// Ready is the condition Ready, nil without one.
@@ -178,6 +179,16 @@ func (f Facts) WritesSince() bool {
 		}
 	}
 	return atLeast(f.ControllerVersion, SinceFrom)
+}
+
+// Operator is which operator runs: the digest of its controller's image
+// where the image names one, else the image; "" where it reports none.
+func (f Facts) Operator() string {
+	image := strings.TrimSpace(f.ControllerImage)
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		return image[i+1:]
+	}
+	return image
 }
 
 // atLeast: version, a release's tag such as v0.6.1 or 0.6.1-rc.1, is from
@@ -267,8 +278,11 @@ type Alert struct {
 
 // Memo is what an alert keeps from one check to the next.
 type Memo struct {
-	// Minutes is the setting a part's alert started with.
-	Minutes int `json:"minutes,omitempty"`
+	// Minutes is the setting a part's alert started with, and Operator the
+	// operator that ran then (Facts.Operator) — one that wrote notReadySince,
+	// which the start needs.
+	Minutes  int    `json:"minutes,omitempty"`
+	Operator string `json:"operator,omitempty"`
 	// Volumes are the volumes of a disk's alert at the last check, Size its
 	// volume's size then.
 	Volumes []string `json:"volumes,omitempty"`
@@ -294,11 +308,13 @@ type Start struct {
 	Memo        Memo
 }
 
-// End is an alert to end, with the sentence of its end.
+// End is an alert to end, with the sentence of its end. NoMail: no end
+// mail goes for it.
 type End struct {
 	ID, Kind, About string
 	Text            string
 	Values          map[string]any
+	NoMail          bool
 }
 
 // Rewrite is an active alert written again: its title, its text and its
@@ -384,7 +400,7 @@ func checkParts(c *Changes, now time.Time, f Facts, s Settings, active []Alert) 
 			c.end(a, partEnd(a.About, partReady), values)
 		case f.Since == Older:
 			c.end(a, partEnd(a.About, partOlder), values)
-		case p.NotReadySince == nil && f.Since == Known && f.WritesSince():
+		case p.NotReadySince == nil && f.Since == Known && (f.WritesSince() || a.Memo.Operator != "" && a.Memo.Operator == f.Operator()):
 			c.end(a, partEnd(a.About, partStopped), values)
 		default:
 			open[a.About] = true
@@ -399,7 +415,7 @@ func checkParts(c *Changes, now time.Time, f Facts, s Settings, active []Alert) 
 			continue
 		}
 		if now.Sub(*p.NotReadySince) > time.Duration(s.PartNotReadyMinutes)*time.Minute {
-			c.start(PartNotReady, p.Name, partWords(p.Name, s.PartNotReadyMinutes), Memo{Minutes: s.PartNotReadyMinutes})
+			c.start(PartNotReady, p.Name, partWords(p.Name, s.PartNotReadyMinutes), Memo{Minutes: s.PartNotReadyMinutes, Operator: f.Operator()})
 		}
 	}
 }
@@ -494,7 +510,14 @@ func checkVolumes(c *Changes, now time.Time, f Facts, s Settings, active []Alert
 		slices.SortStableFunc(disk, func(x, y Volume) int { return orderOf(x.Name) - orderOf(y.Name) })
 		memo := Memo{Volumes: names(disk), Size: *v.Size}
 		for _, b := range merged[a.ID] {
-			c.end(b, volumeBelow(memo.Volumes, v), map[string]any{"volumes": memo.Volumes, "percent": percentOf(v)})
+			// Its own volumes, now of this disk, and the disk's others; no
+			// end mail goes for it.
+			own := slices.DeleteFunc(slices.Clone(memo.Volumes), func(n string) bool {
+				return n == a.About || n != b.About && !slices.Contains(b.Memo.Volumes, n)
+			})
+			other := slices.DeleteFunc(slices.Clone(memo.Volumes), func(n string) bool { return slices.Contains(own, n) })
+			c.Ends = append(c.Ends, End{ID: b.ID, Kind: b.Kind, About: b.About, Text: volumeMerged(own, other),
+				Values: map[string]any{"volumes": own, "with": other}, NoMail: true})
 		}
 		if !full(v, s.VolumeFullPercent) {
 			c.end(a, volumeBelow(memo.Volumes, v), map[string]any{"volumes": memo.Volumes, "percent": percentOf(v)})

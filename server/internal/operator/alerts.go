@@ -148,10 +148,11 @@ func factsOf(cr alertCR) alerts.Facts {
 		Unread:     map[string]bool{},
 	}
 	var controller struct {
+		Image   string `json:"image"`
 		Version string `json:"version"`
 	}
 	if readSection(cr.Status.Controller, &controller) {
-		f.ControllerVersion = strings.TrimSpace(controller.Version)
+		f.ControllerVersion, f.ControllerImage = strings.TrimSpace(controller.Version), strings.TrimSpace(controller.Image)
 	}
 	unread := func(kinds ...string) {
 		for _, k := range kinds {

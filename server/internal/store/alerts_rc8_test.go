@@ -130,6 +130,15 @@ func TestRC8TwoPortalAPIsThatCheckAtOnceStartOneAlert(t *testing.T) {
 	if again, _ := check(t, st, alertNow.Add(3*time.Minute), end); len(again.Ended) != 0 {
 		t.Errorf("ended twice: %+v", again.Ended)
 	}
+	// An end with no end mail says so in its mail, in the same write, and
+	// keeps what the mail said before.
+	quiet, _ := check(t, st, alertNow.Add(3*time.Minute), AlertWrites{Starts: []AlertStart{{Kind: "volume-full", About: "backups",
+		Title: "A volume is almost full: backups", Text: "The backups volume is 96 % full.", Mail: json.RawMessage(`{"allowed": true}`)}}})
+	q := quiet.Started[0].ID
+	gone, _ := check(t, st, alertNow.Add(4*time.Minute), AlertWrites{Ends: []AlertEnd{{ID: q, Text: "backups are on one disk with library; one alert watches it now.", NoEndMail: true}}})
+	if len(gone.Ended) != 1 || string(gone.Ended[0].Mail) != `{"noEnd": true, "allowed": true}` {
+		t.Errorf("quiet end = %+v", gone.Ended)
+	}
 	// And it can start again, as a new alert.
 	if again, _ := check(t, st, alertNow.Add(4*time.Minute), AlertWrites{Starts: []AlertStart{partStart("katalog-manager")}}); len(again.Started) != 1 || again.Started[0].ID == id {
 		t.Errorf("started again = %+v", again.Started)
@@ -143,7 +152,7 @@ func TestRC8TwoPortalAPIsThatCheckAtOnceStartOneAlert(t *testing.T) {
 	}); !ran || !errors.Is(err, failed) {
 		t.Errorf("failed decision = %v, %v", ran, err)
 	}
-	if list, _, _ := st.Alerts(ctx, "admin", alertNow.Add(-time.Hour), 500); len(list) != 3 {
+	if list, _, _ := st.Alerts(ctx, "admin", alertNow.Add(-time.Hour), 500); len(list) != 4 {
 		t.Errorf("after a failed decision: %d alerts", len(list))
 	}
 

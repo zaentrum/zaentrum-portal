@@ -92,6 +92,8 @@ type alertMail struct {
 	// Allowed: when the check wrote the start, mail was set up, alert mail
 	// on, and no start of the same alert mailed in the last 24 hours.
 	Allowed bool `json:"allowed,omitempty"`
+	// NoEnd: it ended into another alert, and no end mail goes for it.
+	NoEnd bool `json:"noEnd,omitempty"`
 	// Decided: whom it goes to is decided. Subject and Text are the title
 	// and the text as they were then, which the start mail carries.
 	Decided bool   `json:"decided,omitempty"`
@@ -347,7 +349,7 @@ func (m *alertMail) step(al store.Alert, env *alertMailEnv, recent bool, now tim
 		for i := range m.To {
 			d := &m.To[i]
 			switch {
-			case d.Start.State == trySent && d.End.State == "":
+			case d.Start.State == trySent && d.End.State == "" && !m.NoEnd:
 				d.End = alertTry{State: tryPending, Next: ptrTime(now)}
 			case d.Start.State == tryPending && d.Start.free(now):
 				// The start mail has not reached it: neither goes. A try
@@ -456,7 +458,7 @@ func (m *alertMail) record(al store.Alert, s *alertSend, why *refusal, now time.
 	}
 	if why == nil {
 		t.State, t.SentAt, t.Reason, t.Next = trySent, ptrTime(now), nil, nil
-		if !s.end && al.EndedAt != nil && d.End.State == "" {
+		if !s.end && al.EndedAt != nil && d.End.State == "" && !m.NoEnd {
 			// It reached the address after all, as the alert ended.
 			d.End = alertTry{State: tryPending, Next: ptrTime(now)}
 		}
