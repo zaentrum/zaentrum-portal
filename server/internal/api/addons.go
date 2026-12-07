@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -164,6 +165,9 @@ type addonPlan struct {
 	Version      string
 	Manifest     []byte // the descriptor, canonically encoded
 	SHA256       string // of Manifest
+	// Apps is what the manifest adds to the apps people watch in, as its
+	// section extends.chino was read; the manifest keeps what was accepted.
+	Apps appsReading
 }
 
 // manifestError is a descriptor the platform refuses: the addon answered, but
@@ -404,8 +408,9 @@ func normaliseSetup(s *ManifestSetup) (*ManifestSetup, error) {
 
 // canonicalManifest encodes a descriptor the same way wherever it was decoded,
 // so the hash of what was installed is comparable with the hash of what the
-// addon serves now.
+// addon serves now. Its extends is what an install keeps of it (keptExtends).
 func canonicalManifest(d Descriptor) ([]byte, string) {
+	d.Extends = keptExtends(d)
 	b, _ := json.Marshal(d)
 	sum := sha256.Sum256(b)
 	return b, hex.EncodeToString(sum[:])
@@ -461,6 +466,13 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 	if err != nil {
 		return addonPlan{}, err
 	}
+	// What it adds to the apps: a section that breaks a rule of schema 1
+	// refuses the manifest, one of a schema this platform doesn't know is
+	// set aside (19.C1).
+	apps, err := readApps(d)
+	if err != nil {
+		return addonPlan{}, err
+	}
 	ui := d.UI
 	title, desc, icon := key, "", "puzzle"
 	console := false
@@ -484,7 +496,7 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 			BaseURL: "/portal/app/" + key, ProxyURL: proxyURL,
 		},
 		InstallSpace: spaceKey,
-		Components:   components, Topics: topics, Setup: setup,
+		Components:   components, Topics: topics, Setup: setup, Apps: apps,
 		Version: d.Version, Manifest: manifest, SHA256: sum,
 	}
 	// An addon's own space, when it asks for one: a section of the launchpad
@@ -569,6 +581,15 @@ func (p addonPlan) install() store.AddonInstall {
 			Manifest: p.Manifest, ManifestSHA256: p.SHA256, Space: p.InstallSpace,
 		},
 		Components: p.Components,
+	}
+}
+
+// logSetAside says in the log, once the addon is installed, that its section
+// for the apps was set aside: a chart addon's registration has no check that
+// would say it. The schema is the addon's word, and quoted.
+func (p addonPlan) logSetAside() {
+	if p.Apps.setAside {
+		log.Printf("addons: %q is installed without its section extends.chino, whose schema %q this platform doesn't know: nothing is added to the apps", p.App.Key, p.Apps.schema)
 	}
 }
 
@@ -970,6 +991,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		"key": plan.App.Key, "app": plan.App, "space": plan.Space, "installSpace": plan.InstallSpace,
 		"tiles": len(plan.Tiles), "slots": len(plan.Rows),
 		"commands": len(d.Commands), "checks": len(d.Checks),
+		"contributions":   plan.Apps.contributions(),
 		"version":         plan.Version,
 		"components":      componentViews(plan.Components, plan.Topics, live, known),
 		"setup":           plan.Setup,
@@ -977,6 +999,11 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		"adopt":           reg.adopts(plan),
 		"previousAddress": reg.movedFrom(plan),
 		"dryRun":          body.DryRun,
+	}
+	// The check says that a section of a schema this platform doesn't know
+	// adds nothing.
+	if plan.Apps.setAside {
+		out["contributionsNote"] = appsSetAside
 	}
 	if body.DryRun {
 		writeJSON(w, http.StatusOK, out)
@@ -990,6 +1017,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	plan.logSetAside()
 	invalidateDiscovery() // the CLI surface changed
 	writeJSON(w, http.StatusOK, out)
 }

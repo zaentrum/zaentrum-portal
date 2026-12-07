@@ -260,6 +260,7 @@ func (a *API) registerChartAddon(ctx context.Context, ca operator.ChartAddon) er
 	}
 	invalidateDiscovery()
 	log.Printf("addons: registered %s from chart %s %s", ca.Name, chart.Ref, chart.Version)
+	plan.logSetAside()
 	return nil
 }
 

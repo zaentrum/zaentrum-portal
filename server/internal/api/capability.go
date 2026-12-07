@@ -69,6 +69,12 @@ type Descriptor struct {
 	// UI is what the addon contributes to the portal and product apps; the
 	// platform materialises it into registry rows on install (addons.go).
 	UI *ManifestUI `json:"ui,omitempty"`
+	// Extends is what an addon adds to the platform's products, keyed by the
+	// product: the apps people watch in under chino (extends.go). A
+	// descriptor of version 2 alone declares it. It is kept as the addon
+	// wrote it, so that no part of it keeps discovery from reading the rest;
+	// an install reads it, and discovery passes none of it on.
+	Extends json.RawMessage `json:"extends,omitempty"`
 }
 
 // Command is one declared command. Name, Summary, Method, Path and Role are
@@ -118,6 +124,7 @@ type Check struct {
 // whatever else it holds was never part of it.
 func (d *Descriptor) asVersion1() {
 	d.CapabilityVersion = 0
+	d.Extends = nil
 	for i := range d.Commands {
 		c := &d.Commands[i]
 		c.Params, c.Body, c.Confirm, c.Output, c.Page, c.Wait, c.Timeout = nil, nil, nil, nil, nil, nil, nil

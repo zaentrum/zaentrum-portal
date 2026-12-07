@@ -1096,10 +1096,12 @@ func oneName(kept []*ruling, notes *discoveryNotes) []*ruling {
 }
 
 // version2Entry is a descriptor as the document of version 2 holds it: in its
-// own version, which it names.
+// own version, which it names. What an addon adds to the apps is no part of
+// it: it is read at install, and a CLI ignores it (19.C1).
 func (rd *readDescriptor) version2Entry() Descriptor {
 	d := rd.d
 	d.CapabilityVersion = rd.version
+	d.Extends = nil
 	if rd.platform != nil {
 		d.Kind, d.ProxyKey, d.Base = "platform", "", rd.platform.base
 		return d
@@ -1119,6 +1121,7 @@ func (rd *readDescriptor) version1Entry() (entry Descriptor, left []string) {
 	if rd.version == 1 {
 		d := rd.d
 		d.Kind, d.ProxyKey = "addon", rd.app()
+		d.Extends = nil
 		d.Commands = nil
 		for _, c := range rd.d.Commands {
 			if !oneWord(c.Name) && c.Name != "" {
