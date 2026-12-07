@@ -294,10 +294,10 @@ func sorted(s ...string) []string {
 
 // 19.C5: the key is replaced in its Secret, and the file every replica reads
 // changes. A replica takes the new key up when it reads the file again, and
-// signs with it from then; the set holds the key before for a day, so a pass
+// signs with it from then; the set holds the key before for ten minutes, so a pass
 // signed with it — by a replica that has not read the new key yet, or just
-// before — is still checked, and after the day it is gone.
-func TestRC19C5AReplacedKeyStaysInTheSetForADay(t *testing.T) {
+// before — is still checked, and after the ten minutes it is gone.
+func TestRC19C5AReplacedKeyStaysInTheSetForTenMinutes(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "key")
@@ -352,19 +352,19 @@ func TestRC19C5AReplacedKeyStaysInTheSetForADay(t *testing.T) {
 		}
 	}
 
-	// b reads the new key too; a day on, the key before is still there, and
-	// after the day it is gone.
+	// b reads the new key too; nine minutes on, the key before is still
+	// there, and after ten it is gone.
 	if err := b.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(23*time.Hour + 59*time.Minute)
+	now = now.Add(9*time.Minute + 59*time.Second)
 	if got, _ := b.Set(ctx); !slices.Equal(kids(t, got), sorted(k1.ID, k2.ID)) {
-		t.Errorf("within the day the set holds %v", kids(t, got))
+		t.Errorf("within ten minutes the set holds %v", kids(t, got))
 	}
-	now = now.Add(2 * time.Minute)
+	now = now.Add(2 * time.Second)
 	for name, k := range map[string]*Keeper{"a": a, "b": b} {
 		if got, _ := k.Set(ctx); !slices.Equal(kids(t, got), []string{k2.ID}) {
-			t.Errorf("%s: after the day the set holds %v", name, kids(t, got))
+			t.Errorf("%s: after ten minutes the set holds %v", name, kids(t, got))
 		}
 	}
 }
@@ -400,4 +400,67 @@ func TestRC19C5AKeyFileWithoutAKeySignsNothingNew(t *testing.T) {
 	if got, _ := none.Set(ctx); len(got) != 0 {
 		t.Errorf("the set without a key: %s", got)
 	}
+}
+
+// 19.C5: the set serves a key the registry holds only as what it is read to
+// be: a public ECDSA key on P-256 for ES256, named by its own thumbprint, and
+// only its public fields. A row that holds a private key, a key of another
+// kind or curve, another algorithm, a kid that is not its thumbprint, or no
+// key at all, is not served.
+func TestRC19C5TheSetServesOnlyPublicKeysNamedByTheirThumbprint(t *testing.T) {
+	ctx := context.Background()
+	good, other := mustKey(t), mustKey(t)
+	withExtra := map[string]any{}
+	_ = json.Unmarshal(good.Public(), &withExtra)
+	withExtra["x5u"] = "https://elsewhere.example.org/certs"
+	withExtra["key_ops"] = []string{"verify"}
+	extra, _ := json.Marshal(withExtra)
+	with := func(change func(m map[string]any)) json.RawMessage {
+		m := map[string]any{}
+		_ = json.Unmarshal(other.Public(), &m)
+		change(m)
+		b, _ := json.Marshal(m)
+		return b
+	}
+	privateJWK, _ := json.Marshal(jose.JSONWebKey{Key: other.priv, KeyID: other.ID, Algorithm: "ES256", Use: "sig"})
+	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	rsaJWK, _ := json.Marshal(jose.JSONWebKey{Key: &rsaKey.PublicKey, KeyID: "rsa", Algorithm: "RS256", Use: "sig"})
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	p384JWK, _ := json.Marshal(jose.JSONWebKey{Key: &p384.PublicKey, KeyID: "p384", Algorithm: "ES384", Use: "sig"})
+	rows := []json.RawMessage{
+		extra,
+		privateJWK,
+		rsaJWK,
+		p384JWK,
+		with(func(m map[string]any) { m["kid"] = good.ID }),
+		with(func(m map[string]any) { m["kid"] = "not-its-thumbprint" }),
+		with(func(m map[string]any) { m["alg"] = "ES384" }),
+		with(func(m map[string]any) { delete(m, "alg") }),
+		json.RawMessage(`{"kid": "x"}`),
+		json.RawMessage(`"no key"`),
+	}
+	st := &rowsStore{rows: rows}
+	k := NewKeeper("", st)
+	got, err := k.Set(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("the set serves %d keys: %s", len(got), got)
+	}
+	var served map[string]any
+	_ = json.Unmarshal(got[0], &served)
+	if served["kid"] != good.ID || !slices.Equal(keysOf(served), []string{"alg", "crv", "kid", "kty", "use", "x", "y"}) {
+		t.Errorf("the key served is %s", got[0])
+	}
+}
+
+// rowsStore holds rows as they are, whatever they hold.
+type rowsStore struct{ rows []json.RawMessage }
+
+func (s *rowsStore) RecordPassKey(context.Context, string, json.RawMessage, time.Time) error {
+	return nil
+}
+func (s *rowsStore) PassKeys(context.Context, time.Time) ([]json.RawMessage, error) {
+	return s.rows, nil
 }

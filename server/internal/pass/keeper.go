@@ -3,12 +3,18 @@ package pass
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 )
 
 // The key portal-api signs passes with is made by the operator at install and
@@ -19,7 +25,7 @@ import (
 // Each replica records the public half of the key it signs with in the
 // registry (Store), and the key that was in use before it is marked replaced
 // then. The set an addon checks a pass against is every key in use and every
-// one replaced within the last day (Kept), with the replica's own key always
+// one replaced within the last ten minutes (Kept), with the replica's own key always
 // in it: a pass signed by a replica that has not read the new key yet, or by
 // one a moment before the replacement, is still checked.
 
@@ -146,8 +152,10 @@ func (k *Keeper) Now() time.Time { return k.now() }
 
 // Set is the JWK Set an addon checks a pass against: the key this replica
 // signs with, then every key the store holds in use or replaced within Kept,
-// each once. Where the store can't be read it is this replica's key alone,
-// with the store's error.
+// each once, read again from what the store holds (publicKey): a row that is
+// no public ES256 key on P-256 named by its own thumbprint is not served, and
+// of one that is, only its public fields. Where the store can't be read it
+// is this replica's key alone, with the store's error.
 func (k *Keeper) Set(ctx context.Context) ([]json.RawMessage, error) {
 	out := []json.RawMessage{}
 	seen := map[string]bool{}
@@ -164,15 +172,38 @@ func (k *Keeper) Set(ctx context.Context) ([]json.RawMessage, error) {
 	if err != nil {
 		return out, err
 	}
-	for _, jwk := range kept {
-		var head struct {
-			Kid string `json:"kid"`
-		}
-		if json.Unmarshal(jwk, &head) != nil || head.Kid == "" || seen[head.Kid] {
+	for _, raw := range kept {
+		key, ok := publicKey(raw)
+		if !ok || seen[key.KeyID] {
 			continue
 		}
-		seen[head.Kid] = true
-		out = append(out, jwk)
+		seen[key.KeyID] = true
+		b, err := json.Marshal(key)
+		if err != nil {
+			continue
+		}
+		out = append(out, b)
 	}
 	return out, nil
+}
+
+// publicKey reads a key the store holds as the set serves it: a public ECDSA
+// key on P-256, for ES256, whose kid is its RFC 7638 thumbprint — its public
+// fields alone, whatever else the row holds; ok false for anything else.
+func publicKey(raw json.RawMessage) (jose.JSONWebKey, bool) {
+	var jwk jose.JSONWebKey
+	if json.Unmarshal(raw, &jwk) != nil || !jwk.IsPublic() || jwk.Algorithm != string(jose.ES256) {
+		return jose.JSONWebKey{}, false
+	}
+	pub, ok := jwk.Key.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return jose.JSONWebKey{}, false
+	}
+	clean := jose.JSONWebKey{Key: pub, Algorithm: string(jose.ES256), Use: "sig"}
+	sum, err := clean.Thumbprint(crypto.SHA256)
+	if err != nil || jwk.KeyID != base64.RawURLEncoding.EncodeToString(sum) {
+		return jose.JSONWebKey{}, false
+	}
+	clean.KeyID = jwk.KeyID
+	return clean, true
 }

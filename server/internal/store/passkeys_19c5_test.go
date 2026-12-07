@@ -34,7 +34,7 @@ func jwk(kid string) json.RawMessage {
 
 // 19.C5: every replica records the key it signs passes with. The key recorded
 // last is in use, and the one before is marked replaced then: the set holds
-// it for a day after, and not after that. A replica that records the key
+// it for ten minutes after, and not after that. A replica that records the key
 // before again — the Secret put back — makes it the one in use, and the other
 // replaced. Recording one key twice changes nothing.
 func TestRC19C5ARecordedKeyReplacesTheOneBefore(t *testing.T) {
@@ -43,7 +43,7 @@ func TestRC19C5ARecordedKeyReplacesTheOneBefore(t *testing.T) {
 	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
 		t.Fatal(err)
 	}
-	day := 24 * time.Hour
+	day := 10 * time.Minute // what the set holds a replaced key for
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	set := func(at time.Time) []string {
 		t.Helper()
@@ -85,10 +85,10 @@ func TestRC19C5ARecordedKeyReplacesTheOneBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := set(t2.Add(day + time.Second)); !slices.Equal(got, []string{"one"}) {
-		t.Errorf("the key before, put back: the set holds %v a day on", got)
+		t.Errorf("the key before, put back: the set holds %v ten minutes on", got)
 	}
 	// A key replaced more than a week before is deleted.
-	if err := st.RecordPassKey(ctx, "three", jwk("three"), t2.Add(8*day)); err != nil {
+	if err := st.RecordPassKey(ctx, "three", jwk("three"), t2.Add(8*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	var n int

@@ -51,14 +51,14 @@ func (a *API) StartPass(ctx context.Context) {
 
 // passKeys handles GET /api/portal/pass/keys, without a sign-in: the JWK Set
 // an addon checks a pass against — the key in use, and one replaced within
-// the last day. Where the registry can't be read it is this replica's key
-// alone.
+// the last ten minutes. Where the registry can't be read it is this
+// replica's key alone.
 func (a *API) passKeys(w http.ResponseWriter, r *http.Request) {
 	keys := []any{}
 	if a.pass != nil {
 		set, err := a.pass.Set(r.Context())
 		if err != nil {
-			log.Printf("pass: the keys replaced within a day can't be read: %v — answering the key in use alone", err)
+			log.Printf("pass: the keys replaced within ten minutes can't be read: %v — answering the key in use alone", err)
 		}
 		for _, k := range set {
 			keys = append(keys, k)
@@ -68,20 +68,29 @@ func (a *API) passKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
+// errNoIssuer is a pass asked for where PORTAL_PUBLIC_URL is given but is no
+// public address: no pass is signed.
+var errNoIssuer = errors.New("PORTAL_PUBLIC_URL is no public address (http or https, and a host): no pass is signed")
+
 // passIssuer is a pass's iss: the platform's public origin, as portal-api
 // knows it, followed by /api/portal. It is PORTAL_PUBLIC_URL's origin, which
 // the operator always gives portal-api: where it is given, nothing of the
-// request chooses it, its Host header least of all. Only a portal-api run
-// outside the operator, without it, takes the origin the request the call
-// serves came to, and says so in its log once.
-func (a *API) passIssuer(r *http.Request) string {
+// request chooses it, its Host header least of all, and where it is given
+// but is no address, no pass is signed. Only a portal-api run outside the
+// operator, without it, takes the origin the request the call serves came
+// to. Each says so in the log once.
+func (a *API) passIssuer(r *http.Request) (string, error) {
 	if u, ok := a.publicAddress(); ok {
-		return u.Scheme + "://" + u.Host + "/api/portal"
+		return u.Scheme + "://" + u.Host + "/api/portal", nil
+	}
+	if strings.TrimSpace(a.cfg.PublicURL) != "" {
+		a.issuerFallback.Do(func() { log.Printf("pass: %v", errNoIssuer) })
+		return "", errNoIssuer
 	}
 	a.issuerFallback.Do(func() {
 		log.Printf("pass: no public address (PORTAL_PUBLIC_URL) — a pass names the origin each request came to as its issuer; the operator gives portal-api the platform's own")
 	})
-	return schemeOf(r) + "://" + r.Host + "/api/portal"
+	return schemeOf(r) + "://" + r.Host + "/api/portal", nil
 }
 
 // passRole is the role a pass names: admin for a person who holds the
@@ -108,7 +117,11 @@ func (a *API) passFor(r *http.Request, addon string) (string, error) {
 	if a.pass == nil {
 		return "", pass.ErrNoKey
 	}
-	return a.pass.Sign(pass.For(a.passIssuer(r), addon, p.Subject, a.passRole(p), a.pass.Now()))
+	iss, err := a.passIssuer(r)
+	if err != nil {
+		return "", err
+	}
+	return a.pass.Sign(pass.For(iss, addon, p.Subject, a.passRole(p), a.pass.Now()))
 }
 
 // addonCall is one call portal-api makes at an addon for a contribution: a

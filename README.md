@@ -157,21 +157,24 @@ the person who asks. each such call carries a pass of portal-api's own as its be
 place of the person's token, which never reaches the addon on those calls: nothing of the
 person's request goes with it. a pass is a JWT signed with ES256 that names `iss` (the
 platform's public origin, `PORTAL_PUBLIC_URL`, which the operator always gives, then
-`/api/portal`; nothing of a request chooses it — only a portal-api run without it takes the
-origin each request came to, and says so in its log once), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
+`/api/portal`; nothing of a request chooses it, and one that is given but is no address
+signs no pass — only a portal-api run without it takes the origin each request came to, and
+says so in its log once), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
 person who holds the platform's admin role, whichever app they signed in through, else
 `user`), `iat` and `exp`, 60 seconds apart, and nothing else. the app proxy is as it was:
 an addon's console and its commands still get the person's token.
 
 | route | who | what |
 |---|---|---|
-| `GET /api/portal/pass/keys` | anyone | the JWK Set an addon checks a pass against: the key in use, and one replaced within the last day |
+| `GET /api/portal/pass/keys` | anyone | the JWK Set an addon checks a pass against: the key in use, and one replaced within the last ten minutes |
 
 the key is an ECDSA key on P-256 in PEM at `PORTAL_PASS_KEY_FILE`: the operator makes it
 once, in the Secret `zaentrum-portal-pass`, which the chart mounts into every replica. each
 replica reads the file again every half minute and records the public half of the key it
 signs with (migration 022), so every replica answers one set; a key replaced in the Secret
-is taken up as the mounted file changes, and the one before stays in the set for a day.
+is taken up as the mounted file changes, and the one before stays in the set for ten
+minutes. each key the registry holds is read again before it is served: only a public ES256
+key on P-256 named by its own thumbprint, and only its public fields.
 without the file portal-api signs no pass, and calls no addon for the apps.
 
 ## mail

@@ -9,7 +9,7 @@
 // name, no email address, no rating cap. An addon checks it against the
 // public half of the key, which portal-api publishes as a JWK Set without a
 // sign-in (GET /api/portal/pass/keys); after the key is replaced, the set
-// holds the one before for a day (Keeper).
+// holds the one before for ten minutes (Keeper).
 //
 // The pass is good for the addon's own API, for a minute. No service of the
 // platform takes one: each checks tokens of the identity provider.
@@ -34,8 +34,11 @@ import (
 const Lifetime = 60 * time.Second
 
 // Kept is how long the set holds a key after it was replaced, so that a pass
-// signed with it just before is still checked.
-const Kept = 24 * time.Hour
+// signed with it just before is still checked: a pass lives a minute, and a
+// replica reads the key again every half minute, so ten minutes cover a
+// replica that reads it late; a key that was replaced because it leaked is
+// not trusted any longer than that.
+const Kept = 10 * time.Minute
 
 // Roles a pass names.
 const (

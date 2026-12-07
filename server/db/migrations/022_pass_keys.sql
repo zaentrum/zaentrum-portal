@@ -6,8 +6,8 @@
 -- The key itself is the operator's, in a Secret every replica reads; only its
 -- public half is kept here, so that every replica answers one set. Each
 -- replica records the key it signs with (replaced_at NULL) and marks the one
--- in use before it replaced; the set holds a replaced key for a day, so a
--- pass signed with it just before the replacement is still checked. One
+-- in use before it replaced; the set holds a replaced key for ten minutes,
+-- so a pass signed with it just before the replacement is still checked. One
 -- replaced more than a week before is deleted.
 --
 -- Idempotent: applied on every boot.

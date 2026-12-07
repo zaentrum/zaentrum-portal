@@ -341,7 +341,11 @@ func TestRC19C5AnIssuerGivenIsNeverTheRequestsHost(t *testing.T) {
 		for k, v := range headers {
 			r.Header.Set(k, v)
 		}
-		return e.api.passIssuer(r)
+		iss, err := e.api.passIssuer(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return iss
 	}
 	e.api.cfg.PublicURL = "https://media.example.org/portal/"
 	for _, host := range []string{"media.example.org", "elsewhere.example.net", "evil.example.com:8443", ""} {
@@ -360,5 +364,31 @@ func TestRC19C5AnIssuerGivenIsNeverTheRequestsHost(t *testing.T) {
 	issuer("media.example.org", nil)
 	if n := strings.Count(said.String(), "PORTAL_PUBLIC_URL"); n != 1 {
 		t.Errorf("the log says it %d times, once: %q", n, said.String())
+	}
+}
+
+// 19.C5: where PORTAL_PUBLIC_URL is given but is no public address, no pass
+// is signed — the issuer never falls back to the request's host — and the
+// log says so once; no addon is called.
+func TestRC19C5AnAddressThatIsNoneSignsNoPass(t *testing.T) {
+	for _, bad := range []string{"media.example.org", "ftp://media.example.org", "https://", "http//media.example.org"} {
+		e := newTokenEnv(t)
+		withPassKey(t, e)
+		received := passAddon(t, e)
+		e.api.cfg.PublicURL = bad
+		var said bytes.Buffer
+		log.SetOutput(&said)
+		for i := 0; i < 2; i++ {
+			if _, _, err := e.callAs(viewerMedia, addonCall{Method: http.MethodGet, Path: "/api/titles/find"}); !errors.Is(err, errNoIssuer) {
+				t.Errorf("%q: %v", bad, err)
+			}
+		}
+		log.SetOutput(os.Stderr)
+		if got := received(); len(got) != 0 {
+			t.Errorf("%q: the addon was called %d times", bad, len(got))
+		}
+		if n := strings.Count(said.String(), "PORTAL_PUBLIC_URL"); n != 1 {
+			t.Errorf("%q: the log says it %d times: %q", bad, n, said.String())
+		}
 	}
 }
