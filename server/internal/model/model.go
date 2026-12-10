@@ -448,8 +448,9 @@ func (i Invite) Status(now time.Time) string {
 }
 
 // Notice is what an addon told one person: plain text — never markup — and,
-// when set, a link on this instance and the id of a catalog item a client can
-// open. Whose it is is never in an answer: a person reads their own.
+// when set, a link on this instance or a page of the addon's own, and the id
+// of a catalog item a client can open. Whose it is is never in an answer: a
+// person reads their own.
 type Notice struct {
 	ID    string `json:"id"`
 	Addon string `json:"addon"`
@@ -460,10 +461,22 @@ type Notice struct {
 	Title      string `json:"title"`
 	Body       string `json:"body"`
 	// Link is "" for none; ItemID likewise.
-	Link      string     `json:"link"`
-	ItemID    string     `json:"itemId"`
-	CreatedAt time.Time  `json:"createdAt"`
-	ReadAt    *time.Time `json:"readAt"`
+	Link   string `json:"link"`
+	ItemID string `json:"itemId"`
+	// Open is the page of the addon's own the notice opens, in place of a
+	// link; null for none.
+	Open      *NoticeOpen `json:"open"`
+	CreatedAt time.Time   `json:"createdAt"`
+	ReadAt    *time.Time  `json:"readAt"`
+}
+
+// NoticeOpen is a page a notice opens (chino, chapter 19, section 19.5.6): a
+// page for one thing of the addon the notice is from, by the key of its
+// detail contribution, with the values that page takes, by name, as text —
+// what an app asks the page's content with.
+type NoticeOpen struct {
+	Key  string            `json:"key"`
+	With map[string]string `json:"with"`
 }
 
 // NoticeCount is an addon's notices, counted — never what one says.

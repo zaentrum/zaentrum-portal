@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +52,20 @@ import (
 // both — and a path is made absolute on the instance's public origin when
 // portal-api knows it, as an install does for a slot row. Every write is
 // logged; what a notice says never is.
+//
+// In place of a link, an addon's service account may name a page of its own
+// the notice opens (19.C6, chapter 19, section 19.5.6): open, a page for one
+// thing of the addon — a detail contribution of the section its install
+// accepted — by its key, with every value that page takes, as an app sends
+// them. A key that names no such page of that addon, a value left out, one the
+// page doesn't take or doesn't know, one too long or with a control
+// character, values too long together, and an open beside a link are refused;
+// a notice to oneself names no page. Each time the notices are served, a page
+// is held again to the addon's section as it is then: one an upgrade removed,
+// or that no longer takes the notice's values, is served as none, and so is
+// every page while the addons can't be read. Whether the page is still
+// offered to the person when the notice is opened is the app's to look up,
+// in the contributions the server answers it (apps.go).
 
 // noticeStore is the notices as these routes keep them. *store.Store
 // implements it; tests substitute an in-memory one.
@@ -70,6 +86,15 @@ const (
 	maxNoticeSub   = 255
 	// maxNoticeBytes bounds what a post sends: the four fields, generously.
 	maxNoticeBytes = 8 << 10
+	// A page a notice opens takes the values a page for one thing takes,
+	// maxValues at the most (19.3.5), each at most maxNoticeValue characters:
+	// the bound the server holds a value an app hands over to, the words
+	// typed in search (19.3.2), so that an app can send each back in a query.
+	maxNoticeValue = maxSearchWords
+	// maxNoticeWith bounds a page's values together, in characters, so that
+	// a person's notices, a hundred kept, stay well within what chino-api
+	// reads of them however their values are escaped.
+	maxNoticeWith = 1000
 
 	// The limits of posting, per replica: an addon posts a hundred at once
 	// — a batch of titles ready together — and one a second after that; a
@@ -103,16 +128,24 @@ type noticeText struct {
 	ItemID string `json:"itemId"`
 }
 
+// noticeOpen is the page a notice opens, as an addon posts it: the key of a
+// page for one thing of its own, and the values that page takes, by name.
+type noticeOpen struct {
+	Key  string         `json:"key"`
+	With map[string]any `json:"with"`
+}
+
 // noticeList is GET /me/notices.
 type noticeList struct {
 	Notices []model.Notice `json:"notices"`
 	Unread  int            `json:"unread"`
 }
 
-// postNotice handles POST /notices {sub, title, body, link?, itemId?}: an
-// addon's service account tells one person something, as that addon. The
-// addon is the token's — the body names none, and one that does is refused
-// as an unknown field.
+// postNotice handles POST /notices {sub, title, body, link?, itemId?,
+// open?}: an addon's service account tells one person something, as that
+// addon. The addon is the token's — the body names none, and one that does is
+// refused as an unknown field — and so is the page open names: one of that
+// addon's own.
 func (a *API) postNotice(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFrom(r.Context())
 	if p == nil || p.Addon == "" { // RequireAddon refused it already
@@ -123,6 +156,7 @@ func (a *API) postNotice(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Sub string `json:"sub"`
 		noticeText
+		Open *noticeOpen `json:"open"`
 	}
 	if !decodeNotice(w, r, &body) {
 		return
@@ -137,17 +171,28 @@ func (a *API) postNotice(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "notice "+err.Error())
 		return
 	}
+	if body.Open != nil && in.Link != "" {
+		badRequest(w, "notice open: a notice opens a page in place of a link, never beside one: leave out link")
+		return
+	}
 	if !noticeAllowed(w, a.noticeAddon, addon) {
 		return
 	}
-	switch ok, err := a.addonInstalled(r.Context(), addon); {
-	case err != nil:
-		serverError(w, err)
-		return
-	case !ok:
+	ad, err := a.addons.GetAddon(r.Context(), addon)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, fmt.Sprintf("forbidden: addon %q is not installed on this instance — an admin adds it in settings → addons; its service account then posts its notices", addon),
 			http.StatusForbidden)
 		return
+	case err != nil:
+		serverError(w, err)
+		return
+	}
+	if body.Open != nil {
+		if in.Open, err = pageOf(ad, *body.Open); err != nil {
+			badRequest(w, "notice open: "+err.Error())
+			return
+		}
 	}
 	n, ok := a.storeNotice(r.Context(), w, in)
 	if !ok {
@@ -170,8 +215,15 @@ func (a *API) postOwnNotice(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Addon string `json:"addon"`
 		noticeText
+		Open json.RawMessage `json:"open"`
 	}
 	if !decodeNotice(w, r, &body) {
+		return
+	}
+	if given(body.Open) {
+		// Whoever holds the person's bearer may name any installed addon
+		// here: a page is named only by the addon's own service account.
+		badRequest(w, "notice open: only an addon's service account names a page a notice opens, with POST /api/portal/notices; a notice to yourself leads to its link")
 		return
 	}
 	addon := strings.TrimSpace(body.Addon)
@@ -222,7 +274,10 @@ func (a *API) storeNotice(ctx context.Context, w http.ResponseWriter, in store.N
 }
 
 // myNotices handles GET /me/notices: the caller's notices, newest first, and
-// how many of theirs are unread.
+// how many of theirs are unread. A notice's page is served while its addon's
+// section, as it is now, still declares it and it still takes the notice's
+// values (pagesNow); one an upgrade changed or removed is served as none, so
+// an app never opens a page with values it would refuse.
 func (a *API) myNotices(w http.ResponseWriter, r *http.Request) {
 	sub := caller(r)
 	out := noticeList{Notices: []model.Notice{}}
@@ -235,11 +290,74 @@ func (a *API) myNotices(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	pages := a.pagesNow(r.Context(), list)
 	for _, n := range list {
-		out.Notices = append(out.Notices, servableNotice(n))
+		n = servableNotice(n)
+		n.Open = pages.open(n)
+		out.Notices = append(out.Notices, n)
 	}
 	out.Unread = unread
 	writeJSON(w, http.StatusOK, out)
+}
+
+// noticePages holds the pages of one list's notices to their addons' sections
+// as they are now. The addons are read once, and only where a notice names a
+// page; each addon's section is decoded once, and each of its values maps,
+// however many notices name its pages.
+type noticePages struct {
+	addons map[string]*model.Addon
+	checks map[string]*pageCheck // by addon, nil for one that is gone
+	// sections and maps count what it decoded, for the tests.
+	sections, maps int
+}
+
+// pagesNow is the noticePages of list. Where the addons can't be read, it
+// says so once in the log and every page is served as none: a page is a way
+// for the app to open, and the notices are served all the same.
+func (a *API) pagesNow(ctx context.Context, list []model.Notice) *noticePages {
+	np := &noticePages{addons: map[string]*model.Addon{}, checks: map[string]*pageCheck{}}
+	if !slices.ContainsFunc(list, func(n model.Notice) bool { return n.Open != nil }) {
+		return np
+	}
+	addons, err := a.addons.ListAddons(ctx)
+	if err != nil {
+		log.Printf("notices: the addons can't be read, so the notices are served without their pages: %v", err)
+		return np
+	}
+	for i := range addons {
+		np.addons[addons[i].Key] = &addons[i]
+	}
+	return np
+}
+
+// open is the page n opens, as its addon's section declares it now
+// (pageCheck.page): nil where n names none, where its addon is gone or can't
+// be read, or where its key or its values no longer fit.
+func (np *noticePages) open(n model.Notice) *model.NoticeOpen {
+	if n.Open == nil {
+		return nil
+	}
+	check, seen := np.checks[n.Addon]
+	if !seen {
+		if ad := np.addons[n.Addon]; ad != nil {
+			check = pageCheckOf(ad)
+			np.sections++
+			np.maps += check.maps
+		}
+		np.checks[n.Addon] = check
+	}
+	if check == nil {
+		return nil
+	}
+	with := make(map[string]any, len(n.Open.With))
+	for name, v := range n.Open.With {
+		with[name] = v
+	}
+	page, err := check.page(noticeOpen{Key: n.Open.Key, With: with})
+	if err != nil {
+		return nil
+	}
+	return page
 }
 
 // readNotice handles POST /me/notices/{id}/read: one of the caller's notices,
@@ -355,6 +473,106 @@ func (a *API) checkNotice(r *http.Request, addon, sub string, in noticeText) (st
 	return store.NewNotice{Sub: sub, Addon: addon, Title: title, Body: body, Link: link, ItemID: item}, nil
 }
 
+// pageOf is the page a notice from ad opens, as it is kept (pageCheck.page).
+func pageOf(ad *model.Addon, o noticeOpen) (*model.NoticeOpen, error) {
+	return pageCheckOf(ad).page(o)
+}
+
+// pageCheck holds a notice's page to one addon's section as its install
+// accepted it: its pages for one thing by key, each value's values decoded
+// once (shower.values), however many notices it holds.
+type pageCheck struct {
+	addon string
+	takes *shower
+	maps  int // the values maps it decoded
+}
+
+// pageCheckOf is ad's pageCheck, its section decoded; one that names no page
+// where its install accepted none.
+func pageCheckOf(ad *model.Addon) *pageCheck {
+	c := &pageCheck{addon: ad.Key, takes: &shower{
+		details: map[string]*Contribution{},
+		values:  map[string]map[string]map[string]json.RawMessage{},
+	}}
+	section, ok := storedApps(ad.Manifest)
+	if !ok {
+		return c
+	}
+	for i := range section.Contributions {
+		page := &section.Contributions[i]
+		if page.Slot != "detail" {
+			continue
+		}
+		c.takes.details[page.Key] = page
+		values := map[string]map[string]json.RawMessage{}
+		for _, p := range page.Params {
+			if mapped, ok := valuesOf(p); ok {
+				values[p.Name] = mapped
+				if mapped != nil {
+					c.maps++
+				}
+			}
+		}
+		c.takes.values[page.Key] = values
+	}
+	return c
+}
+
+// page is the page a notice opens, as it is kept: a page for one thing of
+// the addon's own — a detail contribution of the section its install
+// accepted — named by its key, with every value it takes and no other,
+// maxValues at the most, each given as text, as an app sends it, of
+// maxNoticeValue characters at the most, maxNoticeWith all together, and
+// without a control character, and each one that page takes from an app, as
+// its content route would (shower.takes). Anything else names no page of
+// that addon. It decides a notice's page as it is posted, and again each time
+// it is served, against the addon's section as it is then. Whether the page
+// is approved, on and for the person is decided as the notice is opened, not
+// here.
+func (c *pageCheck) page(o noticeOpen) (*model.NoticeOpen, error) {
+	page := c.takes.details[o.Key]
+	if page == nil {
+		return nil, fmt.Errorf("%q is no page of the addon %s: open names one of its pages for one thing, a detail contribution of its extends.chino, by its key",
+			o.Key, c.addon)
+	}
+	if n := len(o.With); n > maxValues {
+		return nil, fmt.Errorf("with has %d values, and a page takes %d at the most", n, maxValues)
+	}
+	with := map[string]string{}
+	total := 0
+	for _, p := range page.Params {
+		raw, ok := o.With[p.Name]
+		if !ok {
+			return nil, fmt.Errorf("with leaves out %q, a value the page %q takes", p.Name, page.Key)
+		}
+		v, isText := raw.(string)
+		if !isText {
+			return nil, fmt.Errorf("with[%q] is text, as an app sends it: \"7\", never 7", p.Name)
+		}
+		n := utf8.RuneCountInString(v)
+		if n > maxNoticeValue {
+			return nil, fmt.Errorf("with[%q] is at most %d characters; this one has %d", p.Name, maxNoticeValue, n)
+		}
+		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return nil, fmt.Errorf("with[%q] holds a control character", p.Name)
+		}
+		if !c.takes.takes(page.Key, p.Name, v) {
+			return nil, fmt.Errorf("with[%q] is no value the page %q takes", p.Name, page.Key)
+		}
+		with[p.Name] = v
+		total += n
+	}
+	for _, name := range sortedKeys(o.With) {
+		if _, ok := with[name]; !ok {
+			return nil, fmt.Errorf("with names %q, a value the page %q doesn't take", name, page.Key)
+		}
+	}
+	if total > maxNoticeWith {
+		return nil, fmt.Errorf("with's values are at most %d characters together; these have %d", maxNoticeWith, total)
+	}
+	return &model.NoticeOpen{Key: page.Key, With: with}, nil
+}
+
 // plainText checks one of a notice's texts: given, at most max characters,
 // and plain — no control characters (but, where lines is set, line breaks)
 // and none of the formatting characters that turn the text around.
@@ -396,7 +614,9 @@ func noticeSub(raw string) (string, error) {
 
 // servableNotice is a stored notice as it is served: a link that does not
 // keep the link rule's shape, or an item id that is none, is left out — what
-// a client follows is checked on the way out as on the way in.
+// a client follows is checked on the way out as on the way in. A page is
+// checked on the way out against its addon's section as it is then, where the
+// notices are served (myNotices, pagesNow).
 func servableNotice(n model.Notice) model.Notice {
 	if n.Link != "" {
 		if info, err := parseSlotURL(n.Link); err == nil {

@@ -53,7 +53,7 @@ func (f *fakeNotices) PostNotice(_ context.Context, in store.NewNotice) (model.N
 	app := f.reg.apps[in.Addon]
 	n := model.Notice{
 		ID: fmt.Sprintf("%08x-0000-4000-8000-%012x", f.seq, f.seq), Addon: in.Addon, AddonTitle: app.Title, AddonIcon: app.Icon,
-		Title: in.Title, Body: in.Body, Link: in.Link, ItemID: in.ItemID, CreatedAt: noticeEpoch.Add(time.Duration(f.seq) * time.Second),
+		Title: in.Title, Body: in.Body, Link: in.Link, ItemID: in.ItemID, Open: in.Open, CreatedAt: noticeEpoch.Add(time.Duration(f.seq) * time.Second),
 	}
 	f.rows = append(f.rows, fakeNotice{Notice: n, sub: in.Sub})
 	// Keep the person's newest hundred.

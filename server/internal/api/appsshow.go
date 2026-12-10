@@ -39,6 +39,10 @@ type shower struct {
 	// details are the addon's pages for one thing, by key, which an open
 	// names: a value of its with is held to what the page takes.
 	details map[string]*Contribution
+	// values are the details' values decoded (valuesOf), by page key and
+	// value name, where one shower holds many values to the same pages; a
+	// value not among them is decoded where it is held.
+	values map[string]map[string]map[string]json.RawMessage
 }
 
 // answerAt is the value at a dotted path of an answer: "" is the answer itself.
@@ -368,7 +372,14 @@ func (s *shower) takes(key, name, v string) bool {
 		if p.Name != name {
 			continue
 		}
-		sent, ok := typed(p, v)
+		mapped, decoded := s.values[key][p.Name]
+		if !decoded {
+			var ok bool
+			if mapped, ok = valuesOf(p); !ok {
+				return false
+			}
+		}
+		sent, ok := typedBy(p, mapped, v)
 		if !ok {
 			return false
 		}

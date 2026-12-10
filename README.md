@@ -124,9 +124,9 @@ them and to nobody else, and forgets it.
 
 | route | who | what |
 |---|---|---|
-| `POST /api/portal/notices` | an installed addon's service account | `{sub, title, body, link?, itemId?}`: a notice for the person whose token subject is `sub`, from that addon — the token binds the addon, and a body that names one is refused |
-| `POST /api/portal/me/notices` | a person | `{addon, title, body, link?, itemId?}`: a notice for themselves, from an installed addon they name — for an addon that holds no credential; it reaches nobody else |
-| `GET /api/portal/me/notices` | a person | `{notices, unread}`: their own, newest first, each with the addon's `addonTitle` and `addonIcon` — never whom it is for |
+| `POST /api/portal/notices` | an installed addon's service account | `{sub, title, body, link?, itemId?, open?}`: a notice for the person whose token subject is `sub`, from that addon — the token binds the addon, and a body that names one is refused |
+| `POST /api/portal/me/notices` | a person | `{addon, title, body, link?, itemId?}`: a notice for themselves, from an installed addon they name — for an addon that holds no credential; it reaches nobody else, and names no page (`open` is refused) |
+| `GET /api/portal/me/notices` | a person | `{notices, unread}`: their own, newest first, each with the addon's `addonTitle` and `addonIcon`, and `open` (`null` for none) — never whom it is for |
 | `POST /api/portal/me/notices/{id}/read` | a person | one of theirs, read: `{unread}` |
 | `POST /api/portal/me/notices/read-all` | a person | all of theirs, read: `{read, unread}` |
 | `DELETE /api/portal/me/notices/{id}` | a person | one of theirs, deleted (`204`) |
@@ -149,6 +149,26 @@ a notice to oneself proves no addon sent it: whoever holds a person's bearer may
 installed addon, and it reaches that person only. an addon that tells someone something
 later — when their title is ready — posts with its service account (`zaentrum-addon`, the
 client named after the addon), whose token binds the addon.
+
+in place of a link, an addon's service account may name a page of its own the notice opens
+in the apps (chino, chapter 19, section 19.5.6): `open`, `{"key": …, "with": {…}}`, the key
+of a page for one thing — a `detail` contribution of the `extends.chino` its install
+accepted — with every value that page takes, by name, each as text, as an app sends it:
+`{"key": "title", "with": {"kind": "movie", "id": "4711"}}`. a key that names no page for
+one thing of that addon, a value left out, one the page doesn't take or of another type or
+not among its `values`, a value given as no text, one longer than 200 characters or with a
+control character, more than 8 values, values longer than 1,000 characters together, a
+value that would fill more than one segment of the page's path, and an `open` beside a
+`link` are `400`, with the reason, and nothing is stored (migration 023 keeps the page with
+the notice). each time the notices are served, the page is held again to the addon's
+section as it is then — the addons read once, each section decoded once, for the whole
+list: a notice whose page an upgrade removed, or that no longer takes its values, comes
+back with `open: null`, and so does every notice's while the addons can't be read, which
+the log says once; the notices are served all the same. the
+page needn't be approved or on when the notice is posted: whether it is offered to the
+person is the app's to look up when the notice is opened, in the list the routes for the
+apps answer it, and one it no longer finds there only marks the notice read. a person
+reads `open` with their notices, and chino-api passes it on to the apps.
 
 ## the pass
 

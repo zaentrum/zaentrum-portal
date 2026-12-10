@@ -14,9 +14,10 @@ import (
 
 // ─── Notices ─────────────────────────────────────────────────────────────────
 //
-// What an addon tells one person (migration 015). A row is its person's —
-// every read and change names the subject it is for, and finds nothing of
-// anyone else's — and its addon's: removing the addon removes its rows.
+// What an addon tells one person (migrations 015 and 023). A row is its
+// person's — every read and change names the subject it is for, and finds
+// nothing of anyone else's — and its addon's: removing the addon removes its
+// rows.
 
 // NoticesKept is how many notices a person keeps: their newest. An older one
 // goes when a new one comes.
@@ -42,9 +43,11 @@ type NewNotice struct {
 	Body   string
 	Link   string
 	ItemID string
+	// Open is the page of the addon's own it opens; nil for none (023).
+	Open *model.NoticeOpen
 }
 
-const noticeCols = `n.id::text, n.addon, a.title, a.icon, n.title, n.body, n.link, n.item_id, n.created_at, n.read_at`
+const noticeCols = `n.id::text, n.addon, a.title, a.icon, n.title, n.body, n.link, n.item_id, n.open_key, n.open_with, n.created_at, n.read_at`
 
 // noticeFrom joins the addon's app, which says what the notice is from. An
 // addon's key is its app's (008), so every notice has one.
@@ -53,8 +56,18 @@ const noticeFrom = `notices n JOIN apps a ON a.key = n.addon`
 // scanNotice reads a notice, its times in UTC: what every client is served
 // does not depend on the zone portal-api runs in.
 func scanNotice(r rowScanner) (model.Notice, error) {
-	var n model.Notice
-	err := r.Scan(&n.ID, &n.Addon, &n.AddonTitle, &n.AddonIcon, &n.Title, &n.Body, &n.Link, &n.ItemID, &n.CreatedAt, &n.ReadAt)
+	var (
+		n        model.Notice
+		openKey  string
+		openWith map[string]string
+	)
+	err := r.Scan(&n.ID, &n.Addon, &n.AddonTitle, &n.AddonIcon, &n.Title, &n.Body, &n.Link, &n.ItemID, &openKey, &openWith, &n.CreatedAt, &n.ReadAt)
+	if openKey != "" {
+		if openWith == nil {
+			openWith = map[string]string{}
+		}
+		n.Open = &model.NoticeOpen{Key: openKey, With: openWith}
+	}
 	n.CreatedAt = n.CreatedAt.UTC()
 	if n.ReadAt != nil {
 		at := n.ReadAt.UTC()
@@ -78,10 +91,17 @@ func (s *Store) PostNotice(ctx context.Context, in NewNotice) (model.Notice, int
 			return err
 		}
 		var id string
+		openKey, openWith := "", map[string]string{}
+		if in.Open != nil {
+			openKey = in.Open.Key
+			for name, v := range in.Open.With {
+				openWith[name] = v
+			}
+		}
 		err := tx.QueryRow(ctx, `
-			INSERT INTO notices (sub, addon, title, body, link, item_id, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
-			RETURNING id::text`, in.Sub, in.Addon, in.Title, in.Body, in.Link, in.ItemID).Scan(&id)
+			INSERT INTO notices (sub, addon, title, body, link, item_id, open_key, open_with, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
+			RETURNING id::text`, in.Sub, in.Addon, in.Title, in.Body, in.Link, in.ItemID, openKey, openWith).Scan(&id)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
 			return ErrNoAddon

@@ -378,16 +378,35 @@ func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path stri
 // an int is a whole number, sent as a number; a value with values is one of
 // those given, sent as it maps; ok false where it is none of these.
 func typed(p ContributionValue, in any) (any, bool) {
+	mapped, ok := valuesOf(p)
+	if !ok {
+		return nil, false
+	}
+	return typedBy(p, mapped, in)
+}
+
+// valuesOf is p's values decoded: the value given to the value sent; nil
+// where p has none, ok false where they are no such map.
+func valuesOf(p ContributionValue) (map[string]json.RawMessage, bool) {
+	if !given(p.Values) {
+		return nil, true
+	}
+	var mapped map[string]json.RawMessage
+	if json.Unmarshal(p.Values, &mapped) != nil || mapped == nil {
+		return nil, false
+	}
+	return mapped, true
+}
+
+// typedBy is typed with p's values decoded already (valuesOf), for a caller
+// that holds many values to them.
+func typedBy(p ContributionValue, mapped map[string]json.RawMessage, in any) (any, bool) {
 	v, ok := givenAs(p, in)
 	if !ok {
 		return nil, false
 	}
-	if !given(p.Values) {
+	if mapped == nil {
 		return v, true
-	}
-	var mapped map[string]json.RawMessage
-	if json.Unmarshal(p.Values, &mapped) != nil {
-		return nil, false
 	}
 	sent, ok := mapped[sentText(v)]
 	if !ok {
@@ -446,11 +465,10 @@ func fitsSegment(v string) bool {
 }
 
 // pathValue reports whether a declared value goes into a segment of path:
-// in says path, or says nothing and path names it.
+// wherever path names it, whatever its in says, as filled fills every
+// placeholder of a path — a value declared in the query whose name the path
+// also holds fills that segment too.
 func pathValue(p ContributionValue, path string) bool {
-	if p.In != "" && p.In != "path" {
-		return false
-	}
 	path, _, _ = strings.Cut(path, "?")
 	for _, m := range pathPlaceholder.FindAllStringSubmatch(path, -1) {
 		if m[1] == p.Name {
