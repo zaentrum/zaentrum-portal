@@ -568,13 +568,15 @@ func TestRC19C4OnePictureHasOneAddress(t *testing.T) {
 	if seal("user-other", at) == one || seal("user-viewer", at.Add(time.Hour)) == one {
 		t.Error("another person's, or the next hour's, is the same address")
 	}
+	// The seals are opened on the test's clock, not the day the test runs: on
+	// the real clock this one ended on 8 December 2026.
+	e.api.pass.WithClock(func() time.Time { return at })
 	if s, err := e.api.pass.OpenPicture(one); err != nil || time.Unix(s.Exp, 0).UTC() != time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC) {
 		t.Errorf("it ends %v (%v), 24 hours on rounded down to the hour", time.Unix(s.Exp, 0).UTC(), err)
 	}
 
 	// The reviewer's probe: one viewer's 100,000 seals of one picture are one
 	// address, refused past its ten; another person's first picture loads.
-	e.api.pass.WithClock(func() time.Time { return at })
 	// The limiters on the same still clock: however long the fetches take,
 	// no bucket refills.
 	still := func() time.Time { return at }
