@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -118,8 +119,10 @@ func (a *API) RunAddonRegistration(ctx context.Context) {
 	}
 }
 
-// syncChartAddons is one pass of the loop.
+// syncChartAddons is one pass of the loop. A fault in it ends the pass, not
+// portal-api; a fault in one addon's registration is that addon's alone.
 func (a *API) syncChartAddons(ctx context.Context) {
+	defer survived("addons: a pass of the registration of chart addons")
 	items, err := a.charts.ChartAddons(ctx)
 	if err != nil {
 		// No resource type, no permission or no answer: nothing to register
@@ -142,11 +145,31 @@ func (a *API) syncChartAddons(ctx context.Context) {
 			return
 		}
 		if step.unregister {
-			a.unregisterChartAddon(ctx, step.name)
+			a.unregisterOne(ctx, step.name)
 			continue
 		}
-		a.setRegistrationError(ctx, step.name, a.registerChartAddon(ctx, byName[step.name]))
+		a.setRegistrationError(ctx, step.name, a.registerOne(ctx, byName[step.name]))
 	}
+}
+
+// registerOne registers one chart addon under its own recovery: a fault in
+// reading or planning its manifest counts as its registration error, logged
+// with the stack, and the other addons go on.
+func (a *API) registerOne(ctx context.Context, ca operator.ChartAddon) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			log.Printf("addons: the registration of %q stopped on a fault, and the other addons go on: %q at %q",
+				ca.Name, fmt.Sprint(fault), string(debug.Stack()))
+			err = &registrationFault{fault: fmt.Sprint(fault)}
+		}
+	}()
+	return a.registerChartAddon(ctx, ca)
+}
+
+// unregisterOne unregisters one chart addon under its own recovery.
+func (a *API) unregisterOne(ctx context.Context, name string) {
+	defer survived(fmt.Sprintf("addons: the unregistration of %q", name))
+	a.unregisterChartAddon(ctx, name)
 }
 
 // reservedPrimaries are names a chart may not give its primary Service: in the

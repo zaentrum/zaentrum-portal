@@ -691,6 +691,7 @@ func (a *API) RunNoticeSweep(ctx context.Context) {
 
 // sweepNotices deletes the notices past their retention, once.
 func (a *API) sweepNotices(ctx context.Context) {
+	defer survived("notices: a sweep of the notices past their retention")
 	retention := a.noticeRetention()
 	n, err := a.notices.SweepNotices(ctx, a.clock().Add(-retention))
 	switch {

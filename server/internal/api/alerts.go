@@ -321,6 +321,7 @@ func (a *API) sweepAlerts(ctx context.Context) {
 	if a.alerts == nil {
 		return
 	}
+	defer survived("alerts: a sweep of the alerts past their keeping")
 	n, err := a.alerts.SweepAlerts(ctx, a.clock().Add(-alerts.Kept))
 	switch {
 	case err != nil && ctx.Err() == nil:

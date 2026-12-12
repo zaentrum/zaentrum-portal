@@ -212,6 +212,7 @@ func (a *API) mailAlerts(ctx context.Context) {
 	if a.alerts == nil {
 		return
 	}
+	defer survived("alerts: a look at the alerts' mails")
 	list, err := a.alerts.AlertsMailDue(ctx, a.clock(), alertMailBatch)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -224,7 +225,11 @@ func (a *API) mailAlerts(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		a.mailAlert(ctx, env, al)
+		// A fault in one alert's mail is that alert's alone.
+		func() {
+			defer survived(fmt.Sprintf("alerts: the mail of the alert %q", al.ID))
+			a.mailAlert(ctx, env, al)
+		}()
 	}
 }
 

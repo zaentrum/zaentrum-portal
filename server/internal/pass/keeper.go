@@ -9,8 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -122,11 +124,23 @@ func (k *Keeper) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := k.Load(ctx); err != nil && ctx.Err() == nil {
+			if err := k.reload(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("pass: reading the key again: %v", err)
 			}
 		}
 	}
+}
+
+// reload is one Load of Run's: it runs beside the requests, where nothing
+// else would catch a fault, so a fault in it ends that read — the key in use
+// stays — and not portal-api.
+func (k *Keeper) reload(ctx context.Context) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("the read stopped on a fault, and the key in use stays: %q at %q", fmt.Sprint(fault), string(debug.Stack()))
+		}
+	}()
+	return k.Load(ctx)
 }
 
 // Has reports whether the keeper has a key to sign passes with.
