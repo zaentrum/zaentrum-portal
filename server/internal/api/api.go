@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -663,12 +664,27 @@ func (a *API) patchApp(w http.ResponseWriter, r *http.Request) {
 // deleteApp deletes an app and its tiles — never a core app, which the
 // platform stands on: it can be disabled instead.
 func (a *API) deleteApp(w http.ResponseWriter, r *http.Request) {
-	key := chi.URLParam(r, "key")
+	key := appKeyOfPath(r)
 	if app, err := a.reg.GetApp(r.Context(), key); err == nil && app.Core {
 		http.Error(w, coreRefusal("app", key, "disable it instead"), http.StatusConflict)
 		return
 	}
 	a.handleDelete(w, a.reg.DeleteApp(r.Context(), key), "app", key)
+}
+
+// appKeyOfPath is the app's key a route names, decoded. The router matches
+// a path that holds an escaped '/' on the path as it was sent, and its key is
+// then still escaped: "a%2Fb" for the key "a/b". Such a key breaks the rule
+// of a key (R.C29), and is decoded here so that an admin can delete an app
+// kept from before under it. Any other path the router read decoded already.
+func appKeyOfPath(r *http.Request) string {
+	key := chi.URLParam(r, "key")
+	if r.URL.RawPath != "" {
+		if decoded, err := url.PathUnescape(key); err == nil {
+			return decoded
+		}
+	}
+	return key
 }
 
 // coreRefusal says why a core entry stays.

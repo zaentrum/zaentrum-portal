@@ -94,3 +94,28 @@ func TestAnAddonWhoseKeyBreaksTheRuleIsCalledByNoRoute(t *testing.T) {
 		t.Errorf("the addon was called: %+v", calls)
 	}
 }
+
+// #23, after the review: an admin deletes an app kept from before whatever
+// its key holds — a '/' among it, which a path names escaped — and a key that
+// holds to the rule is deleted as before.
+func TestAnAdminDeletesAnAppWhateverItsKeyHolds(t *testing.T) {
+	e := audienceEnv(t)
+	for key, path := range map[string]string{
+		"a/b":    "/api/portal/apps/a%2Fb",
+		"a/b/c":  "/api/portal/apps/a%2Fb%2Fc",
+		"a%2Fb":  "/api/portal/apps/a%252Fb",
+		"a b":    "/api/portal/apps/a%20b",
+		"100%":   "/api/portal/apps/100%25",
+		"sample": "/api/portal/apps/sample",
+		"café/x": "/api/portal/apps/caf%C3%A9%2Fx",
+	} {
+		e.store.apps[key] = model.App{Key: key, Title: key, Enabled: true}
+		rec := e.do(adminPortal, http.MethodDelete, path, nil)
+		if rec.Code >= 300 {
+			t.Errorf("DELETE %s: %d %s", path, rec.Code, rec.Body)
+		}
+		if _, kept := e.store.apps[key]; kept {
+			t.Errorf("the app %q is kept after DELETE %s", key, path)
+		}
+	}
+}
