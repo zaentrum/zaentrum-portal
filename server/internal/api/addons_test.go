@@ -286,3 +286,20 @@ func TestOwnsTile(t *testing.T) {
 		}
 	}
 }
+
+// #35: a manifest's slot row is held to the bound of a URL as it is stored,
+// made absolute on the portal's origin.
+func TestPlanAddonHoldsASlotURLToItsBoundOnceAbsolute(t *testing.T) {
+	manifest := func(path string) Descriptor {
+		return decodeManifest(t, `{"service":"tool","kind":"addon","ui":{"slots":[{"key":"hint","slot":"search.empty","label":"open","url":"`+path+`"}]}}`)
+	}
+	path := "/" + strings.Repeat("a", maxSlotURL-len(own))
+	if _, err := planAddon("http://tool", manifest(path), "apps", own); err == nil ||
+		!strings.Contains(err.Error(), "ui.slots[0]: url is at most 2048 characters; this one has 2049 once made absolute on "+own) {
+		t.Errorf("a path too long once absolute = %v", err)
+	}
+	plan, err := planAddon("http://tool", manifest(path[:len(path)-1]), "apps", own)
+	if err != nil || len(plan.Rows) != 1 || len(plan.Rows[0].URL) != maxSlotURL {
+		t.Errorf("a path as long as it may be = %v", err)
+	}
+}

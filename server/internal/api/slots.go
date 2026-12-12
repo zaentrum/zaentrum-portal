@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
@@ -42,6 +43,35 @@ import (
 // slotMethod is the one method a slot action is sent with.
 const slotMethod = http.MethodPost
 
+// maxSlotURL bounds a slot URL, and so a notice's link, in characters: a URL,
+// generously, as a chart's reference is (maxChartRef). A row or a notice is
+// served to every app of a person, a hundred notices at once; a link of any
+// length could make one impossible to follow and push a person's list past
+// what chino-api reads of it. A path made absolute on the instance's origin
+// is held to it too (withOrigin).
+const maxSlotURL = 2048
+
+// slotURLLength refuses a URL past maxSlotURL, without echoing it.
+func slotURLLength(u string) error {
+	if n := utf8.RuneCountInString(u); n > maxSlotURL {
+		return fmt.Errorf("url is at most %d characters; this one has %d", maxSlotURL, n)
+	}
+	return nil
+}
+
+// withOrigin makes a checked path absolute on origin, and holds what that
+// comes to to maxSlotURL; an absolute URL stays as it is.
+func withOrigin(origin, u string) (string, error) {
+	if !strings.HasPrefix(u, "/") || origin == "" {
+		return u, nil
+	}
+	u = origin + u
+	if err := slotURLLength(u); err != nil {
+		return "", fmt.Errorf("%v once made absolute on %s", err, origin)
+	}
+	return u, nil
+}
+
 // slotURLInfo is a slot URL as written: trimmed, and the origin it names
 // when it is absolute ("" for a path).
 type slotURLInfo struct {
@@ -53,6 +83,9 @@ type slotURLInfo struct {
 // an absolute one names.
 func parseSlotURL(raw string) (slotURLInfo, error) {
 	u := strings.TrimSpace(raw)
+	if err := slotURLLength(u); err != nil {
+		return slotURLInfo{}, err
+	}
 	switch {
 	case u == "":
 		return slotURLInfo{}, errors.New("url is required")

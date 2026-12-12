@@ -462,8 +462,8 @@ func (a *API) checkNotice(r *http.Request, addon, sub string, in noticeText) (st
 		if link, err = slotURL(in.Link, originsOf(r, public)); err != nil {
 			return store.NewNotice{}, fmt.Errorf("link: %v", err)
 		}
-		if strings.HasPrefix(link, "/") && public != "" {
-			link = public + link
+		if link, err = withOrigin(public, link); err != nil {
+			return store.NewNotice{}, fmt.Errorf("link: %v", err)
 		}
 	}
 	item := strings.TrimSpace(in.ItemID)

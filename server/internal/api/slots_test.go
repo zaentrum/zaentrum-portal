@@ -28,6 +28,7 @@ var (
 		"  /portal/app/example  ",
 		"/portal/app/example?next=https://elsewhere.example", // a query is the destination's business
 		"/v%2e1/items", // an encoded dot inside a segment climbs nowhere
+		own + "/" + strings.Repeat("a", maxSlotURL-len(own)-1), // as long as a URL may be
 	}
 	slotURLsRefused = []struct{ url, mention string }{
 		{"", "required"},
@@ -57,6 +58,8 @@ var (
 		{"/api/portal/apps/example/./x", "'.'"},
 		{"https://media.example.org/api/portal/apps/x/../../addons", "'..'"},
 		{"/api/portal/apps/example%2f..%2faddons", "encoded '/'"},
+		{own + "/" + strings.Repeat("a", maxSlotURL-len(own)), "url is at most 2048 characters; this one has 2049"},
+		{"/" + strings.Repeat("ä", 3000), "url is at most 2048 characters; this one has 3001"},
 	}
 )
 

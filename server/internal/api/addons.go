@@ -602,8 +602,8 @@ func planAddon(proxyURL string, d Descriptor, spaceKey, origin string) (addonPla
 			if err != nil {
 				return addonPlan{}, invalid("ui.slots[%d]: %v", i, err)
 			}
-			if strings.HasPrefix(row.URL, "/") && origin != "" {
-				row.URL = origin + row.URL
+			if row.URL, err = withOrigin(origin, row.URL); err != nil {
+				return addonPlan{}, invalid("ui.slots[%d]: %v", i, err)
 			}
 			plan.Rows = append(plan.Rows, row)
 		}

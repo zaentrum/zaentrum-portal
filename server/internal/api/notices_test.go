@@ -550,6 +550,17 @@ func TestNoticeLinksAreSlotLinks(t *testing.T) {
 		t.Errorf("stored %d notices for %d links taken", len(e.notices.all()), len(slotURLsTaken))
 	}
 
+	// A path is held to the bound of a URL as it is stored too: made
+	// absolute on the instance's origin (#35).
+	long := "/" + strings.Repeat("a", maxSlotURL-len(own))
+	if rec := link(long); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "notice link: url is at most 2048 characters; this one has 2049 once made absolute on "+own) {
+		t.Errorf("a path too long once absolute = %d %s", rec.Code, rec.Body)
+	}
+	if rec := link(long[:len(long)-1]); rec.Code != http.StatusCreated || len(decodeAs[model.Notice](t, rec).Link) != maxSlotURL {
+		t.Errorf("a path as long as it may be = %d %s", rec.Code, rec.Body)
+	}
+
 	// An instance that does not know its origin takes paths only — and keeps
 	// them as paths.
 	e.kube.Remove("zaentrums", "zaentrum")
@@ -569,6 +580,7 @@ func TestNoticeReadsServeOnlyLinksThatObeyTheRules(t *testing.T) {
 		{Sub: "user-mia", Addon: "sample", Title: "javascript", Body: "b", Link: "javascript:alert(document.cookie)"},
 		{Sub: "user-mia", Addon: "sample", Title: "protocol-relative", Body: "b", Link: "//elsewhere.example/x"},
 		{Sub: "user-mia", Addon: "sample", Title: "a path item", Body: "b", ItemID: "../../etc"},
+		{Sub: "user-mia", Addon: "sample", Title: "too long", Body: "b", Link: own + "/" + strings.Repeat("a", 5000)},
 		{Sub: "user-mia", Addon: "sample", Title: "fine", Body: "b", Link: "https://media.example.org/portal/app/sample", ItemID: "item-1"},
 	} {
 		if _, _, err := e.notices.PostNotice(context.Background(), n); err != nil {
@@ -579,7 +591,7 @@ func TestNoticeReadsServeOnlyLinksThatObeyTheRules(t *testing.T) {
 	for _, n := range e.listOf(mia).Notices {
 		got[n.Title] = n
 	}
-	if got["javascript"].Link != "" || got["protocol-relative"].Link != "" || got["a path item"].ItemID != "" {
+	if got["javascript"].Link != "" || got["protocol-relative"].Link != "" || got["a path item"].ItemID != "" || got["too long"].Link != "" {
 		t.Errorf("served %+v", got)
 	}
 	if f := got["fine"]; f.Link != "https://media.example.org/portal/app/sample" || f.ItemID != "item-1" || f.AddonTitle != "Sample Addon" || f.AddonIcon != "puzzle" {
