@@ -568,13 +568,19 @@ func (a *API) operatorReady(w http.ResponseWriter) bool {
 // audience names none of the caller's roles are left out, server-side.
 func (a *API) launchpad(w http.ResponseWriter, r *http.Request) {
 	var roles []string
-	if p, _ := auth.PrincipalFrom(r.Context()); p != nil {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if p != nil {
 		roles = p.Roles
 	}
 	lp, err := a.reg.Launchpad(r.Context(), roles)
 	if err != nil {
 		serverError(w, err)
 		return
+	}
+	// The settings space is for admins of the portal's own clients alone
+	// (H.C4): an admin signed in through another client gets none.
+	if p != nil && p.Admin {
+		lp = withSettings(lp)
 	}
 	writeJSON(w, http.StatusOK, lp)
 }
@@ -943,6 +949,10 @@ func (a *API) patchSpace(w http.ResponseWriter, r *http.Request) {
 // writeSpace stores a space and answers with it as stored — an audience the
 // request left out is the one kept.
 func (a *API) writeSpace(w http.ResponseWriter, r *http.Request, sp model.Space) {
+	if isSettingsKey(sp.Key) {
+		badRequest(w, settingsRefusal)
+		return
+	}
 	var err error
 	if sp.Audience, err = cleanAudience(sp.Audience); err != nil {
 		badRequest(w, "space "+err.Error())

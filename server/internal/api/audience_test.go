@@ -64,6 +64,9 @@ func TestLaunchpadShowsWhatTheCallerMaySee(t *testing.T) {
 		t.Errorf("a viewer through the portal sees %v", got)
 	}
 	want := []string{"apps/chino.open", "manage/katalog.catalog", "manage/katalog-manage.open"}
+	for _, tl := range settingsTiles {
+		want = append(want, "settings/"+tl.Key)
+	}
 	if got := launchpadKeys(t, e, adminPortal); !slices.Equal(got, want) {
 		t.Errorf("an admin sees %v, want %v", got, want)
 	}

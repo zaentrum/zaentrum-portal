@@ -1,0 +1,133 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/model"
+)
+
+// launchpadOf is the launchpad as claims are answered it.
+func launchpadOf(t *testing.T, e *tokenEnv, claims map[string]any) model.Launchpad {
+	t.Helper()
+	rec := e.do(claims, http.MethodGet, "/api/portal/launchpad", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("launchpad = %d %s", rec.Code, rec.Body)
+	}
+	var lp model.Launchpad
+	if err := json.Unmarshal(rec.Body.Bytes(), &lp); err != nil {
+		t.Fatal(err)
+	}
+	return lp
+}
+
+func spaceKeysOf(lp model.Launchpad) []string {
+	var out []string
+	for _, sp := range lp.Spaces {
+		out = append(out, sp.Key)
+	}
+	return out
+}
+
+// H.C4: the launchpad answers an admin the settings space, last, with the
+// seven consoles in the specification's order, each opened inside the
+// portal, with no badge and no status.
+func TestHC4AnAdminIsAnsweredSettingsLastWithTheSevenConsoles(t *testing.T) {
+	e := audienceEnv(t)
+	lp := launchpadOf(t, e, adminPortal)
+	if got := spaceKeysOf(lp); !slices.Equal(got, []string{"apps", "manage", "settings"}) {
+		t.Fatalf("an admin's spaces are %v, want apps, manage, settings", got)
+	}
+	settings := lp.Spaces[len(lp.Spaces)-1]
+	if settings.Title != "settings" || settings.Order <= lp.Spaces[len(lp.Spaces)-2].Order {
+		t.Errorf("settings is %q at %d, after %d", settings.Title, settings.Order, lp.Spaces[len(lp.Spaces)-2].Order)
+	}
+	want := []struct{ title, description, href string }{
+		{"registry", "Apps, spaces, tiles and addons", "/portal/settings"},
+		{"people", "Accounts, invites and rating caps", "/portal/people"},
+		{"operator", "Instances, scaling and updates", "/portal/operator"},
+		{"logs", "Every container's logs, redacted", "/portal/logs"},
+		{"events", "The event bus and a live tail", "/portal/events"},
+		{"database", "Chosen tables, read-only", "/portal/database"},
+		{"export", "A support bundle, redacted", "/portal/export"},
+	}
+	if len(settings.Tiles) != len(want) {
+		t.Fatalf("settings has %d tiles, want %d: %+v", len(settings.Tiles), len(want), settings.Tiles)
+	}
+	keys := map[string]bool{}
+	for i, w := range want {
+		tl := settings.Tiles[i]
+		if tl.Title != w.title || tl.Description != w.description || tl.Href != w.href || tl.Open != "inline" ||
+			tl.External || tl.Disabled || tl.Badge != "" || tl.Status != "" || tl.Icon == "" || tl.Key == "" || keys[tl.Key] {
+			t.Errorf("tile %d is %+v, want %s %q at %s, inline, no badge or status", i, tl, w.title, w.description, w.href)
+		}
+		if i > 0 && tl.Order <= settings.Tiles[i-1].Order {
+			t.Errorf("tile %s is ordered %d after %d", tl.Title, tl.Order, settings.Tiles[i-1].Order)
+		}
+		keys[tl.Key] = true
+	}
+}
+
+// H.C4: a viewer, and an admin signed in through another client, are
+// answered no settings space.
+func TestHC4NoOneButAnAdminOfThePortalIsAnsweredSettings(t *testing.T) {
+	e := audienceEnv(t)
+	for name, claims := range map[string]map[string]any{
+		"a viewer": viewerMedia, "a viewer through the portal": viewerPortal, "an admin through another client": adminMedia,
+	} {
+		if got := spaceKeysOf(launchpadOf(t, e, claims)); slices.Contains(got, "settings") {
+			t.Errorf("%s is answered %v", name, got)
+		}
+	}
+}
+
+// H.C4: a space of the registry keyed settings, made before the key was
+// refused, gives an admin its tiles after the seven consoles, in one settings
+// space, and is a space like any other for anyone else.
+func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
+	e := audienceEnv(t)
+	e.store.spaces["settings"] = model.Space{Key: "settings", Title: "my settings", Order: 5, Audience: []string{}}
+	e.store.tiles["chino.settings"] = model.Tile{Key: "chino.settings", AppKey: "chino", SpaceKey: "settings", Title: "mine", Enabled: true, Audience: []string{}}
+	lp := launchpadOf(t, e, adminPortal)
+	if got := spaceKeysOf(lp); !slices.Equal(got, []string{"apps", "manage", "settings"}) {
+		t.Fatalf("an admin's spaces are %v, want one settings, last", got)
+	}
+	tiles := lp.Spaces[2].Tiles
+	if len(tiles) != 8 || tiles[7].Key != "chino.settings" || tiles[0].Title != "registry" {
+		t.Errorf("settings' tiles are %+v, want the seven consoles and then the registry's", tiles)
+	}
+	if got := tileKeysOf(launchpadOf(t, e, viewerPortal)); !slices.Contains(got, "settings/chino.settings") {
+		t.Errorf("a viewer is answered %v, want the registry's space settings as any other", got)
+	}
+}
+
+// H.C4: the registry refuses to write a space keyed settings, in any case,
+// by POST or by PATCH, with the sentence of Words, and writes nothing.
+func TestHC4TheRegistryRefusesTheKeySettings(t *testing.T) {
+	e := audienceEnv(t)
+	e.store.spaces["settings"] = model.Space{Key: "settings", Title: "old", Order: 5, Audience: []string{}}
+	for _, c := range []struct {
+		method, path string
+		body         map[string]any
+	}{
+		{http.MethodPost, "/api/portal/spaces", map[string]any{"key": "settings", "title": "settings"}},
+		{http.MethodPost, "/api/portal/spaces", map[string]any{"key": "Settings", "title": "mine"}},
+		{http.MethodPost, "/api/portal/spaces", map[string]any{"key": " settings ", "title": "mine"}},
+		{http.MethodPatch, "/api/portal/spaces/settings", map[string]any{"title": "renamed"}},
+		{http.MethodPatch, "/api/portal/spaces/SETTINGS", map[string]any{"title": "renamed"}},
+	} {
+		rec := e.do(adminPortal, c.method, c.path, c.body)
+		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != "settings is the portal's own space. Choose another key." {
+			t.Errorf("%s %s %v = %d %q", c.method, c.path, c.body, rec.Code, rec.Body)
+		}
+	}
+	if got := e.store.spaces["settings"]; got.Title != "old" || len(e.store.spaces) != 4 {
+		t.Errorf("a refused write wrote: %+v, %d spaces", got, len(e.store.spaces))
+	}
+	if rec := e.do(adminPortal, http.MethodPost, "/api/portal/spaces", map[string]any{"key": "setting", "title": "setting"}); rec.Code != http.StatusOK {
+		t.Errorf("another key = %d %s", rec.Code, rec.Body)
+	}
+}
