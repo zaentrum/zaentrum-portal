@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Language, Portal, SpacesBar, Tile, TileGroup, Text, Spinner } from '@nalet/design-system';
+import { Language, Portal, SpacesBar, Tile, TileGroup, Text } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { Me } from './lib/api';
 import { useLaunchpad } from './lib/launchpad';
+import { Loading } from './home/Loading';
 import { adminElsewhere } from './lib/access';
 import { resolveIcon } from './lib/icons';
 import { searchWords, wordsIn } from './lib/search';
@@ -121,11 +122,7 @@ export function Launchpad({
       {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
       {failed && <p style={{ color: 'var(--signal-red, #F85149)' }}>couldn’t load your launchpad: {failed}</p>}
-      {!spaces && !failed && (
-        <div className="lp__state">
-          <Spinner /> <Text variant="muted">loading your launchpad…</Text>
-        </div>
-      )}
+      {!spaces && !failed && <Loading />}
 
       {/* One space: the design system's home page, with the space's name as
           its title, the page's main heading, and no search box of its own:

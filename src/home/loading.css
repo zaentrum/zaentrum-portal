@@ -1,0 +1,17 @@
+/* The home page's loading blocks (H.C14, figure 13): a space's title and its
+   tiles, in the shapes and the grid the page draws them in, on the design
+   system's raised surface. They hold still. */
+.lp-loading__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 24px);
+}
+.lp-loading__title {
+  inline-size: 8.25rem;
+  block-size: 1.5rem;
+  background: var(--surface-2);
+}
+.lp-loading__tile {
+  block-size: 7rem;
+  background: var(--surface-2);
+}
