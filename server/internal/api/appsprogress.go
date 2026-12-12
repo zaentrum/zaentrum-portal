@@ -194,6 +194,10 @@ func progressValue(v any, path string, limit float64) (float64, json.Number, boo
 	return f, n, true
 }
 
+// maxWholeExponent bounds the exponent whole counts with, so that adding
+// the digits of an answer of answerBound bytes never overflows.
+const maxWholeExponent = 1 << 30
+
 // whole reports whether the number n, as JSON writes it, is a whole number:
 // told from its digits, not from the float it is read as, which loses a
 // fraction near the largest whole numbers.
@@ -206,8 +210,14 @@ func whole(n json.Number) bool {
 	exp := 0
 	if e != "" {
 		var err error
-		if exp, err = strconv.Atoi(e); err != nil {
-			return false // an exponent too large to read: past any limit, or a fraction
+		exp, err = strconv.Atoi(e)
+		switch {
+		case err != nil, exp < -maxWholeExponent:
+			// An exponent too large to read, or so low that no answer has the
+			// digits to make it whole: past any limit, or a fraction.
+			return false
+		case exp > maxWholeExponent:
+			return true // past any limit, and left out as that
 		}
 	}
 	if i := strings.IndexByte(s, '.'); i >= 0 {
@@ -254,8 +264,8 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 	// The episodes take the size's place: a show's are counted, not weighed.
 	episodes := false
 	if e := p.Episodes; e != nil {
-		there, okThere := progressNumber(v, e.Done, maxProgressEpisodes)
-		of, okOf := progressNumber(v, e.Of, maxProgressEpisodes)
+		there, okThere := progressWhole(v, e.Done, maxProgressEpisodes)
+		of, okOf := progressWhole(v, e.Of, maxProgressEpisodes)
 		okOf = okOf && of >= 1 // "0 of 0" counts nothing
 		if okThere && okOf {
 			out["episodes"] = map[string]any{"done": there, "of": of}
