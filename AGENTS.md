@@ -28,12 +28,16 @@ the tarball in `vendor/`, not from a registry.
 
 ## Test
 
-As `.github/workflows/build.yml` runs them, in its jobs `build` and `server`:
+As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser` and `server`:
 
 ```sh
 npm ci --no-audit --no-fund && npm run build && npm test   # node --test src/lib/*.test.ts
+npx playwright install chromium && npm run test:browser     # browser/*.spec.ts, against the harness
 cd server && go build ./... && go vet ./... && go test ./...
 ```
+
+`npm run test:browser` starts the harness's mock and page itself (see Run it), on ports
+8891 and 8892; `BROWSER_MOCK_PORT` and `BROWSER_PORT` move them.
 
 The store's tests (`server/internal/store`) run the migrations and statements against a
 disposable Postgres named by `PORTAL_TEST_DATABASE_URL`, and drop the registry's tables
