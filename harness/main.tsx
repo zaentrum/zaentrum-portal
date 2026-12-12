@@ -11,6 +11,7 @@ import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
 import { PORTAL_API, useMe } from '../src/lib/api';
 import { useConsoleSheet } from '../src/apps/consoleSheet';
+import { LaunchpadProvider } from '../src/lib/launchpad';
 
 // ?view=settings renders the registry console instead, ?view=launchpad the
 // launchpad with its setup checklist, ?view=people the People page,
@@ -53,7 +54,11 @@ const View =
   view === 'settings'
     ? SettingsConsole
     : view === 'launchpad'
-      ? () => <Launchpad me={{ username: 'harness', roles: [], isAdmin: true }} />
+      ? () => (
+          <LaunchpadProvider>
+            <Launchpad me={{ username: 'harness', roles: [], isAdmin: true }} />
+          </LaunchpadProvider>
+        )
       : view === 'people'
         ? PeoplePage
         : OperatorConsole;

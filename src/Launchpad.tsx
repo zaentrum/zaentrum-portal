@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Language, Portal, SpacesBar, Tile, TileGroup, Text, Spinner } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { usePortalApi, type Launchpad as LaunchpadData, type Me } from './lib/api';
+import type { Me } from './lib/api';
+import { useLaunchpad } from './lib/launchpad';
 import { adminElsewhere } from './lib/access';
 import { resolveIcon } from './lib/icons';
 import { searchWords, wordsIn } from './lib/search';
@@ -33,9 +34,6 @@ export function Launchpad({
   // client the admin routes do not take has none, and the page says why.
   me: Me | null;
 }) {
-  const api = usePortalApi();
-  const [lp, setLp] = useState<LaunchpadData | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   const { pathname, key: arrival } = useLocation();
   const arrivedBy = useNavigationType();
   const search = useShellSearch();
@@ -43,15 +41,12 @@ export function Launchpad({
   const looking = words !== '';
   const page = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let live = true;
-    api<LaunchpadData>('/launchpad')
-      .then((d) => live && setLp(d))
-      .catch((e) => live && setErr(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
-  }, [api]);
+  // The answer the shell holds, asked for again each time the home page
+  // opens. The last request decides: one that failed shows why, as a page
+  // that never had an answer.
+  const { answer, error: err, reload } = useLaunchpad();
+  useEffect(reload, [reload]);
+  const lp = err ? null : answer;
 
   const isAdmin = !!me?.isAdmin;
   const elsewhere = adminElsewhere(me);

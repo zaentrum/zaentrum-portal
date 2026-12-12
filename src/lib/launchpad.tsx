@@ -1,0 +1,57 @@
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { usePortalApi, type Launchpad } from './api';
+
+// The launchpad's answer, held once at the shell's level: the person's spaces
+// and tiles, as portal-api answers GET /api/portal/launchpad. The home page,
+// the top bar's search and later the bar's name for a hosted app read the
+// same answer, so they never disagree.
+
+export interface LaunchpadAnswer {
+  // answer: the last one portal-api gave; null until the first.
+  answer: Launchpad | null;
+  // error: why the last request failed, or null.
+  error: string | null;
+  // reload asks portal-api, and is how a page that shows the answer says it
+  // wants a fresh one: the home page each time it opens, the search each
+  // time it starts. The answer held stays until the new one arrives; after a
+  // failure, error says why and answer is the one before.
+  reload: () => void;
+}
+
+const Answer = createContext<LaunchpadAnswer | null>(null);
+
+// LaunchpadProvider holds the answer. It asks portal-api only on reload, so a
+// page that never shows the spaces costs no request.
+export function LaunchpadProvider({ children }: { children: ReactNode }) {
+  const api = usePortalApi();
+  const [answer, setAnswer] = useState<Launchpad | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    if (!round) return;
+    let live = true;
+    api<Launchpad>('/launchpad')
+      .then((d) => {
+        if (!live) return;
+        setAnswer(d);
+        setError(null);
+      })
+      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [api, round]);
+
+  const reload = useCallback(() => setRound((n) => n + 1), []);
+  return <Answer.Provider value={{ answer, error, reload }}>{children}</Answer.Provider>;
+}
+
+// useLaunchpad is the answer the shell holds. It is used under a
+// LaunchpadProvider only: the shell is one, and the harness's views give one.
+export function useLaunchpad(): LaunchpadAnswer {
+  const held = useContext(Answer);
+  if (!held) throw new Error('useLaunchpad needs a LaunchpadProvider around it');
+  return held;
+}

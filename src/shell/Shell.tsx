@@ -7,6 +7,7 @@ import { Outlet, useHref, useLinkClickHandler, useLocation, useNavigate } from '
 import { useAuth } from 'react-oidc-context';
 import { bellWords } from '../lib/notices';
 import { HOME } from '../lib/spaces';
+import { LaunchpadProvider } from '../lib/launchpad';
 import { searchWords } from '../lib/search';
 import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from '../lib/topBar';
 import { useNoticesBell } from './NoticesBell';
@@ -41,6 +42,15 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
 // either way. The home page answers it with its tiles; every other page with
 // the bar's list under the field.
 export function Shell({ isAdmin }: { isAdmin: boolean }) {
+  // The launchpad's answer, held for everything the shell draws (P2).
+  return (
+    <LaunchpadProvider>
+      <Frame isAdmin={isAdmin} />
+    </LaunchpadProvider>
+  );
+}
+
+function Frame({ isAdmin }: { isAdmin: boolean }) {
   const auth = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();

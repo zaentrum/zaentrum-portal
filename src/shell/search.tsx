@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useEffect, useRef, useState }
 import type { KeyboardEvent } from 'react';
 import type { TopBarResultGroup, TopBarSearch } from '@nalet/design-system';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { usePortalApi, type Launchpad } from '../lib/api';
+import { useLaunchpad } from '../lib/launchpad';
 import { resolveIcon } from '../lib/icons';
 import { SEARCH_LABEL, found, wordsIn, type Findable } from '../lib/search';
 import { atHome, spacesOf, type HomeSpace } from '../lib/spaces';
@@ -109,23 +109,15 @@ function resultOf(space: HomeSpace, tile: Findable, navigate: ReturnType<typeof 
   return { id, label: tile.title, icon, href: tile.href };
 }
 
-// useSpacesFor is the person's spaces, for the list under the field: asked of
-// portal-api each time the search starts on a page that isn't the home page,
-// so that the list holds what the home page would. Undefined until the first
-// answer; a list that couldn't be loaded is no space of the registry's, as on
-// the home page.
+// useSpacesFor is the person's spaces, for the list under the field: the
+// answer the shell holds, asked for again each time the search starts on a
+// page that isn't the home page, so that the list holds what the home page
+// would. Undefined until the first answer; a list that couldn't be loaded is
+// no space of the registry's, as on the home page.
 function useSpacesFor(isAdmin: boolean, wanted: boolean): HomeSpace[] | undefined {
-  const api = usePortalApi();
-  const [answer, setAnswer] = useState<{ lp: Launchpad | null } | null>(null);
+  const { answer, error, reload } = useLaunchpad();
   useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    api<Launchpad>('/launchpad')
-      .then((lp) => live && setAnswer({ lp }))
-      .catch(() => live && setAnswer((kept) => kept ?? { lp: null }));
-    return () => {
-      live = false;
-    };
-  }, [wanted, api]);
-  return answer ? spacesOf(answer.lp, isAdmin) : undefined;
+    if (wanted) reload();
+  }, [wanted, reload]);
+  return answer || error ? spacesOf(answer, isAdmin) : undefined;
 }
