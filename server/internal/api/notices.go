@@ -582,14 +582,15 @@ func (c *pageCheck) page(o noticeOpen) (*model.NoticeOpen, error) {
 }
 
 // plainText checks one of a notice's texts: given, at most max characters,
-// and plain — no control characters (but, where lines is set, line breaks),
-// none of the bidirectional formatting characters that turn the text or a
-// run of it around (unicode.Bidi_Control: the embeddings, overrides and
-// isolates, and the marks U+200E, U+200F and U+061C), and no line or
-// paragraph separator, which breaks a line as no line break of a notice's
-// does — as a declared text's rules have it (19.3.5).
+// and plain — no control characters (but, where lines is set, line breaks).
+// What would turn the text or a run of it around in the bell — a
+// bidirectional formatting character (unicode.Bidi_Control: the marks
+// U+200E, U+200F and U+061C, the embeddings, overrides and isolates) — and
+// a line or paragraph separator, which breaks a line as no line break of a
+// notice's does, are written as spaces (spaced): an addon relays a title as
+// it got it, and its notice is kept.
 func plainText(field, raw string, max int, lines bool) (string, error) {
-	s := strings.TrimSpace(raw)
+	s := strings.TrimSpace(spaced(raw))
 	if s == "" {
 		return "", fmt.Errorf("%s is required", field)
 	}
@@ -604,16 +605,21 @@ func plainText(field, raw string, max int, lines bool) (string, error) {
 				return "", fmt.Errorf("%s is plain text: no control characters but line breaks", field)
 			}
 			return "", fmt.Errorf("%s is plain text: no control characters or line breaks", field)
-		case isBidiControl(c):
-			return "", fmt.Errorf("%s is plain text: it holds a bidirectional formatting character", field)
-		case c == '\u2028' || c == '\u2029':
-			if lines {
-				return "", fmt.Errorf("%s is plain text: it holds a line or paragraph separator, and a line break is \\n", field)
-			}
-			return "", fmt.Errorf("%s is plain text: it holds a line or paragraph separator, and it is one line", field)
 		}
 	}
 	return s, nil
+}
+
+// spaced is a notice's text with each bidirectional formatting character and
+// each line or paragraph separator written as a space (#26). It is how a
+// text is stored, and how one stored before is served.
+func spaced(s string) string {
+	return strings.Map(func(r rune) rune {
+		if isBidiControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // isBidiControl: r is a bidirectional formatting character.
@@ -638,8 +644,10 @@ func noticeSub(raw string) (string, error) {
 // keep the link rule's shape, or an item id that is none, is left out — what
 // a client follows is checked on the way out as on the way in. A page is
 // checked on the way out against its addon's section as it is then, where the
-// notices are served (myNotices, pagesNow).
+// notices are served (myNotices, pagesNow). Its texts are spaced, as one is
+// stored now.
 func servableNotice(n model.Notice) model.Notice {
+	n.Title, n.Body = spaced(n.Title), spaced(n.Body)
 	if n.Link != "" {
 		if info, err := parseSlotURL(n.Link); err == nil {
 			n.Link = info.url

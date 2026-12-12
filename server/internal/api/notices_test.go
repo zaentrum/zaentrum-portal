@@ -464,29 +464,23 @@ func TestNoticeTextRules(t *testing.T) {
 		body    any
 		mention string
 	}{
-		"no title":                          {notice("user-mia", "title", "  "), "title is required"},
-		"no body":                           {notice("user-mia", "body", ""), "body is required"},
-		"a title of 81 characters":          {notice("user-mia", "title", strings.Repeat("ä", 81)), "title is at most 80 characters; this one has 81"},
-		"a body of 281 characters":          {notice("user-mia", "body", strings.Repeat("ä", 281)), "body is at most 280 characters; this one has 281"},
-		"a title of two lines":              {notice("user-mia", "title", "one\ntwo"), "no control characters or line breaks"},
-		"a body with a carriage return":     {notice("user-mia", "body", "one\r\ntwo"), "no control characters but line breaks"},
-		"a body with a bell":                {notice("user-mia", "body", "ding\a"), "no control characters"},
-		"a title turned around":             {notice("user-mia", "title", "abc\u202edcba"), "title is plain text: it holds a bidirectional formatting character"},
-		"a title isolated":                  {notice("user-mia", "title", "abc\u2067x\u2069"), "title is plain text: it holds a bidirectional formatting character"},
-		"a title with a left-to-right mark": {notice("user-mia", "title", "abc\u200edcba"), "title is plain text: it holds a bidirectional formatting character"},
-		"a body with a right-to-left mark":  {notice("user-mia", "body", "abc\u200fdcba"), "body is plain text: it holds a bidirectional formatting character"},
-		"a body with an Arabic letter mark": {notice("user-mia", "body", "abc\u061cdcba"), "body is plain text: it holds a bidirectional formatting character"},
-		"a title with a line separator":     {notice("user-mia", "title", "one\u2028two"), "title is plain text: it holds a line or paragraph separator, and it is one line"},
-		"a body with a paragraph separator": {notice("user-mia", "body", "one\u2029two"), `body is plain text: it holds a line or paragraph separator, and a line break is \n`},
-		"no person":                         {notice(""), "sub is required"},
-		"a person of spaces":                {notice("user mia"), "no token subject"},
-		"a person over 255 bytes":           {notice(strings.Repeat("u", 256)), "at most 255"},
-		"an item that is a path":            {notice("user-mia", "itemId", "../items/1"), "no catalog item's id"},
-		"an item over 128":                  {notice("user-mia", "itemId", strings.Repeat("a", 129)), "no catalog item's id"},
-		"an item with a space":              {notice("user-mia", "itemId", "item 1"), "no catalog item's id"},
-		"a title that is no string":         {map[string]any{"sub": "user-mia", "title": 7, "body": "b"}, "invalid json"},
-		"two objects":                       {`{"sub":"user-mia","title":"t","body":"b"}{"sub":"user-leo"}`, ""},
-		"a body too big to be one":          {notice("user-mia", "body", strings.Repeat("a", 9000)), "invalid json"},
+		"no title":                      {notice("user-mia", "title", "  "), "title is required"},
+		"no body":                       {notice("user-mia", "body", ""), "body is required"},
+		"a title of 81 characters":      {notice("user-mia", "title", strings.Repeat("ä", 81)), "title is at most 80 characters; this one has 81"},
+		"a body of 281 characters":      {notice("user-mia", "body", strings.Repeat("ä", 281)), "body is at most 280 characters; this one has 281"},
+		"a title of two lines":          {notice("user-mia", "title", "one\ntwo"), "no control characters or line breaks"},
+		"a body with a carriage return": {notice("user-mia", "body", "one\r\ntwo"), "no control characters but line breaks"},
+		"a body with a bell":            {notice("user-mia", "body", "ding\a"), "no control characters"},
+		"a title of marks alone":        {notice("user-mia", "title", "\u200e\u202e\u2028"), "title is required"},
+		"no person":                     {notice(""), "sub is required"},
+		"a person of spaces":            {notice("user mia"), "no token subject"},
+		"a person over 255 bytes":       {notice(strings.Repeat("u", 256)), "at most 255"},
+		"an item that is a path":        {notice("user-mia", "itemId", "../items/1"), "no catalog item's id"},
+		"an item over 128":              {notice("user-mia", "itemId", strings.Repeat("a", 129)), "no catalog item's id"},
+		"an item with a space":          {notice("user-mia", "itemId", "item 1"), "no catalog item's id"},
+		"a title that is no string":     {map[string]any{"sub": "user-mia", "title": 7, "body": "b"}, "invalid json"},
+		"two objects":                   {`{"sub":"user-mia","title":"t","body":"b"}{"sub":"user-leo"}`, ""},
+		"a body too big to be one":      {notice("user-mia", "body", strings.Repeat("a", 9000)), "invalid json"},
 	} {
 		rec := e.do(addonSample, http.MethodPost, "/api/portal/notices", c.body)
 		if name == "two objects" {
@@ -780,5 +774,44 @@ func TestServedNoticesSayWhereTheyAreFrom(t *testing.T) {
 	}
 	if empty := e.do(leo, http.MethodGet, "/api/portal/me/notices", nil); strings.TrimSpace(empty.Body.String()) != `{"notices":[],"unread":0}` {
 		t.Errorf("none = %s", empty.Body)
+	}
+}
+
+// #26: what would turn a line of the bell around, or break it — each
+// bidirectional formatting character, the marks U+200E, U+200F and U+061C
+// among them, and a line or paragraph separator — is written as a space in
+// a notice's title and body, and the notice is kept: an addon relays a
+// title as it got it. A notice stored before is served so too.
+func TestNoticeTextWritesDirectionMarksAsSpaces(t *testing.T) {
+	e := noticeEnv(t)
+	for name, c := range map[string]struct{ field, text, stored string }{
+		"a left-to-right mark":   {"title", "abc\u200edcba", "abc dcba"},
+		"a right-to-left mark":   {"body", "abc\u200fdcba", "abc dcba"},
+		"an Arabic letter mark":  {"body", "abc\u061cdcba", "abc dcba"},
+		"an override":            {"title", "abc\u202edcba", "abc dcba"},
+		"an embedding":           {"title", "abc\u202bdcba\u202c", "abc dcba"},
+		"an isolate":             {"title", "abc\u2067x\u2069", "abc x"},
+		"a line separator":       {"title", "one\u2028two", "one two"},
+		"a paragraph separator":  {"body", "one\u2029two", "one two"},
+		"marks at the ends":      {"title", "\u200fSintel\u200e", "Sintel"},
+		"a body's line break":    {"body", "one\ntwo\u2029three", "one\ntwo three"},
+		"Hebrew, as it is typed": {"title", "\u05e9\u05dc\u05d5\u05dd", "\u05e9\u05dc\u05d5\u05dd"},
+	} {
+		rec := e.do(addonSample, http.MethodPost, "/api/portal/notices", notice("user-mia", c.field, c.text))
+		if rec.Code != http.StatusCreated {
+			t.Errorf("%s: %d %s, want the notice kept", name, rec.Code, rec.Body)
+			continue
+		}
+		got := decodeAs[model.Notice](t, rec)
+		if stored := map[string]string{"title": got.Title, "body": got.Body}[c.field]; stored != c.stored {
+			t.Errorf("%s: stored %q, want %q", name, stored, c.stored)
+		}
+	}
+	// Stored before: served with spaces.
+	if _, _, err := e.notices.PostNotice(context.Background(), store.NewNotice{Sub: "user-leo", Addon: "sample", Title: "abc\u200fdcba", Body: "one\u2028two"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.listOf(leo).Notices; len(got) != 1 || got[0].Title != "abc dcba" || got[0].Body != "one two" {
+		t.Errorf("served %+v", got)
 	}
 }
