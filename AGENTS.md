@@ -82,6 +82,17 @@ at "sign-in failed": the sign-in service comes from `/api/config`, else `VITE_OI
 else `/auth/realms/zaentrum` on the page's origin. On the platform all of it is one origin,
 as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaentrum/blob/main/docs/reference-demo.md)).
 
+## A hosted console's stylesheet
+
+A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell
+links it while the console is open and takes it out when the person leaves
+(`src/apps/consoleSheet.ts`), so the shell's own pages never carry a console's styles. While
+a console is open its sheet comes after the shell's and wins a tie, also for the top bar:
+a console built on another version of the design system can restyle the bar on its own page,
+and only there, until the shell shares its one copy with its consoles (H.C21). The harness's
+`/app/<key>` is a stand-in that links the example addon's sheet the same way, without a
+remote's bundle.
+
 ## What the tests leave unchecked
 
 - The views: the front end's tests cover the functions in `src/lib`; the settings and operator

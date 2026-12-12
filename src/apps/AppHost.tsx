@@ -15,6 +15,7 @@ import {
   __federation_method_setRemote,
 } from 'virtual:__federation__';
 import { PORTAL_API } from '../lib/api';
+import { useConsoleSheet } from './consoleSheet';
 import './apphost.css';
 
 /** What an embeddable app's exposed console accepts from its host. */
@@ -94,16 +95,8 @@ export function AppHost() {
     };
   }, [base, key]);
 
-  // The app's stylesheet ships beside its bundle; the shell links it once.
-  useEffect(() => {
-    const href = `${base}embed/assets/console.css`;
-    if (document.querySelector(`link[data-app="${key}"]`)) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = href;
-    link.dataset.app = key;
-    document.head.appendChild(link);
-  }, [base, key]);
+  // The app's stylesheet, while the app is open (#10).
+  useConsoleSheet(base, key);
 
   if (error) return <Failure message={error} />;
 

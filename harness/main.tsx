@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import '@nalet/design-system/styles.css';
 import '../src/app.css';
 import { OperatorConsole } from '../src/operator/OperatorConsole';
@@ -9,7 +9,8 @@ import { Launchpad } from '../src/Launchpad';
 import { PeoplePage } from '../src/people/PeoplePage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
-import { useMe } from '../src/lib/api';
+import { PORTAL_API, useMe } from '../src/lib/api';
+import { useConsoleSheet } from '../src/apps/consoleSheet';
 
 // ?view=settings renders the registry console instead, ?view=launchpad the
 // launchpad with its setup checklist, ?view=people the People page,
@@ -21,6 +22,14 @@ const params = new URLSearchParams(location.search);
 const view = params.get('view');
 // The shell as the app mounts it: who is signed in decides what it and the
 // launchpad offer, and the consoles the harness can play are at their routes.
+// A hosted console as the shell mounts one at /app/<key>: the harness has no
+// federation to load a remote's bundle, so this stand-in takes its place and
+// links the console's stylesheet as AppHost does.
+const HostedConsole = () => {
+  const { key = '' } = useParams();
+  useConsoleSheet(`${PORTAL_API}/apps/${encodeURIComponent(key)}/`, key);
+  return <p className="harness-console" style={{ padding: 24 }}>the {key} console, hosted in the shell</p>;
+};
 const InShell = () => {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
@@ -34,6 +43,7 @@ const InShell = () => {
         <Route path="settings/*" element={<SettingsConsole />} />
         <Route path="operator/*" element={<OperatorConsole />} />
         <Route path="people/*" element={<PeoplePage />} />
+        <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
     </Routes>

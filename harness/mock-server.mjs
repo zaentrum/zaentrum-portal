@@ -1107,6 +1107,13 @@ createServer(async (req, res) => {
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
   }
+  // Through the app proxy: the example addon's console stylesheet. Like a
+  // console's own copy of the design system, it restyles a class the shell
+  // uses too: the home page's title turns red while the sheet is in the page.
+  if (pathname === '/api/portal/apps/example/embed/assets/console.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    return res.end('.harness-console, .nc-portal__title { color: rgb(255, 0, 0); }\n');
+  }
   // Through the app proxy: the example addon's setup endpoint.
   if (url.startsWith('/api/portal/apps/example/api/setup')) return json(res, 200, setupStatus);
   if (url.startsWith('/api/portal/apps/')) return json(res, 502, { error: 'app unreachable' });
