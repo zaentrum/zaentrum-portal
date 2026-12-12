@@ -302,7 +302,9 @@ func AssembleLaunchpad(spaces []model.Space, apps []model.App, tiles []model.Til
 		})
 	}
 
-	lp := model.Launchpad{}
+	// An account that may open no tile is answered an empty list, never null
+	// (H.C16).
+	lp := model.Launchpad{Spaces: []model.LaunchSpace{}}
 	for _, sp := range spaces {
 		ts := bySpace[sp.Key]
 		if len(ts) == 0 || !model.Visible(sp.Audience, roles) {

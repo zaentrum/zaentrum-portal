@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -217,6 +218,27 @@ func TestHC10ATileThatCantBeOpenedIsLeftOut(t *testing.T) {
 			if tl.Disabled || tl.Href == "" {
 				t.Errorf("%s/%s is answered disabled or without an address: %+v", sp.Key, tl.Key, tl)
 			}
+		}
+	}
+}
+
+// H.C16: an account that may open no tile is answered an empty list of
+// spaces, never null.
+func TestHC16NoTileToOpenIsAnEmptyList(t *testing.T) {
+	apps := []model.App{{Key: "chino", Enabled: true, BaseURL: "/chino/"}}
+	spaces := []model.Space{{Key: "apps", Order: 10}, {Key: "ops", Order: 20, Audience: []string{"ops"}}}
+	tiles := []model.Tile{{Key: "chino.ops", AppKey: "chino", SpaceKey: "ops", Enabled: true}}
+	for name, lp := range map[string]model.Launchpad{
+		"no space may be seen": AssembleLaunchpad(spaces, apps, tiles, []string{"zaentrum-user"}),
+		"an empty registry":    AssembleLaunchpad(nil, nil, nil, nil),
+		"spaces with no tiles": AssembleLaunchpad(spaces, apps, nil, []string{"ops"}),
+	} {
+		b, err := json.Marshal(lp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != `{"spaces":[]}` {
+			t.Errorf("%s: answered %s, want {\"spaces\":[]}", name, b)
 		}
 	}
 }
