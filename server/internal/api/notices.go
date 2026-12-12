@@ -556,6 +556,14 @@ func (c *pageCheck) page(o noticeOpen) (*model.NoticeOpen, error) {
 		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
 			return nil, fmt.Errorf("with[%q] holds a control character", p.Name)
 		}
+		// As a declared text (19.3.5): an app shows a value, and refuses one
+		// that could turn its line around or break it (#26).
+		if strings.IndexFunc(v, isBidiControl) >= 0 {
+			return nil, fmt.Errorf("with[%q] holds a bidirectional formatting character", p.Name)
+		}
+		if strings.ContainsAny(v, "\u2028\u2029") {
+			return nil, fmt.Errorf("with[%q] holds a line or paragraph separator", p.Name)
+		}
 		if !c.takes.takes(page.Key, p.Name, v) {
 			return nil, fmt.Errorf("with[%q] is no value the page %q takes", p.Name, page.Key)
 		}
@@ -574,8 +582,12 @@ func (c *pageCheck) page(o noticeOpen) (*model.NoticeOpen, error) {
 }
 
 // plainText checks one of a notice's texts: given, at most max characters,
-// and plain — no control characters (but, where lines is set, line breaks)
-// and none of the formatting characters that turn the text around.
+// and plain — no control characters (but, where lines is set, line breaks),
+// none of the bidirectional formatting characters that turn the text or a
+// run of it around (unicode.Bidi_Control: the embeddings, overrides and
+// isolates, and the marks U+200E, U+200F and U+061C), and no line or
+// paragraph separator, which breaks a line as no line break of a notice's
+// does — as a declared text's rules have it (19.3.5).
 func plainText(field, raw string, max int, lines bool) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -587,15 +599,25 @@ func plainText(field, raw string, max int, lines bool) (string, error) {
 	for _, c := range s {
 		switch {
 		case c == '\n' && lines:
-		case unicode.IsControl(c), c >= 0x202a && c <= 0x202e, c >= 0x2066 && c <= 0x2069:
+		case unicode.IsControl(c):
 			if lines {
 				return "", fmt.Errorf("%s is plain text: no control characters but line breaks", field)
 			}
 			return "", fmt.Errorf("%s is plain text: no control characters or line breaks", field)
+		case isBidiControl(c):
+			return "", fmt.Errorf("%s is plain text: it holds a bidirectional formatting character", field)
+		case c == '\u2028' || c == '\u2029':
+			if lines {
+				return "", fmt.Errorf("%s is plain text: it holds a line or paragraph separator, and a line break is \\n", field)
+			}
+			return "", fmt.Errorf("%s is plain text: it holds a line or paragraph separator, and it is one line", field)
 		}
 	}
 	return s, nil
 }
+
+// isBidiControl: r is a bidirectional formatting character.
+func isBidiControl(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }
 
 // noticeSub checks whom a notice is for: a token subject — given, at most 255
 // characters, no spaces or control characters.

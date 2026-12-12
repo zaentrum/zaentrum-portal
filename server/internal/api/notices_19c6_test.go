@@ -375,21 +375,32 @@ func TestRC19C6APathValueFillsOneSegment(t *testing.T) {
 // which the database can't keep, a line break, a tab, DEL, a C1 control —
 // is refused, 400, wherever it goes; and so is a value longer than 200
 // characters, the bound of a value an app hands over (19.3.2), and more
-// values than a page takes (19.3.5). 200 characters of any script are taken.
+// values than a page takes (19.3.5). As a declared text (19.3.5), a value
+// with a bidirectional formatting character — the marks U+200E, U+200F and
+// U+061C among them — or a line or paragraph separator is refused too, which
+// the web would refuse to open (#26). 200 characters of any script are
+// taken, and so is a text right to left.
 func TestRC19C6AValueIsPlainAndBounded(t *testing.T) {
 	e := thingsEnv(t)
 	for name, c := range map[string]struct {
 		with   map[string]any
 		reason string
 	}{
-		"U+0000":             {map[string]any{"slug": "s", "q": "a\x00b"}, `with["q"] holds a control character`},
-		"a line break":       {map[string]any{"slug": "s", "q": "a\nb"}, `with["q"] holds a control character`},
-		"a tab":              {map[string]any{"slug": "s", "q": "a\tb"}, `with["q"] holds a control character`},
-		"DEL":                {map[string]any{"slug": "s", "q": "a\x7fb"}, `with["q"] holds a control character`},
-		"a C1 control":       {map[string]any{"slug": "s", "q": "a\u0085b"}, `with["q"] holds a control character`},
-		"in the path":        {map[string]any{"slug": "a\x00b", "q": "x"}, `with["slug"] holds a control character`},
-		"201 characters":     {map[string]any{"slug": "s", "q": strings.Repeat("x", 201)}, `with["q"] is at most 200 characters; this one has 201`},
-		"201 of another one": {map[string]any{"slug": "s", "q": strings.Repeat("é", 201)}, `with["q"] is at most 200 characters; this one has 201`},
+		"U+0000":                {map[string]any{"slug": "s", "q": "a\x00b"}, `with["q"] holds a control character`},
+		"a line break":          {map[string]any{"slug": "s", "q": "a\nb"}, `with["q"] holds a control character`},
+		"a tab":                 {map[string]any{"slug": "s", "q": "a\tb"}, `with["q"] holds a control character`},
+		"DEL":                   {map[string]any{"slug": "s", "q": "a\x7fb"}, `with["q"] holds a control character`},
+		"a C1 control":          {map[string]any{"slug": "s", "q": "a\u0085b"}, `with["q"] holds a control character`},
+		"in the path":           {map[string]any{"slug": "a\x00b", "q": "x"}, `with["slug"] holds a control character`},
+		"turned around":         {map[string]any{"slug": "s", "q": "a\u202eb"}, `with["q"] holds a bidirectional formatting character`},
+		"a left-to-right mark":  {map[string]any{"slug": "s", "q": "a\u200eb"}, `with["q"] holds a bidirectional formatting character`},
+		"a right-to-left mark":  {map[string]any{"slug": "s", "q": "a\u200fb"}, `with["q"] holds a bidirectional formatting character`},
+		"an Arabic letter mark": {map[string]any{"slug": "s", "q": "a\u061cb"}, `with["q"] holds a bidirectional formatting character`},
+		"an isolate":            {map[string]any{"slug": "s", "q": "a\u2066b\u2069"}, `with["q"] holds a bidirectional formatting character`},
+		"a line separator":      {map[string]any{"slug": "s", "q": "a\u2028b"}, `with["q"] holds a line or paragraph separator`},
+		"a paragraph separator": {map[string]any{"slug": "s", "q": "a\u2029b"}, `with["q"] holds a line or paragraph separator`},
+		"201 characters":        {map[string]any{"slug": "s", "q": strings.Repeat("x", 201)}, `with["q"] is at most 200 characters; this one has 201`},
+		"201 of another one":    {map[string]any{"slug": "s", "q": strings.Repeat("é", 201)}, `with["q"] is at most 200 characters; this one has 201`},
 		"nine values": {map[string]any{"slug": "s", "q": "x", "a": "1", "b": "1", "c": "1", "d": "1", "e": "1", "f": "1", "g": "1"},
 			"with has 9 values, and a page takes 8 at the most"},
 	} {
@@ -401,7 +412,7 @@ func TestRC19C6AValueIsPlainAndBounded(t *testing.T) {
 	if got := e.notices.all(); len(got) != 0 {
 		t.Errorf("stored %+v", got)
 	}
-	for _, q := range []string{strings.Repeat("x", 200), strings.Repeat("é", 200), "‮", "<&>"} {
+	for _, q := range []string{strings.Repeat("x", 200), strings.Repeat("é", 200), "שלום עולם", "مرحبا", "<&>"} {
 		if rec := e.thing("thing", map[string]any{"slug": "s", "q": q}); rec.Code != http.StatusCreated {
 			t.Errorf("%d characters: %d %s", len([]rune(q)), rec.Code, rec.Body)
 		}
