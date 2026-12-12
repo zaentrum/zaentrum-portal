@@ -338,16 +338,18 @@ func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
 		out["title"] = c.Title
 	}
 	lang := personsLanguage(r)
-	read := func(rd *ContributionRead) (any, error) {
+	readFor := func(rd *ContributionRead, life func([]byte) time.Duration) (any, error) {
 		path, q, err := filled(rd.Path, c.Params, values, nil)
 		if err != nil {
 			return nil, err
 		}
-		return a.readAt(r, app, who.sub, who.role, lang, path, q, bound)
+		return a.readAt(r, app, who.sub, who.role, lang, path, q, bound, life)
 	}
+	// A row's own read shows cards, and no progress.
+	read := func(rd *ContributionRead) (any, error) { return readFor(rd, nil) }
 	var answer any
 	if c.Read != nil && !skip {
-		if answer, err = read(c.Read); err != nil {
+		if answer, err = readFor(c.Read, keptFor(&c.Show)); err != nil {
 			refuseApps(w, err)
 			return
 		}

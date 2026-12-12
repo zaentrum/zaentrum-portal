@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/auth/authtest"
 )
 
 // goodProgress is a progress that names every value a progress has (19.6):
@@ -395,5 +398,152 @@ func TestRC19C21AnAppIsGivenAPagesProgressAsNumbers(t *testing.T) {
 	e.get(viewerMedia, "/api/portal/contributions/chino/requests/title?kind=movie&id=4", &page)
 	if _, has := page["progress"]; has || page["title"] != "Tears of Steel" {
 		t.Errorf("a page with nothing on its way: %v", page)
+	}
+}
+
+// callsAt reads target as a viewer at each of the times after start, on
+// portal-api's clock, and answers how many of those reads reached the addon.
+func callsAt(t *testing.T, e *appsEnv, target string, start time.Time, at ...time.Duration) int {
+	t.Helper()
+	e.addon.seen()
+	for _, d := range at {
+		now := start.Add(d)
+		e.api.calls.now = func() time.Time { return now }
+		if rec := e.get(viewerMedia, target, nil); rec.Code != http.StatusOK {
+			t.Fatalf("GET %s at %v: %d %s", target, d, rec.Code, rec.Body)
+		}
+	}
+	return len(e.addon.seen())
+}
+
+// 19.C21, 19.4.7: an answer that carries a progress in the state active is
+// kept for 4 seconds, so a page that reads again every 5 seconds reaches the
+// addon each time; one without a progress, or whose progresses all wait or
+// failed, is kept 10 seconds, as before — on a list and on a page for one
+// thing alike, and for a contribution that declares no progress.
+func TestRC19C21AnAnswerWithAnActiveProgressIsKeptFourSeconds(t *testing.T) {
+	start := time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)
+	every5 := []time.Duration{0, 5 * time.Second, 10 * time.Second}
+	list := func(rows string) string { return `{"requests": [` + rows + `]}` }
+	const (
+		active  = `{"title": "Sintel", "step": "moving", "p": {"share": 62, "speed": 12000000}}`
+		waits   = `{"title": "Elephants Dream", "step": "stalled", "p": {"share": 62, "why": "waiting for a source"}}`
+		failed  = `{"title": "Tears of Steel", "step": "broke", "p": {"share": 38}}`
+		nothing = `{"title": "Spring", "step": "ready"}`
+		hidden  = `{"title": "HERO", "step": "moving", "p": {}}`
+	)
+	for _, c := range []struct {
+		name, answer string
+		calls        int
+	}{
+		{"an active progress", list(active), 3},
+		{"an active progress among others", list(nothing + "," + waits + "," + active), 3},
+		{"no progress", list(nothing), 2},
+		{"progresses that wait", list(waits + "," + nothing), 2},
+		{"a progress that failed", list(failed), 2},
+		{"a step that moves but no progress shown", list(hidden), 2},
+	} {
+		t.Run("a list: "+c.name, func(t *testing.T) {
+			e := progressEnv(t)
+			rawAnswer(e, "/api/requests", c.answer)
+			if n := callsAt(t, e, "/api/portal/contributions/chino/requests/mine", start, every5...); n != c.calls {
+				t.Errorf("read at 0, 5 and 10 seconds, the addon was asked %d times, want %d", n, c.calls)
+			}
+		})
+	}
+	for _, c := range []struct {
+		name, answer string
+		calls        int
+	}{
+		{"an active progress", `{"title": "Sintel", "step": "moving", "p": {"done": 1400000000, "speed": 12000000}}`, 3},
+		{"a progress that waits", `{"title": "Sintel", "step": "stalled", "p": {"share": 62}}`, 2},
+		{"no progress", `{"title": "Sintel", "step": "ready"}`, 2},
+	} {
+		t.Run("a page for one thing: "+c.name, func(t *testing.T) {
+			e := progressEnv(t)
+			rawAnswer(e, "/api/titles/movie/3", c.answer)
+			if n := callsAt(t, e, "/api/portal/contributions/chino/requests/title?kind=movie&id=3", start, every5...); n != c.calls {
+				t.Errorf("read at 0, 5 and 10 seconds, the addon was asked %d times, want %d", n, c.calls)
+			}
+		})
+	}
+	t.Run("a contribution that declares no progress", func(t *testing.T) {
+		e := newAppsEnv(t)
+		rawAnswer(e, "/api/requests", list(active))
+		if n := callsAt(t, e, "/api/portal/contributions/chino/requests/mine", start, every5...); n != 2 {
+			t.Errorf("read at 0, 5 and 10 seconds, the addon was asked %d times, want 2", n)
+		}
+	})
+}
+
+// 19.C21, 19.4.7: however often an app asks for a content whose progress is
+// active — every second, or many at once — portal-api asks the addon at most
+// once in 4 seconds for one person and one content; another person's reads
+// are theirs.
+func TestRC19C21AnActiveProgressAsksTheAddonAtMostOnceInFourSeconds(t *testing.T) {
+	e := progressEnv(t)
+	rawAnswer(e, "/api/requests", `{"requests": [{"title": "Sintel", "step": "moving", "p": {"share": 62}}]}`)
+	start := time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)
+	const mine = "/api/portal/contributions/chino/requests/mine"
+	var at []time.Duration
+	for ms := 0; ms < 12000; ms += 500 {
+		at = append(at, time.Duration(ms)*time.Millisecond)
+	}
+	// 24 reads over 12 seconds: at 0, 4 and 8 seconds the addon is asked.
+	if n := callsAt(t, e, mine, start, at...); n != 3 {
+		t.Errorf("24 reads in 12 seconds asked the addon %d times, want 3", n)
+	}
+	if n := callsAt(t, e, mine, start, 11999*time.Millisecond); n != 0 {
+		t.Errorf("a read 3.999 seconds after the last call asked the addon %d times", n)
+	}
+
+	// Many at once: one call.
+	later := start.Add(time.Hour)
+	e.api.calls.now = func() time.Time { return later }
+	e.addon.seen()
+	slow := make(chan struct{})
+	e.addon.answer("/api/requests", func(w http.ResponseWriter, _ *http.Request) {
+		<-slow
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"requests": [{"title": "Sintel", "step": "moving", "p": {"share": 63}}]}`))
+	})
+	done := make(chan int, 10)
+	for i := 0; i < 10; i++ {
+		go func() { done <- e.get(viewerMedia, mine, nil).Code }()
+	}
+	waitFor(t, func() bool { return len(e.addon.peek()) == 1 })
+	close(slow)
+	for i := 0; i < 10; i++ {
+		if code := <-done; code != http.StatusOK {
+			t.Errorf("a read at once: %d", code)
+		}
+	}
+	if n := len(e.addon.seen()); n != 1 {
+		t.Errorf("10 reads at once asked the addon %d times, want 1", n)
+	}
+
+	// Another person is asked for on their own.
+	other := authtest.Person("chino-web", "someone-else", "zaentrum-user")
+	if rec := e.get(other, mine, nil); rec.Code != http.StatusOK || len(e.addon.seen()) != 1 {
+		t.Errorf("another person's read is their own: %d", rec.Code)
+	}
+}
+
+// peek is what the stand-in addon received so far, left for seen.
+func (s *standIn) peek() []addonCallSeen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+// waitFor waits until ok holds, for 10 seconds at the most.
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("it never came")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

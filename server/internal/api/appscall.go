@@ -29,13 +29,18 @@ import (
 
 // The bounds of a call (19.4.7).
 const (
-	readBound        = 5 * time.Second
-	searchReadBound  = 3 * time.Second
-	actionBound      = 10 * time.Second
-	answerBound      = 256 << 10
-	readsAMinute     = 60
-	actionsAMinute   = 10
-	readKept         = 10 * time.Second
+	readBound       = 5 * time.Second
+	searchReadBound = 3 * time.Second
+	actionBound     = 10 * time.Second
+	answerBound     = 256 << 10
+	readsAMinute    = 60
+	actionsAMinute  = 10
+	readKept        = 10 * time.Second
+	// readKeptMoving is how long an answer that carries a progress in the
+	// state active is kept (19.C21): a page that shows a bar that moves reads
+	// again every 5 seconds, and is answered anew each time, but its addon is
+	// asked at most once in 4 seconds for one person and one content.
+	readKeptMoving   = 4 * time.Second
 	maxSearchWords   = 200
 	maxActionBody    = 16 << 10
 	keptBytes        = 16 << 20
@@ -218,18 +223,29 @@ func (s *slots) give(who string) {
 // callsOf is the key of one person's calls at one addon.
 func callsOf(sub, addon string) string { return sub + "\x00" + addon + "\x00" }
 
-// read answers the read key names: as kept, where it was made less than
-// readKept ago, else from the call it is waiting for, else from call. Two
+// read answers the read key names: as kept, where it was made less than its
+// life ago, else from the call it is waiting for, else from call. Two
 // contributions that name the same read with the same values, for one
 // person, are so one call. Only an answer is kept, never a failure, and not
-// one an action made old while it was read (forget).
-func (c *appsCalls) read(key string, call func() ([]byte, error)) ([]byte, error) {
+// one an action made old while it was read (forget). life says how long the
+// one who asks takes a kept answer to hold, readKept at the most and where
+// life is nil; it is asked of the answer kept, so that a contribution that
+// shows a bar that moves takes a shorter one than another that shares its
+// read.
+func (c *appsCalls) read(key string, life func(body []byte) time.Duration, call func() ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	c.expire()
 	if e, ok := c.kept[key]; ok {
-		body := e.Value.(*keptRead).body
-		c.mu.Unlock()
-		return body, nil
+		k := e.Value.(*keptRead)
+		holds := readKept
+		if life != nil {
+			holds = min(life(k.body), readKept)
+		}
+		if c.now().Sub(k.at) < holds {
+			c.mu.Unlock()
+			return k.body, nil
+		}
+		c.drop(e)
 	}
 	if f, ok := c.flight[key]; ok {
 		c.mu.Unlock()
@@ -353,11 +369,12 @@ func decodeAnswer(body []byte) (any, error) {
 
 // readAt makes a read at the addon app for the person sub, in their
 // language lang, of the path and query its values filled, within bound: once
-// in readKept for that person and that language, and within the person's
-// reads a minute at that addon.
-func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path string, q url.Values, bound time.Duration) (any, error) {
+// in readKept for that person and that language — or in the shorter time
+// life gives an answer (appsCalls.read) — and within the person's reads a
+// minute at that addon.
+func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path string, q url.Values, bound time.Duration, life func([]byte) time.Duration) (any, error) {
 	key := callsOf(sub, app.Key) + role + "\x00" + lang + "\x00" + path + "?" + q.Encode()
-	body, err := a.calls.read(key, func() ([]byte, error) {
+	body, err := a.calls.read(key, life, func() ([]byte, error) {
 		if ok, _ := a.calls.reads.Allow(callsOf(sub, app.Key)); !ok {
 			return nil, errTooMany
 		}

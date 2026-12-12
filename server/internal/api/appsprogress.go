@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // A progress (19.C21, chapter 19, 19.3.5 and 19.6) says how far something on
@@ -240,4 +241,53 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 		out["text"] = words
 	}
 	return out
+}
+
+// keptFor is how long an answer to show's read is kept for the page that
+// shows it (19.C21, 19.4.7): readKeptMoving where it carries a progress in
+// the state active, as the app reads such a page again every 5 seconds, and
+// readKept otherwise — a progress that waits or failed, or none. nil, readKept
+// always, for a template that has no progress or a show that declares none.
+func keptFor(show *ContributionShow) func([]byte) time.Duration {
+	switch {
+	case show.Template == "list" && show.Row != nil && show.Row.Progress != nil,
+		show.Template == "detail" && show.Progress != nil:
+	default:
+		return nil
+	}
+	return func(body []byte) time.Duration {
+		answer, err := decodeAnswer(body)
+		if err == nil && moving(show, answer) {
+			return readKeptMoving
+		}
+		return readKept
+	}
+}
+
+// moving reports whether the content show makes of answer carries a progress
+// in the state active: on one of the rows a list shows, or on the page.
+func moving(show *ContributionShow, answer any) bool {
+	var s shower
+	active := func(p map[string]any) bool { return p != nil && p["state"] == "active" }
+	if show.Template == "detail" {
+		return active(s.progress(show.Progress, answer))
+	}
+	rows, ok := rowsOf(answer, show.Items)
+	if !ok {
+		return false
+	}
+	shown := 0
+	for _, row := range rows {
+		if shown == maxListRows {
+			break
+		}
+		if !holds(show.When, row) {
+			continue
+		}
+		shown++
+		if active(s.progress(show.Row.Progress, row)) {
+			return true
+		}
+	}
+	return false
 }
