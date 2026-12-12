@@ -27,6 +27,19 @@ jobs:
       - name: container build (sanity)
         run: docker build -t zaentrum-portal:ci .
 
+  # The browser tests: the shell and its views in Chromium, against the
+  # harness's recorded answers.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
   server:
     runs-on: ubuntu-latest
     defaults:

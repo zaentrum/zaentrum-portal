@@ -21,11 +21,12 @@ export function wordsIn(typed: string): string {
 
 // What a screen reader hears while the search holds words, and the sentence
 // when nothing matches (section Words). The design system's home page says
-// the count and the sentence; the bar says the count over its list.
+// the count and the sentence; the bar says the count over its list, and
+// names the icon the search folds into on a phone as it names the field.
 const counted = { one: '{n} app matches', other: '{n} apps match' };
 export const searchWords: WordsOverride = {
   portal: { matches: counted, noMatch: 'No apps match “{query}”. Try another word.' },
-  topBar: { results: counted },
+  topBar: { results: counted, search: SEARCH_LABEL },
 };
 
 // A tile as the search reads it.

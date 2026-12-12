@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useEffect, useState } from 'react';
+import { createContext, createElement, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { TopBarResultGroup, TopBarSearch } from '@nalet/design-system';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -41,6 +41,7 @@ export function useSearch(isAdmin: boolean): {
   const navigate = useNavigate();
   const [words, setWords] = useState('');
   const [escapes, setEscapes] = useState(0);
+  const escaping = useRef(false);
   const home = atHome(pathname);
 
   // Another page, or the same one opened again, starts without words.
@@ -63,15 +64,20 @@ export function useSearch(isAdmin: boolean): {
   // Esc in a field that holds words on the home page: the design system's bar
   // empties it, and the home page brings back the space with the focus on its
   // first tile. Esc while a word is being composed belongs to the composing.
+  // The key is seen on its way to the field, and counted once the field is
+  // empty, so that the page draws the space before it moves the focus.
   const onKeyDownCapture = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== 'Escape' || e.nativeEvent.isComposing || !home || words === '') return;
-    if (!(e.target as HTMLElement).closest?.('[role="search"]')) return;
-    setEscapes((n) => n + 1);
+    escaping.current = e.key === 'Escape' && !e.nativeEvent.isComposing && home && words !== '' && !!(e.target as HTMLElement).closest?.('[role="search"]');
+  };
+  const onChange = (value: string) => {
+    setWords(value);
+    if (value === '' && escaping.current) setEscapes((n) => n + 1);
+    escaping.current = false;
   };
 
   return {
     value: { words, clear, escapes },
-    bar: { value: words, onChange: setWords, label: SEARCH_LABEL, results },
+    bar: { value: words, onChange, label: SEARCH_LABEL, results },
     onKeyDownCapture,
   };
 }
