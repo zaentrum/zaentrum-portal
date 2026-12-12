@@ -322,11 +322,13 @@ const (
 	maxPageRows      = 6
 	maxValues        = 8
 	// A progress's (19.C21): its text, its share, its time left, in seconds,
-	// and its episodes.
+	// its episodes, and its done, total and speed: whole numbers up to the
+	// largest whole number every app reads exactly, 2^53 - 1.
 	maxProgressText     = 40
 	maxProgressShare    = 100
 	maxProgressLeft     = 30 * 24 * 60 * 60
 	maxProgressEpisodes = 9999
+	maxProgressWhole    = 1<<53 - 1
 )
 
 // contributionKey is a contribution's key, and an action's: one word of

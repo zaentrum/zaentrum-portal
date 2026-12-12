@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -156,23 +157,65 @@ func (k *contributionCheck) progress(where string, p *ContributionProgress) {
 }
 
 // progressNumber is the value at path of v as a number an app is given: one
-// that is no number, is below 0 or is past limit (0 for none) is left out.
+// that is no number, is below 0 or is past limit is left out.
 func progressNumber(v any, path string, limit float64) (float64, bool) {
-	if strings.TrimSpace(path) == "" {
+	f, _, ok := progressValue(v, path, limit)
+	return f, ok
+}
+
+// progressWhole is the value at path of v as a whole number an app is given:
+// one that is no number, is a fraction, is below 0 or is past limit is left
+// out.
+func progressWhole(v any, path string, limit float64) (float64, bool) {
+	f, n, ok := progressValue(v, path, limit)
+	if !ok || !whole(n) {
 		return 0, false
+	}
+	return f, true
+}
+
+// progressValue is the value at path of v, a number from 0 to limit, and as
+// the addon wrote it.
+func progressValue(v any, path string, limit float64) (float64, json.Number, bool) {
+	if strings.TrimSpace(path) == "" {
+		return 0, "", false
 	}
 	n, ok := answerAt(v, path).(json.Number)
 	if !ok {
-		return 0, false
+		return 0, "", false
 	}
 	f, err := n.Float64()
 	switch {
-	case err != nil, f < 0, limit > 0 && f > limit:
-		return 0, false
+	case err != nil, f < 0, f > limit:
+		return 0, "", false
 	case f == 0:
-		return 0, true // never -0
+		return 0, n, true // never -0
 	}
-	return f, true
+	return f, n, true
+}
+
+// whole reports whether the number n, as JSON writes it, is a whole number:
+// told from its digits, not from the float it is read as, which loses a
+// fraction near the largest whole numbers.
+func whole(n json.Number) bool {
+	n = json.Number(strings.ToLower(string(n)))
+	s, e, _ := strings.Cut(strings.TrimPrefix(string(n), "-"), "e")
+	if strings.Trim(s, "0.") == "" {
+		return true // 0, with any exponent
+	}
+	exp := 0
+	if e != "" {
+		var err error
+		if exp, err = strconv.Atoi(e); err != nil {
+			return false // an exponent too large to read: past any limit, or a fraction
+		}
+	}
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		exp -= len(s) - i - 1
+		s = s[:i] + s[i+1:]
+	}
+	digits := strings.TrimRight(s, "0")
+	return exp+len(s)-len(digits) >= 0
 }
 
 // progress is a progress as an app is given it, from v, a list's row or a
@@ -213,14 +256,15 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 	if e := p.Episodes; e != nil {
 		there, okThere := progressNumber(v, e.Done, maxProgressEpisodes)
 		of, okOf := progressNumber(v, e.Of, maxProgressEpisodes)
+		okOf = okOf && of >= 1 // "0 of 0" counts nothing
 		if okThere && okOf {
 			out["episodes"] = map[string]any{"done": there, "of": of}
 			episodes = true
 		}
 	}
 	if !episodes {
-		done, okDone := progressNumber(v, p.Done, 0)
-		total, okTotal := progressNumber(v, p.Total, 0)
+		done, okDone := progressWhole(v, p.Done, maxProgressWhole)
+		total, okTotal := progressWhole(v, p.Total, maxProgressWhole)
 		// Done more than total leaves out the size.
 		if !(okDone && okTotal && done > total) {
 			if okDone {
@@ -231,7 +275,7 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 			}
 		}
 	}
-	if speed, ok := progressNumber(v, p.Speed, 0); ok {
+	if speed, ok := progressWhole(v, p.Speed, maxProgressWhole); ok {
 		out["speed"] = speed
 	}
 	if left, ok := progressNumber(v, p.Left, maxProgressLeft); ok {

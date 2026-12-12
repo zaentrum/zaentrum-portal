@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,7 +318,15 @@ func TestRC19C21AnAppIsGivenARowsProgressAsNumbers(t *testing.T) {
 	  {"title": "past the limits", "p": {"share": 0, "left": 2592001, "there": 10000, "of": 8, "done": 5, "total": 10}},
 	  {"title": "at the limits", "p": {"share": 100, "left": 2592000, "there": 9999, "of": 9999}},
 	  {"title": "words", "step": "sideways", "p": {"share": 1E1, "why": `+string(whyJSON)+`}},
-	  {"title": "below 0", "p": {"share": -0, "done": -1, "total": -5, "speed": -3, "left": -1, "there": -1, "of": 8}}
+	  {"title": "below 0", "p": {"share": -0, "done": -1, "total": -5, "speed": -3, "left": -1, "there": -1, "of": 8}},
+	  {"title": "episodes of past the limit", "p": {"there": 3, "of": 10000, "done": 5, "total": 10}},
+	  {"title": "0 of 0 episodes", "p": {"there": 0, "of": 0, "done": 5, "total": 10}},
+	  {"title": "0 of 1 episode", "p": {"there": 0, "of": 1}},
+	  {"title": "the largest whole numbers", "p": {"done": 9007199254740991, "total": 9007199254740991, "speed": 9007199254740991}},
+	  {"title": "past the largest whole number", "p": {"done": 9007199254740992, "total": 1e308, "speed": 9007199254740992}},
+	  {"title": "fractions", "p": {"share": 37.5, "done": 1.5, "total": 2.25, "speed": 0.5}},
+	  {"title": "a fraction a float loses", "p": {"done": 9007199254740990.5, "total": 9007199254740991, "speed": 4503599627370495.5}},
+	  {"title": "whole numbers written otherwise", "p": {"done": 1.4e9, "total": 22E8, "speed": 100.0, "left": 0e-999999999999999999999}}
 	]}`)
 	var got struct {
 		Items []map[string]any `json:"items"`
@@ -334,24 +343,32 @@ func TestRC19C21AnAppIsGivenARowsProgressAsNumbers(t *testing.T) {
 		return out
 	}
 	want := map[string]map[string]any{
-		"Sintel":                  active(map[string]any{"share": 62.0, "done": 1.4e9, "total": 2.2e9, "speed": 1.2e7, "left": 240.0}),
-		"Big Buck Bunny":          active(map[string]any{"done": 1.4e9, "speed": 1.2e7}),
-		"a share as a text":       active(map[string]any{"speed": 1.0}),
-		"a share past 100":        active(map[string]any{"speed": 1.0}),
-		"a share below 0":         active(map[string]any{"speed": 1.0}),
-		"a share past any number": active(map[string]any{"speed": 1.0}),
-		"values of no number":     active(nil),
-		"Elephants Dream":         {"state": "waiting", "share": 62.0, "done": 1.4e9, "total": 2.2e9, "text": "waiting for a source"},
-		"Tears of Steel":          {"state": "failed", "share": 38.0, "done": 8e8, "total": 2.1e9, "text": "the copy broke off"},
-		"Pioneer One":             active(map[string]any{"share": 37.5, "episodes": map[string]any{"done": 3.0, "of": 8.0}}),
-		"Spring":                  nil,
-		"HERO":                    nil,
-		"Agent 327":               nil,
-		"done past total":         active(map[string]any{"speed": 0.0, "left": 0.0}),
-		"past the limits":         active(map[string]any{"share": 0.0, "done": 5.0, "total": 10.0}),
-		"at the limits":           active(map[string]any{"share": 100.0, "left": 2592000.0, "episodes": map[string]any{"done": 9999.0, "of": 9999.0}}),
-		"words":                   active(map[string]any{"share": 10.0, "text": "a b c " + strings.Repeat("d", 33) + "…"}),
-		"below 0":                 active(map[string]any{"share": 0.0}),
+		"Sintel":                          active(map[string]any{"share": 62.0, "done": 1.4e9, "total": 2.2e9, "speed": 1.2e7, "left": 240.0}),
+		"Big Buck Bunny":                  active(map[string]any{"done": 1.4e9, "speed": 1.2e7}),
+		"a share as a text":               active(map[string]any{"speed": 1.0}),
+		"a share past 100":                active(map[string]any{"speed": 1.0}),
+		"a share below 0":                 active(map[string]any{"speed": 1.0}),
+		"a share past any number":         active(map[string]any{"speed": 1.0}),
+		"values of no number":             active(nil),
+		"Elephants Dream":                 {"state": "waiting", "share": 62.0, "done": 1.4e9, "total": 2.2e9, "text": "waiting for a source"},
+		"Tears of Steel":                  {"state": "failed", "share": 38.0, "done": 8e8, "total": 2.1e9, "text": "the copy broke off"},
+		"Pioneer One":                     active(map[string]any{"share": 37.5, "episodes": map[string]any{"done": 3.0, "of": 8.0}}),
+		"Spring":                          nil,
+		"HERO":                            nil,
+		"Agent 327":                       nil,
+		"done past total":                 active(map[string]any{"speed": 0.0, "left": 0.0}),
+		"past the limits":                 active(map[string]any{"share": 0.0, "done": 5.0, "total": 10.0}),
+		"at the limits":                   active(map[string]any{"share": 100.0, "left": 2592000.0, "episodes": map[string]any{"done": 9999.0, "of": 9999.0}}),
+		"words":                           active(map[string]any{"share": 10.0, "text": "a b c " + strings.Repeat("d", 33) + "…"}),
+		"below 0":                         active(map[string]any{"share": 0.0}),
+		"episodes of past the limit":      active(map[string]any{"done": 5.0, "total": 10.0}),
+		"0 of 0 episodes":                 active(map[string]any{"done": 5.0, "total": 10.0}),
+		"0 of 1 episode":                  active(map[string]any{"episodes": map[string]any{"done": 0.0, "of": 1.0}}),
+		"the largest whole numbers":       active(map[string]any{"done": 9007199254740991.0, "total": 9007199254740991.0, "speed": 9007199254740991.0}),
+		"past the largest whole number":   active(nil),
+		"fractions":                       active(map[string]any{"share": 37.5}),
+		"a fraction a float loses":        active(map[string]any{"total": 9007199254740991.0}),
+		"whole numbers written otherwise": active(map[string]any{"done": 1.4e9, "total": 2.2e9, "speed": 100.0, "left": 0.0}),
 	}
 	if len(got.Items) != len(want) {
 		t.Fatalf("%d rows, want %d: %v", len(got.Items), len(want), got.Items)
@@ -545,5 +562,99 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("it never came")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// 19.C21, 19.4.7: how long a kept answer holds is read from the whole answer,
+// and while that is read the other reads — every person's — go on: a read of
+// another content is answered at once, and the read that waited is answered
+// as kept.
+func TestRC19C21AKeptAnswersLifeIsReadWhileOtherReadsGoOn(t *testing.T) {
+	c := newAppsCalls()
+	answer := func(body string) func() ([]byte, error) {
+		return func() ([]byte, error) { return []byte(body), nil }
+	}
+	if _, err := c.read("a", nil, answer("kept")); err != nil {
+		t.Fatal(err)
+	}
+	reading, release := make(chan struct{}), make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(released)
+	life := func([]byte) time.Duration {
+		close(reading)
+		<-release
+		return readKept
+	}
+	first := make(chan string, 1)
+	go func() {
+		body, _ := c.read("a", life, answer("asked again"))
+		first <- string(body)
+	}()
+	<-reading
+	other := make(chan string, 1)
+	go func() {
+		body, _ := c.read("b", nil, answer("another"))
+		other <- string(body)
+	}()
+	var got string
+	waitFor(t, func() bool {
+		select {
+		case got = <-other:
+			return true
+		default:
+			return false
+		}
+	})
+	released()
+	if got != "another" {
+		t.Errorf("another read was answered %q", got)
+	}
+	if body := <-first; body != "kept" {
+		t.Errorf("the read whose life was read was answered %q, want the kept answer", body)
+	}
+}
+
+// 19.C21, 19.4.7: where the answer is kept anew while its life is read, the
+// read takes the new one, held to its own life.
+func TestRC19C21AnAnswerKeptAnewWhileItsLifeIsReadIsTheOneTaken(t *testing.T) {
+	c := newAppsCalls()
+	start := time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)
+	now := start
+	c.now = func() time.Time { return now }
+	if _, err := c.read("a", nil, func() ([]byte, error) { return []byte("old"), nil }); err != nil {
+		t.Fatal(err)
+	}
+	now = start.Add(5 * time.Second)
+	asked := 0
+	life := func(body []byte) time.Duration {
+		asked++
+		if asked == 1 {
+			// Meanwhile the old answer is dropped and a new one kept.
+			c.mu.Lock()
+			c.keep("a", []byte("new"))
+			c.mu.Unlock()
+		}
+		return readKeptMoving
+	}
+	var body []byte
+	var err error
+	read := make(chan struct{})
+	go func() {
+		body, err = c.read("a", life, func() ([]byte, error) { return []byte("called"), nil })
+		close(read)
+	}()
+	waitFor(t, func() bool {
+		select {
+		case <-read:
+			return true
+		default:
+			return false
+		}
+	})
+	if err != nil || string(body) != "new" || asked != 2 {
+		t.Errorf("got %q %v after %d lives, want the answer kept anew, its life read once more", body, err, asked)
+	}
+	if c.size != len("new") || len(c.kept) != 1 {
+		t.Errorf("%d bytes and %d answers kept, want the new one alone", c.size, len(c.kept))
 	}
 }

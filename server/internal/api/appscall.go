@@ -231,21 +231,32 @@ func callsOf(sub, addon string) string { return sub + "\x00" + addon + "\x00" }
 // one who asks takes a kept answer to hold, readKept at the most and where
 // life is nil; it is asked of the answer kept, so that a contribution that
 // shows a bar that moves takes a shorter one than another that shares its
-// read.
+// read. life reads the whole answer, so it is asked without mu held: the
+// other reads, every person's, go on meanwhile.
 func (c *appsCalls) read(key string, life func(body []byte) time.Duration, call func() ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	c.expire()
-	if e, ok := c.kept[key]; ok {
+	for {
+		e, ok := c.kept[key]
+		if !ok {
+			break
+		}
 		k := e.Value.(*keptRead)
 		holds := readKept
 		if life != nil {
+			c.mu.Unlock()
 			holds = min(life(k.body), readKept)
+			c.mu.Lock()
+			if c.kept[key] != e {
+				continue // dropped, or kept anew, meanwhile
+			}
 		}
 		if c.now().Sub(k.at) < holds {
 			c.mu.Unlock()
 			return k.body, nil
 		}
 		c.drop(e)
+		break
 	}
 	if f, ok := c.flight[key]; ok {
 		c.mu.Unlock()
