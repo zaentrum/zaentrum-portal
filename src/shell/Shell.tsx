@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Language, TopBar, UserMenu } from '@nalet/design-system';
@@ -7,9 +7,9 @@ import { Outlet, useHref, useLinkClickHandler, useLocation, useNavigate } from '
 import { useAuth } from 'react-oidc-context';
 import { bellWords } from '../lib/notices';
 import { HOME } from '../lib/spaces';
-import { LaunchpadProvider } from '../lib/launchpad';
+import { LaunchpadProvider, useLaunchpad } from '../lib/launchpad';
 import { searchWords } from '../lib/search';
-import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from '../lib/topBar';
+import { PRODUCT, appNameAt, hostedAppName, hostedKeyAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from '../lib/topBar';
 import { useNoticesBell } from './NoticesBell';
 import { SearchProvider, useSearch } from './search';
 import { usePhone } from './usePhone';
@@ -61,6 +61,7 @@ function Frame({ isAdmin }: { isAdmin: boolean }) {
   const [under, setUnder] = useState<HTMLDivElement | null>(null);
   const search = useSearch(isAdmin);
   const phone = usePhone();
+  const hosted = useHostedName(pathname);
 
   return (
     <div className="sh">
@@ -75,7 +76,7 @@ function Frame({ isAdmin }: { isAdmin: boolean }) {
                 bell.close();
                 goHome(e);
               }}
-              app={appNameAt(pathname)}
+              app={appNameAt(pathname) ?? hosted}
               search={search.bar}
               narrowBelow={phone ? Infinity : undefined}
               onKeyDownCapture={search.onKeyDownCapture}
@@ -107,4 +108,18 @@ function Frame({ isAdmin }: { isAdmin: boolean }) {
       </main>
     </div>
   );
+}
+
+// useHostedName is the name of the registered app the shell hosts at this
+// address, from the launchpad's answer the shell holds (H.C2), asked for
+// again when such an app opens. None until the answer has come, and none for
+// an app no tile of the person's opens.
+function useHostedName(pathname: string): string | undefined {
+  const { answer, reload } = useLaunchpad();
+  const key = hostedKeyAt(pathname);
+  const page = useHref(key === null ? HOME : `/app/${encodeURIComponent(key)}`);
+  useEffect(() => {
+    if (key !== null) reload();
+  }, [key, reload]);
+  return key === null ? undefined : hostedAppName(answer, page);
 }

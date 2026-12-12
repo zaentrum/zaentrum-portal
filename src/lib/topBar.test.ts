@@ -12,7 +12,7 @@ import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
 import { bellWords } from './notices.ts';
 import { HOME, routeOf, spaceAt, spacesOf } from './spaces.ts';
 import { SETTINGS_TILES } from './settingsTiles.ts';
-import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
+import { PRODUCT, appNameAt, hostedAppName, hostedKeyAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -218,4 +218,25 @@ test('H.C2 the shell draws that bar, and nothing of the old header is left', () 
   assert.doesNotMatch(read('src/shell/notices.css'), /\.nb__count/);
   // Sign out is the old button's: the sign-in service's own.
   assert.match(shell, /onSignOut=\{\(\) => void auth\.signoutRedirect\(\)\}/);
+});
+
+test('H.C2 a registered app the shell hosts is named with the word of the tile that opens it', () => {
+  assert.equal(hostedKeyAt('/app/example'), 'example');
+  assert.equal(hostedKeyAt('/app/example/queue'), 'example');
+  assert.equal(hostedKeyAt('/app/my%20app'), 'my app');
+  for (const path of ['/', '/operator', '/spaces/apps', '/apps/example']) assert.equal(hostedKeyAt(path), null, path);
+
+  const answer = {
+    spaces: [
+      { tiles: [{ title: 'chino', href: 'https://chino.example.com' }] },
+      { tiles: [{ title: 'example queue', href: '/portal/app/example' }, { title: 'second', href: '/portal/app/example/' }] },
+    ],
+  };
+  assert.equal(hostedAppName(answer, '/portal/app/example'), 'example queue');
+  assert.equal(hostedAppName(answer, '/portal/app/example/'), 'example queue');
+  // An app no tile of the person's opens has no name, nor has any before the answer.
+  assert.equal(hostedAppName(answer, '/portal/app/other'), undefined);
+  assert.equal(hostedAppName(null, '/portal/app/example'), undefined);
+  assert.equal(hostedAppName({ spaces: null }, '/portal/app/example'), undefined);
+  assert.equal(hostedAppName({ spaces: [{ tiles: [{ title: '  ', href: '/portal/app/example' }] }] }, '/portal/app/example'), undefined);
 });

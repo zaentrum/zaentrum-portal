@@ -98,8 +98,8 @@ createRoot(document.getElementById('root')!).render(
       </MemoryRouter>
     ) : view === 'shell' ? (
       // The shell is the window's frame, so it takes all of it. ?at=/operator
-      // opens it at a route.
-      <MemoryRouter initialEntries={[params.get('at') ?? '/']}>
+      // opens it at a route. Its routes are under /portal, as the built app's.
+      <MemoryRouter basename="/portal" initialEntries={[`/portal${params.get('at') ?? '/'}`]}>
         <InShell />
       </MemoryRouter>
     ) : (

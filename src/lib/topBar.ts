@@ -62,9 +62,37 @@ const CONSOLES = new Map([
 ]);
 
 // appNameAt is the open app's name, which the bar writes beside the
-// product's: a console's, at its route. The home page has none. Nor has a
-// registered app the shell hosts (/app/<key>): the shell holds its key there,
-// and its name is the registry's.
+// product's: a console's, at its route. The home page has none. A registered
+// app the shell hosts (/app/<key>) has its name from the launchpad's answer:
+// hostedAppName.
 export function appNameAt(pathname: string): string | undefined {
   return CONSOLES.get(pathname.split('/')[1] ?? '');
+}
+
+// hostedKeyAt is the key of the registered app the shell hosts at an address,
+// /app/<key>, or null where it hosts none.
+export function hostedKeyAt(pathname: string): string | null {
+  const key = /^\/app\/([^/]+)/.exec(pathname)?.[1];
+  if (key === undefined) return null;
+  try {
+    return decodeURIComponent(key);
+  } catch {
+    return key;
+  }
+}
+
+const bare = (path: string) => path.replace(/\/+$/, '');
+
+// hostedAppName is the name the bar writes for a registered app the shell
+// hosts: the word of the tile that opens it, the first in the answer whose
+// address is the app's page in the shell (`href`, the browser's address of
+// /app/<key>). An app without such a tile has no name in the bar.
+export function hostedAppName(answer: { spaces?: { tiles?: { title: string; href: string }[] | null }[] | null } | null | undefined, href: string): string | undefined {
+  const page = bare(href);
+  for (const space of answer?.spaces ?? []) {
+    for (const tile of space.tiles ?? []) {
+      if (tile.href && bare(tile.href) === page && tile.title.trim()) return tile.title.trim();
+    }
+  }
+  return undefined;
 }
