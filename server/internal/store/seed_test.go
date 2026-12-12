@@ -120,15 +120,23 @@ func TestHC9TheSeedsBadgesAndSquaresGoAndAnAdminsStay(t *testing.T) {
 			answered[tl.Key] = marks{tl.Badge, tl.BadgeTone, tl.Status}
 		}
 	}
-	if len(answered) != len(want) {
-		t.Errorf("the answer holds %d tiles, want %d: %+v", len(answered), len(want), answered)
+	if len(answered) != len(want)-len(seededOff) {
+		t.Errorf("the answer holds %d tiles, want %d: %+v", len(answered), len(want)-len(seededOff), answered)
 	}
 	for key, w := range want {
-		if got, ok := answered[key]; !ok || got != w {
+		got, ok := answered[key]
+		switch {
+		case seededOff[key] && ok:
+			t.Errorf("the answer holds %s, which is switched off (H.C10)", key)
+		case !seededOff[key] && (!ok || got != w):
 			t.Errorf("the answer's %s = %+v, want %+v", key, got, w)
 		}
 	}
 }
+
+// seededOff are the seed's tiles that are switched off: they can't be
+// opened, so no launchpad answers them (H.C10).
+var seededOff = map[string]bool{"tv.open": true, "musig.open": true}
 
 // H.C9: a fresh registry is seeded and cleared in one boot, so no seed tile
 // starts with a badge or a square; and a seed tile an admin deleted, which
@@ -275,7 +283,11 @@ func TestHC7TheSeedsWordsBecomeTheSpecificationsAndAnAdminsStay(t *testing.T) {
 	// The answer the home page reads, as an admin gets it.
 	answered := answeredWords(t, st, "zaentrum-admin")
 	for key, w := range wantTiles {
-		if got, ok := answered[key]; !ok || got != w {
+		got, ok := answered[key]
+		switch {
+		case seededOff[key] && ok:
+			t.Errorf("the answer holds %s, which is switched off (H.C10)", key)
+		case !seededOff[key] && (!ok || got != w):
 			t.Errorf("the answer's %s = %+v, want %+v", key, got, w)
 		}
 	}
@@ -446,7 +458,11 @@ func TestHC8AnAdminsWordsForCatalogManagementStay(t *testing.T) {
 	}
 	answered := answeredWords(t, st, "zaentrum-admin")
 	for key, w := range wantTiles {
-		if got, ok := answered[key]; !ok || got != w {
+		got, ok := answered[key]
+		switch {
+		case seededOff[key] && ok:
+			t.Errorf("the answer holds %s, which is switched off (H.C10)", key)
+		case !seededOff[key] && (!ok || got != w):
 			t.Errorf("the answer's %s = %+v, want %+v", key, got, w)
 		}
 	}
