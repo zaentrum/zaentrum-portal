@@ -295,3 +295,46 @@ func TestRC4TheProvidersRefusalOfATakenAddress(t *testing.T) {
 
 // errOf is the error of a create.
 func errOf(_ string, err error) error { return err }
+
+// P.C14: a user's credentials are listed by id and type, and one is deleted
+// by its id; an id that would change the path is no user's or credential's,
+// and no call goes out for it.
+func TestPC14CredentialsAreListedAndDeleted(t *testing.T) {
+	kc := kctest.New(t)
+	id := kc.Add(kctest.Seed{Username: "mia", FirstName: "Mia"})
+	kc.AddCredential(id, "password")
+	otp := kc.AddCredential(id, "otp")
+	c := client(kc, kc.ClientSecret)
+	ctx := context.Background()
+	creds, err := c.Credentials(ctx, id)
+	if err != nil || len(creds) != 2 || creds[0].Type != "password" || creds[1].Type != "otp" || creds[1].ID != otp {
+		t.Fatalf("%+v, %v", creds, err)
+	}
+	if err := c.DeleteCredential(ctx, id, otp); err != nil {
+		t.Fatal(err)
+	}
+	if got := kc.CredentialTypes(id); len(got) != 1 || got[0] != "password" {
+		t.Errorf("left: %v", got)
+	}
+	if err := c.DeleteCredential(ctx, id, otp); !errors.Is(err, keycloak.ErrNotFound) {
+		t.Errorf("deleted twice: %v", err)
+	}
+	if _, err := c.Credentials(ctx, "no-such-user"); !errors.Is(err, keycloak.ErrNotFound) {
+		t.Errorf("an unknown user: %v", err)
+	}
+	before := len(kc.CallsMatching(""))
+	for _, bad := range []string{"", "..", "a/b", "a?b", "a%2Fb"} {
+		if _, err := c.Credentials(ctx, bad); !errors.Is(err, keycloak.ErrNotFound) {
+			t.Errorf("Credentials(%q): %v", bad, err)
+		}
+		if err := c.DeleteCredential(ctx, id, bad); !errors.Is(err, keycloak.ErrNotFound) {
+			t.Errorf("DeleteCredential(%q): %v", bad, err)
+		}
+		if err := c.DeleteCredential(ctx, bad, otp); !errors.Is(err, keycloak.ErrNotFound) {
+			t.Errorf("DeleteCredential of user %q: %v", bad, err)
+		}
+	}
+	if n := len(kc.CallsMatching("")) - before; n != 0 {
+		t.Errorf("%d calls went out for ids that are none", n)
+	}
+}

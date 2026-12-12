@@ -92,6 +92,18 @@ func TestAgainstARealKeycloak(t *testing.T) {
 	if _, err := s.CanInvite(ctx, mia.ID, owner.ID); err == nil {
 		t.Error("the people client would re-invite the realm's administrator")
 	}
+	// P.C14: the people client reads the credentials — the password set
+	// above, no second factor — and removing a second factor leaves the
+	// password.
+	if _, sf, err := s.SecondFactor(ctx, mia.ID); err != nil || sf.Set {
+		t.Errorf("second factor: %+v, %v", sf, err)
+	}
+	if _, removed, err := s.RemoveSecondFactor(ctx, owner.ID, mia.ID); err != nil || len(removed) != 0 {
+		t.Errorf("remove second factor: %v, %v", removed, err)
+	}
+	if creds, err := s.kc.Credentials(ctx, mia.ID); err != nil || !slices.ContainsFunc(creds, func(c keycloak.Credential) bool { return c.Type == "password" }) {
+		t.Errorf("credentials after: %+v, %v", creds, err)
+	}
 	effective, err := s.kc.EffectiveRealmRoles(ctx, mia.ID)
 	if err != nil || !slices.Contains(effective, "zaentrum-user") || slices.Contains(effective, "zaentrum-admin") {
 		t.Errorf("roles %v, %v", effective, err)

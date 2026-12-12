@@ -90,7 +90,11 @@ as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaent
   `server/internal/keycloak/kctest`.
 - The cluster and Kafka: the operator console runs against a fake
   (`server/internal/k8s/k8sfake`), the event tap without a broker.
-- `server/internal/chino` (the client for chino-api) and `server/cmd/server` have no tests.
+- `server/internal/chino`'s deletion calls and `server/cmd/server` have no tests; its lock
+  calls (the security tab, P.C14) run against a stand-in of chino-api's admin lock routes,
+  never a real chino-api. A user's credentials are listed and deleted against the fake
+  Keycloak; `TestAgainstARealKeycloak` lists a password, but no second factor is set up
+  and removed in a real one.
 - The routes for the apps run against a stand-in addon and a stand-in katalog-api, which
   answer as the tests say; no test meets a real addon, the real catalog, or an app.
 - The pass's key is read from a file a test writes and changes, never from a Secret the

@@ -60,12 +60,14 @@ type API struct {
 	// identity provider; invites their invites; inviteIP and inviteToken
 	// the public invite endpoints' limits; chino the chino-api that deletes
 	// a deleted person's data, and undoes that deletion where the account
-	// stays, nil when none is configured.
+	// stays, nil when none is configured; lock the chino-api that keeps
+	// the accounts' codes, nil without its address (security.go).
 	people      *people.Service
 	invites     inviteStore
 	inviteIP    *ratelimit.Limiter
 	inviteToken *ratelimit.Limiter
 	chino       *chino.Client
+	lock        *chino.LockClient
 	// notices are what addons tell people (notices.go); noticeAddon and
 	// noticePerson the limits of posting them, per addon and per person
 	// posting to themselves.
@@ -148,6 +150,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 		a.people = people.New(kc, cfg.AdminRole, cfg.UserRole, cfg.PeopleHidden)
 	}
 	a.chino = chino.New(cfg.ChinoAPIURL, cfg.AccountDeletionToken)
+	a.lock = chino.NewLock(cfg.ChinoAPIURL)
 	if op != nil {
 		a.workloads = op // never a typed nil inside the interface
 		a.charts = op
@@ -320,6 +323,12 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Patch("/people/{id}", a.patchPerson)
 				ar.Delete("/people/{id}", a.deletePerson)
 				ar.Post("/people/{id}/invite", a.invitePerson)
+				// One person, with what guards their account: their code,
+				// which chino-api keeps, and their second factor
+				// (security.go).
+				ar.Get("/people/{id}", a.getPerson)
+				ar.Delete("/people/{id}/lock", a.clearCode)
+				ar.Delete("/people/{id}/second-factor", a.removeSecondFactor)
 
 				// Each addon's notices, counted — never what they say
 				// (notices.go).

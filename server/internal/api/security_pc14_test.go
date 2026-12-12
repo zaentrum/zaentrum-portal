@@ -1,0 +1,668 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/auth/authtest"
+	"github.com/zaentrum/zaentrum-portal/server/internal/chino"
+	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
+	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak/kctest"
+	"github.com/zaentrum/zaentrum-portal/server/internal/people"
+)
+
+// ─── a stand-in for chino-api's lock routes ──────────────────────────────────
+
+// fakeLock is chino-api's admin lock routes (P.C13): GET answers whether the
+// account has a code and since when, DELETE clears it, 204 also when there is
+// none. It keeps the codes' days by account, records every call as it came,
+// and answers status in place of either where status is set; hang holds
+// every call until its request is given up.
+type fakeLock struct {
+	*httptest.Server
+	mu     sync.Mutex
+	set    map[string]time.Time
+	status int
+	body   string
+	hang   bool
+	calls  []lockCall
+}
+
+// lockCall is one call as chino-api saw it.
+type lockCall struct {
+	method, path string // path as sent, escapes kept
+	header       http.Header
+}
+
+const lockPrefix = "/api/v1/admin/accounts/"
+
+func newFakeLock(t *testing.T) *fakeLock {
+	t.Helper()
+	f := &fakeLock{set: map[string]time.Time{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.calls = append(f.calls, lockCall{method: r.Method, path: r.URL.EscapedPath(), header: r.Header.Clone()})
+		hang, status, body := f.hang, f.status, f.body
+		f.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, lockPrefix)
+		sub, isLock := strings.CutSuffix(rest, "/lock")
+		if !ok || !isLock || sub == "" || strings.Contains(sub, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			at, has := f.set[sub]
+			if !has {
+				writeJSON(w, http.StatusOK, map[string]any{"set": false})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"set": true, "setAt": at.Format(time.RFC3339)})
+		case http.MethodDelete:
+			delete(f.set, sub)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+// setCode gives the account sub a code, set at at.
+func (f *fakeLock) setCode(sub string, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.set[sub] = at
+}
+
+func (f *fakeLock) hasCode(sub string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.set[sub]
+	return ok
+}
+
+func (f *fakeLock) seen() []lockCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeLock) answer(status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status, f.body = status, body
+}
+
+// lockEnv is the people's portal-api with chino-api's lock routes faked, and
+// Mia, a capped user, whose tokens' subject is her account's id.
+type lockEnv struct {
+	*peopleEnv
+	lock *fakeLock
+	mia  string
+}
+
+const miaID = "user-mia"
+
+// miaPortal and miaMedia are Mia, signed in to the portal and to chino.
+var (
+	miaPortal = authtest.Person("zaentrum-web", "mia", "zaentrum-user")
+	miaMedia  = authtest.Person("chino-web", "mia", "zaentrum-user")
+)
+
+func newLockEnv(t *testing.T) *lockEnv {
+	t.Helper()
+	e := newPeopleEnv(t)
+	f := newFakeLock(t)
+	e.api.lock = chino.NewLock(f.URL)
+	mia := e.kc.Add(kctest.Seed{ID: miaID, Username: "mia", FirstName: "Mia", Roles: []string{kctest.UserRole}, MaxRating: "12"})
+	return &lockEnv{peopleEnv: e, lock: f, mia: mia}
+}
+
+// person is GET /people/{id} as the admin, decoded.
+func (e *lockEnv) person(id string) (int, map[string]any) {
+	e.t.Helper()
+	rec := e.do(adminPortal, http.MethodGet, "/api/portal/people/"+id, nil)
+	if rec.Code != http.StatusOK {
+		return rec.Code, nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		e.t.Fatalf("not JSON: %s", rec.Body)
+	}
+	return rec.Code, doc
+}
+
+func security(t *testing.T, doc map[string]any) (lock any, secondFactor map[string]any) {
+	t.Helper()
+	sec, ok := doc["security"].(map[string]any)
+	if !ok {
+		t.Fatalf("no security in %v", doc)
+	}
+	if _, has := sec["lock"]; !has {
+		t.Fatalf("security without lock: %v", sec)
+	}
+	sf, _ := sec["secondFactor"].(map[string]any)
+	return sec["lock"], sf
+}
+
+// ─── one person ──────────────────────────────────────────────────────────────
+
+// P.C14: GET /people/{id} answers the person as the list has them, with
+// security: whether a code is set and since when, as chino-api says it with
+// the admin's own bearer, and which second factors the account has. Never a
+// code, a hash, or a credential's id or data.
+func TestPC14OnePersonWithTheirSecurity(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.AddCredential(e.mia, "password")
+	otp := e.kc.AddCredential(e.mia, "otp")
+	e.lock.setCode(e.mia, time.Date(2026, 11, 3, 18, 42, 0, 0, time.UTC))
+	if rec := e.do(adminPortal, http.MethodPost, "/api/portal/people/"+e.mia+"/invite", nil); rec.Code != http.StatusCreated {
+		t.Fatalf("invite: %d %s", rec.Code, rec.Body)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/portal/people/"+e.mia, nil)
+	bearer := "Bearer " + e.iss.Token(t, adminPortal)
+	req.Header.Set("Authorization", bearer)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &doc)
+	if doc["id"] != e.mia || doc["username"] != "mia" || doc["displayName"] != "Mia" || doc["role"] != "user" ||
+		doc["maxRating"] != float64(12) || doc["enabled"] != true || doc["self"] != false {
+		t.Errorf("the person: %v", doc)
+	}
+	if inv, _ := doc["invite"].(map[string]any); inv["status"] != "pending" || inv["token"] != nil {
+		t.Errorf("the invite: %v", doc["invite"])
+	}
+	lock, sf := security(t, doc)
+	if l, _ := lock.(map[string]any); l["set"] != true || l["setAt"] != "2026-11-03T18:42:00Z" {
+		t.Errorf("lock: %v", lock)
+	}
+	if sf["set"] != true || !slices.Equal(anyStrings(sf["kinds"]), []string{"otp"}) {
+		t.Errorf("second factor: %v", sf)
+	}
+	if body := rec.Body.String(); strings.Contains(body, otp) || strings.Contains(body, "password") || strings.Contains(body, "totp") {
+		t.Errorf("the answer carries a credential's id or data: %s", body)
+	}
+	calls := e.lock.seen()
+	if len(calls) != 1 || calls[0].method != http.MethodGet || calls[0].path != lockPrefix+e.mia+"/lock" {
+		t.Fatalf("chino-api was asked %+v", calls)
+	}
+	if got := calls[0].header.Get("Authorization"); got != bearer {
+		t.Errorf("chino-api was asked with %q, not the admin's own bearer", got)
+	}
+	if calls[0].header.Get(chino.DeletionHeader) != "" {
+		t.Error("asking for a code carried the account deletion token")
+	}
+
+	// Without a code: set false and no day; without a second factor: set
+	// false and no kinds. The admin's own page says self.
+	e.lock.setCode(e.admin, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
+	_, doc = e.person(e.admin)
+	if doc["self"] != true {
+		t.Errorf("the admin's own page: %v", doc)
+	}
+	leo := e.add(map[string]any{"username": "leo", "displayName": "Leo", "role": "user"}).Person.ID
+	_, doc = e.person(leo)
+	lock, sf = security(t, doc)
+	if l, _ := lock.(map[string]any); l["set"] != false || l["setAt"] != nil {
+		t.Errorf("no code: %v", lock)
+	}
+	if sf["set"] != false || len(anyStrings(sf["kinds"])) != 0 || sf["kinds"] == nil {
+		t.Errorf("no second factor: %v", sf)
+	}
+
+	// Every kind of second factor is named, each once, in one order; a
+	// password is none.
+	e.kc.AddCredential(leo, "webauthn")
+	e.kc.AddCredential(leo, "recovery-authn-codes")
+	e.kc.AddCredential(leo, "otp")
+	e.kc.AddCredential(leo, "otp")
+	e.kc.AddCredential(leo, "webauthn-passwordless")
+	e.kc.AddCredential(leo, "kerberos")
+	_, doc = e.person(leo)
+	if _, sf = security(t, doc); !slices.Equal(anyStrings(sf["kinds"]), []string{"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"}) {
+		t.Errorf("kinds: %v", sf["kinds"])
+	}
+}
+
+func anyStrings(v any) []string {
+	list, _ := v.([]any)
+	out := []string{}
+	for _, x := range list {
+		s, _ := x.(string)
+		out = append(out, s)
+	}
+	return out
+}
+
+// P.C14: where chino-api can't say whether a code is set — it refuses, is
+// older than the lock, answers what is no answer, can't be reached, takes
+// too long, or isn't configured — lock is null and the rest of the answer
+// stands, so the tab says it couldn't ask and shows the rest.
+func TestPC14TheLockIsNullWhereChinoAPIDoesNotSay(t *testing.T) {
+	short := lockReadTimeout
+	lockReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { lockReadTimeout = short })
+	for name, setup := range map[string]func(e *lockEnv){
+		"refuses":        func(e *lockEnv) { e.lock.answer(http.StatusForbidden, "forbidden") },
+		"fails":          func(e *lockEnv) { e.lock.answer(http.StatusServiceUnavailable, "no database") },
+		"older":          func(e *lockEnv) { e.lock.answer(http.StatusNotFound, "404 page not found") },
+		"no answer":      func(e *lockEnv) { e.lock.answer(http.StatusOK, "<html>a proxy's page</html>") },
+		"no set":         func(e *lockEnv) { e.lock.answer(http.StatusOK, `{"setAt":"2026-11-03T18:42:00Z"}`) },
+		"unreachable":    func(e *lockEnv) { e.lock.Close() },
+		"too slow":       func(e *lockEnv) { e.lock.mu.Lock(); e.lock.hang = true; e.lock.mu.Unlock() },
+		"not configured": func(e *lockEnv) { e.api.lock = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLockEnv(t)
+			e.kc.AddCredential(e.mia, "otp")
+			e.lock.setCode(e.mia, time.Now())
+			setup(e)
+			code, doc := e.person(e.mia)
+			if code != http.StatusOK {
+				t.Fatalf("%d", code)
+			}
+			lock, sf := security(t, doc)
+			if lock != nil {
+				t.Errorf("lock: %v, want null", lock)
+			}
+			if doc["username"] != "mia" || sf["set"] != true {
+				t.Errorf("the rest of the answer: %v", doc)
+			}
+		})
+	}
+}
+
+// ─── clearing a code ─────────────────────────────────────────────────────────
+
+// P.C14: DELETE /people/{id}/lock has chino-api clear the code, asked with
+// the admin's own Authorization header — not a credential of portal-api's,
+// not the account deletion token — and answers 204; asked again, it clears
+// nothing more and answers 204 again. The log names the admin and the
+// account, never a code.
+func TestPC14AnAdminClearsACode(t *testing.T) {
+	e := newLockEnv(t)
+	logged := captureLog(t)
+	e.lock.setCode(e.mia, time.Now())
+	req := httptest.NewRequest(http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil)
+	bearer := "Bearer " + e.iss.Token(t, adminCLI)
+	req.Header.Set("Authorization", bearer)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if e.lock.hasCode(e.mia) {
+		t.Fatal("the code stays")
+	}
+	calls := e.lock.seen()
+	if len(calls) != 1 || calls[0].method != http.MethodDelete || calls[0].path != lockPrefix+e.mia+"/lock" {
+		t.Fatalf("chino-api was asked %+v", calls)
+	}
+	h := calls[0].header
+	if h.Get("Authorization") != bearer {
+		t.Errorf("chino-api was asked with %q, not the admin's own bearer", h.Get("Authorization"))
+	}
+	if h.Get(chino.DeletionHeader) != "" {
+		t.Error("clearing a code carried the account deletion token")
+	}
+	if !strings.Contains(logged.String(), "admin (user-admin) cleared the code of the account "+e.mia) {
+		t.Errorf("log: %s", logged)
+	}
+	if _, doc := e.person(e.mia); doc == nil {
+		t.Fatal("no page after the clear")
+	} else if lock, _ := security(t, doc); lock.(map[string]any)["set"] != false {
+		t.Errorf("after the clear: %v", lock)
+	}
+	// Again: a replay clears what is cleared already.
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(e.kc.CallsMatching("PUT")) + len(e.kc.CallsMatching("POST")) + len(e.kc.CallsMatching("DELETE")); n != 0 {
+		t.Errorf("clearing a code wrote to the identity provider: %d writes", n)
+	}
+}
+
+// P.C14: what chino-api does not do is said to the admin as 502, in a
+// sentence; without chino-api to ask, 503.
+func TestPC14ClearingACodeChinoAPIDidNotClear(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(e *lockEnv)
+		code  int
+		says  string
+	}{
+		"refuses":        {func(e *lockEnv) { e.lock.answer(http.StatusForbidden, "forbidden") }, http.StatusBadGateway, "chino-api did not clear Mia's code. Try again."},
+		"fails":          {func(e *lockEnv) { e.lock.answer(http.StatusServiceUnavailable, "") }, http.StatusBadGateway, "chino-api did not clear Mia's code. Try again."},
+		"unreachable":    {func(e *lockEnv) { e.lock.Close() }, http.StatusBadGateway, "chino-api did not clear Mia's code. Try again."},
+		"older":          {func(e *lockEnv) { e.lock.answer(http.StatusNotFound, "") }, http.StatusBadGateway, chinoOlder},
+		"not configured": {func(e *lockEnv) { e.api.lock = nil }, http.StatusServiceUnavailable, noChinoForLock},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLockEnv(t)
+			e.lock.setCode(e.mia, time.Now())
+			c.setup(e)
+			rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil)
+			if rec.Code != c.code || strings.TrimSpace(rec.Body.String()) != c.says {
+				t.Errorf("%d %q, want %d %q", rec.Code, rec.Body, c.code, c.says)
+			}
+		})
+	}
+}
+
+// ─── removing a second factor ────────────────────────────────────────────────
+
+// P.C14: DELETE /people/{id}/second-factor removes every second factor of
+// the account — an authenticator app, a security key, a passkey, recovery
+// codes — and leaves its password and what is no second factor; it reads
+// them back. Asked again, it answers 204 with nothing to remove.
+func TestPC14AnAdminRemovesASecondFactor(t *testing.T) {
+	e := newLockEnv(t)
+	logged := captureLog(t)
+	for _, kind := range []string{"password", "otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes", "kerberos"} {
+		e.kc.AddCredential(e.mia, kind)
+	}
+	rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if got := e.kc.CredentialTypes(e.mia); !slices.Equal(got, []string{"password", "kerberos"}) {
+		t.Errorf("left: %v, want the password and what is no second factor", got)
+	}
+	if n := len(e.kc.CallsMatching("DELETE /users/" + e.mia + "/credentials/")); n != 4 {
+		t.Errorf("%d deletions of a credential, want 4", n)
+	}
+	if !strings.Contains(logged.String(), "admin (user-admin) removed the second factor of the account "+e.mia+" (otp, webauthn, webauthn-passwordless, recovery-authn-codes)") {
+		t.Errorf("log: %s", logged)
+	}
+	_, doc := e.person(e.mia)
+	if _, sf := security(t, doc); sf["set"] != false {
+		t.Errorf("after: %v", sf)
+	}
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+	if len(e.lock.seen()) != 1 {
+		t.Errorf("removing a second factor asked chino-api: %+v", e.lock.seen())
+	}
+}
+
+// P.C14: where the identity provider answers the removal and still lists a
+// second factor, the admin is told so, 502, and nothing says it is gone.
+func TestPC14ASecondFactorTheProviderKeeps(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.AddCredential(e.mia, "otp")
+	e.kc.KeepCredentials = true
+	rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil)
+	if rec.Code != http.StatusBadGateway || strings.TrimSpace(rec.Body.String()) != "The identity provider did not remove Mia's second factor. Try again." {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	e.kc.KeepCredentials = false
+	e.kc.Fail = http.StatusInternalServerError
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusBadGateway ||
+		strings.Contains(rec.Body.String(), "java") {
+		t.Errorf("the provider failing: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// ─── who may ─────────────────────────────────────────────────────────────────
+
+// pc14Routes are the three routes, for the account id.
+func pc14Routes(id string) []struct{ method, path string } {
+	return []struct{ method, path string }{
+		{http.MethodGet, "/api/portal/people/" + id},
+		{http.MethodDelete, "/api/portal/people/" + id + "/lock"},
+		{http.MethodDelete, "/api/portal/people/" + id + "/second-factor"},
+	}
+}
+
+// P.C14: what a stolen token can do here. The three routes take the admin
+// role on a token of the portal's own clients alone. A token of an app — the
+// person's own, or an admin's from chino — is refused, on the person's own
+// account too; so is an addon's service account, a token in the address, an
+// expired one and one of another issuer. A refusal reads no account and asks
+// chino-api nothing, so it says the same, in the same time, for an account
+// that exists and one that doesn't.
+func TestPC14WhatAStolenTokenCanAndCannotDo(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.AddCredential(e.mia, "otp")
+	e.lock.setCode(e.mia, time.Now())
+	other := authtest.New(t)
+	expired := map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}
+	for k, v := range adminPortal {
+		expired[k] = v
+	}
+	kcBefore, lockBefore := len(e.kc.CallsMatching("")), len(e.lock.seen())
+	send := func(method, target string, header string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		return rec
+	}
+	bearer := func(claims map[string]any) string { return "Bearer " + e.iss.Token(t, claims) }
+	callers := []struct {
+		name          string
+		header, query string
+		code          int
+	}{
+		{"no bearer", "", "", http.StatusUnauthorized},
+		{"Mia's own app token", bearer(miaMedia), "", http.StatusForbidden},
+		{"Mia through the portal", bearer(miaPortal), "", http.StatusForbidden},
+		{"a viewer through the portal", bearer(viewerPortal), "", http.StatusForbidden},
+		{"an admin's app token", bearer(adminMedia), "", http.StatusForbidden},
+		{"an addon's service account", bearer(addonSample), "", http.StatusForbidden},
+		{"an admin's token in the address", "", "?access_token=" + e.iss.Token(t, adminPortal), http.StatusUnauthorized},
+		{"an expired admin token", bearer(expired), "", http.StatusUnauthorized},
+		{"an admin token of another issuer", "Bearer " + other.Token(t, adminPortal), "", http.StatusUnauthorized},
+		{"an admin token not as a bearer", "Basic " + e.iss.Token(t, adminPortal), "", http.StatusUnauthorized},
+	}
+	known, unknown := pc14Routes(e.mia), pc14Routes("no-such-account")
+	for _, c := range callers {
+		for j := range known {
+			ofMia := send(known[j].method, known[j].path+c.query, c.header)
+			ofNone := send(unknown[j].method, unknown[j].path+c.query, c.header)
+			if ofMia.Code != c.code || ofNone.Code != c.code {
+				t.Errorf("%s: %s %s = %d, and for no account %d, want %d", c.name, known[j].method, known[j].path, ofMia.Code, ofNone.Code, c.code)
+			}
+			if ofMia.Body.String() != ofNone.Body.String() {
+				t.Errorf("%s: %s answers %q for an account and %q for none", c.name, known[j].method, ofMia.Body, ofNone.Body)
+			}
+		}
+	}
+	if n := len(e.kc.CallsMatching("")) - kcBefore; n != 0 {
+		t.Errorf("refused callers made %d calls to the identity provider", n)
+	}
+	if n := len(e.lock.seen()) - lockBefore; n != 0 {
+		t.Errorf("refused callers made %d calls to chino-api", n)
+	}
+	if !e.lock.hasCode(e.mia) || !slices.Contains(e.kc.CredentialTypes(e.mia), "otp") {
+		t.Fatal("a refused caller changed Mia's code or second factor")
+	}
+	// The admin through the CLI may: the command line has the routes.
+	for _, rt := range pc14Routes(e.mia) {
+		if rec := e.do(adminCLI, rt.method, rt.path, nil); rec.Code/100 != 2 {
+			t.Errorf("the admin through the CLI: %s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// P.C14: an account that is not a person's — unknown, one of the platform's
+// own, an id that would leave its segment, a username until usernames are
+// taken (P.C17) — is 404, in the same words on each route, and costs no call
+// to chino-api: no route answers more of an account than that it is none.
+func TestPC14AnAccountThatIsNoPersonsIs404(t *testing.T) {
+	e := newLockEnv(t)
+	verify := e.kc.UserByName("zaentrum-verify")
+	e.lock.setCode(verify, time.Now())
+	e.kc.AddCredential(verify, "otp")
+	for _, id := range []string{"no-such-account", verify, "..", ".", "username:mia", "user-mia%2F..%2Fuser-admin", "%2E%2E"} {
+		for _, rt := range pc14Routes(id) {
+			rec := e.do(adminPortal, rt.method, rt.path, nil)
+			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "No such person." {
+				t.Errorf("%s %s: %d %q", rt.method, rt.path, rec.Code, rec.Body)
+			}
+		}
+	}
+	if calls := e.lock.seen(); len(calls) != 0 {
+		t.Errorf("chino-api was asked of accounts that are no person's: %+v", calls)
+	}
+	if !e.lock.hasCode(verify) || !slices.Contains(e.kc.CredentialTypes(verify), "otp") {
+		t.Error("the platform's own account was changed")
+	}
+}
+
+// P.C14: an admin does not remove their own second factor here — another
+// admin can — nor that of an account that administers the identity
+// provider, which is changed in its console: 409, and no credential is
+// touched. Their own code, and that account's, an admin may clear: the code
+// is chino-api's, not the identity provider's.
+func TestPC14AnAdminActingOnThemselves(t *testing.T) {
+	e := newLockEnv(t)
+	for _, id := range []string{e.admin, e.owner} {
+		e.kc.AddCredential(id, "password")
+		e.kc.AddCredential(id, "otp")
+		e.lock.setCode(id, time.Now())
+	}
+	for name, c := range map[string]struct {
+		id, says string
+	}{
+		"their own":                     {e.admin, "You cannot remove your own second factor here: another admin can, or you change it under sign-in and security."},
+		"the identity provider's admin": {e.owner, "Zaentrum Administrator administers Keycloak itself: change this account in Keycloak's admin console."},
+	} {
+		rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+c.id+"/second-factor", nil)
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != c.says {
+			t.Errorf("%s: %d %q", name, rec.Code, rec.Body)
+		}
+	}
+	if n := len(e.kc.CallsMatching("DELETE")); n != 0 {
+		t.Errorf("%d deletions at the identity provider", n)
+	}
+	for _, id := range []string{e.admin, e.owner} {
+		if !slices.Equal(e.kc.CredentialTypes(id), []string{"password", "otp"}) {
+			t.Errorf("%s: %v", id, e.kc.CredentialTypes(id))
+		}
+		if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id+"/lock", nil); rec.Code != http.StatusNoContent {
+			t.Errorf("clearing the code of %s: %d %s", id, rec.Code, rec.Body)
+		}
+		if e.lock.hasCode(id) {
+			t.Errorf("the code of %s stays", id)
+		}
+	}
+	// Another admin removes the first one's second factor.
+	lukas := e.add(map[string]any{"username": "lukas", "displayName": "Lukas", "role": "admin"}).Person.ID
+	lukasClaims := authtest.Person("zaentrum-web", "lukas", "zaentrum-admin", "zaentrum-user")
+	lukasClaims["sub"] = lukas
+	if rec := e.do(lukasClaims, http.MethodDelete, "/api/portal/people/"+e.admin+"/second-factor", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("another admin: %d %s", rec.Code, rec.Body)
+	}
+	if !slices.Equal(e.kc.CredentialTypes(e.admin), []string{"password"}) {
+		t.Errorf("after another admin: %v", e.kc.CredentialTypes(e.admin))
+	}
+}
+
+// ─── an outside identity provider ────────────────────────────────────────────
+
+// P.C14: with an outside identity provider there is no people page, and a
+// code is cleared from the command line with the admin's bearer: the id is
+// the account's subject, passed to chino-api as one segment, escaped. A
+// username is refused, as portal-api knows none there; an id that would
+// leave its segment is no account's. The person and their second factor are
+// the provider's, refused as every people route refuses there.
+func TestPC14ClearingACodeWithAnOutsideIdentityProvider(t *testing.T) {
+	e := newLockEnv(t)
+	e.api.people = nil
+	sub := "idp|5f3c9a"
+	e.lock.setCode(sub, time.Now())
+	rec := e.do(adminCLI, http.MethodDelete, "/api/portal/people/"+sub+"/lock", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if e.lock.hasCode(sub) {
+		t.Error("the code stays")
+	}
+	if calls := e.lock.seen(); len(calls) != 1 || calls[0].path != lockPrefix+"idp%7C5f3c9a/lock" {
+		t.Errorf("chino-api was asked %+v", calls)
+	}
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("through the portal: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = e.do(adminCLI, http.MethodDelete, "/api/portal/people/username:mia/lock", nil)
+	if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != usernameNoID {
+		t.Errorf("a username: %d %q", rec.Code, rec.Body)
+	}
+	for _, id := range []string{"..", ".", "a%2F..%2Fdata", "%2E%2E", "a%5Cb", "a%20b", strings.Repeat("a", 256)} {
+		if rec := e.do(adminCLI, http.MethodDelete, "/api/portal/people/"+id+"/lock", nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%q: %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	for _, rt := range pc14Routes(e.mia) {
+		if rt.path == "/api/portal/people/"+e.mia+"/lock" {
+			continue
+		}
+		rec := e.do(adminCLI, rt.method, rt.path, nil)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "People live in your identity provider") {
+			t.Errorf("%s %s: %d %s", rt.method, rt.path, rec.Code, rec.Body)
+		}
+	}
+	for _, claims := range []map[string]any{viewerPortal, adminMedia, miaMedia, addonSample} {
+		if rec := e.do(claims, http.MethodDelete, "/api/portal/people/"+sub+"/lock", nil); rec.Code != http.StatusForbidden {
+			t.Errorf("%v: %d", claims["azp"], rec.Code)
+		}
+	}
+	if calls := e.lock.seen(); len(calls) != 2 {
+		t.Errorf("chino-api was asked %d times, want the two clears: %+v", len(calls), calls)
+	}
+
+	// Without the people client's secret the people routes are not set up,
+	// these three too, and chino-api is not asked.
+	e = newLockEnv(t)
+	e.lock.setCode(e.mia, time.Now())
+	e.api.people = people.New(keycloak.New(keycloak.Config{URL: e.kc.Base(), Realm: "zaentrum", ClientID: "zaentrum-people"}), "zaentrum-admin", "zaentrum-user", nil)
+	for _, rt := range pc14Routes(e.mia) {
+		if rec := e.do(adminPortal, rt.method, rt.path, nil); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Secret zaentrum-people") {
+			t.Errorf("no secret: %s %s: %d %s", rt.method, rt.path, rec.Code, rec.Body)
+		}
+	}
+	if len(e.lock.seen()) != 0 || !e.lock.hasCode(e.mia) {
+		t.Error("without the people client's secret chino-api was asked")
+	}
+}
+
+// P.C14: a subject passed on to chino-api stays in its one segment.
+func TestPC14ASubjectStaysInItsSegment(t *testing.T) {
+	for sub, ok := range map[string]bool{
+		"0b9e6c1e-2b4a-4f61-9a43-0d6f3f2a8e10": true, "idp|5f3c9a": true, "oauth2:1234": true, "a.b_c-d~e": true,
+		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, "a%2Fb": false, "a?b": false, "a#b": false,
+		"a b": false, "a\tb": false, "ä": false, "a\x7f": false, strings.Repeat("a", 256): false, strings.Repeat("a", 255): true,
+	} {
+		if validSubject(sub) != ok {
+			t.Errorf("validSubject(%q) = %v, want %v", sub, !ok, ok)
+		}
+	}
+}

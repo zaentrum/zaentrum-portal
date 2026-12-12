@@ -739,6 +739,94 @@ func (s *Service) CanInvite(ctx context.Context, caller, id string) (Person, err
 	return p, nil
 }
 
+// ─── a second factor (P.C14) ─────────────────────────────────────────────────
+
+// SecondFactorKinds are the credential types of the identity provider that
+// are a second factor: an authenticator app (otp), a security key or a
+// passkey (webauthn, webauthn-passwordless), and the recovery codes that
+// stand in for one (recovery-authn-codes). A password is none of them, and
+// is never removed here; a type not named here is neither shown nor removed.
+var SecondFactorKinds = []string{"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"}
+
+// SecondFactor is what the security tab says of an account's second factor:
+// whether it has one, and of which kinds (SecondFactorKinds), each once, in
+// that order.
+type SecondFactor struct {
+	Set   bool     `json:"set"`
+	Kinds []string `json:"kinds"`
+}
+
+// ErrSecondFactorStays: the identity provider answered the removal of a
+// second factor, and still lists one.
+var ErrSecondFactorStays = errors.New("the identity provider kept a second factor")
+
+// secondFactor reads which second factors the credentials hold.
+func secondFactor(creds []keycloak.Credential) SecondFactor {
+	out := SecondFactor{Kinds: []string{}}
+	for _, kind := range SecondFactorKinds {
+		if slices.ContainsFunc(creds, func(c keycloak.Credential) bool { return c.Type == kind }) {
+			out.Kinds = append(out.Kinds, kind)
+		}
+	}
+	out.Set = len(out.Kinds) > 0
+	return out
+}
+
+// SecondFactor is the person id and their second factor; ErrNotFound for an
+// account that is no person's.
+func (s *Service) SecondFactor(ctx context.Context, id string) (Person, SecondFactor, error) {
+	a, err := s.one(ctx, id)
+	if err != nil {
+		return Person{}, SecondFactor{}, err
+	}
+	creds, err := s.kc.Credentials(ctx, id)
+	if err != nil {
+		return Person{}, SecondFactor{}, err
+	}
+	return s.person(a), secondFactor(creds), nil
+}
+
+// RemoveSecondFactor removes every second factor of the person id, as caller
+// (the subject of the admin's token), and answers the person and the kinds it
+// removed. Nobody removes their own here — another admin can, or they change
+// it under sign-in and security — and an account that administers the
+// identity provider is changed in its console. A password stays. What is
+// removed is read back: ErrSecondFactorStays where one is still listed.
+func (s *Service) RemoveSecondFactor(ctx context.Context, caller, id string) (Person, []string, error) {
+	a, err := s.one(ctx, id)
+	if err != nil {
+		return Person{}, nil, err
+	}
+	p := s.person(a)
+	switch {
+	case a.keycloakAdmin():
+		return p, nil, keycloakManaged(p)
+	case id == caller:
+		return p, nil, refused("You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.")
+	}
+	creds, err := s.kc.Credentials(ctx, id)
+	if err != nil {
+		return p, nil, err
+	}
+	removed := secondFactor(creds).Kinds
+	for _, c := range creds {
+		if !slices.Contains(SecondFactorKinds, c.Type) {
+			continue
+		}
+		if err := s.kc.DeleteCredential(ctx, id, c.ID); err != nil && !errors.Is(err, keycloak.ErrNotFound) {
+			return p, nil, err
+		}
+	}
+	after, err := s.kc.Credentials(ctx, id)
+	if err != nil {
+		return p, nil, err
+	}
+	if left := secondFactor(after); left.Set {
+		return p, nil, fmt.Errorf("%w: %s", ErrSecondFactorStays, strings.Join(left.Kinds, ", "))
+	}
+	return p, removed, nil
+}
+
 // Invitee is the account an invite is for, as its page shows it; ErrNotFound
 // for one that is gone, switched off or not a person's.
 func (s *Service) Invitee(ctx context.Context, id string) (Person, error) {

@@ -15,7 +15,10 @@
 // is none, and refused when another user has it, as a realm that lets no two
 // users have one address refuses it (the bundled realm's
 // duplicateEmailsAllowed false); an address written empty is gone, its key
-// with it. Its answers are Keycloak 26.0.7's, in their words: a declined
+// with it. A user's credentials are listed by type and id, never with their
+// secret; setting a password keeps one credential of type password, and an
+// authenticator app or a security key is seeded (AddCredential). Its answers
+// are Keycloak 26.0.7's, in their words: a declined
 // address is 400 error-invalid-email; another user's address is 409 "User
 // exists with same email", on a create and a change, and on a create that
 // would take another user's username too; another user's username is 409
@@ -72,6 +75,9 @@ type Server struct {
 	// change of a user reaches the fake: the next such write takes it, after
 	// every listing before it.
 	Race *Race
+	// KeepCredentials: a deletion of a credential answers 204 and deletes
+	// nothing, as a write that did not stick.
+	KeepCredentials bool
 	// Calls is every admin call, "METHOD /path" (the realm's prefix cut).
 	Calls []string
 
@@ -83,6 +89,18 @@ type Server struct {
 	passwords map[string]string
 	tokens    map[string]time.Time
 	lockouts  map[string]bool
+	creds     map[string][]credential // user id -> credentials, oldest first
+}
+
+// credential is one of a user's credentials, as the admin API lists it.
+type credential struct {
+	ID          string  `json:"id"`
+	Type        string  `json:"type"`
+	UserLabel   string  `json:"userLabel,omitempty"`
+	CreatedDate float64 `json:"createdDate"`
+	// CredentialData is the credential's public data, as Keycloak lists it;
+	// its secret data is in no answer.
+	CredentialData string `json:"credentialData"`
 }
 
 // New starts a fake Keycloak for realm zaentrum and the people client; it
@@ -94,7 +112,7 @@ func New(t *testing.T) *Server {
 		DeclareRating: true, MinPassword: 8,
 		users: map[string]map[string]any{}, mappings: map[string][]string{}, clients: map[string]map[string][]string{},
 		groupRole: map[string][]string{}, passwords: map[string]string{}, tokens: map[string]time.Time{}, lockouts: map[string]bool{},
-		roles: map[string]string{},
+		roles: map[string]string{}, creds: map[string][]credential{},
 	}
 	for _, r := range []string{AdminRole, UserRole, "offline_access", "uma_authorization", "zaentrum-addon", defaultRole} {
 		s.roles[r] = newID()
@@ -229,6 +247,36 @@ func (s *Server) Password(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.passwords[id]
+}
+
+// AddCredential gives an account a credential of the type — "otp" for an
+// authenticator app, "webauthn" for a security key, "password" — and answers
+// its id.
+func (s *Server) AddCredential(id, kind string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addCredential(id, kind)
+}
+
+func (s *Server) addCredential(id, kind string) string {
+	c := credential{ID: newID(), Type: kind, CreatedDate: float64(time.Now().UnixMilli()), CredentialData: "{}"}
+	if kind == "otp" {
+		c.UserLabel = "phone"
+		c.CredentialData = `{"subType":"totp","digits":6,"period":30,"algorithm":"HmacSHA1"}`
+	}
+	s.creds[id] = append(s.creds[id], c)
+	return c.ID
+}
+
+// CredentialTypes are the types of an account's credentials, oldest first.
+func (s *Server) CredentialTypes(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, c := range s.creds[id] {
+		out = append(out, c.Type)
+	}
+	return out
 }
 
 // Lock locks an account out, as failed sign-ins do; Locked says whether it is.
@@ -538,6 +586,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 		delete(s.mappings, id)
 		delete(s.clients, id)
 		delete(s.passwords, id)
+		delete(s.creds, id)
 		w.WriteHeader(http.StatusNoContent)
 	case len(rest) == 1 && rest[0] == "reset-password" && r.Method == http.MethodPut:
 		var body struct {
@@ -569,6 +618,25 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 			stored["requiredActions"] = append(stored["requiredActions"].([]any), "UPDATE_PASSWORD")
 		}
 		s.passwords[id] = body.Value
+		if !slices.ContainsFunc(s.creds[id], func(c credential) bool { return c.Type == "password" }) {
+			s.addCredential(id, "password")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case len(rest) == 1 && rest[0] == "credentials" && r.Method == http.MethodGet:
+		out := []any{}
+		for _, c := range s.creds[id] {
+			out = append(out, c)
+		}
+		writeJSON(w, http.StatusOK, out)
+	case len(rest) == 2 && rest[0] == "credentials" && r.Method == http.MethodDelete:
+		i := slices.IndexFunc(s.creds[id], func(c credential) bool { return c.ID == rest[1] })
+		if i < 0 {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "Credential not found"})
+			return
+		}
+		if !s.KeepCredentials {
+			s.creds[id] = slices.Delete(s.creds[id], i, i+1)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case len(rest) == 1 && rest[0] == "role-mappings" && r.Method == http.MethodGet:
 		realm := []any{}

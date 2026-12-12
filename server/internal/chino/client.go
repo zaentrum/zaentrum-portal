@@ -2,12 +2,13 @@
 // deletes a person on the People page: delete the data chino keeps of them —
 // their watch history, progress, lists and likes — before their account
 // goes, and, where their account then stays, have that deletion forgotten,
-// so that they write again at once.
+// so that they write again at once. And, for the security tab of a person's
+// page, whether the person's account has a code and clearing it (lock.go).
 //
-// Each call carries the admin's own bearer, which chino-api checks for the
-// admin role, and the account deletion token (DeletionHeader), which says it
-// comes from portal-api's delete and from no client: a person's data goes
-// only with their account.
+// Each call of the deletion carries the admin's own bearer, which chino-api
+// checks for the admin role, and the account deletion token
+// (DeletionHeader), which says it comes from portal-api's delete and from no
+// client: a person's data goes only with their account.
 package chino
 
 import (

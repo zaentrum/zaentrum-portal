@@ -352,6 +352,37 @@ func (c *Client) ClearLockout(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/attack-detection/brute-force/users/"+url.PathEscape(id), nil, nil)
 }
 
+// ─── credentials ─────────────────────────────────────────────────────────────
+
+// Credential is one of a user's credentials, as the admin API lists them: its
+// id and its type ("password", "otp", "webauthn", …). Never its secret, which
+// the admin API does not answer.
+type Credential struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// Credentials lists a user's credentials (P.C14).
+func (c *Client) Credentials(ctx context.Context, id string) ([]Credential, error) {
+	if !validID(id) {
+		return nil, ErrNotFound
+	}
+	var out []Credential
+	if err := c.call(ctx, http.MethodGet, "/users/"+url.PathEscape(id)+"/credentials", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteCredential deletes one of a user's credentials, by its id. One that is
+// gone already is ErrNotFound.
+func (c *Client) DeleteCredential(ctx context.Context, id, credentialID string) error {
+	if !validID(id) || !validID(credentialID) {
+		return ErrNotFound
+	}
+	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id)+"/credentials/"+url.PathEscape(credentialID), nil, nil)
+}
+
 // ─── roles ───────────────────────────────────────────────────────────────────
 
 // Role is a realm role as a role mapping names it.

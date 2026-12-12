@@ -36,6 +36,9 @@ identity provider people live there: the page says so and links to it.
 | `PATCH /api/portal/people/{id}` | admin | `displayName`, `email` (empty: the address removed), `role`, `maxRating` (`null`: no cap), `enabled`; switched off, the open invite is revoked |
 | `DELETE /api/portal/people/{id}` | admin | chino-api deletes the person's data first, then the account goes, then their invites; where the account's deletion fails, chino-api's deletion is undone (see below) |
 | `POST /api/portal/people/{id}/invite` | admin | `{send}`, the body optional: a new link, and older ones stop working; with `send` true, `mail` and `mailError` as for `POST /api/portal/people` |
+| `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has |
+| `DELETE /api/portal/people/{id}/lock` | admin | chino-api clears the person's code, asked with the admin's own bearer; 204, also when none was set; 502 where chino-api did not clear it. with an outside identity provider `{id}` is the account's subject, passed on as it is |
+| `DELETE /api/portal/people/{id}/second-factor` | admin | every second factor of the account goes, its password stays, and what is left is read back (502 where one stays); 409 for the admin's own account and for one that administers Keycloak |
 | `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
 | `POST /api/portal/invites/{token}` | anyone with the link | `{password}`: set (not temporary), required actions cleared, the invite used — once; answers where to sign in |
 | `DELETE /api/portal/me` | chino-api | the signed-in person's own account (see below) |
@@ -44,10 +47,10 @@ identity provider people live there: the page says so and links to it.
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched
 off or deleted; nobody changes their own role or switches themselves off; an account
 that holds a `realm-management` role — the first admin — is changed in Keycloak's admin
-console, not here (the people client could reset its password; the page does not); a
-rating cap is for a user. a rating cap is the user attribute `max_rating`, an age from 0
-to 21, which the viewers' access tokens carry as the integer claim `max_rating`; no
-claim, no cap.
+console, not here (the people client could reset its password; the page does not), and
+nobody removes their own second factor here; a rating cap is for a user. a rating cap is
+the user attribute `max_rating`, an age from 0 to 21, which the viewers' access tokens
+carry as the integer claim `max_rating`; no claim, no cap.
 
 **addresses.** a person's address is their account's in the identity provider, optional,
 and one address belongs to one account: portal-api refuses one that another account of the

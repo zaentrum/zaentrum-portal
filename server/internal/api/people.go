@@ -45,6 +45,7 @@ import (
 //	PATCH  /people/{id}          admin   name, address, role, rating cap, switched on or off
 //	DELETE /people/{id}          admin   delete a person, chino's data of them first, their notices after
 //	POST   /people/{id}/invite   admin   a new invite link, mailed on request; older ones stop working
+//	GET    /people/{id}          admin   one person, with their code and second factor (security.go)
 //	GET    /invites/{token}      public  whose invite it is, while it is open
 //	POST   /invites/{token}      public  set the password, once
 //	DELETE /me                   chino-api, for the signed-in person: their account
