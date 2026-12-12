@@ -603,6 +603,13 @@ func (a *API) listApps(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	// An app kept from before whose key breaks the rule is marked, with why,
+	// so that an admin deletes it or registers it again under another key.
+	for i := range apps {
+		if err := appKey(apps[i].Key); err != nil {
+			apps[i].KeyFault = badAppKey(apps[i].Key, err) + "; it is used as an app switched off until it is deleted or registered again under a key that holds to the rule"
+		}
+	}
 	writeJSON(w, http.StatusOK, nonNil(apps))
 }
 

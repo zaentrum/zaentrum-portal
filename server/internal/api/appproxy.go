@@ -123,7 +123,10 @@ func (a *API) appProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such app")
 		return
 	}
-	if !app.Enabled {
+	// An app kept from before whose key breaks the rule of a key is
+	// answered as one switched off (R.C29): /api/portal/apps/<key>/ holds
+	// its key as one segment of a path, and such a key is none.
+	if !app.Enabled || !keyHolds(app.Key) {
 		writeErr(w, http.StatusNotFound, "app is disabled")
 		return
 	}

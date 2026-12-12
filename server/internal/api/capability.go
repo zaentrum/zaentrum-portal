@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -341,6 +343,24 @@ func appKey(key string) error {
 		return errors.New("holds a '?', a '#' or a ';'")
 	}
 	return nil
+}
+
+// keyFaults are the apps kept from before whose key breaks the rule of a key
+// that the log has named: each once per process.
+var keyFaults sync.Map
+
+// keyHolds reports whether an app's key holds to the rule of a key. An app
+// kept from before whose key breaks it is used as one switched off — not
+// proxied to, not called — and the log names it once.
+func keyHolds(key string) bool {
+	err := appKey(key)
+	if err == nil {
+		return true
+	}
+	if _, said := keyFaults.LoadOrStore(key, true); !said {
+		log.Printf("apps: the app %q is used as one switched off: its key %v, and an app's key is one segment of a path — delete it, or register it again under a key that holds to the rule", key, err)
+	}
+	return false
 }
 
 // badAppKey is the sentence the registry refuses a key with.

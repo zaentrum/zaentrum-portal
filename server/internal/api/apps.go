@@ -97,7 +97,7 @@ func (a *API) contributionsFor(ctx context.Context, who appsPerson) ([]personsCo
 	var all []ranked
 	for i := range addons {
 		ad := &addons[i]
-		if !ad.AppEnabled {
+		if !ad.AppEnabled || !keyHolds(ad.Key) {
 			continue
 		}
 		section, ok := storedApps(ad.Manifest)
@@ -736,7 +736,7 @@ func callFailed(ctx context.Context, err error) error {
 // section still covers the picture's path.
 func (a *API) pictureAllowed(ctx context.Context, seal pass.Seal) (*model.App, bool) {
 	ad, err := a.addons.GetAddon(ctx, seal.Addon)
-	if err != nil || !ad.AppEnabled {
+	if err != nil || !ad.AppEnabled || !keyHolds(ad.Key) {
 		return nil, false
 	}
 	section, ok := storedApps(ad.Manifest)

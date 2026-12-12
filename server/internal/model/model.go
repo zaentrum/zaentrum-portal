@@ -33,6 +33,12 @@ type App struct {
 	// Core: the platform stands on this app, and it cannot be deleted. Set by
 	// the platform (migration 011); a write that names it changes nothing.
 	Core bool `json:"core"`
+	// KeyFault, in the registry's list alone, says why the key of an app
+	// kept from before breaks the rule of a key (R.C29): such an app is
+	// neither proxied to nor read, as one switched off, until an admin
+	// deletes it or registers it again under a key that holds to the rule.
+	// Never stored; "" for a key that holds to it.
+	KeyFault string `json:"keyFault,omitempty"`
 }
 
 // Space is a launchpad section.
