@@ -253,11 +253,11 @@ func (s *Store) Launchpad(ctx context.Context, roles []string) (model.Launchpad,
 
 // AssembleLaunchpad resolves the registry rows into the launchpad a caller
 // holding roles sees: the ordered spaces with their tiles, each only when its
-// audience lets the caller see it (model.Visible). A tile whose app is
-// disabled, or that is itself disabled, or that resolves to no destination,
-// is included but marked Disabled (so "coming soon" cards keep showing).
-// Spaces with no tiles to show are omitted. Pure, so the rule is tested
-// without a database.
+// audience lets the caller see it (model.Visible). A tile that can't be
+// opened — itself disabled, of a disabled app, or resolving to no
+// destination — is left out as one the caller may not see (H.C10). Spaces
+// with no tiles to show are omitted. Pure, so the rule is tested without a
+// database.
 func AssembleLaunchpad(spaces []model.Space, apps []model.App, tiles []model.Tile, roles []string) model.Launchpad {
 	byApp := make(map[string]model.App, len(apps))
 	for _, a := range apps {
@@ -274,6 +274,9 @@ func AssembleLaunchpad(spaces []model.Space, apps []model.App, tiles []model.Til
 			continue
 		}
 		href := computeHref(app.BaseURL, t.Target, t.External)
+		if !t.Enabled || !app.Enabled || href == "" {
+			continue // it can't be opened (H.C10)
+		}
 		// Resolve the open mode: an explicit choice wins; unset falls back to the
 		// legacy external flag (external tools always meant "new tab"), else inline.
 		open := t.Open
@@ -296,7 +299,6 @@ func AssembleLaunchpad(spaces []model.Space, apps []model.App, tiles []model.Til
 			Status:      t.Status,
 			External:    t.External,
 			Open:        open,
-			Disabled:    !t.Enabled || !app.Enabled || href == "",
 		})
 	}
 

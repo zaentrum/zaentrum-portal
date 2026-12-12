@@ -82,11 +82,12 @@ func TestSeedNamesAudiences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tileKeys(lp); !slices.Equal(got, []string{"apps/chino.open", "apps/tv.open", "apps/musig.open"}) {
+	// tv and musig are seeded switched off: they can't be opened (H.C10).
+	if got := tileKeys(lp); !slices.Equal(got, []string{"apps/chino.open"}) {
 		t.Errorf("a viewer's launchpad = %v", got)
 	}
 	lp, _ = st.Launchpad(ctx, []string{"acme-admin"})
-	if got := tileKeys(lp); len(got) != 5 {
+	if got := tileKeys(lp); len(got) != 3 {
 		t.Errorf("an admin's launchpad = %v", got)
 	}
 	// A seed tile an admin deleted comes back on the next boot — with its
@@ -185,5 +186,37 @@ func TestUpsertKeepsAnAudienceItIsNotGiven(t *testing.T) {
 	}
 	if got, _ := st.GetTile(ctx, "chino.second"); got.Audience == nil || len(got.Audience) != 0 {
 		t.Errorf("a new tile's audience = %#v", got.Audience)
+	}
+}
+
+// H.C10: a tile that can't be opened is left out of the answer, as one the
+// caller may not see: a tile switched off, the tile of an app switched off,
+// and a tile that resolves to no destination. A space left with nothing is
+// left out with it; one with a tile that opens stays, with that tile alone.
+func TestHC10ATileThatCantBeOpenedIsLeftOut(t *testing.T) {
+	apps := []model.App{
+		{Key: "chino", Enabled: true, BaseURL: "/chino/"},
+		{Key: "tv", Enabled: false, BaseURL: "/tv/"},
+		{Key: "nowhere", Enabled: true},
+	}
+	spaces := []model.Space{{Key: "apps", Order: 10}, {Key: "soon", Order: 20}, {Key: "mixed", Order: 30}}
+	tiles := []model.Tile{
+		{Key: "chino.open", AppKey: "chino", SpaceKey: "apps", Enabled: true},
+		{Key: "chino.off", AppKey: "chino", SpaceKey: "apps", Enabled: false},
+		{Key: "tv.open", AppKey: "tv", SpaceKey: "soon", Enabled: true},
+		{Key: "nowhere.open", AppKey: "nowhere", SpaceKey: "soon", Enabled: true},
+		{Key: "chino.more", AppKey: "chino", SpaceKey: "mixed", Enabled: true, Target: "more"},
+		{Key: "musig.open", AppKey: "tv", SpaceKey: "mixed", Enabled: false},
+	}
+	lp := AssembleLaunchpad(spaces, apps, tiles, []string{"zaentrum-admin"})
+	if got := tileKeys(lp); !slices.Equal(got, []string{"apps/chino.open", "mixed/chino.more"}) {
+		t.Errorf("the launchpad is %v, want the two tiles that open", got)
+	}
+	for _, sp := range lp.Spaces {
+		for _, tl := range sp.Tiles {
+			if tl.Disabled || tl.Href == "" {
+				t.Errorf("%s/%s is answered disabled or without an address: %+v", sp.Key, tl.Key, tl)
+			}
+		}
 	}
 }
