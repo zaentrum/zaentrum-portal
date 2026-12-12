@@ -110,6 +110,7 @@ type ContributionShow struct {
 	Picture  string                `json:"picture,omitempty"`  // detail
 	Text     string                `json:"text,omitempty"`     // detail
 	Status   *ContributionStatus   `json:"status,omitempty"`   // detail
+	Progress *ContributionProgress `json:"progress,omitempty"` // detail
 	Actions  []ContributionAction  `json:"actions,omitempty"`  // detail
 	Sections []ContributionSection `json:"sections,omitempty"` // detail
 }
@@ -168,14 +169,50 @@ type ContributionRow struct {
 
 // ContributionItem is a list's row: one thing, with its actions.
 type ContributionItem struct {
-	Title   string               `json:"title,omitempty"`
-	Line    string               `json:"line,omitempty"`
-	Picture string               `json:"picture,omitempty"`
-	Note    string               `json:"note,omitempty"`
-	Status  *ContributionStatus  `json:"status,omitempty"`
-	Time    string               `json:"time,omitempty"`
-	Open    *ContributionOpen    `json:"open,omitempty"`
-	Actions []ContributionAction `json:"actions,omitempty"`
+	Title    string                `json:"title,omitempty"`
+	Line     string                `json:"line,omitempty"`
+	Picture  string                `json:"picture,omitempty"`
+	Note     string                `json:"note,omitempty"`
+	Status   *ContributionStatus   `json:"status,omitempty"`
+	Time     string                `json:"time,omitempty"`
+	Progress *ContributionProgress `json:"progress,omitempty"`
+	Open     *ContributionOpen     `json:"open,omitempty"`
+	Actions  []ContributionAction  `json:"actions,omitempty"`
+}
+
+// ContributionProgress is how far something on its way is (19.C21), on a
+// list's row or a page for one thing: the paths in the answer to its
+// numbers, the addon's own words after them, its state, and where it shows.
+type ContributionProgress struct {
+	// Share is the path to how much is done, from 0 to 100.
+	Share string `json:"share,omitempty"`
+	// Done and Total are the paths to the bytes done and the bytes in all.
+	Done  string `json:"done,omitempty"`
+	Total string `json:"total,omitempty"`
+	// Episodes are the paths to the episodes of a show that are there, and
+	// of how many; where an answer gives them, they take the size's place.
+	Episodes *ContributionEpisodes `json:"episodes,omitempty"`
+	// Speed is the path to the bytes a second, Left to the seconds to go.
+	Speed string `json:"speed,omitempty"`
+	Left  string `json:"left,omitempty"`
+	// Text is the addon's own words after the numbers.
+	Text  string                     `json:"text,omitempty"`
+	State *ContributionProgressState `json:"state,omitempty"`
+	When  *ContributionWhen          `json:"when,omitempty"`
+}
+
+// ContributionEpisodes are the paths to a show's episodes that are there, and
+// of how many.
+type ContributionEpisodes struct {
+	Done string `json:"done,omitempty"`
+	Of   string `json:"of,omitempty"`
+}
+
+// ContributionProgressState is a progress's state: a text, and the state each
+// of its values is: active, waiting or failed. Without one, active.
+type ContributionProgressState struct {
+	Text   string            `json:"text"`
+	States map[string]string `json:"states,omitempty"`
 }
 
 // ContributionSection is a section of cards on a page for one thing; one
@@ -284,6 +321,12 @@ const (
 	maxEmpty         = 120
 	maxPageRows      = 6
 	maxValues        = 8
+	// A progress's (19.C21): its text, its share, its time left, in seconds,
+	// and its episodes.
+	maxProgressText     = 40
+	maxProgressShare    = 100
+	maxProgressLeft     = 30 * 24 * 60 * 60
+	maxProgressEpisodes = 9999
 )
 
 // contributionKey is a contribution's key, and an action's: one word of
@@ -304,6 +347,8 @@ var valueName = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
 var (
 	badgeTones   = []string{"neutral", "blue", "green", "amber"}
 	statusStates = []string{"neutral", "information", "success", "warning", "error"}
+	// A progress's states, which draw its bar blue, grey or red (19.C21).
+	progressStates = []string{"active", "waiting", "failed"}
 )
 
 // handedOver reports whether a name is one a slot hands over.
@@ -472,6 +517,9 @@ func readApps(d Descriptor) (appsReading, error) {
 	if err != nil {
 		return appsReading{}, invalid("extends.chino: %v", err)
 	}
+	if why := progressPlaced(raw, s); why != "" {
+		return appsReading{}, invalid("extends.chino: %s", why)
+	}
 	if why := s.breaks(); why != "" {
 		return appsReading{}, invalid("extends.chino: %s", why)
 	}
@@ -543,8 +591,14 @@ func (c *Contribution) canonicalise() {
 	}
 	if show.Row != nil {
 		actions(show.Row.Actions)
+		if show.Row.Progress != nil {
+			when(show.Row.Progress.When)
+		}
 	}
 	actions(show.Actions)
+	if show.Progress != nil {
+		when(show.Progress.When)
+	}
 }
 
 // canonicalJSON is a JSON value in one spelling: an object's keys in order,
@@ -582,7 +636,7 @@ func (s *ContributionShow) onlyItsTemplate() {
 		s.Items, s.When, s.Row, s.Empty = all.Items, all.When, all.Row, all.Empty
 	case "detail":
 		s.Title, s.Picture, s.Facts, s.Text = all.Title, all.Picture, all.Facts, all.Text
-		s.Status, s.Actions, s.Sections = all.Status, all.Actions, all.Sections
+		s.Status, s.Progress, s.Actions, s.Sections = all.Status, all.Progress, all.Actions, all.Sections
 	}
 }
 
@@ -781,6 +835,7 @@ func (k *contributionCheck) run() {
 		k.facts("show.facts", show.Facts, maxDetailFact)
 		k.text("show.text", show.Text, maxDetailText)
 		k.status("show.status", show.Status)
+		k.progress("show.progress", show.Progress)
 		k.actions("show.actions", show.Actions)
 		if n := len(show.Sections); n > maxDetailSection {
 			k.failf("has %d sections in show.sections, and a page for one thing has %d at the most", n, maxDetailSection)
@@ -1040,6 +1095,7 @@ func (k *contributionCheck) item(where string, r *ContributionItem) {
 	k.text(where+".note", r.Note, maxItemNote)
 	k.status(where+".status", r.Status)
 	k.text(where+".time", r.Time, 0)
+	k.progress(where+".progress", r.Progress)
 	k.open(where+".open", r.Open)
 	k.actions(where+".actions", r.Actions)
 }

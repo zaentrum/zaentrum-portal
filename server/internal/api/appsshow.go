@@ -495,8 +495,8 @@ func (s *shower) actions(actions []ContributionAction, v any) []map[string]any {
 	return out
 }
 
-// listRow is a list's row: its lines, its picture, its status and time, what
-// it opens and its actions.
+// listRow is a list's row: its lines, its picture, its status and time, its
+// progress, what it opens and its actions.
 func (s *shower) listRow(r *ContributionItem, row any) map[string]any {
 	out := map[string]any{}
 	if r == nil {
@@ -515,6 +515,9 @@ func (s *shower) listRow(r *ContributionItem, row any) map[string]any {
 		if t, ok := timeOf(r.Time, row); ok {
 			out["time"] = t
 		}
+	}
+	if p := s.progress(r.Progress, row); p != nil {
+		out["progress"] = p
 	}
 	if o := s.open(r.Open, row); o != nil {
 		out["open"] = o
@@ -541,6 +544,9 @@ func (s *shower) detail(show *ContributionShow, v any) (map[string]any, error) {
 	field(out, "text", show.Text, v, nil, maxDetailText)
 	if st := s.status(show.Status, v); st != nil {
 		out["status"] = st
+	}
+	if p := s.progress(show.Progress, v); p != nil {
+		out["progress"] = p
 	}
 	if as := s.actions(show.Actions, v); len(as) > 0 {
 		out["actions"] = as
