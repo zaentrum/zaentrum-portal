@@ -32,6 +32,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,14 +178,40 @@ func displayName(u *keycloak.User) string {
 	return name
 }
 
+// caught is deferred in a goroutine a request starts, where the router's
+// recovery doesn't reach: a fault in reading what is ends that read, as its
+// error, and is logged with where it was — it never ends portal-api.
+func caught(what string, err *error) {
+	if fault := recover(); fault != nil {
+		log.Printf("people: the read of %s stopped on a fault: %q at %q", what, fmt.Sprint(fault), string(debug.Stack()))
+		*err = fmt.Errorf("the read of %s stopped on a fault in portal-api: %v", what, fault)
+	}
+}
+
+// The two reads of an account's roles, as variables so that a test can make
+// one fault.
+var (
+	effectiveRolesOf = (*keycloak.Client).EffectiveRealmRoles
+	mappingsOf       = (*keycloak.Client).Mappings
+)
+
 // load reads one account: the user and their roles.
 func (s *Service) load(ctx context.Context, u *keycloak.User) (account, error) {
 	a := account{user: u}
 	var wg sync.WaitGroup
 	var errEff, errMap error
 	wg.Add(2)
-	go func() { defer wg.Done(); a.effective, errEff = s.kc.EffectiveRealmRoles(ctx, u.ID()) }()
-	go func() { defer wg.Done(); a.mappings, errMap = s.kc.Mappings(ctx, u.ID()) }()
+	id := u.ID()
+	go func() {
+		defer wg.Done()
+		defer caught("the effective roles of "+id, &errEff)
+		a.effective, errEff = effectiveRolesOf(s.kc, ctx, id)
+	}()
+	go func() {
+		defer wg.Done()
+		defer caught("the role mappings of "+id, &errMap)
+		a.mappings, errMap = mappingsOf(s.kc, ctx, id)
+	}()
 	wg.Wait()
 	if errEff != nil {
 		return a, errEff
@@ -208,11 +236,13 @@ func (s *Service) accounts(ctx context.Context) ([]account, error) {
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, u := range kept {
+		id := u.ID()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			defer caught("the account "+id, &errs[i])
 			out[i], errs[i] = s.load(ctx, u)
 		}()
 	}

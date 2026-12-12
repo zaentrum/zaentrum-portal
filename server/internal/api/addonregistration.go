@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -158,8 +157,7 @@ func (a *API) syncChartAddons(ctx context.Context) {
 func (a *API) registerOne(ctx context.Context, ca operator.ChartAddon) (err error) {
 	defer func() {
 		if fault := recover(); fault != nil {
-			log.Printf("addons: the registration of %q stopped on a fault, and the other addons go on: %q at %q",
-				ca.Name, fmt.Sprint(fault), string(debug.Stack()))
+			sayFault(fmt.Sprintf("addons: the registration of %q", ca.Name), "the other addons go on", fault)
 			err = &registrationFault{fault: fmt.Sprint(fault)}
 		}
 	}()

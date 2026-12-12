@@ -11,8 +11,10 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -84,6 +86,10 @@ type Tap struct {
 	seq  uint64
 	seen map[string]int
 	last map[string]time.Time
+	// faulted: a message stopped on a fault before, so the log gives the
+	// next one's on a short line.
+	faultMu sync.Mutex
+	faulted bool
 }
 
 // New constructs an (unstarted) tap. Call Start in a goroutine to begin tailing.
@@ -148,8 +154,33 @@ func (t *Tap) Start(ctx context.Context) {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		t.add(parse(msg))
+		t.take(msg)
 	}
+}
+
+// parseMessage reads a message as an event; parse, unless a test makes it
+// fault.
+var parseMessage = parse
+
+// take keeps one message as an event. Whatever a message holds, a fault in
+// reading it leaves that message out and is logged — with its stack the
+// first time, on a short line after — and the tap goes on: it runs for the
+// server's lifetime, where nothing else would catch a fault.
+func (t *Tap) take(msg kafka.Message) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			t.faultMu.Lock()
+			first := !t.faulted
+			t.faulted = true
+			t.faultMu.Unlock()
+			if first {
+				log.Printf("kafka tap: a message of %q stopped on a fault, and is left out: %q at %q", msg.Topic, fmt.Sprint(fault), string(debug.Stack()))
+				return
+			}
+			log.Printf("kafka tap: a message of %q stopped on a fault, and is left out: %q", msg.Topic, fmt.Sprint(fault))
+		}
+	}()
+	t.add(parseMessage(msg))
 }
 
 // waitForTopics polls metadata until at least one prefixed topic exists (the demo

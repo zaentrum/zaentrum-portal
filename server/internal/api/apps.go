@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -430,6 +431,15 @@ func (a *API) pageRows(show *ContributionShow, answer any, read func(*Contributi
 			continue
 		}
 		go func(ch chan rowRead) {
+			// It runs beside the request, where the router's recovery
+			// doesn't reach: a fault in a row's read — in what an addon
+			// answered — is that row's failure.
+			defer func() {
+				if fault := recover(); fault != nil {
+					sayFault(fmt.Sprintf("apps: the read of the row %q of a page", row.Title), "the row is left out", fault)
+					ch <- rowRead{err: errAddonFailed}
+				}
+			}()
 			v, err := read(row.Read)
 			ch <- rowRead{v, err}
 		}(reads[i])

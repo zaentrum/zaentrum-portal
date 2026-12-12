@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/katalog"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
@@ -28,6 +31,7 @@ func brokenPlan() map[string]any {
 // registration error, logged with the stack; the others register, and the
 // loop goes on.
 func TestAFaultInOneChartAddonsRegistrationIsItsAlone(t *testing.T) {
+	forgetFaults(t)
 	logged := captureLog(t)
 	e := newChartEnv(t)
 	e.api.workloads = fakeWorkloads{available: true}
@@ -153,5 +157,90 @@ func TestAFaultInASweepOrTheAlertsMailEndsThatPassOnly(t *testing.T) {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("the log lacks %q: %s", want, logged)
 		}
+	}
+}
+
+// forgetFaults lets a test see the first log of a fault again.
+func forgetFaults(t *testing.T) {
+	t.Helper()
+	faultsSaid.Lock()
+	faultsSaid.seen = map[string]bool{}
+	faultsSaid.Unlock()
+}
+
+// #27, after the review: a fault that lasts — every pass of the loop meets
+// it — is logged with its stack once, and on a short line every pass after.
+func TestALastingFaultIsLoggedWithItsStackOnce(t *testing.T) {
+	forgetFaults(t)
+	logged := captureLog(t)
+	e := newChartEnv(t)
+	e.api.workloads = fakeWorkloads{available: true}
+	e.api.registration.fetch = func(context.Context, string) (Descriptor, error) {
+		var m map[string]string
+		m["boom"] = "a write to a nil map"
+		return Descriptor{}, nil
+	}
+	e.seed("broken", map[string]any{"chart": map[string]any{"ref": "oci://registry.example.org/charts/broken", "version": "1.0.0"}}, nil)
+	e.plans("broken", "Ready", brokenPlan(), nil)
+	for range 3 {
+		e.api.syncChartAddons(context.Background())
+	}
+	got := logged.String()
+	if n := strings.Count(got, "runtime/debug.Stack"); n != 1 {
+		t.Errorf("the stack is logged %d times, want once: %s", n, got)
+	}
+	if n := strings.Count(got, `addons: the registration of "broken" stopped on the same fault again, and the other addons go on: "assignment to entry in nil map"`); n != 2 {
+		t.Errorf("the short line is logged %d times, want twice: %s", n, got)
+	}
+}
+
+// #27, after the review: the reads of a page's rows run beside the request,
+// where the router's recovery doesn't reach. A fault in one — in what an
+// addon answered — is that row's failure: the other rows are shown.
+func TestAFaultInAPageRowsReadIsThatRowsFailure(t *testing.T) {
+	forgetFaults(t)
+	logged := captureLog(t)
+	a := &API{calls: newAppsCalls()}
+	show := &ContributionShow{Template: "rows", Rows: []ContributionRow{
+		{Title: "faulty", Read: &ContributionRead{Path: "/api/faulty"}, Card: &ContributionCard{Title: "{title}"}},
+		{Title: "fine", Read: &ContributionRead{Path: "/api/fine"}, Card: &ContributionCard{Title: "{title}"}},
+	}}
+	read := func(r *ContributionRead) (any, error) {
+		if r.Path == "/api/faulty" {
+			var answer map[string]any
+			answer["x"] = 1
+		}
+		return []any{map[string]any{"title": "Sintel"}}, nil
+	}
+	rows, err := a.pageRows(show, nil, read, &shower{})
+	if err != nil || len(rows) != 1 || rows[0]["title"] != "fine" {
+		t.Errorf("rows = %v, %v; want the fine row alone", rows, err)
+	}
+	if !strings.Contains(logged.String(), `apps: the read of the row "faulty" of a page stopped on a fault, and the row is left out`) {
+		t.Errorf("the log: %s", logged)
+	}
+}
+
+// faultingKatalog faults on every read.
+type faultingKatalog struct{ katalogAPI }
+
+func (faultingKatalog) Overview(context.Context, string) (katalog.Overview, error) {
+	panic("the overview faulted")
+}
+
+// #27, after the review: the setup checklist's reads run beside the request.
+// A fault in one is that read's failure: the step says it is unknown, and the
+// checklist is answered.
+func TestAFaultInASetupReadIsThatStepsFailure(t *testing.T) {
+	forgetFaults(t)
+	e := newSetupEnv(t)
+	e.api.katalog = faultingKatalog{}
+	rec := e.do(adminPortal, http.MethodGet, "/api/portal/setup", nil)
+	var doc setupDoc
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &doc) != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if doc.Metadata.State != stepUnknown {
+		t.Errorf("the metadata step = %+v, want unknown", doc.Metadata)
 	}
 }

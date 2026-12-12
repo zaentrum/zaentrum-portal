@@ -7,8 +7,10 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -154,19 +156,31 @@ func NewJWTVerifier(ctx context.Context, issuer, audience, adminRole string, aud
 	return j, nil
 }
 
+// newProvider reads the issuer's discovery document; oidc.NewProvider,
+// unless a test makes it fault.
+var newProvider = oidc.NewProvider
+
 // discover attempts a single bounded OIDC discovery. On success it installs the
-// token verifier and returns true. Safe to call concurrently.
-func (j *JWTVerifier) discover(ctx context.Context) bool {
+// token verifier and returns true. Safe to call concurrently. A fault in it
+// is a discovery that failed: the retry runs beside the requests, where
+// nothing else would catch it, and tries again.
+func (j *JWTVerifier) discover(ctx context.Context) (ok bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			log.Printf("auth: OIDC discovery for %s stopped on a fault, and counts as failed: %q at %q", j.issuer, fmt.Sprint(fault), string(debug.Stack()))
+			ok = false
+		}
+	}()
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	provider, err := oidc.NewProvider(dctx, j.issuer)
+	provider, err := newProvider(dctx, j.issuer)
 	if err != nil {
 		return false
 	}
 	v := provider.Verifier(j.cfg)
 	j.mu.Lock()
+	defer j.mu.Unlock()
 	j.verifier = v
-	j.mu.Unlock()
 	return true
 }
 

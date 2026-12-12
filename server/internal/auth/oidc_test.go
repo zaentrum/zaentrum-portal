@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"testing"
+
+	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 // A disabled verifier (no issuer / AuthDisabled) authorizes as an anonymous
@@ -48,5 +50,21 @@ func TestHasRole(t *testing.T) {
 	var nilP *Principal
 	if nilP.HasRole("x") {
 		t.Fatal("nil principal should not have roles")
+	}
+}
+
+// #27, after the review: discovery is retried beside the requests, where
+// nothing else would catch a fault. A fault in it counts as a discovery that
+// failed — auth stays fail-closed — and the next try may succeed.
+func TestAFaultInDiscoveryCountsAsFailed(t *testing.T) {
+	was := newProvider
+	newProvider = func(context.Context, string) (*oidc.Provider, error) { panic("the discovery faulted") }
+	t.Cleanup(func() { newProvider = was })
+	j := &JWTVerifier{issuer: "https://sign-in.example.org/realms/zaentrum", cfg: &oidc.Config{SkipClientIDCheck: true}}
+	if j.discover(context.Background()) {
+		t.Error("a discovery that faulted succeeded")
+	}
+	if j.verifier != nil {
+		t.Error("a discovery that faulted installed a verifier")
 	}
 }

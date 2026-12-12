@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -346,21 +347,34 @@ func (a *API) setupDocument(r *http.Request) (setupDoc, error) {
 		instances    []operator.Instance
 		instancesErr = errors.New("not running in a cluster")
 	)
-	run := func(f func()) {
+	// Each read runs beside the request, where the router's recovery doesn't
+	// reach: a fault in one is that read's failure, which faulted says.
+	run := func(what string, f func(), faulted func(error)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if fault := recover(); fault != nil {
+					sayFault("setup: the read of "+what, "the checklist says it is unknown", fault)
+					faulted(fmt.Errorf("the read of %s stopped on a fault in portal-api: %v", what, fault))
+				}
+			}()
 			f()
 		}()
 	}
 	if a.katalog != nil {
-		run(func() { overview, overviewErr = a.katalog.Overview(ctx, r.Header.Get("Authorization")) })
+		run("the catalog's overview", func() { overview, overviewErr = a.katalog.Overview(ctx, r.Header.Get("Authorization")) },
+			func(err error) { overview, overviewErr = katalog.Overview{}, err })
 	}
 	if a.op != nil && a.op.Available() {
-		run(func() { platform, platformNote = a.op.Platform(ctx) })
-		run(func() { gpus.n, gpus.known, gpus.note = a.op.GPUNodes(ctx) })
-		run(func() { media = a.op.MediaVolume(ctx, installHost(a.cfg.KatalogManagerURL)) })
-		run(func() { instances, instancesErr = a.op.Instances(ctx) })
+		run("the platform", func() { platform, platformNote = a.op.Platform(ctx) },
+			func(err error) { platform, platformNote = nil, err.Error() })
+		run("the GPU nodes", func() { gpus.n, gpus.known, gpus.note = a.op.GPUNodes(ctx) },
+			func(err error) { gpus = gpuNodes{note: err.Error()} })
+		run("the media volume", func() { media = a.op.MediaVolume(ctx, installHost(a.cfg.KatalogManagerURL)) },
+			func(error) {})
+		run("the instances", func() { instances, instancesErr = a.op.Instances(ctx) },
+			func(err error) { instances, instancesErr = nil, err })
 	}
 	wg.Wait()
 

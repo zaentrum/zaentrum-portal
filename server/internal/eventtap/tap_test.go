@@ -127,3 +127,22 @@ func TestUnavailableWithoutBrokers(t *testing.T) {
 		t.Error("tap with brokers should be available")
 	}
 }
+
+// #27, after the review: the tap reads messages for the server's lifetime,
+// where nothing else would catch a fault. A message whose reading faults is
+// left out, and the next is kept.
+func TestAMessageThatFaultsIsLeftOut(t *testing.T) {
+	tap := New(Config{Brokers: []string{"kafka.example.org:9092"}})
+	was := parseMessage
+	parseMessage = func(kafka.Message) Event { panic("the message faulted") }
+	tap.take(kafka.Message{Topic: "zaentrum.example"})
+	tap.take(kafka.Message{Topic: "zaentrum.example"})
+	parseMessage = was
+	if got := tap.Events("", 0); len(got) != 0 {
+		t.Errorf("a message that faulted is kept: %+v", got)
+	}
+	tap.take(kafka.Message{Topic: "zaentrum.example", Value: []byte(`{"id":"1"}`)})
+	if got := tap.Events("", 0); len(got) != 1 {
+		t.Errorf("the next message: %+v", got)
+	}
+}

@@ -82,12 +82,40 @@ func (k *Keeper) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Each hold of the lock lets it go however it ends — a fault in it too,
+	// which Run's read catches: a lock held for good would stop every pass.
+	key, recorded, err := k.take(data)
+	if err != nil {
+		return err
+	}
+	if recorded || k.store == nil {
+		return nil
+	}
+	if err := k.store.RecordPassKey(ctx, key.ID, key.Public(), k.now()); err != nil {
+		return err
+	}
+	func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.key != nil && k.key.ID == key.ID {
+			k.recorded = true
+		}
+	}()
+	return nil
+}
+
+// parseKey reads a key file; ParseKey, unless a test makes it fault.
+var parseKey = ParseKey
+
+// take takes the key data holds where the file changed, and answers the key
+// in use and whether it is recorded, under the lock.
+func (k *Keeper) take(data []byte) (*Key, bool, error) {
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	if !bytes.Equal(data, k.read) {
-		next, err := ParseKey(data)
+		next, err := parseKey(data)
 		if err != nil {
-			k.mu.Unlock()
-			return err
+			return nil, false, err
 		}
 		k.read = data
 		if k.key == nil || k.key.ID != next.ID {
@@ -95,20 +123,7 @@ func (k *Keeper) Load(ctx context.Context) error {
 			k.key, k.recorded = next, false
 		}
 	}
-	key, recorded := k.key, k.recorded
-	k.mu.Unlock()
-	if recorded || k.store == nil {
-		return nil
-	}
-	if err := k.store.RecordPassKey(ctx, key.ID, key.Public(), k.now()); err != nil {
-		return err
-	}
-	k.mu.Lock()
-	if k.key != nil && k.key.ID == key.ID {
-		k.recorded = true
-	}
-	k.mu.Unlock()
-	return nil
+	return k.key, k.recorded, nil
 }
 
 // Run reads the key file again every interval until ctx ends, so that a key
