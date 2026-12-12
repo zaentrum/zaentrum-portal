@@ -78,7 +78,7 @@ const requestsSection = `{
       "params": [ { "name": "kind" }, { "name": "id" } ],
       "read": { "path": "/api/titles/{kind}/{id}" },
       "show": { "template": "detail", "title": "{title}", "picture": "{poster}",
-        "facts": [ { "text": "{year}" }, { "text": "{runtime}" } ],
+        "facts": [ { "label": "year", "text": "{year}" }, { "label": "runtime", "text": "{runtime}" } ],
         "text": "{overview}",
         "status": { "text": "{state}", "values": { "pending": "asked for" }, "states": { "pending": "information" } },
         "actions": [
@@ -1693,6 +1693,46 @@ func TestRC19C1AQuestionAToastAndABadgeSaySomething(t *testing.T) {
 		s := requests(t)
 		set(s, nil, "contributions", 4, "show", "row", "actions", 0, "confirm")
 		set(s, nil, "contributions", 5, "show", "actions", 0, "done")
+		accepts(t, s)
+	})
+}
+
+// #36, 19.6 and 19.9: a fact is named by its label and shows a text or a
+// time, and a card and a list's row are named by their titles. An app leaves
+// one without out, without a word; the install refuses it, with the reason.
+func TestAFactACardAndARowAreNamed(t *testing.T) {
+	for name, c := range map[string]struct {
+		value any
+		path  []any
+		why   string
+	}{
+		"a detail fact with no label": {nil, []any{"contributions", 5, "show", "facts", 0, "label"},
+			`the contribution "title" has a fact in show.facts[0] with no label: a fact is named by it`},
+		"a detail fact labelled with spaces": {"  ", []any{"contributions", 5, "show", "facts", 1, "label"},
+			`the contribution "title" has a fact in show.facts[1] with no label: a fact is named by it`},
+		"a fact of a section with no label": {"", []any{"contributions", 1, "show", "facts", 1, "label"},
+			`the contribution "asked" has a fact in show.facts[1] with no label: a fact is named by it`},
+		"a fact that shows nothing": {nil, []any{"contributions", 1, "show", "facts", 0, "text"},
+			`the contribution "asked" has a fact in show.facts[0] with neither a text nor a time: a fact shows one`},
+		"a card with no title": {"", []any{"contributions", 0, "show", "card", "title"},
+			`the contribution "find" has a card in show.card with no title: a card is named by it`},
+		"a row's card with no title": {nil, []any{"contributions", 3, "show", "rows", 1, "card", "title"},
+			`the contribution "discover" has a card in show.rows[1].card with no title: a card is named by it`},
+		"a section's card with no title": {" ", []any{"contributions", 5, "show", "sections", 0, "card", "title"},
+			`the contribution "title" has a card in show.sections[0].card with no title: a card is named by it`},
+		"a list's row with no title": {"", []any{"contributions", 4, "show", "row", "title"},
+			`the contribution "mine" has a row in show.row with no title: a row is named by it`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := requests(t)
+			set(s, c.value, c.path...)
+			refuses(t, s, c.why)
+		})
+	}
+	t.Run("a fact of a time alone", func(t *testing.T) {
+		s := requests(t)
+		set(s, nil, "contributions", 5, "show", "facts", 0, "text")
+		set(s, "{releasedAt}", "contributions", 5, "show", "facts", 0, "time")
 		accepts(t, s)
 	})
 }

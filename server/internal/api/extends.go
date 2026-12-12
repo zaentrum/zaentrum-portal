@@ -1006,6 +1006,11 @@ func (k *contributionCheck) card(where string, c *ContributionCard) {
 	if c == nil {
 		return
 	}
+	// A card is named by its title: an app leaves one without it out.
+	if blank(c.Title) {
+		k.failf("has a card in %s with no title: a card is named by it", where)
+		return
+	}
 	k.text(where+".title", c.Title, maxCardTitle)
 	k.text(where+".line", c.Line, maxCardLine)
 	k.picture(where+".picture", c.Picture)
@@ -1022,6 +1027,11 @@ func (k *contributionCheck) card(where string, c *ContributionCard) {
 
 func (k *contributionCheck) item(where string, r *ContributionItem) {
 	if r == nil {
+		return
+	}
+	// A list's row is named by its title: an app leaves one without it out.
+	if blank(r.Title) {
+		k.failf("has a row in %s with no title: a row is named by it", where)
 		return
 	}
 	k.text(where+".title", r.Title, maxItemTitle)
@@ -1044,12 +1054,22 @@ func (k *contributionCheck) status(where string, s *ContributionStatus) {
 }
 
 // facts holds facts to their limits: six, each a label and a text of limit.
+// A fact is named by its label and shows a text or a time (19.6, 19.9): an
+// app leaves one without either out, so the install refuses it.
 func (k *contributionCheck) facts(where string, facts []ContributionFact, limit int) {
 	if n := len(facts); n > maxFacts {
 		k.failf("has %d facts in %s, and %d at the most", n, where, maxFacts)
 	}
 	for i := range facts {
 		f, at := &facts[i], fmt.Sprintf("%s[%d]", where, i)
+		if blank(f.Label) {
+			k.failf("has a fact in %s with no label: a fact is named by it", at)
+			return
+		}
+		if blank(f.Text) && blank(f.Time) {
+			k.failf("has a fact in %s with neither a text nor a time: a fact shows one", at)
+			return
+		}
 		k.text(at+".label", f.Label, maxFactLabel)
 		k.text(at+".text", f.Text, limit)
 		k.text(at+".time", f.Time, 0)
