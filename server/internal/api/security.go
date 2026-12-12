@@ -104,7 +104,8 @@ const (
 // clearCode handles DELETE /people/{id}/lock: chino-api clears the code of
 // the account, asked with the admin's own Authorization header. With the
 // bundled identity provider the person is looked up first, and an account
-// that is no person's is 404 and chino-api is not asked; with an outside one
+// that is no person's is 404 and chino-api is not asked; it is asked of the
+// id the identity provider answered. With an outside one
 // the id is the account's subject, passed on as one segment.
 func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -129,6 +130,8 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		whose = p.DisplayName + "'s"
+		// chino-api is asked of the id the identity provider answered.
+		id = p.ID
 	}
 	if a.lock == nil {
 		http.Error(w, noChinoForLock, http.StatusServiceUnavailable)
@@ -160,14 +163,14 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 	p, removed, err := a.people.RemoveSecondFactor(r.Context(), caller(r), id)
 	switch {
 	case errors.Is(err, people.ErrSecondFactorStays):
-		log.Printf("people: %v, of %s, for %s (%s)", err, id, requester(r), caller(r))
+		log.Printf("people: %v, of %s, for %s (%s)", err, p.ID, requester(r), caller(r))
 		http.Error(w, fmt.Sprintf("The identity provider did not remove %s's second factor. Try again.", p.DisplayName), http.StatusBadGateway)
 		return
 	case err != nil:
 		peopleFailure(w, err)
 		return
 	}
-	log.Printf("people: %s (%s) removed the second factor of the account %s (%s)", requester(r), caller(r), id, kindsNote(removed))
+	log.Printf("people: %s (%s) removed the second factor of the account %s (%s)", requester(r), caller(r), p.ID, kindsNote(removed))
 	w.WriteHeader(http.StatusNoContent)
 }
 

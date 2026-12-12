@@ -94,7 +94,9 @@ as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaent
   calls (the security tab, P.C14) run against a stand-in of chino-api's admin lock routes,
   never a real chino-api. A user's credentials are listed and deleted against the fake
   Keycloak; `TestAgainstARealKeycloak` lists a password, but no second factor is set up
-  and removed in a real one.
+  and removed in a real one. An account's roles of realm-management are read as its
+  effective ones, by realm-management's id, which the people client learns from its own
+  service account's role mappings; that is checked against the fake alone.
 - The routes for the apps run against a stand-in addon and a stand-in katalog-api, which
   answer as the tests say; no test meets a real addon, the real catalog, or an app.
 - The pass's key is read from a file a test writes and changes, never from a Secret the

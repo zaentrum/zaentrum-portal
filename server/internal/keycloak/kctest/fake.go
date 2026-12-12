@@ -4,7 +4,12 @@
 // holds view-users, query-users and manage-users of realm-management — and
 // refusing what that client may not do, as Keycloak refuses it: reading a
 // role by name or its members (403), listing clients (an empty list),
-// granting a role of realm-management (403).
+// granting a role of realm-management (403). Its token is shaped as
+// Keycloak's, its subject the people client's own service account, whose
+// direct role mappings name realm-management with its id; a user's
+// effective roles of realm-management — given directly, through a group, or
+// through a composite realm role (Composite) — are answered as Keycloak
+// answers a user's composite role mappings of a client.
 //
 // It keeps the behaviour the client depends on: an update replaces the
 // user's profile with what it sends; an attribute the user profile does not
@@ -27,6 +32,7 @@ package kctest
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -75,6 +81,13 @@ type Server struct {
 	// change of a user reaches the fake: the next such write takes it, after
 	// every listing before it.
 	Race *Race
+	// TokenWithoutSubject: the people client's tokens name no subject, as
+	// a realm without the client scope basic issues them.
+	TokenWithoutSubject bool
+	// CaseInsensitiveIDs: a user is found by an id in other letters too, as
+	// a database that compares without regard to case finds it; the answer
+	// carries the id as kept.
+	CaseInsensitiveIDs bool
 	// KeepCredentials: a deletion of a credential answers 204 and deletes
 	// nothing, as a write that did not stick.
 	KeepCredentials bool
@@ -90,7 +103,14 @@ type Server struct {
 	tokens    map[string]time.Time
 	lockouts  map[string]bool
 	creds     map[string][]credential // user id -> credentials, oldest first
+	groupRM   map[string][]string     // user id -> realm-management roles through a group
+	composite map[string][]string     // realm role -> realm-management roles it holds
+	saID      string                  // the people client's service account
 }
+
+// realmManagementID is the id of the client realm-management, as the role
+// mappings name it.
+const realmManagementID = "client-realm-management"
 
 // credential is one of a user's credentials, as the admin API lists it.
 type credential struct {
@@ -113,6 +133,7 @@ func New(t *testing.T) *Server {
 		users: map[string]map[string]any{}, mappings: map[string][]string{}, clients: map[string]map[string][]string{},
 		groupRole: map[string][]string{}, passwords: map[string]string{}, tokens: map[string]time.Time{}, lockouts: map[string]bool{},
 		roles: map[string]string{}, creds: map[string][]credential{},
+		groupRM: map[string][]string{}, composite: map[string][]string{}, saID: newID(),
 	}
 	for _, r := range []string{AdminRole, UserRole, "offline_access", "uma_authorization", "zaentrum-addon", defaultRole} {
 		s.roles[r] = newID()
@@ -177,7 +198,8 @@ type Seed struct {
 	Disabled                                 bool
 	Roles                                    []string // realm roles, mapped directly
 	GroupRoles                               []string // realm roles through a group
-	RealmManagement                          []string // roles of realm-management
+	RealmManagement                          []string // roles of realm-management, mapped directly
+	GroupRealmManagement                     []string // roles of realm-management through a group
 	MaxRating                                string   // the attribute, "" for none
 	Imported                                 bool     // no createdTimestamp, as an import leaves it
 }
@@ -213,7 +235,38 @@ func (s *Server) add(u Seed) string {
 	if len(u.RealmManagement) > 0 {
 		s.clients[id] = map[string][]string{"realm-management": u.RealmManagement}
 	}
+	s.groupRM[id] = u.GroupRealmManagement
 	return id
+}
+
+// Composite makes a realm role that holds the roles of realm-management
+// named; a Seed's Roles may then name it.
+func (s *Server) Composite(role string, realmManagement ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roles[role] = newID()
+	s.composite[role] = realmManagement
+}
+
+// ServiceAccount is the id of the people client's own service account.
+func (s *Server) ServiceAccount() string { return s.saID }
+
+// managing are the roles of realm-management the user holds in any way.
+func (s *Server) managing(id string) []string {
+	var out []string
+	add := func(names ...string) {
+		for _, n := range names {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	add(s.clients[id]["realm-management"]...)
+	add(s.groupRM[id]...)
+	for _, role := range append(slices.Clone(s.mappings[id]), s.groupRole[id]...) {
+		add(s.composite[role]...)
+	}
+	return out
 }
 
 // User is a copy of an account's representation, nil when gone.
@@ -349,7 +402,14 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized_client", "error_description": "Invalid client or Invalid client credentials"})
 		return
 	}
-	tok := "kc-" + newID()
+	claims := map[string]any{"azp": s.ClientID, "jti": newID()}
+	s.mu.Lock()
+	if !s.TokenWithoutSubject {
+		claims["sub"] = s.saID
+	}
+	s.mu.Unlock()
+	payload, _ := json.Marshal(claims)
+	tok := "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".c2lnbmF0dXJl"
 	s.mu.Lock()
 	s.tokens[tok] = time.Now().Add(5 * time.Minute)
 	s.mu.Unlock()
@@ -546,7 +606,19 @@ func (s *Server) emailTaken(address, except string) bool {
 }
 
 func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []string) {
+	if id == s.saID {
+		s.serviceAccount(w, r, rest)
+		return
+	}
 	stored, ok := s.users[id]
+	if !ok && s.CaseInsensitiveIDs {
+		for kept, u := range s.users {
+			if strings.EqualFold(kept, id) {
+				id, stored, ok = kept, u, true
+				break
+			}
+		}
+	}
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "User not found"})
 		return
@@ -585,6 +657,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 		delete(s.users, id)
 		delete(s.mappings, id)
 		delete(s.clients, id)
+		delete(s.groupRM, id)
 		delete(s.passwords, id)
 		delete(s.creds, id)
 		w.WriteHeader(http.StatusNoContent)
@@ -706,6 +779,16 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case len(rest) == 4 && rest[0] == "role-mappings" && rest[1] == "clients" && rest[3] == "composite" && r.Method == http.MethodGet:
+		if rest[2] != realmManagementID {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "Client not found"})
+			return
+		}
+		out := []any{}
+		for _, n := range s.managing(id) {
+			out = append(out, map[string]any{"id": "rm-" + n, "name": n, "clientRole": true, "containerId": realmManagementID})
+		}
+		writeJSON(w, http.StatusOK, out)
 	case len(rest) == 3 && rest[0] == "role-mappings" && rest[1] == "clients":
 		// A role of realm-management: one the people client does not hold
 		// itself, which Keycloak refuses to let it grant.
@@ -713,4 +796,22 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serviceAccount answers the calls on the people client's own service
+// account the client makes: its direct role mappings, which name
+// realm-management by its id.
+func (s *Server) serviceAccount(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) != 1 || rest[0] != "role-mappings" || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	list := []any{}
+	for _, n := range []string{"manage-users", "query-users", "view-users"} {
+		list = append(list, map[string]any{"id": "rm-" + n, "name": n})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"realmMappings":  []any{map[string]any{"id": s.roles[defaultRole], "name": defaultRole}},
+		"clientMappings": map[string]any{"realm-management": map[string]any{"id": realmManagementID, "client": "realm-management", "mappings": list}},
+	})
 }

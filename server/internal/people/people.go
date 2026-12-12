@@ -128,17 +128,22 @@ func (s *Service) Configured() bool { return s != nil && s.kc.Configured() }
 // Keycloak is the client the service works through.
 func (s *Service) Keycloak() *keycloak.Client { return s.kc }
 
-// account is a user and what decides their role.
+// account is a user and what decides their role: their realm roles, held
+// in any way and held directly, and the roles of realm-management they hold
+// in any way.
 type account struct {
 	user      *keycloak.User
 	effective []string
 	mappings  keycloak.Mappings
+	managing  []string
 }
 
 func (a account) admin(role string) bool { return slices.Contains(a.effective, role) }
 
-// keycloakAdmin: the account holds a role of realm-management directly.
-func (a account) keycloakAdmin() bool { return len(a.mappings.Clients[realmManagement]) > 0 }
+// keycloakAdmin: the account holds a role of realm-management, found by its
+// effective roles: given directly, through a group or through a composite
+// role.
+func (a account) keycloakAdmin() bool { return len(a.managing) > 0 }
 
 func (s *Service) isHidden(u *keycloak.User) bool {
 	return slices.Contains(s.hidden, u.Username())
@@ -188,19 +193,22 @@ func caught(what string, err *error) {
 	}
 }
 
-// The two reads of an account's roles, as variables so that a test can make
-// one fault.
+// The three reads of an account's roles, as variables so that a test can
+// make one fault.
 var (
 	effectiveRolesOf = (*keycloak.Client).EffectiveRealmRoles
 	mappingsOf       = (*keycloak.Client).Mappings
+	managingRolesOf  = func(kc *keycloak.Client, ctx context.Context, id string) ([]string, error) {
+		return kc.EffectiveClientRoles(ctx, id, realmManagement)
+	}
 )
 
 // load reads one account: the user and their roles.
 func (s *Service) load(ctx context.Context, u *keycloak.User) (account, error) {
 	a := account{user: u}
 	var wg sync.WaitGroup
-	var errEff, errMap error
-	wg.Add(2)
+	var errEff, errMap, errMan error
+	wg.Add(3)
 	id := u.ID()
 	go func() {
 		defer wg.Done()
@@ -212,11 +220,18 @@ func (s *Service) load(ctx context.Context, u *keycloak.User) (account, error) {
 		defer caught("the role mappings of "+id, &errMap)
 		a.mappings, errMap = mappingsOf(s.kc, ctx, id)
 	}()
+	go func() {
+		defer wg.Done()
+		defer caught("the roles of realm-management of "+id, &errMan)
+		a.managing, errMan = managingRolesOf(s.kc, ctx, id)
+	}()
 	wg.Wait()
-	if errEff != nil {
-		return a, errEff
+	for _, err := range []error{errEff, errMap, errMan} {
+		if err != nil {
+			return a, err
+		}
 	}
-	return a, errMap
+	return a, nil
 }
 
 // accounts reads every person's account, a few at a time.
@@ -779,7 +794,7 @@ func (s *Service) SecondFactor(ctx context.Context, id string) (Person, SecondFa
 	if err != nil {
 		return Person{}, SecondFactor{}, err
 	}
-	creds, err := s.kc.Credentials(ctx, id)
+	creds, err := s.kc.Credentials(ctx, a.user.ID())
 	if err != nil {
 		return Person{}, SecondFactor{}, err
 	}
@@ -797,7 +812,10 @@ func (s *Service) RemoveSecondFactor(ctx context.Context, caller, id string) (Pe
 	if err != nil {
 		return Person{}, nil, err
 	}
+	// From here on the account is named by the id the identity provider
+	// answered, not as the request spelled it.
 	p := s.person(a)
+	id = p.ID
 	switch {
 	case a.keycloakAdmin():
 		return p, nil, keycloakManaged(p)

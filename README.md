@@ -46,8 +46,9 @@ identity provider people live there: the page says so and links to it.
 "admin" is the rule of every console: the admin role on a token of the portal's own
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched
 off or deleted; nobody changes their own role or switches themselves off; an account
-that holds a `realm-management` role — the first admin — is changed in Keycloak's admin
-console, not here (the people client could reset its password; the page does not), and
+that holds a `realm-management` role — the first admin — found by its effective roles
+(given directly, through a group or through a composite role), is changed in Keycloak's
+admin console, not here (the people client could reset its password; the page does not), and
 nobody removes their own second factor here; a rating cap is for a user. a rating cap is
 the user attribute `max_rating`, an age from 0 to 21, which the viewers' access tokens
 carry as the integer claim `max_rating`; no claim, no cap.

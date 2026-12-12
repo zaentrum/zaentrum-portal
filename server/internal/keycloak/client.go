@@ -15,6 +15,7 @@ package keycloak
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,6 +113,9 @@ type Client struct {
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	// clients are the ids of clients by their clientId, once learned
+	// (clientUUID).
+	clients map[string]string
 }
 
 // New is a client for cfg. Every call fails with ErrRefused while the
@@ -430,6 +434,136 @@ func (c *Client) EffectiveRealmRoles(ctx context.Context, id string) ([]string, 
 		out = append(out, r.Name)
 	}
 	return out, nil
+}
+
+// EffectiveClientRoles are the roles of the client clientID (its clientId,
+// such as realm-management) that a user holds directly, through a group or
+// through a composite role: what the admin API answers as the user's
+// composite role mappings of that client.
+func (c *Client) EffectiveClientRoles(ctx context.Context, id, clientID string) ([]string, error) {
+	if !validID(id) {
+		return nil, ErrNotFound
+	}
+	for attempt := 0; ; attempt++ {
+		uuid, err := c.clientUUID(ctx, clientID)
+		if err != nil {
+			return nil, err
+		}
+		var roles []Role
+		err = c.call(ctx, http.MethodGet, "/users/"+url.PathEscape(id)+"/role-mappings/clients/"+url.PathEscape(uuid)+"/composite", nil, &roles)
+		if errors.Is(err, ErrNotFound) && attempt == 0 {
+			// The client's id read before is no more (a realm made again),
+			// or the user is gone: the id is read once more, and the user
+			// looked at again.
+			c.forgetClient(clientID)
+			if _, uerr := c.User(ctx, id); uerr != nil {
+				return nil, uerr
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out := make([]string, 0, len(roles))
+		for _, r := range roles {
+			out = append(out, r.Name)
+		}
+		return out, nil
+	}
+}
+
+// ErrClientUnknown: the people client could not learn a client's id, which
+// the admin API names a client's role mappings by.
+var ErrClientUnknown = errors.New("keycloak: the id of the client is not known to the people client")
+
+// clientUUID is the id the admin API names the client clientID by. The
+// people client may not list clients; it learns the id from role mappings it
+// may read, which name the client of each role with its id: its own service
+// account's first — it holds roles of realm-management itself, its token's
+// subject being that account — else any user's of the realm. Kept once
+// learned.
+func (c *Client) clientUUID(ctx context.Context, clientID string) (string, error) {
+	c.mu.Lock()
+	uuid := c.clients[clientID]
+	c.mu.Unlock()
+	if uuid != "" {
+		return uuid, nil
+	}
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	if sub := tokenSubject(token); validID(sub) {
+		uuid, err = c.clientIn(ctx, sub, clientID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return "", err
+		}
+	}
+	if uuid == "" {
+		users, err := c.Users(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, u := range users {
+			if uuid, err = c.clientIn(ctx, u.ID(), clientID); err != nil && !errors.Is(err, ErrNotFound) {
+				return "", err
+			}
+			if uuid != "" {
+				break
+			}
+		}
+	}
+	if uuid == "" || !validID(uuid) {
+		return "", ErrClientUnknown
+	}
+	c.mu.Lock()
+	if c.clients == nil {
+		c.clients = map[string]string{}
+	}
+	c.clients[clientID] = uuid
+	c.mu.Unlock()
+	return uuid, nil
+}
+
+// clientIn is the id of the client clientID as the direct role mappings of
+// the user id name it; "" where they name none of its roles.
+func (c *Client) clientIn(ctx context.Context, id, clientID string) (string, error) {
+	var raw struct {
+		ClientMappings map[string]struct {
+			ID string `json:"id"`
+		} `json:"clientMappings"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/users/"+url.PathEscape(id)+"/role-mappings", nil, &raw); err != nil {
+		return "", err
+	}
+	return raw.ClientMappings[clientID].ID, nil
+}
+
+func (c *Client) forgetClient(clientID string) {
+	c.mu.Lock()
+	delete(c.clients, clientID)
+	c.mu.Unlock()
+}
+
+// tokenSubject is the subject of the people client's own access token, read
+// from its payload: the token comes from the token endpoint this client
+// called, and is read for nothing else. "" where it names none.
+func tokenSubject(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	if json.Unmarshal(raw, &claims) != nil {
+		return ""
+	}
+	return claims.Sub
 }
 
 // AvailableRealmRoles are the realm roles the people client may map to the

@@ -666,3 +666,98 @@ func TestPC14ASubjectStaysInItsSegment(t *testing.T) {
 		}
 	}
 }
+
+// P.C14: an account that administers the identity provider is found by its
+// effective roles of realm-management — given directly, through a group or
+// through a composite role — and each rule that keeps such an account to
+// the provider's console holds for all three: its second factor, a change,
+// a deletion, an invite link, and the list says "keycloak". An account that
+// holds none is a person the page changes.
+func TestPC14AnAccountThatAdministersTheProviderIsFoundByItsEffectiveRoles(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.Composite("platform-owner", "manage-realm")
+	managed := map[string]string{
+		"directly":            e.kc.Add(kctest.Seed{Username: "direct", FirstName: "Dora", Roles: []string{kctest.UserRole}, RealmManagement: []string{"realm-admin"}}),
+		"through a group":     e.kc.Add(kctest.Seed{Username: "grouped", FirstName: "Greta", Roles: []string{kctest.UserRole}, GroupRealmManagement: []string{"manage-users"}}),
+		"through a composite": e.kc.Add(kctest.Seed{Username: "composed", FirstName: "Carla", Roles: []string{kctest.UserRole, "platform-owner"}}),
+	}
+	for name, id := range managed {
+		e.kc.AddCredential(id, "otp")
+		for what, rec := range map[string]*httptest.ResponseRecorder{
+			"remove second factor": e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id+"/second-factor", nil),
+			"change":               e.patch(adminPortal, id, map[string]any{"displayName": "Someone"}),
+			"delete":               e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id, nil),
+			"invite":               e.do(adminPortal, http.MethodPost, "/api/portal/people/"+id+"/invite", nil),
+		} {
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "administers Keycloak itself") {
+				t.Errorf("%s, %s: %d %s", name, what, rec.Code, rec.Body)
+			}
+		}
+		if _, doc := e.person(id); doc["managed"] != "keycloak" {
+			t.Errorf("%s: the page reads %v", name, doc["managed"])
+		}
+		if !slices.Equal(e.kc.CredentialTypes(id), []string{"otp"}) || e.kc.User(id) == nil {
+			t.Errorf("%s: the account was changed", name)
+		}
+	}
+	if n := len(e.kc.CallsMatching("DELETE")) + len(e.kc.CallsMatching("PUT")); n != 0 {
+		t.Errorf("%d writes to accounts that administer the provider", n)
+	}
+	e.kc.AddCredential(e.mia, "otp")
+	if _, doc := e.person(e.mia); doc["managed"] != nil {
+		t.Errorf("Mia, who holds none, reads %v", doc["managed"])
+	}
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("Mia: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// P.C14: after the lookup every rule and every call uses the id the identity
+// provider answered, however the request spelled it: the admin's own
+// account in other letters is still their own, the credentials and
+// chino-api are asked of the account as kept.
+func TestPC14TheIDTheProviderAnsweredIsUsed(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.CaseInsensitiveIDs = true
+	e.kc.AddCredential(e.admin, "otp")
+	e.kc.AddCredential(e.mia, "otp")
+	e.lock.setCode(e.mia, time.Now())
+
+	rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-ADMIN/second-factor", nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "your own second factor") {
+		t.Errorf("the admin's own account in other letters: %d %s", rec.Code, rec.Body)
+	}
+	if !slices.Equal(e.kc.CredentialTypes(e.admin), []string{"otp"}) {
+		t.Error("the admin's own second factor went")
+	}
+
+	code, doc := e.person("USER-MIA")
+	if code != http.StatusOK || doc["id"] != e.mia {
+		t.Fatalf("GET in other letters: %d %v", code, doc)
+	}
+	if lock, _ := security(t, doc); lock == nil || lock.(map[string]any)["set"] != true {
+		t.Errorf("the lock read in other letters: %v", lock)
+	}
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/lock", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("clear: %d %s", rec.Code, rec.Body)
+	}
+	if e.lock.hasCode(e.mia) {
+		t.Error("the code of the account as kept stays")
+	}
+	for _, c := range e.lock.seen() {
+		if c.path != lockPrefix+e.mia+"/lock" {
+			t.Errorf("chino-api was asked of %s", c.path)
+		}
+	}
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/second-factor", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	if len(e.kc.CredentialTypes(e.mia)) != 0 {
+		t.Errorf("left: %v", e.kc.CredentialTypes(e.mia))
+	}
+	for _, c := range e.kc.CallsMatching("") {
+		if strings.Contains(c, "/credentials") && !strings.Contains(c, "/users/"+e.mia+"/") && !strings.Contains(c, "/users/"+e.admin+"/") {
+			t.Errorf("a credential call not of the account as kept: %s", c)
+		}
+	}
+}

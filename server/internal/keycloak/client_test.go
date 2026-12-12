@@ -338,3 +338,51 @@ func TestPC14CredentialsAreListedAndDeleted(t *testing.T) {
 		t.Errorf("%d calls went out for ids that are none", n)
 	}
 }
+
+// P.C14: the roles of realm-management a user holds are found by their
+// effective roles — given directly, through a group, through a composite
+// realm role — and none for a user who holds none. The client learns
+// realm-management's id from its own service account's role mappings, its
+// token's subject; from a user's, where its token names no subject; and
+// says it can't, where neither names it.
+func TestPC14EffectiveRolesOfRealmManagement(t *testing.T) {
+	kc := kctest.New(t)
+	kc.Composite("platform-owner", "manage-realm")
+	ids := map[string]string{
+		"direct":    kc.Add(kctest.Seed{Username: "direct", RealmManagement: []string{"realm-admin"}}),
+		"group":     kc.Add(kctest.Seed{Username: "group", GroupRealmManagement: []string{"manage-users"}}),
+		"composite": kc.Add(kctest.Seed{Username: "composite", Roles: []string{"platform-owner"}}),
+		"none":      kc.Add(kctest.Seed{Username: "none", Roles: []string{kctest.UserRole}}),
+	}
+	want := map[string][]string{"direct": {"realm-admin"}, "group": {"manage-users"}, "composite": {"manage-realm"}, "none": {}}
+	c := client(kc, kc.ClientSecret)
+	ctx := context.Background()
+	for name, id := range ids {
+		got, err := c.EffectiveClientRoles(ctx, id, "realm-management")
+		if err != nil || strings.Join(got, ",") != strings.Join(want[name], ",") {
+			t.Errorf("%s: %v, %v, want %v", name, got, err, want[name])
+		}
+	}
+	if n := len(kc.CallsMatching("GET /users/" + kc.ServiceAccount() + "/role-mappings")); n != 1 {
+		t.Errorf("realm-management's id was learned %d times, want once", n)
+	}
+	if _, err := c.EffectiveClientRoles(ctx, "a/b", "realm-management"); !errors.Is(err, keycloak.ErrNotFound) {
+		t.Errorf("an id that is none: %v", err)
+	}
+
+	// A token without a subject: the id is learned from a user's mappings.
+	kc.TokenWithoutSubject = true
+	kc.Expire()
+	c = client(kc, kc.ClientSecret)
+	if got, err := c.EffectiveClientRoles(ctx, ids["group"], "realm-management"); err != nil || len(got) != 1 {
+		t.Errorf("without a subject: %v, %v", got, err)
+	}
+
+	// Neither: no answer stands for "none".
+	bare := kctest.New(t)
+	bare.TokenWithoutSubject = true
+	mia := bare.Add(kctest.Seed{Username: "mia", GroupRealmManagement: []string{"realm-admin"}})
+	if got, err := client(bare, bare.ClientSecret).EffectiveClientRoles(ctx, mia, "realm-management"); !errors.Is(err, keycloak.ErrClientUnknown) {
+		t.Errorf("realm-management's id unknown: %v, %v", got, err)
+	}
+}
