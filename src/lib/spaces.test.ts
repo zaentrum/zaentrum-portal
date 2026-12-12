@@ -316,12 +316,9 @@ test('H.C3 a space’s page is the design system’s home page: the space’s na
   assert.doesNotMatch(html, /<h2|nc-tilegroup/);
 
   const launchpad = read('src/Launchpad.tsx');
-  assert.match(launchpad, /<Portal title=\{space\.name\} searchable=\{false\}>/);
-  // The bar and the page are the design system's parts; the home page draws
-  // no tile group while every space holds tiles of one kind.
+  // The bar and the page are the design system's parts.
   const taken = /import \{([^}]*)\} from '@nalet\/design-system'/.exec(launchpad)?.[1].split(',').map((name) => name.trim()) ?? [];
   for (const part of ['SpacesBar', 'Portal', 'Tile']) assert.ok(taken.includes(part), part);
-  assert.ok(!taken.includes('TileGroup'));
 });
 
 test('H.C3 the bar stands under the top bar, in what the shell keeps in view', () => {
@@ -351,7 +348,6 @@ test('H.C5 the home page has no greeting and no foot: the space’s title is the
   assert.ok(taken.includes('Portal'));
   assert.ok(!taken.includes('Heading'));
   assert.doesNotMatch(launchpad, /<h[1-6]\b/);
-  assert.match(launchpad, /<Portal title=\{space\.name\} searchable=\{false\}>/);
   // Their styles went with them.
   assert.doesNotMatch(read('src/app.css'), /lp__head|lp__foot/);
 });

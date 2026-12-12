@@ -97,6 +97,12 @@ export function namesNoSpace(spaces: HomeSpace[], pathname: string): boolean {
   return key !== null && !spaces.some((space) => space.key === key);
 }
 
+// atHome says whether an address is the home page's: the first space's, or a
+// space's own. There the page answers the top bar's search itself (H.C11).
+export function atHome(pathname: string): boolean {
+  return pathname === HOME || pathname === '' || spaceKeyAt(pathname) !== null;
+}
+
 // ─── the bar ─────────────────────────────────────────────────────────────────
 
 // hrefUnder is a route as the browser's address, under the portal's base:

@@ -12,17 +12,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Tile } from '@nalet/design-system';
 import type { TileBadgeTone, TileStatus } from '@nalet/design-system';
 import type { LaunchTile } from './api.ts';
+import { SETTINGS_TILES } from './settingsTiles.ts';
 import { appNameAt } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
 // The home page's source (src/Launchpad.tsx): the tiles it draws for a space
-// of the registry, and the settings space's seven, which it draws itself.
+// of the registry. The settings space's seven, which it draws itself, are in
+// src/lib/settingsTiles.ts.
 const launchpad = read('src/Launchpad.tsx');
 const part = (from: string, to?: string) => launchpad.slice(launchpad.indexOf(from), to ? launchpad.indexOf(to) : undefined);
 const registryTiles = part('function SpaceTiles(', 'function SettingsTiles(');
-const ownTiles = [...part('function SettingsTiles(').matchAll(/<Tile\b[\s\S]*?\/>/g)].map((m) => m[0]);
-const prop = (tile: string, name: string) => new RegExp(`\\b${name}=(?:"([^"]*)"|\\{)`).exec(tile);
 
 // What the server answers for a tile of the registry.
 const answered = (over: Partial<LaunchTile>): LaunchTile => ({
@@ -59,16 +59,16 @@ const drawn = (t: LaunchTile) =>
 test('H.C9 the settings space’s tiles, which the portal draws itself, have no badge and no status square', () => {
   // The seven consoles, each a tile with its name.
   assert.deepEqual(
-    ownTiles.map((tile) => prop(tile, 'title')?.[1].toLowerCase()),
+    SETTINGS_TILES.map((tile) => tile.title),
     ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'],
   );
-  for (const tile of ownTiles) {
-    const name = prop(tile, 'title')?.[1];
+  for (const tile of SETTINGS_TILES) {
     // No “admin”: only the people a tile is for see it. No square: the
-    // portal checks no console's state.
-    assert.equal(prop(tile, 'badge'), null, name);
-    assert.equal(prop(tile, 'badgeTone'), null, name);
-    assert.equal(prop(tile, 'status'), null, name);
+    // portal checks no console's state. The tile is drawn with its name,
+    // its description and its icon alone.
+    assert.deepEqual(Object.keys(tile).sort(), ['description', 'icon', 'key', 'route', 'title'], tile.title);
+    const html = renderToStaticMarkup(createElement(Tile, { variant: 'app', title: tile.title, description: tile.description, icon: tile.icon, onClick: () => {} }));
+    assert.doesNotMatch(html, /nc-tile__badge|nc-tile__status/, tile.title);
   }
   // The word is nowhere on the home page as a badge.
   assert.doesNotMatch(launchpad, /badge="|status="/);
@@ -101,11 +101,7 @@ test('H.C9 a badge or a status the registry answers for a tile is still drawn, a
 
 // The settings space's tiles as the home page writes them: the name, the
 // description, and the route the tile opens.
-const own = ownTiles.map((tile) => ({
-  name: prop(tile, 'title')?.[1] ?? '',
-  description: prop(tile, 'description')?.[1] ?? '',
-  route: /nav\('(\/[a-z]+)'\)/.exec(tile)?.[1] ?? '',
-}));
+const own = SETTINGS_TILES.map((tile) => ({ name: tile.title, description: tile.description, route: tile.route }));
 
 test('H.C7 the settings space’s tiles have the names and descriptions of the specification, in its order', () => {
   // spec/portal/home.md, the section Words, the row of the tiles.

@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
 import { bellWords } from './notices.ts';
 import { HOME, routeOf, spaceAt, spacesOf } from './spaces.ts';
+import { SETTINGS_TILES } from './settingsTiles.ts';
 import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -49,7 +50,7 @@ function bar(t: TestContext, { claims = alex as Claims, isAdmin = false, unread 
 const count = (html: string, part: RegExp) => [...html.matchAll(part)].length;
 const menuItems = (html: string) => [...html.matchAll(/role="menuitem"[^>]*><span class="nc-usermenu__label">([^<]*)</g)].map((m) => m[1]);
 
-test('H.C2 the bar holds the product’s name leading home, the bell and the avatar, each once, and no search', (t) => {
+test('H.C2 the bar holds the product’s name leading home, the bell and the avatar, each once', (t) => {
   const html = bar(t, { unread: 2 });
   // The page's header, and the product's name in it: a link named after
   // where it leads, the chevron before it.
@@ -59,8 +60,9 @@ test('H.C2 the bar holds the product’s name leading home, the bell and the ava
   // One link and two buttons: home, the bell, the avatar. Nothing twice.
   assert.equal(count(html, /<a /g), 1);
   assert.equal(count(html, /<button /g), 2);
-  // No search before H.C11 gives the bar one, no badge with the name and no
-  // sign out in the bar: sign out is in the menu, which is closed.
+  // The search is the shell's to give (H.C11): drawn here without one, the
+  // bar has none. No badge with the name and no sign out in the bar: sign
+  // out is in the menu, which is closed.
   assert.doesNotMatch(html, /role="search"|<input/);
   assert.doesNotMatch(html, /nc-badge|sign out/);
 });
@@ -189,7 +191,7 @@ test('H.C3 the user menu’s settings opens the settings space, and the product�
 test('H.C2 an open console’s name stands beside the product’s, the word on its tile', (t) => {
   // The tiles the launchpad draws for the portal's own consoles, each with
   // the route it opens. (They become the server's with H.C4.)
-  const tiles = [...read('src/Launchpad.tsx').matchAll(/<Tile\b(?:(?!\/>)[\s\S])*?title="([^"]+)"(?:(?!\/>)[\s\S])*?nav\('(\/[a-z]+)'\)/g)].map((m) => ({ title: m[1], route: m[2] }));
+  const tiles = SETTINGS_TILES;
   assert.deepEqual(tiles.map((tile) => tile.route), ['/settings', '/people', '/operator', '/logs', '/events', '/database', '/export']);
   // The bar writes an app's name in lowercase, as a tile does.
   for (const tile of tiles) assert.equal(appNameAt(tile.route), tile.title.toLowerCase());
@@ -214,8 +216,6 @@ test('H.C2 the shell draws that bar, and nothing of the old header is left', () 
   assert.doesNotMatch(shell, /ZaentrumLockup|LogOut|<header/);
   assert.doesNotMatch(read('src/shell/shell.css'), /\.sh__bar|\.sh__brand/);
   assert.doesNotMatch(read('src/shell/notices.css'), /\.nb__count/);
-  // The bar is given no search: H.C11 passes it one.
-  assert.doesNotMatch(shell, /\bsearch=/);
   // Sign out is the old button's: the sign-in service's own.
   assert.match(shell, /onSignOut=\{\(\) => void auth\.signoutRedirect\(\)\}/);
 });

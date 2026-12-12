@@ -7,12 +7,16 @@ import { Outlet, useHref, useLinkClickHandler, useLocation, useNavigate } from '
 import { useAuth } from 'react-oidc-context';
 import { bellWords } from '../lib/notices';
 import { HOME } from '../lib/spaces';
+import { searchWords } from '../lib/search';
 import { PRODUCT, appNameAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from '../lib/topBar';
 import { useNoticesBell } from './NoticesBell';
+import { SearchProvider, useSearch } from './search';
+import { usePhone } from './usePhone';
 import './shell.css';
 
-// The bar's own words, where the portal's are not the design system's.
-const WORDS: WordsOverride = { topBar: bellWords };
+// The bar's own words, where the portal's are not the design system's: the
+// bell's, and what a screen reader hears of the search's list.
+const WORDS: WordsOverride = { topBar: { ...bellWords, ...searchWords.topBar } };
 
 // The place under the top bar, inside what the shell keeps in view. null
 // until the shell has drawn it, undefined where no shell is around.
@@ -32,8 +36,10 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
 // home, to the first space, the open console's name beside it, the notices
 // bell, and the user menu behind the person's avatar — around a routed
 // content area. Apps (the launchpad, the consoles, a registered app) render
-// in the Outlet. The bar has no search yet: one is given to it as its
-// `search`.
+// in the Outlet. The bar holds the one search, across the spaces (H.C11): a
+// field on a computer, an icon that opens it across the bar on a phone, held
+// either way. The home page answers it with its tiles; every other page with
+// the bar's list under the field.
 export function Shell({ isAdmin }: { isAdmin: boolean }) {
   const auth = useAuth();
   const navigate = useNavigate();
@@ -43,6 +49,8 @@ export function Shell({ isAdmin }: { isAdmin: boolean }) {
   const bell = useNoticesBell();
   const person = personOf(auth.user?.profile);
   const [under, setUnder] = useState<HTMLDivElement | null>(null);
+  const search = useSearch(isAdmin);
+  const phone = usePhone();
 
   return (
     <div className="sh">
@@ -58,6 +66,9 @@ export function Shell({ isAdmin }: { isAdmin: boolean }) {
                 goHome(e);
               }}
               app={appNameAt(pathname)}
+              search={search.bar}
+              narrowBelow={phone ? Infinity : undefined}
+              onKeyDownCapture={search.onKeyDownCapture}
               unread={bell.unread}
               onNotifications={bell.absent ? undefined : bell.toggle}
               notificationsExpanded={bell.open}
@@ -79,7 +90,9 @@ export function Shell({ isAdmin }: { isAdmin: boolean }) {
       </div>
       <main className="sh__main">
         <Under.Provider value={under}>
-          <Outlet />
+          <SearchProvider value={search.value}>
+            <Outlet />
+          </SearchProvider>
         </Under.Provider>
       </main>
     </div>

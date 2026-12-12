@@ -1,15 +1,18 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Portal, SpacesBar, Tile, Text, Spinner } from '@nalet/design-system';
+import { useEffect, useRef, useState } from 'react';
+import { Language, Portal, SpacesBar, Tile, TileGroup, Text, Spinner } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
-import { Settings, Boxes, ScrollText, Radio, Database, LifeBuoy, Users } from 'lucide-react';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { usePortalApi, type Launchpad as LaunchpadData, type Me } from './lib/api';
 import { adminElsewhere } from './lib/access';
 import { resolveIcon } from './lib/icons';
-import { HOME, barOf, hrefUnder, isPhone, namesNoSpace, routeOf, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './lib/spaces';
+import { searchWords, wordsIn } from './lib/search';
+import { SETTINGS_TILES } from './lib/settingsTiles';
+import { HOME, barOf, hrefUnder, namesNoSpace, routeOf, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './lib/spaces';
 import { PRODUCT } from './lib/topBar';
 import { SetupCard } from './setup/SetupCard';
+import { useShellSearch } from './shell/search';
 import { UnderTopBar } from './shell/Shell';
+import { usePhone } from './shell/usePhone';
 import './app.css';
 
 // The home page — rendered inside the portal shell (which owns the top bar and
@@ -19,7 +22,9 @@ import './app.css';
 // space is at the home address, each space at its own. Tiles launch
 // products/apps (siblings on this origin via SSO, a full-page nav) or open
 // external tools in a new tab. Admins additionally have the settings space,
-// whose tiles open the in-shell consoles.
+// whose tiles open the in-shell consoles. While the top bar's search holds
+// words, no space is current: the page shows every space's tiles, each space
+// a group under its name, and the design system's home page narrows them.
 export function Launchpad({
   me,
 }: {
@@ -33,6 +38,10 @@ export function Launchpad({
   const [err, setErr] = useState<string | null>(null);
   const { pathname, key: arrival } = useLocation();
   const arrivedBy = useNavigationType();
+  const search = useShellSearch();
+  const words = wordsIn(search.words);
+  const looking = words !== '';
+  const page = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -75,19 +84,27 @@ export function Launchpad({
     if (arrivedBy !== 'POP') window.scrollTo(0, 0);
   }, [arrivedBy, arrival]);
 
+  // Esc in the search brings back the space it was typed in, with the focus
+  // on its first tile.
+  useEffect(() => {
+    if (search.escapes) page.current?.querySelector<HTMLElement>('[data-nc-tile]')?.focus();
+  }, [search.escapes]);
+
   // The address of a space the person may not open, or of one that isn't
   // there, opens the first space.
   if (astray) return <Navigate to={HOME} replace />;
 
   return (
     <div className="lp">
-      {spaces && space && <Spaces spaces={spaces} current={space} />}
+      {spaces && space && <Spaces spaces={spaces} current={looking ? undefined : space} clearSearch={search.clear} />}
 
       {/* The first-run checklist, above the first space's title and tiles, for
           an admin until one marks setup done. It renders nothing for anyone
           else. It stands outside the home page component, which takes the
-          arrow keys of everything inside it: the checklist has a field. */}
-      {first && <SetupCard isAdmin={isAdmin} />}
+          arrow keys of everything inside it: the checklist has a field. While
+          the search holds words, no space is shown, and the first one's
+          checklist steps aside with it. */}
+      {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
       {err && <p style={{ color: 'var(--signal-red, #F85149)' }}>couldn’t load your launchpad: {err}</p>}
       {!spaces && !err && (
@@ -97,16 +114,31 @@ export function Launchpad({
       )}
 
       {/* One space: the design system's home page, with the space's name as
-          its title, the page's main heading, and no search box of its own. */}
-      {space && (
-        <Portal title={space.name} searchable={false}>
-          <div className="lp__tiles">
-            <SpaceTiles space={space} />
-          </div>
-        </Portal>
+          its title, the page's main heading, and no search box of its own:
+          the search is the top bar's. While it holds words, every space's
+          tiles, each space a tile group under its name, in the bar's order;
+          the home page narrows them, says how many match and when none does.
+          It stays the same home page either way, so that what it says to a
+          screen reader is heard as the words change. */}
+      {spaces && space && (
+        <Language words={searchWords}>
+          <Portal ref={page} title={looking ? undefined : space.name} searchable={false} query={looking ? words : undefined}>
+            {looking ? (
+              spaces.map((s) => (
+                <TileGroup key={s.key} legend={s.name}>
+                  <SpaceTiles space={s} />
+                </TileGroup>
+              ))
+            ) : (
+              <div className="lp__tiles">
+                <SpaceTiles space={space} />
+              </div>
+            )}
+          </Portal>
+        </Language>
       )}
 
-      {first && elsewhere && (
+      {first && !looking && elsewhere && (
         <Text variant="dim" as="p">
           you hold the {elsewhere.role} role, but signed in through {elsewhere.client ? `the client ${elsewhere.client}` : 'a client'}, which
           the portal does not take for admin requests — so its consoles stay closed. An operator names the portal&apos;s own clients in
@@ -117,35 +149,35 @@ export function Launchpad({
   );
 }
 
-const onResize = (changed: () => void) => {
-  window.addEventListener('resize', changed);
-  return () => window.removeEventListener('resize', changed);
-};
-
 // The spaces bar, the design system's, in the shell's place under the top
 // bar: each space a link with its own address, the current one marked. It
 // draws nothing for someone with one space. On a phone, held either way, it
-// is the touch screen's bar, where each space is 48 px high.
-function Spaces({ spaces, current }: { spaces: HomeSpace[]; current: HomeSpace }) {
+// is the touch screen's bar, where each space is 48 px high. While the search
+// holds words, no space is current.
+function Spaces({ spaces, current, clearSearch }: { spaces: HomeSpace[]; current?: HomeSpace; clearSearch: () => void }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const base = useHref(HOME);
-  const phone = useSyncExternalStore(onResize, () => isPhone(window.innerWidth, window.innerHeight));
+  const phone = usePhone();
   const links = barOf(spaces, base);
 
   // A press that opens a space here is the router's: a step in the browser's
   // history, with the focus left on the space's link. The current space goes
-  // back to its top.
+  // back to its top. A press while the search holds words clears it and
+  // opens that space, the one it was typed in too.
   const open: NavigateHandler = (event, href) => {
     const space = spaces[links.findIndex((link) => link.href === href)];
     if (!space) return;
     event.preventDefault();
-    if (space.key === current.key) window.scrollTo(0, 0);
+    clearSearch();
+    const shown = spaceAt(spaces, pathname);
+    if (space.key === shown?.key) window.scrollTo(0, 0);
     else navigate(routeOf(spaces, space));
   };
 
   return (
     <UnderTopBar>
-      <SpacesBar spaces={links} current={hrefUnder(base, routeOf(spaces, current))} onNavigate={open} data-nc-screen={phone ? 'touch' : undefined} />
+      <SpacesBar spaces={links} current={current && hrefUnder(base, routeOf(spaces, current))} onNavigate={open} data-nc-screen={phone ? 'touch' : undefined} />
     </UnderTopBar>
   );
 }
@@ -178,65 +210,15 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
   );
 }
 
-// The settings space's tiles, which the portal draws itself: they open the
-// consoles inside the shell. Their words are the specification's (H.C7): a
-// name as the tile shows it, in lowercase, which the top bar writes for the
-// open console too (lib/topBar.ts), and a description in sentence case. None
-// has a badge or a status square (H.C9): only the people the space is for
-// see it, and the portal checks no console's state.
+// The settings space's own tiles (lib/settingsTiles.ts), which open the
+// consoles inside the shell.
 function SettingsTiles() {
   const nav = useNavigate();
   return (
     <>
-      <Tile
-        variant="app"
-        title="registry"
-        description="Apps, spaces, tiles and addons"
-        icon={Settings}
-        onClick={() => nav('/settings')}
-      />
-      <Tile
-        variant="app"
-        title="people"
-        description="Accounts, invites and rating caps"
-        icon={Users}
-        onClick={() => nav('/people')}
-      />
-      <Tile
-        variant="app"
-        title="operator"
-        description="Instances, scaling and updates"
-        icon={Boxes}
-        onClick={() => nav('/operator')}
-      />
-      <Tile
-        variant="app"
-        title="logs"
-        description="Every container's logs, redacted"
-        icon={ScrollText}
-        onClick={() => nav('/logs')}
-      />
-      <Tile
-        variant="app"
-        title="events"
-        description="The event bus and a live tail"
-        icon={Radio}
-        onClick={() => nav('/events')}
-      />
-      <Tile
-        variant="app"
-        title="database"
-        description="Chosen tables, read-only"
-        icon={Database}
-        onClick={() => nav('/database')}
-      />
-      <Tile
-        variant="app"
-        title="export"
-        description="A support bundle, redacted"
-        icon={LifeBuoy}
-        onClick={() => nav('/export')}
-      />
+      {SETTINGS_TILES.map((t) => (
+        <Tile key={t.key} variant="app" title={t.title} description={t.description} icon={t.icon} onClick={() => nav(t.route)} />
+      ))}
     </>
   );
 }
