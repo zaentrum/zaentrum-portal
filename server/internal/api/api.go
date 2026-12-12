@@ -630,6 +630,12 @@ func (a *API) upsertApp(w http.ResponseWriter, r *http.Request) {
 	if app.Kind == "" {
 		app.Kind = "tool"
 	}
+	if app.ProxyURL = strings.TrimSpace(app.ProxyURL); app.ProxyURL != "" {
+		if why := proxyAddress(app.ProxyURL); why != "" {
+			badRequest(w, why)
+			return
+		}
+	}
 	if err := a.reg.UpsertApp(r.Context(), app); err != nil {
 		serverError(w, err)
 		return
@@ -653,6 +659,12 @@ func (a *API) patchApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if app.Kind == "" {
 		app.Kind = "tool"
+	}
+	if app.ProxyURL = strings.TrimSpace(app.ProxyURL); app.ProxyURL != "" {
+		if why := proxyAddress(app.ProxyURL); why != "" {
+			badRequest(w, why)
+			return
+		}
 	}
 	if err := a.reg.UpsertApp(r.Context(), app); err != nil {
 		serverError(w, err)

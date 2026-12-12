@@ -275,6 +275,45 @@ func installHost(proxyURL string) string {
 	return host
 }
 
+// installAddress says what is wrong with an install's address, "" when
+// nothing is: an http(s) URL of the addon's primary Service in the cluster,
+// whose host is a DNS-1123 label — http://example, or
+// http://example.<namespace>.svc. It is checked before anything is read, so
+// a malformed address is the request's fault (400), never a gateway's.
+func installAddress(raw string) string {
+	if why := proxyAddress(raw); why != "" {
+		return why
+	}
+	if !isDNSLabel(installHost(raw)) {
+		return fmt.Sprintf("proxyUrl %q must name the addon's primary Service — its host a DNS-1123 label, not an IP address", raw)
+	}
+	return ""
+}
+
+// proxyAddress says what is wrong with an address portal-api proxies to and
+// reads descriptors at, "" when nothing is: an http(s) URL in the cluster, as
+// embedTarget takes it. The registry holds an app's proxyUrl to it as an
+// install holds its address, so an address the proxy would refuse is refused
+// where it is written.
+func proxyAddress(raw string) string {
+	if _, err := embedTarget(raw); err != nil {
+		var parse *url.Error
+		switch {
+		case errors.As(err, &parse):
+			return fmt.Sprintf("proxyUrl %q is no URL portal-api can read: %v — the addon's in-cluster address, e.g. http://example", raw, parse.Err)
+		case errors.Is(err, errBadProxyScheme):
+			return fmt.Sprintf("proxyUrl %q is no http(s) URL: the addon's in-cluster address starts with http:// or https://, e.g. http://example", raw)
+		case errors.Is(err, errBadProxyHost):
+			return fmt.Sprintf("proxyUrl %q names no host: the addon's in-cluster address names its Service, e.g. http://example", raw)
+		case errors.Is(err, errExternalProxyHost):
+			return fmt.Sprintf("proxyUrl %q is no in-cluster address: it names the addon's Service, e.g. http://example or http://example.<namespace>.svc", raw)
+		default:
+			return fmt.Sprintf("proxyUrl %q: %v", raw, err)
+		}
+	}
+	return ""
+}
+
 // sameAddress answers whether two install addresses reach the same place:
 // scheme and host compared without case, an explicit default port equal to
 // none, a trailing slash ignored.
@@ -761,6 +800,10 @@ func readManifest(ctx context.Context, proxyURL string, atOrigin func(root strin
 		return Descriptor{}, errors.New("the addon serves no capability descriptor: what it answers is no JSON object — is it a zaentrum addon?")
 	case errors.As(err, &refused) && refused.status != 0:
 		return Descriptor{}, fmt.Errorf("the addon answered %d for its capability descriptor — is it a zaentrum addon?", refused.status)
+	case errors.As(err, &refused):
+		// The addon answered, and its answer breaks a rule of a descriptor:
+		// refused with the reason, not a gateway's failure (#24).
+		return Descriptor{}, invalid("its capability descriptor is not one the platform takes: %s", refused.msg)
 	case err != nil:
 		return Descriptor{}, fmt.Errorf("the addon's descriptor is not one the platform takes: %w", err)
 	}
@@ -919,13 +962,27 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	proxyURL := strings.TrimSpace(body.ProxyURL)
+	// An address portal-api cannot read is the request's fault: refused
+	// before anything is read (#24).
+	if why := installAddress(proxyURL); why != "" {
+		badRequest(w, why)
+		return
+	}
 	d, err := a.installManifest(ctx, proxyURL)
-	var conflict *conflictError
+	var (
+		conflict *conflictError
+		refused  *manifestError
+	)
 	switch {
 	case errors.As(err, &conflict):
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
+	case errors.As(err, &refused):
+		// The addon answered; what it answered is refused, with the reason.
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
 	case err != nil:
+		// The addon was not reached, or answered with a failure.
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
