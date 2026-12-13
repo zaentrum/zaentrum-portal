@@ -1,6 +1,12 @@
-/* H.C15: the empty state stands in the middle of the space's place. */
+/* H.C15: the empty state stands in the middle of what the window shows
+   under the top bar: the window less the bar (3.5rem) and the shell's
+   padding above and below the page (1.5rem and 3rem). The page's own
+   full-window height gives way to it, so nothing scrolls. */
+.lp:has(> .lp-couldnt) {
+  min-height: auto;
+}
 .lp-couldnt {
-  flex: 1;
+  min-block-size: calc(100dvh - 8rem);
   display: flex;
   align-items: center;
   justify-content: center;
