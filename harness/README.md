@@ -166,13 +166,16 @@ consoles, whose name the bar then shows beside the product's:
     http://localhost:8792/?view=shell&name=&email=     # an account with a username only
 
 The launchpad shows one space at a time, with the spaces bar under the top
-bar. The admin has three: apps, manage, and settings, which the portal draws
+bar. The admin has three: apps, manage, and settings, which the mock answers
+last with the seven consoles, as portal-api does since H.C4; `settings=old`
+plays a portal-api from before, which answers no settings, so the page draws it
 itself. The viewer has apps alone, and so no bar; `me=ops` signs in someone of
 the ops role, who has two, apps and ops. `at=` opens a space at its address,
 and one the person does not have opens the first:
 
     http://localhost:8792/?view=shell&at=/spaces/manage          # the manage space
     http://localhost:8792/?view=shell&at=/spaces/settings        # the settings space
+    http://localhost:8792/?view=shell&at=/spaces/settings&settings=old  # the same, drawn by the page
     http://localhost:8792/?view=shell&me=ops&at=/spaces/ops      # two spaces, the second one
     http://localhost:8792/?view=shell&me=elsewhere               # the admin role through another client
     http://localhost:8792/?view=shell&me=viewer                  # one space: no bar

@@ -1081,7 +1081,7 @@ const ROLES = new Map([['viewer', ['zaentrum-user']], ['ops', ['ops', 'zaentrum-
 const meOf = (req) => /(?:^|;\s*)mock-me=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
 const rolesOf = (req) => ROLES.get(/(?:^|;\s*)mock-me=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1]) ?? ['zaentrum-admin', 'zaentrum-user'];
 const visible = (audience, roles) => !audience?.length || audience.some((r) => roles.includes(r));
-const launchpad = (roles) => ({
+const registrySpaces = (roles) => ({
   spaces: [...spaces].sort((a, b) => a.order - b.order).filter((sp) => visible(sp.audience, roles)).map((sp) => ({
     key: sp.key, title: sp.title, order: sp.order,
     tiles: tiles.filter((t) => t.spaceKey === sp.key && visible(t.audience, roles)).sort((a, b) => a.order - b.order).map((t) => {
@@ -1096,6 +1096,34 @@ const launchpad = (roles) => ({
   })).filter((sp) => sp.tiles.length > 0),
 });
 
+// The settings space as portal-api answers it to an admin of the portal's own
+// clients since H.C4: last, with the seven consoles, then the tiles of a
+// registry space keyed settings. ?settings=old plays a portal-api from
+// before, which answers the registry's spaces alone.
+const SETTINGS_TILES = [
+  ['registry', 'Apps, spaces, tiles and addons', 'settings', '/portal/settings'],
+  ['people', 'Accounts, invites and rating caps', 'users', '/portal/people'],
+  ['operator', 'Instances, scaling and updates', 'boxes', '/portal/operator'],
+  ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
+  ['events', 'The event bus and a live tail', 'radio', '/portal/events'],
+  ['database', 'Chosen tables, read-only', 'database', '/portal/database'],
+  ['export', 'A support bundle, redacted', 'life-buoy', '/portal/export'],
+].map(([title, description, icon, href], i) => ({
+  key: `settings.${title}`, title, description, icon, href, order: (i + 1) * 10,
+  badge: '', badgeTone: '', status: '', external: false, open: 'inline', disabled: false,
+}));
+const settingsMode = (req) => /(?:^|;\s*)mock-settings=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+const launchpad = (req) => {
+  const roles = rolesOf(req);
+  const lp = registrySpaces(roles);
+  const admin = roles.includes('zaentrum-admin') && meOf(req) !== 'elsewhere';
+  if (!admin || settingsMode(req) === 'old') return lp;
+  const joined = lp.spaces.filter((sp) => sp.key === 'settings').flatMap((sp) => sp.tiles);
+  const rest = lp.spaces.filter((sp) => sp.key !== 'settings');
+  const last = Math.max(0, ...rest.map((sp) => sp.order));
+  return { spaces: [...rest, { key: 'settings', title: 'settings', order: last + 10, tiles: [...SETTINGS_TILES, ...joined] }] };
+};
+
 const MOCK_PORT = Number(process.env.MOCK_PORT) || 8791;
 
 createServer(async (req, res) => {
@@ -1107,7 +1135,7 @@ createServer(async (req, res) => {
   if (await serveSetup(req, res, pathname)) return;
   if (await servePeople(req, res, pathname)) return;
   if (serveNotices(req, res, pathname)) return;
-  if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(rolesOf(req)));
+  if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(req));
   if (pathname === '/api/portal/me') {
     const roles = rolesOf(req);
     return json(res, 200, {

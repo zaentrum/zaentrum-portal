@@ -87,6 +87,9 @@ document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=L
 // bell), one that does not answer, or one more notice that links to the space
 // at /portal/spaces/extra and one to another page inside the shell.
 document.cookie = `mock-notices=${params.get('notices') ?? ''}; path=/; SameSite=Lax`;
+// ?settings=old: a portal-api from before H.C4, which answers no settings
+// space: the home page draws it itself for an admin.
+document.cookie = `mock-settings=${params.get('settings') ?? ''}; path=/; SameSite=Lax`;
 // ?me=viewer: someone who is not an admin is signed in.
 document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;
 

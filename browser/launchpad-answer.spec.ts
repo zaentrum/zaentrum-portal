@@ -44,7 +44,7 @@ test('P2 a tile added while the shell is open shows when the home page opens aga
   await page.getByRole('button', { name: /user menu$/ }).click();
   await page.getByRole('menuitem', { name: 'settings' }).click();
   await expect(h1(page)).toHaveText('settings');
-  await page.getByRole('main').getByRole('button', { name: /^operator/ }).click();
+  await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('operator', { exact: true }) }).click();
   await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
   expect((await request.post(`${mock}/api/portal/tiles`, { data: fresh })).ok()).toBe(true);
 
@@ -109,7 +109,7 @@ test('P2 a request that fails after an earlier answer keeps that answer: the hom
   // On a console, the search asks again, fails, and lists what it held.
   await page.getByRole('button', { name: /user menu$/ }).click();
   await page.getByRole('menuitem', { name: 'settings' }).click();
-  await page.getByRole('main').getByRole('button', { name: /^operator/ }).click();
+  await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('operator', { exact: true }) }).click();
   await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
   const failed = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad') && r.status() === 500);
   await field(page).fill('chino');

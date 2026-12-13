@@ -19,6 +19,9 @@ import {
   Gauge,
   Database,
   Puzzle,
+  ScrollText,
+  Radio,
+  LifeBuoy,
 } from 'lucide-react';
 import { CGlyph, TGlyph, MGlyph, ZGlyph } from '../glyphs';
 
@@ -49,12 +52,16 @@ const MAP: Record<string, LucideIcon> = {
   puzzle: Puzzle, // the default icon for installed addons
 };
 
+// The icons of the settings space's tiles the server answers (H.C4), which
+// the registry console's picker doesn't offer.
+const SERVED: Record<string, LucideIcon> = { 'scroll-text': ScrollText, radio: Radio, 'life-buoy': LifeBuoy };
+
 // resolveIcon turns a stored icon name into a renderable icon component, with a
 // neutral fallback so an unknown name never breaks a tile.
 export function resolveIcon(name: string | undefined): LucideIcon {
   if (!name) return LayoutGrid;
   if (name.startsWith('glyph:')) return GLYPHS[name.slice(6)] ?? LayoutGrid;
-  return MAP[name] ?? LayoutGrid;
+  return MAP[name] ?? SERVED[name] ?? LayoutGrid;
 }
 
 // ICON_CHOICES is the palette offered in the settings console icon picker.

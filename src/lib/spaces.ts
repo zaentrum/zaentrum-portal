@@ -26,27 +26,41 @@ export interface HomeSpace {
   own?: true;
 }
 
+// SERVED_SETTINGS is the key of the settings space's first tile when the
+// server's answer holds the space (H.C4): the registry console's.
+const SERVED_SETTINGS = 'settings.registry';
+
+// holdsSettings says whether the server's answer holds the settings space
+// itself, with the portal's consoles as its tiles (H.C4). A portal-api from
+// before answers the registry's spaces alone; one of those may have taken the
+// key settings, but never holds the consoles' tiles.
+export function holdsSettings(answer: { spaces?: LaunchSpace[] | null } | null | undefined): boolean {
+  return (answer?.spaces ?? []).some((space) => space.key === SETTINGS_SPACE && (space.tiles ?? []).some((t) => t.key === SERVED_SETTINGS));
+}
+
 // spacesOf is the spaces of a person's home page, in the bar's order: the
-// ones the server answered, in its order, and then settings, for an admin,
-// last. The server leaves out what the person may not see; a space that comes
-// with no tile has nothing to open, and is hidden too. For an admin the key
-// settings is the portal's own space: a space of the registry that took that
-// key gives it its tiles, which stand after the portal's own, so nothing an
-// admin could open is lost, until the registry refuses the key (H.C4). An
-// answer without a list is no space of the registry's: an admin still has
-// settings, which doesn't come from the answer.
+// ones the server answered, in its order. The server leaves out what the
+// person may not see; a space that comes with no tile has nothing to open,
+// and is hidden too. Since H.C4 the server answers settings itself, last and
+// to admins alone, with the consoles as its tiles, and the page takes it as
+// it comes. A portal-api from before doesn't: for an admin the page then
+// draws settings itself, last, and a space of the registry that took that key
+// gives it its tiles, which stand after the portal's own, so nothing an admin
+// could open is lost. An answer without a list is no space of the registry's:
+// an admin still has settings, which then doesn't come from the answer.
 export function spacesOf(answer: { spaces?: LaunchSpace[] | null } | null | undefined, isAdmin: boolean): HomeSpace[] {
+  const served = holdsSettings(answer);
   const spaces: HomeSpace[] = [];
   const joined: LaunchTile[] = [];
   for (const space of answer?.spaces ?? []) {
     if (!space.tiles?.length) continue;
-    if (isAdmin && space.key === SETTINGS_SPACE) {
+    if (isAdmin && !served && space.key === SETTINGS_SPACE) {
       joined.push(...space.tiles);
       continue;
     }
     spaces.push({ key: space.key, name: space.title?.trim() || space.key, tiles: space.tiles });
   }
-  if (isAdmin) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: joined, own: true });
+  if (isAdmin && !served) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: joined, own: true });
   return spaces;
 }
 

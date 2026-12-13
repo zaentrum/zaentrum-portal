@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Portal, SpacesBar, Tile } from '@nalet/design-system';
 import type { PortalProps } from '@nalet/design-system';
 import type { LaunchSpace, LaunchTile } from './api.ts';
-import { HOME, SETTINGS_SPACE, barOf, hrefUnder, isPhone, namesNoSpace, routeOf, spaceAddress, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './spaces.ts';
+import { HOME, SETTINGS_SPACE, barOf, holdsSettings, hrefUnder, isPhone, namesNoSpace, routeOf, spaceAddress, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './spaces.ts';
 import { PRODUCT } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -350,4 +350,48 @@ test('H.C5 the home page has no greeting and no foot: the space’s title is the
   assert.doesNotMatch(launchpad, /<h[1-6]\b/);
   // Their styles went with them.
   assert.doesNotMatch(read('src/app.css'), /lp__head|lp__foot/);
+});
+
+// The settings space as portal-api answers it to an admin since H.C4: last,
+// with the seven consoles, then the tiles of a registry space keyed settings.
+const served = (...joined: LaunchTile[]): LaunchSpace =>
+  space(
+    'settings',
+    'settings',
+    ...['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'].map((name) => ({ ...tile(`settings.${name}`, name), href: `/portal/${name === 'registry' ? 'settings' : name}` })),
+    ...joined,
+  );
+
+test('H.C4 an answer that holds settings gives an admin that space as it comes, once, and the page draws none of its own', () => {
+  const spaces = spacesOf({ spaces: [apps, manage, served()] }, true);
+  assert.deepEqual(keys(spaces), ['apps', 'manage', 'settings']);
+  const settings = spaces[2];
+  assert.equal(settings.own, undefined);
+  assert.deepEqual(settings.tiles.map((t) => t.title), ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export']);
+  assert.equal(settings.name, 'settings');
+  // A registry space keyed settings is joined by the server, after the seven.
+  const withJoined = spacesOf({ spaces: [apps, served(tile('queue.open', 'queue'))] }, true);
+  assert.deepEqual(withJoined[1].tiles.map((t) => t.title).slice(-1), ['queue']);
+  assert.equal(withJoined.filter((s) => s.key === 'settings').length, 1);
+});
+
+test('H.C4 an answer from before draws settings for an admin as before, and the registry’s settings space joins it', () => {
+  assert.equal(holdsSettings({ spaces: [apps, manage] }), false);
+  assert.equal(holdsSettings({ spaces: [apps, served()] }), true);
+  // A registry space that took the key settings is not the server's.
+  const registrySettings = space('settings', 'settings', tile('queue.open', 'queue'));
+  assert.equal(holdsSettings({ spaces: [registrySettings] }), false);
+  const spaces = spacesOf({ spaces: [apps, registrySettings] }, true);
+  assert.deepEqual(keys(spaces), ['apps', 'settings']);
+  assert.equal(spaces[1].own, true);
+  assert.deepEqual(spaces[1].tiles.map((t) => t.title), ['queue']);
+  assert.equal(holdsSettings(null), false);
+  assert.equal(holdsSettings({ spaces: null }), false);
+});
+
+test('H.C4 someone who is not an admin keeps a registry space keyed settings as any other, and is drawn no settings', () => {
+  const registrySettings = space('settings', 'settings', tile('queue.open', 'queue'));
+  assert.deepEqual(keys(spacesOf({ spaces: [apps, registrySettings] }, false)), ['apps', 'settings']);
+  assert.equal(spacesOf({ spaces: [apps, registrySettings] }, false)[1].own, undefined);
+  assert.deepEqual(keys(spacesOf({ spaces: [apps, manage] }, false)), ['apps', 'manage']);
 });

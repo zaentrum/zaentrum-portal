@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Language, Portal, SpacesBar, Tile, TileGroup, Text } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
@@ -6,6 +7,7 @@ import type { Me } from './lib/api';
 import { useLaunchpad } from './lib/launchpad';
 import { Loading } from './home/Loading';
 import { adminElsewhere } from './lib/access';
+import { shellRoute } from './lib/notices';
 import { resolveIcon } from './lib/icons';
 import { searchWords, wordsIn } from './lib/search';
 import { SETTINGS_TILES } from './lib/settingsTiles';
@@ -197,6 +199,19 @@ function Spaces({ spaces, current, clearSearch }: { spaces: HomeSpace[]; current
 // title without a group's name. A badge or a status the registry answers for
 // a tile is drawn as it is: an admin wrote it there (H.C9).
 function SpaceTiles({ space }: { space: HomeSpace }) {
+  const navigate = useNavigate();
+  // A tile that leads to a page inside the shell, as the settings space's
+  // that the server answers do (H.C4), opens there as a route, without a
+  // reload; a press with a modifier key is the browser's, as on any link.
+  const opensInShell = (t: HomeSpace['tiles'][number]) => {
+    const route = t.open !== 'newtab' && t.href ? shellRoute(t.href, window.location.href) : null;
+    if (!route) return undefined;
+    return (e: MouseEvent<HTMLElement>) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      navigate(route);
+    };
+  };
   return (
     <>
       {space.own && <SettingsTiles />}
@@ -212,6 +227,7 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
           badgeTone={(t.badgeTone || undefined) as TileBadgeTone | undefined}
           disabled={t.disabled || undefined}
           href={t.href || undefined}
+          onClick={opensInShell(t)}
           // the tile's open mode (settings-editable): newtab renders a
           // target=_blank link with the external glyph; inline navigates here.
           external={t.open === 'newtab' || undefined}

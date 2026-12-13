@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react';
 import type { TopBarResultGroup, TopBarSearch } from '@nalet/design-system';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useLaunchpad } from '../lib/launchpad';
+import { shellRoute } from '../lib/notices';
 import { resolveIcon } from '../lib/icons';
 import { SEARCH_LABEL, found, wordsIn, type Findable } from '../lib/search';
 import { atHome, spacesOf, type HomeSpace } from '../lib/spaces';
@@ -106,6 +107,9 @@ function resultOf(space: HomeSpace, tile: Findable, navigate: ReturnType<typeof 
       },
     };
   }
+  // A tile that leads to a page inside the shell opens there, as on the home page.
+  const route = tile.href ? shellRoute(tile.href, window.location.href) : null;
+  if (route) return { id, label: tile.title, icon, onSelect: () => navigate(route) };
   return { id, label: tile.title, icon, href: tile.href };
 }
 
