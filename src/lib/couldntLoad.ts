@@ -90,3 +90,11 @@ export function detailsOf(f: LoadFailure): string | null {
   const phrase = PHRASES[f.status];
   return phrase ? `HTTP ${f.status} ${phrase}` : `HTTP ${f.status}`;
 }
+
+// H.C16: the words of the home page of an account that may open no tile. An
+// empty list of spaces is no couldn't-load; its words stand here beside the
+// others the home page says in place of a space.
+export const nothingToOpenWords = {
+  title: 'no apps to open',
+  description: 'An admin decides which apps each account can open.',
+} as const;

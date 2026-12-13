@@ -8,6 +8,7 @@ import type { Me } from './lib/api';
 import { useLaunchpad } from './lib/launchpad';
 import { CouldntLoad, CouldntLoadLine } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
+import { NothingToOpen } from './home/NothingToOpen';
 import { causeOf } from './lib/couldntLoad';
 import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
@@ -156,6 +157,8 @@ export function Launchpad({
 
       {couldntLoad && <CouldntLoad failure={couldntLoad} onTryAgain={tryAgain} />}
       {!spaces && !couldntLoad && <Loading />}
+      {/* An empty list of spaces is no error: the account may open nothing (H.C16). */}
+      {spaces && spaces.length === 0 && <NothingToOpen />}
 
       {/* One space: the design system's home page, with the space's name as
           its title, the page's main heading, and no search box of its own:

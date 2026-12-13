@@ -118,3 +118,16 @@ test('H.C15 an empty list of spaces is not an error and does not read as one', a
   await expect(page.getByText(/couldn't load/)).toHaveCount(0);
   await expect(page.locator('.lp-loading')).toHaveCount(0);
 });
+
+test('H.C16 an account that may open no tile: no apps to open, why, and no button, under the top bar', async ({ page }) => {
+  await page.route(LAUNCHPAD, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"spaces":[]}' }));
+  await page.goto('/?view=shell&me=ops');
+  await expect(page.getByRole('heading', { name: 'no apps to open' })).toBeVisible();
+  await expect(page.getByText('An admin decides which apps each account can open.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'spaces' })).toHaveCount(0);
+  await expect(page.getByRole('banner')).toBeVisible();
+  const heading = await page.getByRole('heading', { name: 'no apps to open' }).boundingBox();
+  const bar = await page.getByRole('banner').boundingBox();
+  expect(heading!.y).toBeGreaterThan(bar!.y + bar!.height);
+});
