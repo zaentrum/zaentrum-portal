@@ -37,7 +37,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
+      # The tests run headless: the headless shell is all they use.
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser
 
   server:

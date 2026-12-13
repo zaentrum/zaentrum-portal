@@ -53,10 +53,13 @@ export function useSearch(isAdmin: boolean): {
   // The list under the field, on a page that doesn't answer the search: each
   // space that has a match, in the bar's order, with its tiles. A tile opens
   // its app, as it does on the home page; the words go with the page.
+  // Spaces alone are no words, and find nothing.
   const results: TopBarResultGroup[] | undefined =
     home || !spaces
       ? undefined
-      : found(spaces, words).map(({ space, tiles }) => ({
+      : wordsIn(words) === ''
+        ? []
+        : found(spaces, words).map(({ space, tiles }) => ({
           title: space.name,
           results: tiles.map((tile) => resultOf(space, tile, navigate, clear)),
         }));

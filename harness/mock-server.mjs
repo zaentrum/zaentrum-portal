@@ -1066,7 +1066,10 @@ function serveNotices(req, res, pathname) {
 // order, each with the tiles the caller's roles see. ?me=viewer signs in
 // someone who is not an admin, and has one space; ?me=ops someone of the ops
 // role, who is no admin either and has two.
-const ROLES = new Map([['viewer', ['zaentrum-user']], ['ops', ['ops', 'zaentrum-user']]]);
+// ?me=elsewhere signs in someone who holds the admin role in a token of a
+// client the admin routes don't take: no admin, and the home page says why.
+const ROLES = new Map([['viewer', ['zaentrum-user']], ['ops', ['ops', 'zaentrum-user']], ['elsewhere', ['zaentrum-admin', 'zaentrum-user']]]);
+const meOf = (req) => /(?:^|;\s*)mock-me=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
 const rolesOf = (req) => ROLES.get(/(?:^|;\s*)mock-me=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1]) ?? ['zaentrum-admin', 'zaentrum-user'];
 const visible = (audience, roles) => !audience?.length || audience.some((r) => roles.includes(r));
 const launchpad = (roles) => ({
@@ -1099,7 +1102,8 @@ createServer(async (req, res) => {
   if (pathname === '/api/portal/me') {
     const roles = rolesOf(req);
     return json(res, 200, {
-      username: 'harness', subject: 'user-harness', roles, isAdmin: roles.includes('zaentrum-admin'), adminRole: 'zaentrum-admin', client: 'zaentrum-web',
+      username: 'harness', subject: 'user-harness', roles, isAdmin: roles.includes('zaentrum-admin') && meOf(req) !== 'elsewhere', adminRole: 'zaentrum-admin',
+      client: meOf(req) === 'elsewhere' ? 'another-client' : 'zaentrum-web',
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
   }

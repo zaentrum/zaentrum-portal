@@ -174,6 +174,7 @@ and one the person does not have opens the first:
     http://localhost:8792/?view=shell&at=/spaces/manage          # the manage space
     http://localhost:8792/?view=shell&at=/spaces/settings        # the settings space
     http://localhost:8792/?view=shell&me=ops&at=/spaces/ops      # two spaces, the second one
+    http://localhost:8792/?view=shell&me=elsewhere               # the admin role through another client
     http://localhost:8792/?view=shell&me=viewer                  # one space: no bar
     http://localhost:8792/?view=shell&at=/spaces/nowhere         # no such space: the first one
 

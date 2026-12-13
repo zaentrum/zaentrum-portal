@@ -221,6 +221,91 @@ test.describe('H.C11 on a computer', () => {
   });
 });
 
+test.describe('H.C11 after the review', () => {
+  test('H.C11 only Esc brings the focus to the first tile: emptying the field with the keyboard leaves it in the field', async ({ page }) => {
+    await open(page, { at: '/spaces/manage' });
+    await spaceShown(page, 'manage');
+    await search(page).click();
+    await page.keyboard.type('log');
+    await expect(groups(page)).toHaveText(['manage', 'settings']);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+    await spaceShown(page, 'manage');
+    await expect(search(page)).toBeFocused();
+  });
+
+  test('H.C11 coming back from a console after an Esc leaves the focus on the product’s name', async ({ page }) => {
+    await open(page, { at: '/spaces/settings' });
+    await spaceShown(page, 'settings');
+    await search(page).click();
+    await page.keyboard.type('reg');
+    await expect(groups(page)).toHaveText(['settings']);
+    await page.keyboard.press('Escape');
+    await expect(tile(page, 'registry')).toBeFocused();
+    // To a console, and home again by the product's name.
+    await tile(page, 'operator').click();
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+    const home = page.getByRole('link', { name: 'zaentrum, home' });
+    await home.click();
+    await spaceShown(page, 'apps');
+    await expect(tileNames(page)).toHaveText(['chino']);
+    await expect(home).toBeFocused();
+    await expect(tile(page, 'chino')).not.toBeFocused();
+  });
+
+  test('H.C11 the first-run checklist steps aside while the search holds words', async ({ page }) => {
+    await open(page);
+    await spaceShown(page, 'apps');
+    const checklistField = page.getByRole('main').getByRole('textbox');
+    await expect(checklistField.first()).toBeVisible();
+    await search(page).fill('chino');
+    await expect(groups(page)).toHaveText(['apps']);
+    await expect(checklistField).toHaveCount(0);
+    await search(page).fill('');
+    await expect(checklistField.first()).toBeVisible();
+  });
+
+  test('H.C11 the line about the admin role through another client steps aside while the search holds words', async ({ page }) => {
+    await open(page, { me: 'elsewhere' });
+    const line = page.getByText(/you hold the zaentrum-admin role/);
+    await expect(line).toBeVisible();
+    await search(page).fill('chino');
+    await expect(groups(page)).toHaveText(['apps']);
+    await expect(line).toHaveCount(0);
+    await search(page).fill('');
+    await expect(line).toBeVisible();
+  });
+
+  test('H.C11 on the home page the bar lists nothing under the field: the page answers', async ({ page }) => {
+    await open(page);
+    await spaceShown(page, 'apps');
+    await search(page).fill('log');
+    await expect(groups(page)).toHaveText(['manage', 'settings']);
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'search apps' })).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'search apps' })).toBeVisible();
+  });
+
+  test('H.C11 on a console page, spaces alone list nothing, and Esc leaves the focus in the field', async ({ page }) => {
+    await open(page, { at: '/operator' });
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+    await search(page).fill('log');
+    const list = page.getByRole('listbox', { name: 'results' });
+    await expect(list.getByRole('option')).toHaveText(['catalog', 'catalog admin', 'logs']);
+    await search(page).fill('   ');
+    await expect(list).toHaveCount(0);
+    await expect(page.getByRole('banner').getByRole('option')).toHaveCount(0);
+    await expect(page.getByText('no results', { exact: true })).toHaveCount(0);
+
+    await search(page).fill('log');
+    await expect(list.getByRole('option')).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(search(page)).toHaveValue('');
+    await expect(search(page)).toBeFocused();
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+  });
+});
+
 test.describe('H.C11 on a phone', () => {
   test.use({ viewport: { width: 360, height: 780 }, hasTouch: true });
 

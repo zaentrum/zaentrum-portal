@@ -86,8 +86,13 @@ export function Launchpad({
 
   // Esc in the search brings back the space it was typed in, with the focus
   // on its first tile.
+  // Only an Esc pressed while this page is open counts: the page drawn anew,
+  // as when the person comes back from a console, leaves the focus where it is.
+  const escapesSeen = useRef(search.escapes);
   useEffect(() => {
-    if (search.escapes) page.current?.querySelector<HTMLElement>('[data-nc-tile]')?.focus();
+    if (search.escapes === escapesSeen.current) return;
+    escapesSeen.current = search.escapes;
+    page.current?.querySelector<HTMLElement>('[data-nc-tile]')?.focus();
   }, [search.escapes]);
 
   // The address of a space the person may not open, or of one that isn't
