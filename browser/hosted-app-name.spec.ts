@@ -16,13 +16,19 @@ test('H.C2 the bar names a hosted app with its tile’s word', async ({ page }) 
 });
 
 test('H.C2 an app no tile of the person’s opens has no name in the bar', async ({ page }) => {
-  // The admin doesn't see the ops space, and so has no tile for the app;
-  // the bar is read once the answer has come.
-  for (const [me, key] of [['', 'example'], ['ops', 'nowhere']]) {
-    const answered = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad') && r.ok());
+  // The admin doesn't see the ops space, and so has no tile for the example
+  // app; nor has anyone a tile for an app that isn't there. The bar is read
+  // once the shell has drawn the answer: the search lists from it.
+  for (const [me, key, found] of [
+    ['', 'example', 'chino'],
+    ['ops', 'nowhere', 'example queue'],
+    ['ops', 'exam', 'example queue'],
+    ['ops', 'Example', 'example queue'],
+    ['ops', 'example2', 'example queue'],
+  ]) {
     await page.goto(`/?view=shell${me ? `&me=${me}` : ''}&at=%2Fapp%2F${key}`);
-    await answered;
-    await expect(page.getByRole('link', { name: 'zaentrum, home' })).toBeVisible();
-    await expect(appName(page)).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' })).fill(found.split(' ')[0]);
+    await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: found, exact: true })).toBeVisible();
+    await expect(appName(page), `${me || 'admin'} at /app/${key}`).toHaveCount(0);
   }
 });

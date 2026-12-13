@@ -236,6 +236,11 @@ test('H.C2 a registered app the shell hosts is named with the word of the tile t
   assert.equal(hostedAppName(answer, '/portal/app/example/'), 'example queue');
   // An app no tile of the person's opens has no name, nor has any before the answer.
   assert.equal(hostedAppName(answer, '/portal/app/other'), undefined);
+  // The whole address, not its start or a part of it, and its case as it is.
+  for (const page of ['/portal/app/exam', '/portal/app/example2', '/portal/app/example/queue', '/portal/app/Example', '/portal/app', '/app/example']) {
+    assert.equal(hostedAppName(answer, page), undefined, page);
+  }
+  assert.equal(hostedAppName({ spaces: [{ tiles: [{ title: 'q', href: '/portal/app/example/queue' }] }] }, '/portal/app/example'), undefined);
   assert.equal(hostedAppName(null, '/portal/app/example'), undefined);
   assert.equal(hostedAppName({ spaces: null }, '/portal/app/example'), undefined);
   assert.equal(hostedAppName({ spaces: [{ tiles: [{ title: '  ', href: '/portal/app/example' }] }] }, '/portal/app/example'), undefined);
