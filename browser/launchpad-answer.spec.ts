@@ -1,7 +1,10 @@
 // P2: the launchpad's answer is held by the shell, and asked for again each
 // time the home page opens and each time the search starts on another page,
-// so a tile added while the shell is open shows without a reload.
-import { expect, test } from '@playwright/test';
+// so a tile added while the shell is open shows without a reload. A space is
+// judged unknown only from an answer asked for after the person arrived at
+// its address, and a request that fails after an earlier answer keeps that
+// answer, on the home page as in the search.
+import { expect, test, type Page } from '@playwright/test';
 
 const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
 const fresh = {
@@ -21,31 +24,106 @@ const fresh = {
   enabled: true,
   audience: [],
 };
+// A space only the ops role sees, so the other tests' spaces stay as they are.
+const extra = { key: 'extra', title: 'extra', order: 40, audience: ['ops'] };
+const extraTile = { ...fresh, key: 'p2.extra', spaceKey: 'extra', title: 'zz extra', description: 'In the extra space' };
 
 test.afterEach(async ({ request }) => {
-  await request.delete(`${mock}/api/portal/tiles/${fresh.key}`);
+  for (const path of [`tiles/${fresh.key}`, `tiles/${extraTile.key}`, `spaces/${extra.key}`]) await request.delete(`${mock}/api/portal/${path}`);
 });
+
+const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));
+const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
 
 test('P2 a tile added while the shell is open shows when the home page opens again, and the search on a console finds it', async ({ page, request }) => {
   await page.goto('/?view=shell');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('apps');
+  await expect(h1(page)).toHaveText('apps');
   await expect(page.getByText('zz fresh', { exact: true })).toHaveCount(0);
 
   // To a console inside the shell, then the tile is added.
   await page.getByRole('button', { name: /user menu$/ }).click();
   await page.getByRole('menuitem', { name: 'settings' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
+  await expect(h1(page)).toHaveText('settings');
   await page.getByRole('main').getByRole('button', { name: /^operator/ }).click();
   await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
   expect((await request.post(`${mock}/api/portal/tiles`, { data: fresh })).ok()).toBe(true);
 
   // The search on the console asks again, and lists it.
-  await page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' })).fill('fresh');
+  await field(page).fill('fresh');
   await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'zz fresh' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // Home again: the first space holds it, without a reload.
   await page.getByRole('link', { name: 'zaentrum, home' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('apps');
+  await expect(h1(page)).toHaveText('apps');
   await expect(page.getByText('zz fresh', { exact: true })).toBeVisible();
+});
+
+async function addExtra(request: import('@playwright/test').APIRequestContext) {
+  expect((await request.post(`${mock}/api/portal/spaces`, { data: extra })).ok()).toBe(true);
+  expect((await request.post(`${mock}/api/portal/tiles`, { data: extraTile })).ok()).toBe(true);
+}
+
+async function followSpaceNotice(page: Page) {
+  await page.getByRole('button', { name: /^Notices/ }).click();
+  await page.getByText('A space of its own', { exact: true }).click();
+}
+
+test('P2 a notice’s link to a space added since the answer was held opens that space, from a console', async ({ page, request }) => {
+  await page.goto('/?view=shell&me=ops&notices=space');
+  await expect(h1(page)).toHaveText('apps');
+  // To another page inside the shell.
+  await page.getByRole('button', { name: /^Notices/ }).click();
+  await page.getByText('A page inside the shell', { exact: true }).click();
+  await expect(page.getByText(/a page inside the shell: a notice's link opened it/)).toBeVisible();
+  await expect(h1(page)).toHaveCount(0);
+  await addExtra(request);
+  await followSpaceNotice(page);
+  await expect(h1(page)).toHaveText('extra');
+  await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'extra', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('zz extra', { exact: true })).toBeVisible();
+});
+
+test('P2 a notice’s link to a space added since the answer was held opens that space, from the home page', async ({ page, request }) => {
+  await page.goto('/?view=shell&me=ops&notices=space');
+  await expect(h1(page)).toHaveText('apps');
+  await addExtra(request);
+  await followSpaceNotice(page);
+  await expect(h1(page)).toHaveText('extra');
+  await expect(page.getByText('zz extra', { exact: true })).toBeVisible();
+});
+
+test('P2 a space that isn’t there, judged from a fresh answer, still opens the first space', async ({ page }) => {
+  await page.goto('/?view=shell&me=ops&notices=space');
+  await expect(h1(page)).toHaveText('apps');
+  await followSpaceNotice(page);
+  await expect(h1(page)).toHaveText('apps');
+  await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'apps', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+test('P2 a request that fails after an earlier answer keeps that answer: the home page shows why above it, and the search lists it', async ({ page }) => {
+  await page.goto('/?view=shell');
+  await expect(h1(page)).toHaveText('apps');
+  await page.route('**/api/portal/launchpad', (route) => route.fulfill({ status: 500, body: 'portal-api ran into a problem' }));
+
+  // On a console, the search asks again, fails, and lists what it held.
+  await page.getByRole('button', { name: /user menu$/ }).click();
+  await page.getByRole('menuitem', { name: 'settings' }).click();
+  await page.getByRole('main').getByRole('button', { name: /^operator/ }).click();
+  await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad') && r.status() === 500);
+  await field(page).fill('chino');
+  await failed;
+  await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'chino' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Home again: the same spaces and tiles, with the line that says why above them.
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await expect(page.getByText(/couldn’t load your launchpad/)).toBeVisible();
+  await expect(h1(page)).toHaveText('apps');
+  await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
+  await expect(page.getByRole('main').getByText('chino', { exact: true })).toBeVisible();
+  const line = await page.getByText(/couldn’t load your launchpad/).boundingBox();
+  const title = await h1(page).boundingBox();
+  expect(line!.y).toBeLessThan(title!.y);
 });

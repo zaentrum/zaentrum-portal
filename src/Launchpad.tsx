@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Language, Portal, SpacesBar, Tile, TileGroup, Text, Spinner } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
@@ -42,11 +42,17 @@ export function Launchpad({
   const page = useRef<HTMLDivElement>(null);
 
   // The answer the shell holds, asked for again each time the home page
-  // opens. The last request decides: one that failed shows why, as a page
-  // that never had an answer.
-  const { answer, error: err, reload } = useLaunchpad();
+  // opens, and again when the address names a space the held answer doesn't
+  // have, as a notice's link to a space added since may. Whether the address
+  // names no space of the person's is judged only from an answer asked for
+  // after the person arrived at it; until then the page is loading. A request
+  // that fails after an earlier answer keeps that answer, with the line that
+  // says why above it, as the search does on another page.
+  const { answer, error: err, settled, reload } = useLaunchpad();
+  const [asked, setAsked] = useState({ arrival, at: settled });
+  const answeredSince = settled > asked.at;
+  const fresh = asked.arrival === arrival && answeredSince;
   useEffect(reload, [reload]);
-  const lp = err ? null : answer;
 
   const isAdmin = !!me?.isAdmin;
   const elsewhere = adminElsewhere(me);
@@ -55,9 +61,17 @@ export function Launchpad({
   // and a space at this address. A list that couldn't be loaded is no list:
   // an admin still has settings, which the portal draws itself, under the
   // line that says so.
-  const spaces = me && (lp || err) ? spacesOf(lp, isAdmin) : null;
+  const held = me && (answer || (err && answeredSince)) ? spacesOf(answer, isAdmin) : null;
+  const unknown = !!held && namesNoSpace(held, pathname);
+  useEffect(() => {
+    if (!unknown || asked.arrival === arrival) return;
+    setAsked({ arrival, at: settled });
+    reload();
+  }, [unknown, arrival, asked.arrival, settled, reload]);
+  const spaces = unknown && !fresh ? null : held;
   const space = spaces ? spaceAt(spaces, pathname) : undefined;
-  const astray = !!spaces && namesNoSpace(spaces, pathname);
+  const astray = !!spaces && unknown;
+  const failed = answeredSince ? err : null;
   // The first space is where the first-run checklist stands. Until the spaces
   // are known, the home address is the first space's.
   const first = spaces ? space?.key === spaces[0]?.key : spaceKeyAt(pathname) === null;
@@ -106,8 +120,8 @@ export function Launchpad({
           checklist steps aside with it. */}
       {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
-      {err && <p style={{ color: 'var(--signal-red, #F85149)' }}>couldn’t load your launchpad: {err}</p>}
-      {!spaces && !err && (
+      {failed && <p style={{ color: 'var(--signal-red, #F85149)' }}>couldn’t load your launchpad: {failed}</p>}
+      {!spaces && !failed && (
         <div className="lp__state">
           <Spinner /> <Text variant="muted">loading your launchpad…</Text>
         </div>

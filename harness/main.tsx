@@ -83,8 +83,9 @@ document.cookie = `mock-gpu=${params.get('gpu') ?? ''}; path=/; SameSite=Lax`;
 // ?people=external|unavailable: people in an identity provider, or a People
 // page without its client's secret.
 document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=Lax`;
-// ?notices=none|old|down: no notices yet, a portal-api without notices (no
-// bell), one that does not answer.
+// ?notices=none|old|down|space: no notices yet, a portal-api without notices (no
+// bell), one that does not answer, or one more notice that links to the space
+// at /portal/spaces/extra and one to another page inside the shell.
 document.cookie = `mock-notices=${params.get('notices') ?? ''}; path=/; SameSite=Lax`;
 // ?me=viewer: someone who is not an admin is signed in.
 document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;

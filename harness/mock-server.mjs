@@ -1031,6 +1031,14 @@ const notices = [
     createdAt: ago(9 * DAY_MS), readAt: ago(8 * DAY_MS) }),
 ];
 const unreadNotices = () => notices.filter((n) => n.readAt === null).length;
+// ?notices=space adds, first, a notice whose link leads to a space at its own
+// address, /portal/spaces/extra: a space the browser tests add while the
+// shell is open; and one whose link leads to another page inside the shell.
+// Neither is kept: reading them changes nothing.
+const spaceNotices = [
+  seedNotice({ title: 'A space of its own', body: 'Open the extra space.', link: '/portal/spaces/extra', createdAt: ago(MIN_MS) }),
+  seedNotice({ title: 'A page inside the shell', body: 'Open another page.', link: '/portal/elsewhere', createdAt: ago(2 * MIN_MS) }),
+];
 
 function serveNotices(req, res, pathname) {
   if (pathname !== '/api/portal/me/notices' && !pathname.startsWith('/api/portal/me/notices/')) return false;
@@ -1038,6 +1046,7 @@ function serveNotices(req, res, pathname) {
   if (mode === 'old') return text(res, 404, '404 page not found'), true;
   if (mode === 'down') return text(res, 502, 'portal-api did not answer'), true;
   if (pathname === '/api/portal/me/notices' && req.method === 'GET') {
+    if (mode === 'space') return json(res, 200, { notices: [...spaceNotices, ...notices], unread: unreadNotices() + spaceNotices.length }), true;
     return json(res, 200, mode === 'none' ? { notices: [], unread: 0 } : { notices, unread: unreadNotices() }), true;
   }
   if (pathname === '/api/portal/me/notices/read-all' && req.method === 'POST') {

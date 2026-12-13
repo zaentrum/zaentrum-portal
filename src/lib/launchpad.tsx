@@ -12,6 +12,9 @@ export interface LaunchpadAnswer {
   answer: Launchpad | null;
   // error: why the last request failed, or null.
   error: string | null;
+  // settled counts the requests that have ended, well or not: a page that
+  // notes it when it asks knows when an answer is one asked after that.
+  settled: number;
   // reload asks portal-api, and is how a page that shows the answer says it
   // wants a fresh one: the home page each time it opens, the search each
   // time it starts. The answer held stays until the new one arrives; after a
@@ -28,6 +31,7 @@ export function LaunchpadProvider({ children }: { children: ReactNode }) {
   const [answer, setAnswer] = useState<Launchpad | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [settled, setSettled] = useState(0);
 
   useEffect(() => {
     if (!round) return;
@@ -37,15 +41,20 @@ export function LaunchpadProvider({ children }: { children: ReactNode }) {
         if (!live) return;
         setAnswer(d);
         setError(null);
+        setSettled((n) => n + 1);
       })
-      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => {
+        if (!live) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setSettled((n) => n + 1);
+      });
     return () => {
       live = false;
     };
   }, [api, round]);
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return <Answer.Provider value={{ answer, error, reload }}>{children}</Answer.Provider>;
+  return <Answer.Provider value={{ answer, error, settled, reload }}>{children}</Answer.Provider>;
 }
 
 // useLaunchpad is the answer the shell holds. It is used under a
