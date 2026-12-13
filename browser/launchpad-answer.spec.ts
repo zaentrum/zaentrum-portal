@@ -101,7 +101,7 @@ test('P2 a space that isn’t there, judged from a fresh answer, still opens the
   await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'apps', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
-test('P2 a request that fails after an earlier answer keeps that answer: the home page shows why above it, and the search lists it', async ({ page }) => {
+test('P2 H.C15 a request that fails after an earlier answer keeps that answer: the home page shows why above it in H.C15’s words, and the search lists it', async ({ page }) => {
   await page.goto('/?view=shell');
   await expect(h1(page)).toHaveText('apps');
   await page.route('**/api/portal/launchpad', (route) => route.fulfill({ status: 500, body: 'portal-api ran into a problem' }));
@@ -116,11 +116,11 @@ test('P2 a request that fails after an earlier answer keeps that answer: the hom
   // the same spaces and tiles with the line that says why above them.
   await toOperator();
   await page.getByRole('link', { name: 'zaentrum, home' }).click();
-  await expect(page.getByText(/couldn’t load your launchpad/)).toBeVisible();
+  await expect(page.getByText("couldn't load your apps. The server ran into a problem.", { exact: true })).toBeVisible();
   await expect(h1(page)).toHaveText('apps');
   await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
   await expect(page.getByRole('main').getByText('chino', { exact: true })).toBeVisible();
-  const line = await page.getByText(/couldn’t load your launchpad/).boundingBox();
+  const line = await page.getByText("couldn't load your apps. The server ran into a problem.", { exact: true }).boundingBox();
   const title = await h1(page).boundingBox();
   expect(line!.y).toBeLessThan(title!.y);
 

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { usePortalApi, type Launchpad } from './api';
+import { failureOf, type LoadFailure } from './couldntLoad';
 
 // The launchpad's answer, held once at the shell's level: the person's spaces
 // and tiles, as portal-api answers GET /api/portal/launchpad. The home page,
@@ -10,8 +11,9 @@ import { usePortalApi, type Launchpad } from './api';
 export interface LaunchpadAnswer {
   // answer: the last one portal-api gave; null until the first.
   answer: Launchpad | null;
-  // error: why the last request failed, or null.
-  error: string | null;
+  // error: why the last request failed, its status or that no answer came
+  // (H.C15), or null.
+  error: LoadFailure | null;
   // settled counts the requests that have ended, well or not: a page that
   // notes it when it asks knows when an answer is one asked after that.
   settled: number;
@@ -29,7 +31,7 @@ const Answer = createContext<LaunchpadAnswer | null>(null);
 export function LaunchpadProvider({ children }: { children: ReactNode }) {
   const api = usePortalApi();
   const [answer, setAnswer] = useState<Launchpad | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoadFailure | null>(null);
   const [round, setRound] = useState(0);
   const [settled, setSettled] = useState(0);
 
@@ -45,7 +47,7 @@ export function LaunchpadProvider({ children }: { children: ReactNode }) {
       })
       .catch((e) => {
         if (!live) return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(failureOf(e));
         setSettled((n) => n + 1);
       });
     return () => {

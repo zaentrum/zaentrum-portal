@@ -1,0 +1,10 @@
+/* H.C15: the empty state stands in the middle of the space's place. */
+.lp-couldnt {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lp-couldnt__line {
+  color: var(--signal-red, #f85149);
+}

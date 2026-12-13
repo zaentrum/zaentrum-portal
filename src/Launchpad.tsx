@@ -3,9 +3,12 @@ import type { MouseEvent } from 'react';
 import { Language, Portal, SpacesBar, Tile, TileGroup, Text } from '@nalet/design-system';
 import type { NavigateHandler, TileBadgeTone, TileStatus } from '@nalet/design-system';
 import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useAuth } from 'react-oidc-context';
 import type { Me } from './lib/api';
 import { useLaunchpad } from './lib/launchpad';
+import { CouldntLoad, CouldntLoadLine } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
+import { causeOf } from './lib/couldntLoad';
 import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
 import { resolveIcon } from './lib/icons';
@@ -50,7 +53,8 @@ export function Launchpad({
   // names no space of the person's is judged only from an answer asked for
   // after the person arrived at it; until then the page is loading. A request
   // that fails after an earlier answer keeps that answer, with the line that
-  // says why above it, as the search does on another page.
+  // says why above it, as the search does on another page; one that fails
+  // with no answer held shows why in the space's place (H.C15).
   const { answer, error: err, settled, reload } = useLaunchpad();
   const [asked, setAsked] = useState({ arrival, at: settled });
   const answeredSince = settled > asked.at;
@@ -61,10 +65,8 @@ export function Launchpad({
   const elsewhere = adminElsewhere(me);
   // The person's spaces are known once the list and who they are have both
   // arrived: only then is it sure whether there is a settings space, a bar,
-  // and a space at this address. A list that couldn't be loaded is no list:
-  // an admin still has settings, which the portal draws itself, under the
-  // line that says so.
-  const held = me && (answer || (err && answeredSince)) ? spacesOf(answer, isAdmin) : null;
+  // and a space at this address.
+  const held = me && answer ? spacesOf(answer, isAdmin) : null;
   const unknown = !!held && namesNoSpace(held, pathname);
   useEffect(() => {
     if (!unknown || asked.arrival === arrival) return;
@@ -75,9 +77,33 @@ export function Launchpad({
   const space = spaces ? spaceAt(spaces, pathname) : undefined;
   const astray = !!spaces && unknown;
   const failed = answeredSince ? err : null;
+  // Signed out: no empty state, the portal signs the person in again and
+  // comes back to this address. Once: a 401 that comes again right after is
+  // shown as a request the server didn't accept.
+  const auth = useAuth();
+  const [signingIn, setSigningIn] = useState(false);
+  const refusedSignIn = !!failed && causeOf(failed) === 'signedOut';
+  const signedOut = refusedSignIn && (signingIn || !sessionStorage.getItem(SIGNED_IN_AGAIN));
+  useEffect(() => {
+    if (!signedOut || signingIn) return;
+    sessionStorage.setItem(SIGNED_IN_AGAIN, '1');
+    setSigningIn(true);
+    const { pathname, search, hash } = window.location;
+    void auth.signinRedirect({ state: { returnTo: pathname + search + hash } });
+  }, [signedOut, signingIn, auth]);
+  useEffect(() => {
+    if (answer && !err) sessionStorage.removeItem(SIGNED_IN_AGAIN);
+  }, [answer, err]);
+  const couldntLoad = failed && !answer && !signedOut ? failed : null;
+  // try again asks once more, and the page shows the loading state until the
+  // answer comes.
+  const tryAgain = () => {
+    setAsked({ arrival, at: settled });
+    reload();
+  };
   // The first space is where the first-run checklist stands. Until the spaces
   // are known, the home address is the first space's.
-  const first = spaces ? space?.key === spaces[0]?.key : spaceKeyAt(pathname) === null;
+  const first = !couldntLoad && (spaces ? space?.key === spaces[0]?.key : spaceKeyAt(pathname) === null);
 
   // The window's title names the space, so the browser's tabs, its history
   // and a bookmark tell the spaces apart.
@@ -123,8 +149,9 @@ export function Launchpad({
           checklist steps aside with it. */}
       {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
-      {failed && <p style={{ color: 'var(--signal-red, #F85149)' }}>couldn’t load your launchpad: {failed}</p>}
-      {!spaces && !failed && <Loading />}
+      {failed && answer && !signedOut && <CouldntLoadLine failure={failed} />}
+      {couldntLoad && <CouldntLoad failure={couldntLoad} onTryAgain={tryAgain} />}
+      {!spaces && !couldntLoad && <Loading />}
 
       {/* One space: the design system's home page, with the space's name as
           its title, the page's main heading, and no search box of its own:
@@ -161,6 +188,10 @@ export function Launchpad({
     </div>
   );
 }
+
+// Set while the portal signs the person in again after a 401, cleared by the
+// next good answer.
+const SIGNED_IN_AGAIN = 'portal.signedInAgain';
 
 // The spaces bar, the design system's, in the shell's place under the top
 // bar: each space a link with its own address, the current one marked. It

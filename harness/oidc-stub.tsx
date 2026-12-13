@@ -15,7 +15,8 @@ export function useAuth() {
     isAuthenticated: true,
     isLoading: false,
     user: { access_token: 'harness', profile },
-    signinRedirect: () => {},
+    // Said in the console, so a browser test can see the page sign in again.
+    signinRedirect: () => console.log('harness: signinRedirect'),
     // Said in the console, so a browser test can see the shell sign out.
     signoutRedirect: () => console.log('harness: signoutRedirect'),
   };
