@@ -141,6 +141,11 @@ export function Launchpad({
     <div className="lp">
       {spaces && space && <Spaces spaces={spaces} current={looking ? undefined : space} clearSearch={search.clear} />}
 
+      {/* Asking again failed with an answer held: the line that says why is
+          about every space, so it stands directly under the spaces bar, above
+          the first space's checklist. */}
+      {failed && answer && !signedOut && <CouldntLoadLine failure={failed} />}
+
       {/* The first-run checklist, above the first space's title and tiles, for
           an admin until one marks setup done. It renders nothing for anyone
           else. It stands outside the home page component, which takes the
@@ -149,7 +154,6 @@ export function Launchpad({
           checklist steps aside with it. */}
       {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
-      {failed && answer && !signedOut && <CouldntLoadLine failure={failed} />}
       {couldntLoad && <CouldntLoad failure={couldntLoad} onTryAgain={tryAgain} />}
       {!spaces && !couldntLoad && <Loading />}
 
