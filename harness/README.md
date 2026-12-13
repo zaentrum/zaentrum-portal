@@ -26,6 +26,8 @@ Ports taken? `MOCK_PORT` moves the mock, and the dev proxy with it;
 
 `oidc-stub.tsx` stands in for `react-oidc-context` via a Vite alias, so
 `usePortalApi` still runs its real fetch path — only the token is fabricated.
+Signing in again says so in the browser's console and comes back to the
+address the page asked to return to, as a sign-in that succeeds does.
 The component, its CSS and the design system are all the real ones.
 
 Two bugs were caught here that reading the code did not surface: a per-row
