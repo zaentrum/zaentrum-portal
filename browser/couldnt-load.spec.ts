@@ -70,6 +70,26 @@ test('H.C15 try again asks once more and shows the loading state while it waits'
   await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
 });
 
+test('H.C15 try again has the focus when the state shows, and again after a try again that failed', async ({ page }) => {
+  let release = () => {};
+  let calls = 0;
+  await page.route(LAUNCHPAD, async (route) => {
+    calls += 1;
+    if (calls > 1) await new Promise<void>((r) => (release = r));
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/?view=shell');
+  await expect(title(page)).toBeVisible();
+  await expect(tryAgain(page)).toBeFocused();
+
+  await tryAgain(page).click();
+  await expect(title(page)).toHaveCount(0);
+  await expect.poll(() => calls).toBe(2);
+  release();
+  await expect(title(page)).toBeVisible();
+  await expect(tryAgain(page)).toBeFocused();
+});
+
 test('H.C15 signed out: no empty state, the portal signs the person in again', async ({ page }) => {
   const said: string[] = [];
   page.on('console', (m) => said.push(m.text()));

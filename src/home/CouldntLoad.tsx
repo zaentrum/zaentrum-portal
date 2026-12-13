@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Button, EmptyState } from '@nalet/design-system';
 import { couldntLoadWords, detailsOf, reasonOf, type LoadFailure } from '../lib/couldntLoad';
 import './couldntLoad.css';
@@ -7,8 +8,12 @@ import './couldntLoad.css';
 // in the space's place and without the spaces bar. Its title says what
 // couldn't load, the sentence under it why, by the answer's status; try again
 // asks once more, and details, closed at first, holds the status and its
-// reason phrase.
+// reason phrase. try again has the focus each time the state appears, after a
+// try again that failed too: the way out gets the focus first, and the state
+// is in no live region, so the focus is what tells a screen reader.
 export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onTryAgain: () => void }) {
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  useEffect(() => tryAgain.current?.focus(), []);
   return (
     <div className="lp-couldnt">
       <EmptyState
@@ -16,7 +21,7 @@ export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onT
         size="lg"
         title={couldntLoadWords.title}
         description={reasonOrRefused(failure)}
-        actions={<Button onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>}
+        actions={<Button ref={tryAgain} onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>}
         details={detailsOf(failure) ?? undefined}
       />
     </div>
