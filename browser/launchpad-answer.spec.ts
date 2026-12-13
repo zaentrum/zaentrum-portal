@@ -105,19 +105,16 @@ test('P2 a request that fails after an earlier answer keeps that answer: the hom
   await page.goto('/?view=shell');
   await expect(h1(page)).toHaveText('apps');
   await page.route('**/api/portal/launchpad', (route) => route.fulfill({ status: 500, body: 'portal-api ran into a problem' }));
+  const toOperator = async () => {
+    await page.getByRole('button', { name: /user menu$/ }).click();
+    await page.getByRole('menuitem', { name: 'settings' }).click();
+    await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('operator', { exact: true }) }).click();
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+  };
 
-  // On a console, the search asks again, fails, and lists what it held.
-  await page.getByRole('button', { name: /user menu$/ }).click();
-  await page.getByRole('menuitem', { name: 'settings' }).click();
-  await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('operator', { exact: true }) }).click();
-  await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
-  const failed = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad') && r.status() === 500);
-  await field(page).fill('chino');
-  await failed;
-  await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'chino' })).toBeVisible();
-  await page.keyboard.press('Escape');
-
-  // Home again: the same spaces and tiles, with the line that says why above them.
+  // To a console and home again: the home page asks again, fails, and shows
+  // the same spaces and tiles with the line that says why above them.
+  await toOperator();
   await page.getByRole('link', { name: 'zaentrum, home' }).click();
   await expect(page.getByText(/couldn’t load your launchpad/)).toBeVisible();
   await expect(h1(page)).toHaveText('apps');
@@ -126,4 +123,12 @@ test('P2 a request that fails after an earlier answer keeps that answer: the hom
   const line = await page.getByText(/couldn’t load your launchpad/).boundingBox();
   const title = await h1(page).boundingBox();
   expect(line!.y).toBeLessThan(title!.y);
+
+  // With the failure drawn, on a console the search asks again, fails again,
+  // and lists what it held.
+  await toOperator();
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad') && r.status() === 500);
+  await field(page).fill('chino');
+  await failed;
+  await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'chino' })).toBeVisible();
 });

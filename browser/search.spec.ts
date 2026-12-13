@@ -285,6 +285,21 @@ test.describe('H.C11 after the review', () => {
     await expect(page.getByRole('searchbox', { name: 'search apps' })).toBeVisible();
   });
 
+  test('H.C11 on the home page the bar lists nothing under the field, also after a search on a console page loaded the spaces', async ({ page }) => {
+    await open(page, { at: '/operator' });
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
+    await search(page).fill('log');
+    await expect(page.getByRole('listbox', { name: 'results' }).getByRole('option')).toHaveText(['catalog', 'catalog admin', 'logs']);
+    await search(page).fill('');
+    await page.getByRole('link', { name: 'zaentrum, home' }).click();
+    await spaceShown(page, 'apps');
+    await search(page).fill('log');
+    await expect(groups(page)).toHaveText(['manage', 'settings']);
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'search apps' })).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'search apps' })).toBeVisible();
+  });
+
   test('H.C11 on a console page, spaces alone list nothing, and Esc leaves the focus in the field', async ({ page }) => {
     await open(page, { at: '/operator' });
     await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');

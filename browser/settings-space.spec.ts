@@ -58,3 +58,56 @@ test('H.C4 someone who is not an admin has no settings space, whatever portal-ap
     await expect(page.getByText('No apps match “logs”. Try another word.', { exact: true })).toBeVisible();
   }
 });
+
+const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
+
+test('H.C4 a press on a console’s tile with ctrl or cmd held opens it in a new tab and leaves the shell where it was', async ({ page, context }) => {
+  await page.goto('/?view=shell&at=%2Fspaces%2Fsettings');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
+  const opened = context.waitForEvent('page');
+  await tile(page, 'logs').click({ modifiers: ['ControlOrMeta'] });
+  const tab = await opened;
+  await tab.waitForLoadState();
+  expect(new URL(tab.url()).pathname).toBe('/portal/logs');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
+  await expect(page.locator('.nc-topbar__app-name')).toHaveCount(0);
+});
+
+test.describe('H.C4 a tile set to open in a new tab', () => {
+  // In the ops space, which the ops role alone sees, so the admin's spaces
+  // stay as the other tests expect them.
+  const newTab = {
+    key: 'hc4.newtab', appKey: 'example', spaceKey: 'ops', title: 'zz new tab', description: '', icon: '', target: '#/queue',
+    order: 90, badge: '', badgeTone: '', status: '', external: false, open: 'newtab', enabled: true, audience: [],
+  };
+  test.beforeEach(async ({ request }) => {
+    expect((await request.post(`${mock}/api/portal/tiles`, { data: newTab })).ok()).toBe(true);
+  });
+  test.afterEach(async ({ request }) => {
+    await request.delete(`${mock}/api/portal/tiles/${newTab.key}`);
+  });
+
+  test('H.C4 a tile set to open in a new tab that leads inside the shell opens a new tab, from the home page and from the search’s list', async ({ page, context }) => {
+    await page.goto('/?view=shell&me=ops&at=%2Fspaces%2Fops');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('ops');
+    let opened = context.waitForEvent('page');
+    await tile(page, 'zz new tab').click();
+    let tab = await opened;
+    await tab.waitForLoadState();
+    expect(new URL(tab.url()).pathname).toBe('/portal/app/example');
+    await tab.close();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('ops');
+    await expect(page.locator('.nc-topbar__app-name')).toHaveCount(0);
+
+    // From the list under the field, on a page the shell hosts.
+    await page.goto('/?view=shell&me=ops&at=%2Fapp%2Fexample');
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('example queue');
+    await field(page).fill('new tab');
+    opened = context.waitForEvent('page');
+    await page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'zz new tab' }).click();
+    tab = await opened;
+    await tab.waitForLoadState();
+    expect(new URL(tab.url()).pathname).toBe('/portal/app/example');
+    await expect(page.locator('.nc-topbar__app-name')).toHaveText('example queue');
+  });
+});
