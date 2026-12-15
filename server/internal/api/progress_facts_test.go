@@ -150,7 +150,9 @@ func TestFactsAnAppIsGivenThem(t *testing.T) {
 	  {"title": "a date alone", "p": {"share": 10, "report": "2026-12-01"}},
 	  {"title": "a time without a zone", "p": {"share": 10, "report": "2026-12-01T10:00:00"}},
 	  {"title": "only the two", "p": {"failed": 1, "report": "2026-12-01T10:00:00Z"}},
-	  {"title": "the two beside words", "p": {"failed": 1, "report": "2026-12-01T10:00:00Z", "why": "stalled"}},	  {"title": "only the more", "others": 7}
+	  {"title": "the two beside words", "p": {"failed": 1, "report": "2026-12-01T10:00:00Z", "why": "stalled"}},
+	  {"title": "the last year", "p": {"share": 10, "report": "9999-12-31T23:59:59-23:59"}},
+	  {"title": "before the first year", "p": {"share": 10, "report": "0001-01-01T00:00:00+23:59"}},	  {"title": "only the more", "others": 7}
 	]}`)
 	rows := rowsOfTitles(t, e)
 	want := map[string]struct {
@@ -174,6 +176,8 @@ func TestFactsAnAppIsGivenThem(t *testing.T) {
 		"a time without a zone":   {nil, map[string]any{"state": "active", "share": 10.0}},
 		"only the two":            {nil, nil},
 		"the two beside words":    {nil, map[string]any{"state": "active", "failed": 1.0, "lastReport": "2026-12-01T10:00:00Z", "text": "stalled"}},
+		"the last year":           {nil, map[string]any{"state": "active", "share": 10.0}},
+		"before the first year":   {nil, map[string]any{"state": "active", "share": 10.0}},
 		"only the more":           {7.0, nil},
 	}
 	if len(rows) != len(want) {

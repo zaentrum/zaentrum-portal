@@ -327,7 +327,11 @@ func timeAt(v any, path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return t.UTC().Format(time.RFC3339), true
+	t = t.UTC()
+	if y := t.Year(); y < 1 || y > 9999 {
+		return "", false // not a year RFC 3339 can write
+	}
+	return t.Format(time.RFC3339), true
 }
 
 // keptFor is how long an answer to show's read is kept for the page that
