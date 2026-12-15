@@ -151,8 +151,8 @@ func (k *contributionCheck) progress(where string, p *ContributionProgress) {
 		path("episodes.done", e.Done)
 		path("episodes.of", e.Of)
 	}
-	if p.Share == "" && p.Done == "" && p.Total == "" && p.Speed == "" && p.Left == "" && p.Failed == "" && p.LastReport == "" && p.Episodes == nil {
-		k.failf("has a progress in %s that names neither a share nor any other value: share, done, total, episodes, speed, left, failed or lastReport", where)
+	if p.Share == "" && p.Done == "" && p.Total == "" && p.Speed == "" && p.Left == "" && p.Episodes == nil {
+		k.failf("has a progress in %s that names neither a share nor any other value: share, done, total, episodes, speed or left", where)
 		return
 	}
 	k.text(where+".text", p.Text, maxProgressText)
@@ -244,7 +244,9 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 	if p == nil || !holds(p.When, v) {
 		return nil
 	}
-	paths := []string{p.Share, p.Done, p.Total, p.Speed, p.Left, p.Failed, p.LastReport}
+	// The failed count and the last report ride along: they make no progress
+	// of their own.
+	paths := []string{p.Share, p.Done, p.Total, p.Speed, p.Left}
 	if p.Episodes != nil {
 		paths = append(paths, p.Episodes.Done, p.Episodes.Of)
 	}

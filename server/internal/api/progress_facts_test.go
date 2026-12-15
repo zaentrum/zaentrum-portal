@@ -45,9 +45,12 @@ func TestFactsTheDeclarationTakesEachOfThem(t *testing.T) {
 	if more := at(section, "contributions", 4, "show", "row", "more"); more != "others" {
 		t.Errorf("the row's more is kept as %v", more)
 	}
-	// Each of the two alone names a value, so a progress of either is taken.
-	for _, p := range []map[string]any{{"failed": "f"}, {"lastReport": "r"}} {
+	// Each of the two alone names no value: refused; beside a share, taken.
+	for _, p := range []map[string]any{{"failed": "f"}, {"lastReport": "r"}, {"failed": "f", "lastReport": "r"}} {
 		s := requests(t)
+		set(s, p, "contributions", 4, "show", "row", "progress")
+		refuses(t, s, `that names neither a share nor any other value: share, done, total, episodes, speed or left`)
+		p["share"] = "s"
 		set(s, p, "contributions", 4, "show", "row", "progress")
 		accepts(t, s)
 	}
@@ -147,7 +150,7 @@ func TestFactsAnAppIsGivenThem(t *testing.T) {
 	  {"title": "a date alone", "p": {"share": 10, "report": "2026-12-01"}},
 	  {"title": "a time without a zone", "p": {"share": 10, "report": "2026-12-01T10:00:00"}},
 	  {"title": "only the two", "p": {"failed": 1, "report": "2026-12-01T10:00:00Z"}},
-	  {"title": "only the more", "others": 7}
+	  {"title": "the two beside words", "p": {"failed": 1, "report": "2026-12-01T10:00:00Z", "why": "stalled"}},	  {"title": "only the more", "others": 7}
 	]}`)
 	rows := rowsOfTitles(t, e)
 	want := map[string]struct {
@@ -169,7 +172,8 @@ func TestFactsAnAppIsGivenThem(t *testing.T) {
 		"times that are none":     {nil, map[string]any{"state": "active", "share": 10.0}},
 		"a date alone":            {nil, map[string]any{"state": "active", "share": 10.0}},
 		"a time without a zone":   {nil, map[string]any{"state": "active", "share": 10.0}},
-		"only the two":            {nil, map[string]any{"state": "active", "failed": 1.0, "lastReport": "2026-12-01T10:00:00Z"}},
+		"only the two":            {nil, nil},
+		"the two beside words":    {nil, map[string]any{"state": "active", "failed": 1.0, "lastReport": "2026-12-01T10:00:00Z", "text": "stalled"}},
 		"only the more":           {7.0, nil},
 	}
 	if len(rows) != len(want) {
