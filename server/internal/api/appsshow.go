@@ -519,6 +519,9 @@ func (s *shower) listRow(r *ContributionItem, row any) map[string]any {
 	if p := s.progress(r.Progress, row); p != nil {
 		out["progress"] = p
 	}
+	if more, ok := progressWhole(row, r.More, maxItemMore); ok {
+		out["more"] = more
+	}
 	if o := s.open(r.Open, row); o != nil {
 		out["open"] = o
 	}

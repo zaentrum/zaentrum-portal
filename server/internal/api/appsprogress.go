@@ -114,6 +114,19 @@ func joinWhere(where, key string) string {
 	return where + "." + key
 }
 
+// answerPath holds a declared path into the answer to the rules of a text and
+// to the shape of a path; at is where it stands, for the reason. An empty one
+// names nothing.
+func (k *contributionCheck) answerPath(at, v, example string) {
+	if v == "" || k.why != "" {
+		return
+	}
+	k.text(at, v, 0)
+	if k.why == "" && !answerPath.MatchString(v) {
+		k.failf("has %q in %s, which is no path into the answer: names joined by dots, such as %s", v, at, example)
+	}
+}
+
 // progress holds a progress to the rules: each of its values a path into the
 // answer, its episodes both a path to those there and to how many, its text
 // to its limit, its states the three a progress has; and one that names
@@ -122,20 +135,14 @@ func (k *contributionCheck) progress(where string, p *ContributionProgress) {
 	if p == nil || k.why != "" {
 		return
 	}
-	path := func(at, v string) {
-		if v == "" || k.why != "" {
-			return
-		}
-		k.text(where+"."+at, v, 0)
-		if k.why == "" && !answerPath.MatchString(v) {
-			k.failf("has %q in %s.%s, which is no path into the answer: names joined by dots, such as progress.share", v, where, at)
-		}
-	}
+	path := func(at, v string) { k.answerPath(where+"."+at, v, "progress.share") }
 	path("share", p.Share)
 	path("done", p.Done)
 	path("total", p.Total)
 	path("speed", p.Speed)
 	path("left", p.Left)
+	path("failed", p.Failed)
+	path("lastReport", p.LastReport)
 	if e := p.Episodes; e != nil {
 		if e.Done == "" || e.Of == "" {
 			k.failf("has episodes in %s.episodes that name no path for done or for of: the episodes that are there, and of how many", where)
@@ -144,8 +151,8 @@ func (k *contributionCheck) progress(where string, p *ContributionProgress) {
 		path("episodes.done", e.Done)
 		path("episodes.of", e.Of)
 	}
-	if p.Share == "" && p.Done == "" && p.Total == "" && p.Speed == "" && p.Left == "" && p.Episodes == nil {
-		k.failf("has a progress in %s that names neither a share nor any other value: share, done, total, episodes, speed or left", where)
+	if p.Share == "" && p.Done == "" && p.Total == "" && p.Speed == "" && p.Left == "" && p.Failed == "" && p.LastReport == "" && p.Episodes == nil {
+		k.failf("has a progress in %s that names neither a share nor any other value: share, done, total, episodes, speed, left, failed or lastReport", where)
 		return
 	}
 	k.text(where+".text", p.Text, maxProgressText)
@@ -237,7 +244,7 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 	if p == nil || !holds(p.When, v) {
 		return nil
 	}
-	paths := []string{p.Share, p.Done, p.Total, p.Speed, p.Left}
+	paths := []string{p.Share, p.Done, p.Total, p.Speed, p.Left, p.Failed, p.LastReport}
 	if p.Episodes != nil {
 		paths = append(paths, p.Episodes.Done, p.Episodes.Of)
 	}
@@ -291,10 +298,34 @@ func (s *shower) progress(p *ContributionProgress, v any) map[string]any {
 	if left, ok := progressNumber(v, p.Left, maxProgressLeft); ok {
 		out["left"] = left
 	}
+	if failed, ok := progressWhole(v, p.Failed, maxProgressFailed); ok {
+		out["failed"] = failed
+	}
+	if t, ok := timeAt(v, p.LastReport); ok {
+		out["lastReport"] = t
+	}
 	if hasWords {
 		out["text"] = words
 	}
 	return out
+}
+
+// timeAt is the time at path of v, given as the addon wrote it in RFC 3339 and
+// as an app is given a time: in UTC. A value that is no text, or no time in
+// that form, is left out.
+func timeAt(v any, path string) (string, bool) {
+	if strings.TrimSpace(path) == "" {
+		return "", false
+	}
+	s, ok := answerAt(v, path).(string)
+	if !ok {
+		return "", false
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
+		return "", false
+	}
+	return t.UTC().Format(time.RFC3339), true
 }
 
 // keptFor is how long an answer to show's read is kept for the page that

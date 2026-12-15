@@ -176,8 +176,11 @@ type ContributionItem struct {
 	Status   *ContributionStatus   `json:"status,omitempty"`
 	Time     string                `json:"time,omitempty"`
 	Progress *ContributionProgress `json:"progress,omitempty"`
-	Open     *ContributionOpen     `json:"open,omitempty"`
-	Actions  []ContributionAction  `json:"actions,omitempty"`
+	// More is the path to how many more there are of what the row stands for,
+	// a whole number, 0 allowed.
+	More    string               `json:"more,omitempty"`
+	Open    *ContributionOpen    `json:"open,omitempty"`
+	Actions []ContributionAction `json:"actions,omitempty"`
 }
 
 // ContributionProgress is how far something on its way is (19.C21), on a
@@ -195,6 +198,11 @@ type ContributionProgress struct {
 	// Speed is the path to the bytes a second, Left to the seconds to go.
 	Speed string `json:"speed,omitempty"`
 	Left  string `json:"left,omitempty"`
+	// Failed is the path to how many of the episodes read have failed, a whole
+	// number, 0 allowed; LastReport the path to the time of the last report, in
+	// RFC 3339.
+	Failed     string `json:"failed,omitempty"`
+	LastReport string `json:"lastReport,omitempty"`
 	// Text is the addon's own words after the numbers.
 	Text  string                     `json:"text,omitempty"`
 	State *ContributionProgressState `json:"state,omitempty"`
@@ -329,6 +337,10 @@ const (
 	maxProgressLeft     = 30 * 24 * 60 * 60
 	maxProgressEpisodes = 9999
 	maxProgressWhole    = 1<<53 - 1
+	// A progress's failed count and a row's "how many more": whole numbers up
+	// to 9999, as the episodes are.
+	maxProgressFailed = 9999
+	maxItemMore       = 9999
 )
 
 // contributionKey is a contribution's key, and an action's: one word of
@@ -1098,6 +1110,7 @@ func (k *contributionCheck) item(where string, r *ContributionItem) {
 	k.status(where+".status", r.Status)
 	k.text(where+".time", r.Time, 0)
 	k.progress(where+".progress", r.Progress)
+	k.answerPath(where+".more", r.More, "more")
 	k.open(where+".open", r.Open)
 	k.actions(where+".actions", r.Actions)
 }
