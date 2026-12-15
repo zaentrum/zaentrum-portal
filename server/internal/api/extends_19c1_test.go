@@ -1312,7 +1312,8 @@ func TestRC19C1AHostileSectionIsRefused(t *testing.T) {
 		"a value of a type of its own": {func(s map[string]any) { set(s, "file", "contributions", 5, "show", "actions", 0, "params", 0, "type") },
 			`takes the value "id" of the type "file" in show.actions[0].params, which is neither string nor int`},
 		"a title where a list goes": {func(s map[string]any) { contribution(s, "find")["title"] = []any{"a", "b"} },
-			`"contributions.title" is array, which is not what schema 1 declares there`},
+			// Older Go names the field contributions.title, newer contributions.0.title.
+			`.title" is array, which is not what schema 1 declares there`},
 		"contributions that are no list": {func(s map[string]any) { s["contributions"] = map[string]any{"find": "x"} },
 			`"contributions" is object, which is not what schema 1 declares there`},
 	} {
