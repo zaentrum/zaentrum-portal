@@ -512,15 +512,15 @@ func TestPC14WhatAStolenTokenCanAndCannotDo(t *testing.T) {
 }
 
 // P.C14: an account that is not a person's — unknown, one of the platform's
-// own, an id that would leave its segment, a username until usernames are
-// taken (P.C17) — is 404, in the same words on each route, and costs no call
+// own, an id that would leave its segment, a username nobody has (P.C17) — is
+// 404, in the same words on each route, and costs no call
 // to chino-api: no route answers more of an account than that it is none.
 func TestPC14AnAccountThatIsNoPersonsIs404(t *testing.T) {
 	e := newLockEnv(t)
 	verify := e.kc.UserByName("zaentrum-verify")
 	e.lock.setCode(verify, time.Now())
 	e.kc.AddCredential(verify, "otp")
-	for _, id := range []string{"no-such-account", verify, "..", ".", "username:mia", "user-mia%2F..%2Fuser-admin", "%2E%2E"} {
+	for _, id := range []string{"no-such-account", verify, "..", ".", "username:alex", "username:zaentrum-verify", "user-mia%2F..%2Fuser-admin", "%2E%2E"} {
 		for _, rt := range pc14Routes(id) {
 			rec := e.do(adminPortal, rt.method, rt.path, nil)
 			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "No such person." {
