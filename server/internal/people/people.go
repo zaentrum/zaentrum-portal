@@ -313,6 +313,22 @@ func (s *Service) Get(ctx context.Context, id string) (Person, error) {
 	return s.person(a), nil
 }
 
+// IDOf is the id of the person who signs in with username, in whatever
+// letters; ErrNotFound for one that is no person's, one of the platform's own
+// accounts among them.
+func (s *Service) IDOf(ctx context.Context, username string) (string, error) {
+	users, err := s.kc.Users(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, u := range users {
+		if strings.EqualFold(u.Username(), username) && !s.isHidden(u) {
+			return u.ID(), nil
+		}
+	}
+	return "", ErrNotFound
+}
+
 // ─── validation ──────────────────────────────────────────────────────────────
 
 // Usernames: lower-case letters, digits, '.', '_' and '-', 3 to 64 of them,

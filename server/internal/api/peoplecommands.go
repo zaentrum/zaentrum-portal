@@ -1,0 +1,131 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/people"
+)
+
+// peopleCommands are what portal-api declares to zae of the people page
+// (P.C17, the chapter's section From a terminal), in the words of the page.
+// Each calls the route the page calls, a person named by username: in the
+// place of an account's id, so the page's rules hold for them.
+func peopleCommands() []Command {
+	const one = "/people/username:{username}"
+	in := func(name, typ, summary string) Param {
+		return Param{Name: name, In: "body", Type: typ, Summary: summary}
+	}
+	username := Param{Name: "username", In: "path", Required: true, Positional: true, Summary: "what the person signs in with"}
+	newUsername := username
+	newUsername.In = "body"
+	role := in("role", "string", "user: watches; admin: runs the server and its people")
+	role.Values = raw(`["user", "admin"]`)
+	listRole := Param{Name: "role", In: "query", Values: role.Values, Summary: "only the people of this role"}
+	status := Param{Name: "status", In: "query", Values: raw(`["enabled", "disabled"]`), Summary: "only the people of this status"}
+	name := in("name", "string", "the name the page and the apps call the person")
+	rating := in("ratingCap", "int", fmt.Sprintf("an age from 0 to %d; titles rated above it are hidden", people.MaxRating))
+	email := in("email", "string", "for their invite, and for a forgotten password")
+	send := in("send", "bool", "send the link by mail")
+
+	newRating := rating
+	newRating.Summary += "; none for no cap"
+	newRating.Clear = raw(`"none"`)
+	newEmail := email
+	newEmail.Summary += "; empty takes it off"
+
+	// The column rating cap, as the page's cell limits writes a cap.
+	caps := []string{`"null": "none"`}
+	for age := 0; age <= people.MaxRating; age++ {
+		caps = append(caps, fmt.Sprintf(`"%d": "up to %d"`, age, age))
+	}
+	ratingCap := `{"heading": "rating cap", "path": "maxRating", "values": {` + strings.Join(caps, ", ") + `}}`
+	const (
+		roleColumn = `{"heading": "role", "path": "role"}`
+		enabled    = `{"true": "enabled", "false": "disabled"}`
+	)
+
+	return []Command{
+		{
+			Name: "people", Summary: "everyone: name, username, email address, role, rating cap, status and invite",
+			Method: http.MethodGet, Path: "/people", Role: "admin",
+			Params: []Param{listRole, status},
+			Output: raw(`{"sections": [
+				{"when": {"path": "mode", "is": ["bundled"]}, "items": "people", "columns": [
+					{"heading": "name", "path": "displayName"}, {"heading": "username", "path": "username"},
+					{"heading": "email", "path": "email"}, ` + roleColumn + `, ` + ratingCap + `,
+					{"heading": "status", "path": "enabled", "values": ` + enabled + `},
+					{"heading": "invite", "path": "invite.status", "values": {"pending": "invited", "used": "joined",
+						"expired": "link expired", "revoked": "link revoked"}}]},
+				{"when": {"path": "mode", "is": ["external"]}, "lines": [
+					{"text": "People sign in with your identity provider. Add them, change them and give them their roles there."},
+					{"text": "{manageUrl}"}]},
+				{"when": {"path": "mode", "is": ["unavailable"]}, "lines": [{"text": "{note}"}]}]}`),
+		},
+		{
+			Name: "people add", Summary: "adds a person, and prints their invite link once",
+			Method: http.MethodPost, Path: "/people", Role: "admin",
+			Params: []Param{newUsername, name, role, rating, email, send},
+			Body: raw(`{"username": "{username}", "displayName": "{name}", "role": "{role}", "maxRating": "{ratingCap}",
+				"email": "{email}", "sendInvite": "{send}"}`),
+			Confirm: raw(`{}`),
+			Output:  linkOutput("{person.username}", "{person.email}", "invite.", "invite", `{"text": "{note}", "when": {"path": "note", "set": true}}`),
+		},
+		{
+			Name: "people invite", Summary: "makes a new invite link, which stops the older ones, and prints it once",
+			Method: http.MethodPost, Path: one + "/invite", Role: "admin",
+			Params: []Param{username, send}, Body: raw(`{"send": "{send}"}`), Confirm: raw(`{}`),
+			Output: linkOutput("{input.username}", "", "", "url", ""),
+		},
+		{
+			Name: "people set", Summary: "changes what it is given of a person",
+			Method: http.MethodPatch, Path: one, Role: "admin",
+			Params: []Param{username, name, role, newRating, newEmail, in("enabled", "bool", "false switches the account off")},
+			Body: raw(`{"displayName": "{name}", "role": "{role}", "maxRating": "{ratingCap}", "email": "{email}",
+				"enabled": "{enabled}"}`),
+			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"sections": [{"title": "now", "fields": [
+				{"label": "name", "path": "displayName"}, {"label": "role", "path": "role"},
+				{"label": "rating cap", "path": "maxRating", "values": {` + strings.Join(caps, ", ") + `}},
+				{"label": "status", "path": "enabled", "values": ` + enabled + `}]}]}}}`),
+			Output: raw(`{"lines": [{"text": "Changes saved"}]}`),
+		},
+		{
+			Name: "people remove", Summary: "deletes a person with what the apps keep of them",
+			Method: http.MethodDelete, Path: one, Role: "admin",
+			Params: []Param{username}, Confirm: raw(`{"type": {"input": "username"}}`),
+			Output: raw(`{"lines": [{"text": "{input.username} deleted"}]}`),
+		},
+	}
+}
+
+// linkOutput prints an invite link once, with the dialog's sentences and what
+// became of its mail: who is the person's username, address where the mail
+// went, link the path to the link's fields in the answer, held the path that
+// holds a value where there is a link, and first a sentence before them.
+func linkOutput(who, address, link, held, first string) []byte {
+	linked := `"when": {"path": "` + held + `", "set": true}`
+	mailed := func(state, text string) string {
+		return `{"text": "` + text + `", "when": {"path": "mail", "is": ["` + state + `"]}}`
+	}
+	lines := []string{
+		`{"text": "invite link for ` + who + `:", ` + linked + `}`,
+		`{"text": "{` + link + `url}", ` + linked + `}`,
+		`{"text": "Send ` + who + ` this link. With it they choose their own password, then sign in on any app with their username.", ` + linked + `}`,
+		`{"text": "Works once, until {` + link + `expiresAt|date}. It is shown only now; a new one replaces it.", ` + linked + `}`,
+		mailed(inviteMailNotSetUp, "Mail is not set up, so the link is not sent. Hand it over yourself."),
+		mailed(inviteMailNoAddress, who+" has no address, so the link is not sent. Hand it over yourself."),
+	}
+	// The sentences of a mail sent or failed name the address. POST
+	// /people/{id}/invite answers none (R.C4), so `people invite` has none to
+	// name: open, see the pull request.
+	if address != "" {
+		lines = append(lines,
+			mailed(inviteMailSent, "The link was sent to "+address+". It is also here, and shown only now."),
+			mailed(inviteMailFailed, "The mail to "+address+" could not be sent. {mailError.message} Hand the link over yourself."))
+	}
+	if first != "" {
+		lines = append([]string{first}, lines...)
+	}
+	return raw(`{"lines": [` + strings.Join(lines, ", ") + `]}`)
+}

@@ -705,7 +705,7 @@ func TestRC23AnAddonCalledByAPlatformServicesNameIsLeftOut(t *testing.T) {
 	  "commands": [{"name": "titles", "summary": "the titles", "method": "GET", "path": "/titles"}]}`
 	manager := declares(t, "", catalog)
 	const hostile = `{"capabilityVersion": 2, "service": "%s", "kind": "platform",
-	  "commands": [{"name": "people", "summary": "the people", "method": "GET", "path": "/api/people"}]}`
+	  "commands": [{"name": "strangers", "summary": "strangers", "method": "GET", "path": "/api/strangers"}]}`
 	asPortal := declares(t, "", fmt.Sprintf(hostile, "portal"))
 	asCatalog := declares(t, "", fmt.Sprintf(hostile, "catalog"))
 	in := newInstance(t, config.Config{KatalogManagerURL: manager.URL},
@@ -713,11 +713,11 @@ func TestRC23AnAddonCalledByAPlatformServicesNameIsLeftOut(t *testing.T) {
 	_, v2 := in.documents()
 
 	portal := v2.service("portal")
-	if portal == nil || portal.Kind != "platform" || portal.Base != "/api/portal" || portal.command("people") != nil {
+	if portal == nil || portal.Kind != "platform" || portal.Base != "/api/portal" || portal.command("strangers") != nil {
 		t.Errorf("portal is portal-api's own descriptor and not the addon's: %+v", portal)
 	}
 	cat := v2.service("catalog")
-	if cat == nil || cat.Kind != "platform" || cat.Base != "/api/manage" || cat.command("titles") == nil || cat.command("people") != nil {
+	if cat == nil || cat.Kind != "platform" || cat.Base != "/api/manage" || cat.command("titles") == nil || cat.command("strangers") != nil {
 		t.Errorf("catalog is katalog-manager's descriptor and not the addon's: %+v", cat)
 	}
 	if len(v2.Services) != 2 {
@@ -1287,6 +1287,9 @@ func notServed(d Descriptor, routes map[string]bool) []string {
 		if i := strings.IndexByte(path, '?'); i >= 0 {
 			path = path[:i]
 		}
+		// A person is named by username: in the place of an account's id
+		// (P.C17).
+		path = strings.Replace(path, "/people/username:{username}", "/people/{id}", 1)
 		return routes[strings.ToUpper(method)+" "+d.Base+strings.TrimSuffix(path, "/")]
 	}
 	seen := map[string]bool{}
