@@ -22,12 +22,14 @@ func mailCommands() []Command {
 			Output: raw(`{"fields": [{"label": "server", "path": "host"}, {"label": "port", "path": "port"},
 				{"label": "encryption", "path": "encryption", "values": {"starttls": "STARTTLS", "tls": "TLS from the start"}},
 				{"label": "address", "path": "from"}, {"label": "name", "path": "fromName"}, {"label": "user", "path": "user"},
-				{"label": "password", "path": "passwordSet", "values": {"true": "kept", "false": "none"}},
+				{"label": "password", "path": "passwordSet", "values": {"true": "kept", "false": "none"},
+					"when": {"path": "secretMissing", "is": [false]}},
 				{"label": "set up", "path": "setUp", "values": {"true": "yes", "false": "no"}},
 				{"label": "ready", "path": "ready", "values": {"true": "yes", "false": "no"}},
 				{"label": "mail alerts", "path": "alertMail", "values": {"true": "yes", "false": "no"}},
 				{"label": "further addresses", "path": "alertsTo"}],
 				"sections": [
+					{"when": {"path": "secretMissing", "is": [true]}, "lines": [{"text": "The mail server's password is missing. Type it again."}]},
 					{"title": "alerts go to", "when": {"path": "recipients.admins", "set": true}, "items": "recipients.admins", "columns": [
 						{"heading": "who", "path": "name"}, {"heading": "address", "path": "address", "values": {"": "no address"}}]},
 					{"when": {"path": "identity", "is": ["external"]}, "lines": [{"text": "The platform cannot see who the admins are with your identity provider. Alert mail goes to the further addresses."}]}]}`),
