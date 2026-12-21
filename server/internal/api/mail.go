@@ -32,6 +32,7 @@ import (
 //
 //	GET    /mail        admin   the settings without the password, and where mail stands
 //	PUT    /mail        admin   writes spec.mail; a new password goes into a new Secret
+//	PATCH  /mail        admin   as PUT, but changes only the fields its body holds (R.C24)
 //	DELETE /mail        admin   removes spec.mail
 //	POST   /mail/test   admin   the test mail, to the address the admin names
 //
@@ -654,6 +655,48 @@ func (a *API) putMail(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	a.writeMail(w, r, cur, body)
+}
+
+// patchMail handles PATCH /mail (R.C24): the fields PUT takes, each
+// optional. A field the body does not hold keeps what the resource holds, a
+// port never set included. The body is laid over the settings as they are,
+// and the result is checked and written as PUT's: port null is the
+// encryption's own, an empty user or sender's name and an empty list of
+// further addresses empty them, and a password left out, null or empty keeps
+// the one there.
+func (a *API) patchMail(w http.ResponseWriter, r *http.Request) {
+	cur, ok := a.mailResource(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxMailBody)
+	body := mailBodyOf(cur.Spec)
+	if !decode(w, r, &body) {
+		return
+	}
+	a.writeMail(w, r, cur, body)
+}
+
+// mailBodyOf is the body of a PUT that would leave spec as it is: a port
+// never set is left out, and the password, which is never read.
+func mailBodyOf(s operator.MailSpec) mailBody {
+	raw := func(v any) json.RawMessage {
+		b, _ := json.Marshal(v)
+		return b
+	}
+	body := mailBody{
+		Host: raw(s.Host), Encryption: raw(s.Encryption), From: raw(s.From), FromName: raw(s.FromName),
+		User: raw(s.User), AlertsTo: raw(s.AlertsTo),
+	}
+	if s.Port != 0 {
+		body.Port = raw(s.Port)
+	}
+	return body
+}
+
+// writeMail checks a body of PUT and writes it, as putMail says.
+func (a *API) writeMail(w http.ResponseWriter, r *http.Request, cur *operator.Mail, body mailBody) {
 	in, refused := body.clean()
 	if refused.Error != "" {
 		refuse(w, http.StatusBadRequest, refused)

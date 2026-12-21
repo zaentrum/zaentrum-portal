@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -183,13 +184,13 @@ const (
 // added here by the changes that declare them, each with its routes; the
 // descriptor's test holds every one to a route this router serves. What the
 // addons add to the apps is declared (19.C3): its list, its switches and its
-// approval (switches.go).
+// approval (switches.go). So is mail (R.C24, mailcommands.go).
 func ownDescriptor() Descriptor {
 	return Descriptor{
 		CapabilityVersion: capabilityVersion,
 		Service:           portalServiceName,
 		Base:              portalServiceBase,
-		Commands:          contributionCommands(),
+		Commands:          slices.Concat(contributionCommands(), mailCommands()),
 	}
 }
 
