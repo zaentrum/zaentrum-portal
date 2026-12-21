@@ -382,6 +382,47 @@ once the end mail is done the addresses go, from the server's own words too.
 | `alerts_write_refused` | 422 | `PATCH` | the cluster refuses the settings |
 | `platform_read_forbidden`, `cluster_unexpected_answer` | 503, 502 | `GET`, `PATCH` | as on the mail routes |
 
+## backups
+
+the operator backs up the platform's databases, lists the sets on the backups' claim and
+restores one; portal-api reads where that stands in the status of the platform's resource,
+and asks for it with the annotations the operator answers. it makes, reads and restores no
+backup itself.
+
+a restore replaces every database, so it takes the platform's name, `spec.hostname`, as
+typed and compares it to the letter. what is refused is decided on one reading of the
+resource, and the annotations are written only while the resource is still as it was read:
+of two admins who ask at once, one gets the refusal. the log says who asked for what, and
+what was refused.
+
+| route | who | what |
+|---|---|---|
+| `GET /api/portal/backups` | admin | `{available, platform, version, enabled, schedule, retention, claim, state, last, failure, backups, restore, request}`; `state` one of `running`, `off`, `failed`, `none-yet`, `old` (none newer than `spec.alerts.backupAgeDays` days) and `ok`, the first that holds; `failure.reason` only while the last backup is the one that failed; `restore` as `status.backup.restore` has it, with `reason`, the condition `Restore`'s, where it was refused; after a change of the claim no set is listed until the operator has read the new one; `{available: false, reason}` alone, `no-operator` or `external-databases`, where there is nothing to say |
+| `PATCH /api/portal/backups` | admin | any of `{enabled, schedule, retention, claimName}` into `spec.backup`, with strict field validation, an empty schedule or claim the operator's own; answers the four as they are then |
+| `POST /api/portal/backups` | admin | a backup now (`zaentrum.io/backup-request`); 202 `{request}`, answered once `request` of `GET` is that value |
+| `POST /api/portal/backups/look` | admin | the claims are read again (`zaentrum.io/storage-request`); 202 `{request}`, answered once `claim.request` is that value |
+| `POST /api/portal/backups/{name}/restore` | admin | `{confirm, anyVersion}`: the restore of that set (`zaentrum.io/restore-request`), with `anyVersion` true also of one whose version cannot be compared (`zaentrum.io/restore-any-version`, removed otherwise); 202 `{request}`, which `restore.request` is once the operator has taken it |
+
+| code | status | route | the case |
+|---|---|---|---|
+| `backups_schedule_invalid` | 400 | `PATCH` | a schedule the cluster would not take: neither five cron fields nor one of its words, such as `@daily` |
+| `backups_retention_invalid` | 400 | `PATCH` | no whole number from 1 to 365 |
+| `backups_claim_invalid` | 400 | `PATCH` | a name no claim can have; whether there is one of that name is not checked |
+| `backups_value_invalid` | 400 | `PATCH`, restore | `enabled` or `anyVersion` that is not true or false, in `values.field` |
+| `backups_off`, `backups_no_volume` | 409 | `POST` | backups are off; the databases are not on a volume of their own |
+| `backups_running`, `backups_waiting` | 409 | `POST` | a backup runs; one asked for has no answer yet |
+| `restore_name_mismatch` | 400 | restore | `confirm` is not the platform's name |
+| `restore_running`, `restore_waiting` | 409 | restore, `POST` | a restore runs; one asked for has no answer yet |
+| `restore_backup_not_found` | 404 | restore | the claim does not hold the set |
+| `restore_backup_incomplete` | 409 | restore | the set has no checksums |
+| `restore_version_newer` | 409 | restore | a newer release made the set: never restored; `values.version` and `.platform` |
+| `restore_version_not_comparable` | 409 | restore | its version cannot be compared, and `anyVersion` is not true; `values` as above |
+| `backups_not_run_by_operator`, `backups_databases_external` | 409 | all but `GET` | the platform has no resource; its databases are external |
+| `backups_resource_busy` | 409 | the three `POST` | the resource changed on every one of four attempts |
+| `backups_settings_unknown` | 503 | `PATCH` | the cluster does not know `spec.backup` |
+| `backups_write_forbidden`, `backups_write_refused` | 503, 422 | all but `GET` | the cluster does not let portal-api change the resource; it refuses the change |
+| `platform_read_forbidden`, `cluster_unexpected_answer` | 503, 502 | all five | as on the mail routes |
+
 ## develop
 
 ```bash
