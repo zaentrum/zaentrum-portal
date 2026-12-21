@@ -91,6 +91,9 @@ type Server struct {
 	// KeepCredentials: a deletion of a credential answers 204 and deletes
 	// nothing, as a write that did not stick.
 	KeepCredentials bool
+	// OnCall, set before the first call, sees every admin call before the
+	// fake answers it.
+	OnCall func(*http.Request)
 	// Calls is every admin call, "METHOD /path" (the realm's prefix cut).
 	Calls []string
 
@@ -425,6 +428,9 @@ func (s *Server) Expire() {
 }
 
 func (s *Server) admin(w http.ResponseWriter, r *http.Request, path string) {
+	if s.OnCall != nil {
+		s.OnCall(r)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Calls = append(s.Calls, r.Method+" "+path)

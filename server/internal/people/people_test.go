@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +203,27 @@ func TestTheRules(t *testing.T) {
 	}
 	if _, err := s.Create(ctx, NewPerson{Username: "zaentrum-verify", DisplayName: "X", Role: RoleUser}); !errors.Is(err, ErrUsernameUsed) {
 		t.Errorf("a person named as the platform's own account: %v", err)
+	}
+}
+
+// #46: while the id of realm-management can't be learned, a page of people
+// is refused after one walk of the users, not one for every person.
+func TestAPageWithoutTheClientsIDWalksTheUsersOnce(t *testing.T) {
+	s, kc := service(t)
+	kc.TokenWithoutSubject = true
+	const people = 12
+	for i := 0; i < people; i++ {
+		kc.Add(kctest.Seed{Username: fmt.Sprintf("u%02d", i), Roles: []string{kctest.UserRole}})
+	}
+	for page := 1; page <= 2; page++ {
+		if list, err := s.List(context.Background()); !errors.Is(err, keycloak.ErrClientUnknown) || list != nil {
+			t.Fatalf("page %d: %v, %v, want ErrClientUnknown", page, list, err)
+		}
+	}
+	// Each page lists the users once; the walk lists them once more.
+	listings := slices.DeleteFunc(kc.CallsMatching("GET /users"), func(c string) bool { return c != "GET /users" })
+	if len(listings) != 3 {
+		t.Errorf("%d listings for two pages, want 3", len(listings))
 	}
 }
 

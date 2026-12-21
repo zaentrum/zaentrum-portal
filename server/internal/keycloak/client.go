@@ -109,13 +109,30 @@ type Config struct {
 type Client struct {
 	cfg  Config
 	http *http.Client
+	// now is the clock a kept failure is timed by.
+	now func() time.Time
 
 	mu      sync.Mutex
 	token   string
 	expires time.Time
 	// clients are the ids of clients by their clientId, once learned
-	// (clientUUID).
+	// (clientUUID); failed are the look-ups of one that failed, each kept
+	// until its time (clientFailureKept).
 	clients map[string]string
+	failed  map[string]failedLookup
+	// learning is held by the one look-up of an id that runs at a time: who
+	// waits for it takes its answer, and walks the users no second time.
+	learning chan struct{}
+}
+
+// clientFailureKept is how long a failure to learn a client's id is kept: the
+// reads of one page of people then cost one walk of the users, and a repaired
+// permission works again soon.
+const clientFailureKept = 30 * time.Second
+
+type failedLookup struct {
+	err   error
+	until time.Time
 }
 
 // New is a client for cfg. Every call fails with ErrRefused while the
@@ -123,11 +140,17 @@ type Client struct {
 // not (yet).
 func New(cfg Config) *Client {
 	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
-	return &Client{cfg: cfg, http: &http.Client{
+	return &Client{cfg: cfg, now: time.Now, learning: make(chan struct{}, 1), http: &http.Client{
 		Timeout: callTimeout,
 		// An answer that redirects is no answer of the admin API's.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// WithClock is the client on a test's clock.
+func (c *Client) WithClock(now func() time.Time) *Client {
+	c.now = now
+	return c
 }
 
 // Configured reports whether the client has a secret to sign in with.
@@ -476,19 +499,64 @@ func (c *Client) EffectiveClientRoles(ctx context.Context, id, clientID string) 
 // the admin API names a client's role mappings by.
 var ErrClientUnknown = errors.New("keycloak: the id of the client is not known to the people client")
 
-// clientUUID is the id the admin API names the client clientID by. The
-// people client may not list clients; it learns the id from role mappings it
-// may read, which name the client of each role with its id: its own service
-// account's first — it holds roles of realm-management itself, its token's
-// subject being that account — else any user's of the realm. Kept once
-// learned.
+// clientUUID is the id the admin API names the client clientID by. Kept once
+// learned; a failure to learn it is kept for clientFailureKept, and is the
+// answer of every read in that time.
 func (c *Client) clientUUID(ctx context.Context, clientID string) (string, error) {
+	if uuid, err := c.keptClient(clientID); uuid != "" || err != nil {
+		return uuid, err
+	}
+	select {
+	case c.learning <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %v", ErrUnreachable, ctx.Err())
+	}
+	defer func() { <-c.learning }()
+	// The look-up waited for may have answered.
+	if uuid, err := c.keptClient(clientID); uuid != "" || err != nil {
+		return uuid, err
+	}
+	uuid, err := c.learnClient(ctx, clientID)
 	c.mu.Lock()
-	uuid := c.clients[clientID]
-	c.mu.Unlock()
-	if uuid != "" {
+	defer c.mu.Unlock()
+	switch {
+	case err == nil:
+		if c.clients == nil {
+			c.clients = map[string]string{}
+		}
+		c.clients[clientID] = uuid
+		delete(c.failed, clientID)
+	case ctx.Err() == nil:
+		// A look-up its own caller ended says nothing about the next one.
+		if c.failed == nil {
+			c.failed = map[string]failedLookup{}
+		}
+		c.failed[clientID] = failedLookup{err: err, until: c.now().Add(clientFailureKept)}
+	}
+	return uuid, err
+}
+
+// keptClient is what is kept of clientID: its id, or the failure to learn it
+// while that is kept, or neither.
+func (c *Client) keptClient(clientID string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if uuid := c.clients[clientID]; uuid != "" {
 		return uuid, nil
 	}
+	if f, ok := c.failed[clientID]; ok && c.now().Before(f.until) {
+		return "", f.err
+	}
+	return "", nil
+}
+
+// learnClient asks for the id of the client clientID. The people client may
+// not list clients; it learns the id from role mappings it may read, which
+// name the client of each role with its id: its own service account's first
+// — it holds roles of realm-management itself, its token's subject being
+// that account — else any user's of the realm.
+func (c *Client) learnClient(ctx context.Context, clientID string) (string, error) {
+	uuid := ""
 	token, err := c.accessToken(ctx)
 	if err != nil {
 		return "", err
@@ -516,12 +584,6 @@ func (c *Client) clientUUID(ctx context.Context, clientID string) (string, error
 	if uuid == "" || !validID(uuid) {
 		return "", ErrClientUnknown
 	}
-	c.mu.Lock()
-	if c.clients == nil {
-		c.clients = map[string]string{}
-	}
-	c.clients[clientID] = uuid
-	c.mu.Unlock()
 	return uuid, nil
 }
 

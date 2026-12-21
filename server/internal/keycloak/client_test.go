@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak/kctest"
@@ -336,6 +339,86 @@ func TestPC14CredentialsAreListedAndDeleted(t *testing.T) {
 	}
 	if n := len(kc.CallsMatching("")) - before; n != 0 {
 		t.Errorf("%d calls went out for ids that are none", n)
+	}
+}
+
+// #46: a failure to learn realm-management's id is kept for 30 seconds, and
+// the reads that wait on one lookup share its answer: a page costs one walk
+// of the users. No read is answered with roles while the failure is kept.
+func TestAFailureToLearnAClientsIDIsKeptForAShortTime(t *testing.T) {
+	kc := kctest.New(t)
+	kc.TokenWithoutSubject = true
+	var ids []string
+	for i := 0; i < 12; i++ {
+		ids = append(ids, kc.Add(kctest.Seed{Username: fmt.Sprintf("u%02d", i), GroupRealmManagement: []string{"manage-users"}}))
+	}
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	c := client(kc, kc.ClientSecret).WithClock(func() time.Time { return now })
+	// page reads every user at once, as a page of people does.
+	page := func(want error) {
+		t.Helper()
+		var wg sync.WaitGroup
+		roles, errs := make([][]string, len(ids)), make([]error, len(ids))
+		for i, id := range ids {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				roles[i], errs[i] = c.EffectiveClientRoles(context.Background(), id, "realm-management")
+			}()
+		}
+		wg.Wait()
+		for i := range ids {
+			if !errors.Is(errs[i], want) || (want != nil && roles[i] != nil) {
+				t.Fatalf("user %d: %v, %v, want %v", i, roles[i], errs[i], want)
+			}
+		}
+	}
+	walks := func(when string, want int) {
+		t.Helper()
+		listings := slices.DeleteFunc(kc.CallsMatching("GET /users"), func(c string) bool { return c != "GET /users" })
+		if len(listings) != want {
+			t.Errorf("%s: %d walks of the users, want %d", when, len(listings), want)
+		}
+	}
+	page(keycloak.ErrClientUnknown)
+	walks("the first page", 1)
+	now = now.Add(29 * time.Second)
+	page(keycloak.ErrClientUnknown)
+	walks("29 seconds later", 1)
+
+	// Repaired: a user holds a role of realm-management directly, which
+	// names the client's id. It is read once the failure is no longer kept.
+	kc.Add(kctest.Seed{Username: "keeper", RealmManagement: []string{"realm-admin"}})
+	page(keycloak.ErrClientUnknown)
+	walks("repaired, within the 30 seconds", 1)
+	now = now.Add(time.Second)
+	page(nil)
+	walks("after the 30 seconds", 2)
+}
+
+// #46: a lookup its own caller ended says nothing about the next one, and is
+// not kept.
+func TestALookupItsCallerEndedIsNotKept(t *testing.T) {
+	kc := kctest.New(t)
+	id := kc.Add(kctest.Seed{Username: "direct", RealmManagement: []string{"realm-admin"}})
+	c := client(kc, kc.ClientSecret)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var once sync.Once
+	kc.OnCall = func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/role-mappings") {
+			once.Do(func() {
+				cancel()
+				<-r.Context().Done()
+			})
+		}
+	}
+	if roles, err := c.EffectiveClientRoles(ctx, id, "realm-management"); err == nil {
+		t.Fatalf("a request that was ended: %v", roles)
+	}
+	got, err := c.EffectiveClientRoles(context.Background(), id, "realm-management")
+	if err != nil || strings.Join(got, ",") != "realm-admin" {
+		t.Errorf("the next request: %v, %v", got, err)
 	}
 }
 
