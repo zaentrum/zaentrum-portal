@@ -56,12 +56,18 @@ const MAP: Record<string, LucideIcon> = {
 // the registry console's picker doesn't offer.
 const SERVED: Record<string, LucideIcon> = { 'scroll-text': ScrollText, radio: Radio, 'life-buoy': LifeBuoy };
 
-// resolveIcon turns a stored icon name into a renderable icon component, with a
-// neutral fallback so an unknown name never breaks a tile.
+// resolveIcon turns a stored icon name into a renderable icon component. Any
+// name the portal doesn't know, or none, is the puzzle, the icon of an
+// installed addon, as in the apps (chapter 19.3.1).
 export function resolveIcon(name: string | undefined): LucideIcon {
-  if (!name) return LayoutGrid;
-  if (name.startsWith('glyph:')) return GLYPHS[name.slice(6)] ?? LayoutGrid;
-  return MAP[name] ?? SERVED[name] ?? LayoutGrid;
+  if (!name) return Puzzle;
+  if (name.startsWith('glyph:')) return own(GLYPHS, name.slice(6)) ?? Puzzle;
+  return own(MAP, name) ?? own(SERVED, name) ?? Puzzle;
+}
+
+// own is a table's own entry: a name such as toString is no icon's.
+function own(table: Record<string, LucideIcon>, name: string): LucideIcon | undefined {
+  return Object.hasOwn(table, name) ? table[name] : undefined;
 }
 
 // ICON_CHOICES is the palette offered in the settings console icon picker.
