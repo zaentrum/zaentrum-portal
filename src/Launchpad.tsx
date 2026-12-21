@@ -84,7 +84,7 @@ export function Launchpad({
   const auth = useAuth();
   const [signingIn, setSigningIn] = useState(false);
   const refusedSignIn = !!failed && causeOf(failed) === 'signedOut';
-  const signedOut = refusedSignIn && (signingIn || !sessionStorage.getItem(SIGNED_IN_AGAIN));
+  const signedOut = refusedSignIn && (signingIn || !signedInAgain);
   useEffect(() => {
     if (!signedOut || signingIn) return;
     sessionStorage.setItem(SIGNED_IN_AGAIN, '1');
@@ -93,7 +93,7 @@ export function Launchpad({
     void auth.signinRedirect({ state: { returnTo: pathname + search + hash } });
   }, [signedOut, signingIn, auth]);
   useEffect(() => {
-    if (answer && !err) sessionStorage.removeItem(SIGNED_IN_AGAIN);
+    if (answer && !err) signedInAgain = false;
   }, [answer, err]);
   const couldntLoad = failed && !answer && !signedOut ? failed : null;
   // try again asks once more, and the page shows the loading state until the
@@ -196,9 +196,13 @@ export function Launchpad({
   );
 }
 
-// Set while the portal signs the person in again after a 401, cleared by the
-// next good answer.
+// The mark that the portal is signing the person in again after a 401. The
+// document the sign-in comes back to takes it from the tab's storage at once:
+// a duplicated tab copies that storage, and must not start out as one that
+// has signed in again already. It holds until the next good answer.
 const SIGNED_IN_AGAIN = 'portal.signedInAgain';
+let signedInAgain = sessionStorage.getItem(SIGNED_IN_AGAIN) !== null;
+sessionStorage.removeItem(SIGNED_IN_AGAIN);
 
 // The spaces bar, the design system's, in the shell's place under the top
 // bar: each space a link with its own address, the current one marked. It
