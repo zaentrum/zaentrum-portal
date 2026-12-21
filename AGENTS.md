@@ -59,7 +59,8 @@ npx vite --config harness/vite.config.ts   # http://localhost:8792/
 ```
 
 `?view=` picks the view: none for the operator console, `settings`, `launchpad`, `people`,
-`shell`, or `invite&token=<token>` (the mock logs an open invite's token at start).
+`shell`, `app` (the app's own routes and sign-in screens), or `invite&token=<token>` (the
+mock logs an open invite's token at start).
 `MOCK_PORT` moves the mock and the proxy to it, `HARNESS_PORT` the page.
 [harness/README.md](harness/README.md) lists every state the mock plays.
 

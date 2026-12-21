@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import '@nalet/design-system/styles.css';
 import '../src/app.css';
+import { App } from '../src/App';
 import { OperatorConsole } from '../src/operator/OperatorConsole';
 import { SettingsConsole } from '../src/settings/SettingsConsole';
 import { Launchpad } from '../src/Launchpad';
@@ -16,8 +17,9 @@ import { LaunchpadProvider } from '../src/lib/launchpad';
 // ?view=settings renders the registry console instead, ?view=launchpad the
 // launchpad with its setup checklist, ?view=people the People page,
 // ?view=shell the launchpad inside the shell — its top bar, the notices bell,
-// the user menu — ?view=invite&token=… the invite page a link opens (without
-// the shell: it needs no sign-in). Any portal view can be added here — the
+// the user menu — ?view=app the app as built, with its sign-in states
+// (&signin=unreachable), ?view=invite&token=… the invite page a link opens
+// (without the shell: it needs no sign-in). Any portal view can be added here — the
 // point is that each one becomes viewable without a cluster.
 const params = new URLSearchParams(location.search);
 const view = params.get('view');
@@ -98,6 +100,12 @@ createRoot(document.getElementById('root')!).render(
     {view === 'invite' ? (
       <MemoryRouter initialEntries={[`/invite/${params.get('token') ?? ''}`]}>
         <InvitePage />
+      </MemoryRouter>
+    ) : view === 'app' ? (
+      // The app itself, with its own routes and what it shows in their place
+      // while nobody is signed in or a sign-in failed.
+      <MemoryRouter basename="/portal" initialEntries={[`/portal${params.get('at') ?? '/'}`]}>
+        <App />
       </MemoryRouter>
     ) : view === 'shell' ? (
       // The shell is the window's frame, so it takes all of it. ?at=/operator

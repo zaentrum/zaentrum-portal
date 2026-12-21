@@ -16,6 +16,7 @@ became impossible for 36 hours, and several UI changes piled up unseen.
     http://localhost:8792/?view=launchpad    # launchpad, with the setup checklist
     http://localhost:8792/?view=people       # the People page
     http://localhost:8792/?view=shell        # the launchpad in the shell: the top bar, the notices bell, the user menu
+    http://localhost:8792/?view=app          # the app as built, with its own routes and sign-in screens
     http://localhost:8792/?view=invite&token=<token>  # the invite page a link opens
 
 Ports taken? `MOCK_PORT` moves the mock, and the dev proxy with it;
@@ -27,7 +28,10 @@ Ports taken? `MOCK_PORT` moves the mock, and the dev proxy with it;
 `oidc-stub.tsx` stands in for `react-oidc-context` via a Vite alias, so
 `usePortalApi` still runs its real fetch path — only the token is fabricated.
 Signing in again says so in the browser's console and comes back to the
-address the page asked to return to, as a sign-in that succeeds does.
+address the page asked to return to, as a sign-in that succeeds does; with
+`?signin=unreachable` it fails as the library's does where the sign-in service
+can't be reached, until `window.harnessSignIn` is set to `'reachable'`.
+`federation-stub.ts` stands in for the federation plugin in `?view=app`.
 The component, its CSS and the design system are all the real ones.
 
 Two bugs were caught here that reading the code did not surface: a per-row

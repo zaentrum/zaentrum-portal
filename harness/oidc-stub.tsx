@@ -1,5 +1,5 @@
 // Stands in for react-oidc-context so the console can render without Keycloak.
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 
 // Who is signed in, for the shell's user menu: ?name=, ?email= and ?username=
 // replace a claim, and an empty one plays an account without it.
@@ -10,18 +10,54 @@ const profile = {
   email: params.get('email') ?? 'anna.urban@example.org',
 };
 
+// ?signin=unreachable plays a sign-in service that can't be reached. As the
+// library does, signing in then fails without rejecting: its error is set,
+// naming what was asked, and the promise resolves. A test flips
+// window.harnessSignIn to 'reachable' to bring the service back.
+declare global {
+  interface Window {
+    harnessSignIn?: 'reachable' | 'unreachable';
+  }
+}
+window.harnessSignIn = params.get('signin') === 'unreachable' ? 'unreachable' : 'reachable';
+
+type SignIn = { state?: { returnTo?: string } };
+type Failure = { name: string; message: string; source: 'signinRedirect'; args?: SignIn };
+
+let failure: Failure | undefined;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
 export function useAuth() {
+  const error = useSyncExternalStore(subscribe, () => failure);
   return {
     isAuthenticated: true,
     isLoading: false,
+    activeNavigator: undefined,
+    error,
     user: { access_token: 'harness', profile },
     // Said in the console, so a browser test can see the page sign in again;
     // like a sign-in that succeeds, it comes back to the address it is given
-    // to return to, and the console says which.
-    signinRedirect: (args?: { state?: { returnTo?: string } }) => {
+    // to return to, and the console says which. Its promise never resolves
+    // then: the page is left.
+    signinRedirect: (args?: SignIn): Promise<void> => {
       const returnTo = args?.state?.returnTo;
       console.log(returnTo ? `harness: signinRedirect ${returnTo}` : 'harness: signinRedirect');
+      if (window.harnessSignIn === 'unreachable') {
+        // Later, as a request that got no answer fails.
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            failure = { name: 'TypeError', message: 'Failed to fetch', source: 'signinRedirect', args };
+            listeners.forEach((listener) => listener());
+            resolve();
+          }, 50),
+        );
+      }
       if (returnTo) location.assign(returnTo);
+      return new Promise(() => {});
     },
     // Said in the console, so a browser test can see the shell sign out.
     signoutRedirect: () => console.log('harness: signoutRedirect'),

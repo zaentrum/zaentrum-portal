@@ -10,6 +10,11 @@ const mock = Number(process.env.MOCK_PORT) || 8791;
 export default defineConfig({
   root: resolve(__dirname),
   plugins: [react()],
-  resolve: { alias: { 'react-oidc-context': resolve(__dirname, 'oidc-stub.tsx') } },
+  resolve: {
+    alias: {
+      'react-oidc-context': resolve(__dirname, 'oidc-stub.tsx'),
+      'virtual:__federation__': resolve(__dirname, 'federation-stub.ts'),
+    },
+  },
   server: { port, proxy: { '/api/portal': `http://localhost:${mock}` } },
 });
