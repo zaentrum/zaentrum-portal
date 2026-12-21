@@ -38,8 +38,11 @@ export function LaunchpadProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!round) return;
     let live = true;
-    api<Launchpad>('/launchpad')
+    api<Launchpad | null | undefined>('/launchpad')
       .then((d) => {
+        // An answer with nothing in it, an empty body or null, is no answer
+        // to show: the server ran into a problem (H.C15).
+        if (!d) throw new Error('an answer with nothing in it');
         if (!live) return;
         setAnswer(d);
         setError(null);
