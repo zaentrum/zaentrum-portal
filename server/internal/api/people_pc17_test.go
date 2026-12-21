@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -174,6 +175,34 @@ func TestPC17PortalDeclaresThePeopleCommands(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q prints %q: %s", name, want, out)
 			}
+		}
+	}
+}
+
+// P.C17: a mail that failed says why, after `people add` and `people invite`
+// alike, so that a failed send does not read as one that worked.
+func TestPC17AFailedMailSaysWhy(t *testing.T) {
+	for _, c := range ownDescriptor().Commands {
+		if c.Name != "people add" && c.Name != "people invite" {
+			continue
+		}
+		var out struct {
+			Lines []struct {
+				Text string          `json:"text"`
+				When json.RawMessage `json:"when"`
+			} `json:"lines"`
+		}
+		if err := json.Unmarshal(c.Output, &out); err != nil {
+			t.Fatal(err)
+		}
+		said := 0
+		for _, l := range out.Lines {
+			if strings.Contains(l.Text, "{mailError.message}") && string(l.When) == `{"is":["failed"],"path":"mail"}` {
+				said++
+			}
+		}
+		if said != 1 {
+			t.Errorf("%q prints why a mail failed, once: %d", c.Name, said)
 		}
 	}
 }
