@@ -349,6 +349,14 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Patch("/alerts/settings", a.patchAlertSettings)
 				ar.Post("/alerts/read-all", a.readAllAlerts)
 				ar.Post("/alerts/{id}/read", a.readAlert)
+
+				// Backups: what the operator says of the databases' backups,
+				// their settings, a backup now, and a restore (backups.go).
+				ar.Get("/backups", a.getBackups)
+				ar.Patch("/backups", a.patchBackups)
+				ar.Post("/backups", a.backUpNow)
+				ar.Post("/backups/look", a.lookAtBackups)
+				ar.Post("/backups/{name}/restore", a.restoreBackup)
 			})
 
 			// UI extension registry — writable by a human admin OR an addon's
