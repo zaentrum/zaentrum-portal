@@ -582,7 +582,9 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	if role == RoleAdmin && rating != nil {
 		return Person{}, adminCapped()
 	}
-	if id == caller && (role != p.Role || enabled != p.Enabled) {
+	// One's own account is told by the id the identity provider answered,
+	// however the request spelled it.
+	if p.ID == caller && (role != p.Role || enabled != p.Enabled) {
 		return Person{}, refused("You cannot change your own role or switch yourself off: another admin can.")
 	}
 	if p.Role == RoleAdmin && p.Enabled && (role != RoleAdmin || !enabled) {
@@ -697,7 +699,7 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 	switch {
 	case a.keycloakAdmin():
 		return p, keycloakManaged(p)
-	case id == caller:
+	case p.ID == caller:
 		return p, refused("You cannot delete your own account here: another admin can, or you delete it from the apps.")
 	case p.Role == RoleAdmin && p.Enabled:
 		if err := s.notLastAdmin(ctx, id, p); err != nil {
@@ -746,7 +748,7 @@ func (s *Service) CanInvite(ctx context.Context, caller, id string) (Person, err
 	switch {
 	case a.keycloakAdmin():
 		return p, keycloakManaged(p)
-	case id == caller:
+	case p.ID == caller:
 		return p, refused("You are signed in already: change your own password in your account settings.")
 	case !p.Enabled:
 		return p, refused("%s is switched off: switch them on first, or the invite leads nowhere.", p.DisplayName)

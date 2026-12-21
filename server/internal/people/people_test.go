@@ -206,6 +206,34 @@ func TestTheRules(t *testing.T) {
 	}
 }
 
+// #46: every rule about one's own account takes the account by the id the
+// identity provider answered, however the request spelled it.
+func TestTheOwnAccountInOtherLetters(t *testing.T) {
+	s, kc := service(t)
+	kc.CaseInsensitiveIDs = true
+	ctx := context.Background()
+	kc.Add(kctest.Seed{ID: "user-owner", Username: "owner", FirstName: "Owner", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	lena := kc.Add(kctest.Seed{ID: "user-lena", Username: "lena", FirstName: "Lena", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	own := func(what string, err error, words string) {
+		t.Helper()
+		var refused *Refused
+		if !errors.As(err, &refused) || !strings.Contains(refused.Message, words) {
+			t.Errorf("%s: %v, want a refusal with %q", what, err, words)
+		}
+	}
+	_, err := s.Update(ctx, lena, "USER-LENA", Change{Role: ptr(RoleUser)})
+	own("demoting yourself", err, "your own role")
+	_, err = s.Update(ctx, lena, "USER-LENA", Change{Enabled: ptr(false)})
+	own("switching yourself off", err, "your own role")
+	_, err = s.CanDelete(ctx, lena, "USER-LENA")
+	own("deleting yourself", err, "your own account")
+	_, err = s.CanInvite(ctx, lena, "USER-LENA")
+	own("inviting yourself", err, "signed in already")
+	if !slices.Contains(kc.RealmRoles(lena), kctest.AdminRole) || kc.User(lena)["enabled"] != true {
+		t.Errorf("the own account was changed: %v, %v", kc.RealmRoles(lena), kc.User(lena))
+	}
+}
+
 // #46: while the id of realm-management can't be learned, a page of people
 // is refused after one walk of the users, not one for every person.
 func TestAPageWithoutTheClientsIDWalksTheUsersOnce(t *testing.T) {
