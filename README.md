@@ -39,7 +39,7 @@ identity provider people live there: the page says so and links to it.
 
 | route | who | what |
 |---|---|---|
-| `GET /api/portal/people` | admin | everyone (the platform's own accounts aside): `email` (none for an address at the placeholder domain `zaentrum.local`), role, rating cap, enabled, created, their newest invite's state — never its token; `mode` bundled, external (`manageUrl`) or unavailable (`note`) |
+| `GET /api/portal/people` | admin | everyone (the platform's own accounts aside): `email` (none for an address at the placeholder domain `zaentrum.local`), role, rating cap, enabled, created, their newest invite's state — never its token; `mode` bundled, external (`manageUrl`) or unavailable (`note`). `?role=admin\|user` and `?status=enabled\|disabled` narrow the list (400 for another value) |
 | `POST /api/portal/people` | admin | `{username, displayName, email, role, maxRating, sendInvite}`: an enabled account with no password and the address, if one is given, `zaentrum-user` (+ `zaentrum-admin`); answers the person and their invite link, once, and with `sendInvite` true `mail`: `sent`, `not-set-up`, `no-address` or `failed`, with `mailError` when it failed |
 | `PATCH /api/portal/people/{id}` | admin | `displayName`, `email` (empty: the address removed), `role`, `maxRating` (`null`: no cap), `enabled`; switched off, the open invite is revoked |
 | `DELETE /api/portal/people/{id}` | admin | chino-api deletes the person's data first, then the account goes, then their invites; where the account's deletion fails, chino-api's deletion is undone (see below) |
@@ -47,6 +47,12 @@ identity provider people live there: the page says so and links to it.
 | `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has |
 | `DELETE /api/portal/people/{id}/lock` | admin | chino-api clears the person's code, asked with the admin's own bearer; 204, also when none was set; 502 where chino-api did not clear it. with an outside identity provider `{id}` is the account's subject, passed on as it is |
 | `DELETE /api/portal/people/{id}/second-factor` | admin | every second factor of the account goes, its password stays, and what is left is read back (502 where one stays); 409 for the admin's own account and for one that administers Keycloak |
+
+in the place of `{id}` these routes take `username:` and a username, as
+`/api/portal/people/username:mia`; a value without that start is an id. from a terminal
+the page's work is `zae portal people`, `people add`, `people invite`, `people set` and
+`people remove`: portal-api declares them in its capability descriptor
+(`server/internal/api/peoplecommands.go`).
 | `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
 | `POST /api/portal/invites/{token}` | anyone with the link | `{password}`: set (not temporary), required actions cleared, the invite used — once; answers where to sign in |
 | `DELETE /api/portal/me` | chino-api | the signed-in person's own account (see below) |
