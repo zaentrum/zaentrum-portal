@@ -118,11 +118,14 @@ func linkOutput(who, address, link, held, first string) []byte {
 	}
 	// The sentences of a mail sent or failed name the address. POST
 	// /people/{id}/invite answers none (R.C4), so `people invite` has none to
-	// name: open, see the pull request.
+	// name: it prints why a mail failed, and no more. Open, see the pull
+	// request.
 	if address != "" {
 		lines = append(lines,
 			mailed(inviteMailSent, "The link was sent to "+address+". It is also here, and shown only now."),
 			mailed(inviteMailFailed, "The mail to "+address+" could not be sent. {mailError.message} Hand the link over yourself."))
+	} else {
+		lines = append(lines, mailed(inviteMailFailed, "{mailError.message}"))
 	}
 	if first != "" {
 		lines = append([]string{first}, lines...)

@@ -39,15 +39,15 @@ identity provider people live there: the page says so and links to it.
 | `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has |
 | `DELETE /api/portal/people/{id}/lock` | admin | chino-api clears the person's code, asked with the admin's own bearer; 204, also when none was set; 502 where chino-api did not clear it. with an outside identity provider `{id}` is the account's subject, passed on as it is |
 | `DELETE /api/portal/people/{id}/second-factor` | admin | every second factor of the account goes, its password stays, and what is left is read back (502 where one stays); 409 for the admin's own account and for one that administers Keycloak |
+| `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
+| `POST /api/portal/invites/{token}` | anyone with the link | `{password}`: set (not temporary), required actions cleared, the invite used — once; answers where to sign in |
+| `DELETE /api/portal/me` | chino-api | the signed-in person's own account (see below) |
 
 in the place of `{id}` these routes take `username:` and a username, as
 `/api/portal/people/username:mia`; a value without that start is an id. from a terminal
 the page's work is `zae portal people`, `people add`, `people invite`, `people set` and
 `people remove`: portal-api declares them in its capability descriptor
 (`server/internal/api/peoplecommands.go`).
-| `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
-| `POST /api/portal/invites/{token}` | anyone with the link | `{password}`: set (not temporary), required actions cleared, the invite used — once; answers where to sign in |
-| `DELETE /api/portal/me` | chino-api | the signed-in person's own account (see below) |
 
 "admin" is the rule of every console: the admin role on a token of the portal's own
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched
