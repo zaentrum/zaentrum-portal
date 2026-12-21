@@ -47,6 +47,25 @@ func TestAFaultInRereadingTheKeyEndsThatReadOnly(t *testing.T) {
 	}
 }
 
+// #46: a fault while the set reads this replica's key lets the lock go too.
+func TestAFaultWhileTheSetIsReadLetsTheLockGo(t *testing.T) {
+	k := NewKeeper("", nil)
+	// A key with no private half faults where its public half is read.
+	k.key = &Key{ID: "no-key"}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the read did not fault")
+			}
+		}()
+		_, _ = k.Set(context.Background())
+	}()
+	if !k.mu.TryLock() {
+		t.Fatal("the lock is still held")
+	}
+	k.mu.Unlock()
+}
+
 // #27, after the review: a fault while the keeper holds its lock — reading a
 // key file that changed — lets the lock go, so the read that caught it ends
 // and the keeper still signs: a lock held for good would stop every pass.

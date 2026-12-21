@@ -188,12 +188,10 @@ func (k *Keeper) Now() time.Time { return k.now() }
 func (k *Keeper) Set(ctx context.Context) ([]json.RawMessage, error) {
 	out := []json.RawMessage{}
 	seen := map[string]bool{}
-	k.mu.RLock()
-	if k.key != nil {
-		out = append(out, k.key.Public())
-		seen[k.key.ID] = true
+	if id, pub, ok := k.own(); ok {
+		out = append(out, pub)
+		seen[id] = true
 	}
-	k.mu.RUnlock()
 	if k.store == nil {
 		return out, nil
 	}
@@ -214,6 +212,17 @@ func (k *Keeper) Set(ctx context.Context) ([]json.RawMessage, error) {
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+// own is the id and the public half of the key this replica signs with, ok
+// false where it has none; read under the lock, which a fault lets go too.
+func (k *Keeper) own() (string, json.RawMessage, bool) {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	if k.key == nil {
+		return "", nil, false
+	}
+	return k.key.ID, k.key.Public(), true
 }
 
 // publicKey reads a key the store holds as the set serves it: a public ECDSA
