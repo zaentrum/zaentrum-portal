@@ -27,6 +27,8 @@ import (
 //	DELETE /people/{id}/lock            admin   clears the person's code: chino-api's, with the admin's bearer
 //	DELETE /people/{id}/second-factor   admin   removes every second factor of the account
 //
+// {id} is an account's id, or username: and a username (P.C17, people.go).
+//
 // The code is cleared by chino-api, which checks the admin's own bearer for
 // the admin role; portal-api passes that bearer on, and no credential of its
 // own. With an outside identity provider there is no people page, and an
@@ -59,7 +61,10 @@ func (a *API) getPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id, ok := a.personID(w, r)
+	if !ok {
+		return
+	}
 	p, sf, err := a.people.SecondFactor(r.Context(), id)
 	if err != nil {
 		peopleFailure(w, err)
@@ -124,7 +129,11 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, notSetUp, http.StatusServiceUnavailable)
 		return
 	default:
-		p, err := a.people.Get(r.Context(), id)
+		named, ok := a.personID(w, r)
+		if !ok {
+			return
+		}
+		p, err := a.people.Get(r.Context(), named)
 		if err != nil {
 			peopleFailure(w, err)
 			return
@@ -159,7 +168,10 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id, ok := a.personID(w, r)
+	if !ok {
+		return
+	}
 	p, removed, err := a.people.RemoveSecondFactor(r.Context(), caller(r), id)
 	switch {
 	case errors.Is(err, people.ErrSecondFactorStays):

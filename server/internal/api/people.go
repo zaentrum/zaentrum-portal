@@ -120,6 +120,12 @@ func newInviteLimits() (ip, token *ratelimit.Limiter) {
 	return ratelimit.New(inviteIPBurst, inviteIPEvery), ratelimit.New(inviteTokenBurst, inviteTokenEvery)
 }
 
+// The statuses GET /people narrows by.
+const (
+	statusEnabled  = "enabled"
+	statusDisabled = "disabled"
+)
+
 // People modes, as GET /people says them.
 const (
 	peopleBundled     = "bundled"     // managed here
@@ -168,6 +174,32 @@ func manageURL(configured, issuer string) string {
 		return base + "/admin/" + realm + "/console/"
 	}
 	return u.Scheme + "://" + u.Host + "/"
+}
+
+// usernamePrefix starts a person's name in the place of an account's id
+// (P.C17). A value without it is an id, so that a username shaped like an id
+// is never taken for one.
+const usernamePrefix = "username:"
+
+// personID is the account a people route names in {id}: an id, or username:
+// and a username, looked up here, so that every rule holds for the account's
+// id. false once it answered.
+func (a *API) personID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := chi.URLParam(r, "id")
+	// The router hands an escaped path's segment on as it was sent.
+	unescaped, err := url.PathUnescape(id)
+	if err != nil {
+		return id, true
+	}
+	name, byName := strings.CutPrefix(unescaped, usernamePrefix)
+	if !byName {
+		return id, true
+	}
+	if id, err = a.people.IDOf(r.Context(), name); err != nil {
+		peopleFailure(w, err)
+		return "", false
+	}
+	return id, true
 }
 
 // peopleDoc is GET /people.
@@ -232,8 +264,20 @@ func caller(r *http.Request) string {
 	return ""
 }
 
-// listPeople handles GET /people.
+// listPeople handles GET /people. role, admin or user, and status, enabled
+// or disabled, narrow the list (P.C17).
 func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
+	role, status := r.URL.Query().Get("role"), r.URL.Query().Get("status")
+	if role != "" {
+		if err := people.CheckRole(role); err != nil {
+			peopleFailure(w, err)
+			return
+		}
+	}
+	if status != "" && status != statusEnabled && status != statusDisabled {
+		badRequest(w, `A status is "enabled" or "disabled".`)
+		return
+	}
 	doc := peopleDoc{Mode: a.peopleMode(), People: []personView{}, DeletesData: a.chino != nil,
 		InviteDays: int(a.cfg.InviteTTL.Round(24*time.Hour) / (24 * time.Hour))}
 	switch doc.Mode {
@@ -258,6 +302,9 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	}
 	now, me := a.clock(), caller(r)
 	for _, p := range list {
+		if role != "" && p.Role != role || status != "" && p.Enabled != (status == statusEnabled) {
+			continue
+		}
 		v := personView{Person: shown(p), Self: p.ID == me}
 		if inv, ok := invites[p.ID]; ok {
 			v.Invite = viewInvite(inv, now)
@@ -381,6 +428,10 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	var p people.Person
 	if err == nil {
+		var ok bool
+		if id, ok = a.personID(w, r); !ok {
+			return
+		}
 		p, err = a.people.Update(r.Context(), caller(r), id, ch)
 	}
 	off := ch.Enabled != nil && !*ch.Enabled
@@ -443,9 +494,12 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	p, err := a.people.CanDelete(r.Context(), caller(r), chi.URLParam(r, "id"))
+	id, ok := a.personID(w, r)
+	if !ok {
+		return
+	}
+	p, err := a.people.CanDelete(r.Context(), caller(r), id)
 	if errors.Is(err, people.ErrNotFound) {
-		id := chi.URLParam(r, "id")
 		if there, look := a.hasAccount(r.Context(), id); look == nil && !there {
 			a.forgetPerson(r, id)
 		}
@@ -454,7 +508,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	id := p.ID // the data, the invites and the notices are kept under this one
+	id = p.ID // the data, the invites and the notices are kept under this one
 	data, deletion := "kept", ""
 	if a.chino != nil {
 		deletion, err = a.chino.DeleteData(r.Context(), r.Header.Get("Authorization"), id)
@@ -569,7 +623,10 @@ func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptional(w, r, &body) {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id, ok := a.personID(w, r)
+	if !ok {
+		return
+	}
 	p, err := a.people.CanInvite(r.Context(), caller(r), id)
 	if err != nil {
 		peopleFailure(w, err)
