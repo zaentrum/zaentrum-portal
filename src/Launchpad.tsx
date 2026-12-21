@@ -9,7 +9,7 @@ import { useLaunchpad } from './lib/launchpad';
 import { CouldntLoad, CouldntLoadBanner } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
 import { NothingToOpen } from './home/NothingToOpen';
-import { causeOf } from './lib/couldntLoad';
+import { causeOf, noConnection } from './lib/couldntLoad';
 import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
 import { resolveIcon } from './lib/icons';
@@ -80,17 +80,25 @@ export function Launchpad({
   const failed = answeredSince ? err : null;
   // Signed out: no empty state, the portal signs the person in again and
   // comes back to this address. Once: a 401 that comes again right after is
-  // shown as a request the server didn't accept.
+  // shown as a request the server didn't accept. Where the sign-in service
+  // can't be reached, the page says that there is no connection, and try
+  // again tries the sign-in again.
   const auth = useAuth();
   const [signingIn, setSigningIn] = useState(false);
+  const [unreached, setUnreached] = useState(false);
   const refusedSignIn = !!failed && causeOf(failed) === 'signedOut';
-  const signedOut = refusedSignIn && (signingIn || !signedInAgain);
+  const signedOut = refusedSignIn && !unreached && (signingIn || !signedInAgain);
   useEffect(() => {
     if (!signedOut || signingIn) return;
     sessionStorage.setItem(SIGNED_IN_AGAIN, '1');
     setSigningIn(true);
     const { pathname, search, hash } = window.location;
-    void auth.signinRedirect({ state: { returnTo: pathname + search + hash } });
+    // A sign-in that goes through leaves the page, and its promise never
+    // resolves. It resolves where the sign-in failed.
+    void auth.signinRedirect({ state: { returnTo: pathname + search + hash } }).then(() => {
+      sessionStorage.removeItem(SIGNED_IN_AGAIN);
+      setUnreached(true);
+    });
   }, [signedOut, signingIn, auth]);
   // retried: try again was pressed, and no good answer has come since.
   const retried = useRef(false);
@@ -98,13 +106,17 @@ export function Launchpad({
     if (!answer || err) return;
     signedInAgain = false;
     retried.current = false;
+    setSigningIn(false);
+    setUnreached(false);
   }, [answer, err]);
-  const shownFailure = signedOut ? null : failed;
+  const shownFailure = unreached ? noConnection : signedOut ? null : failed;
   const couldntLoad = answer ? null : shownFailure;
   // try again asks once more, and the page shows the loading state until the
   // answer comes.
   const tryAgain = () => {
     retried.current = true;
+    setSigningIn(false);
+    setUnreached(false);
     setAsked({ arrival, at: settled });
     reload();
   };

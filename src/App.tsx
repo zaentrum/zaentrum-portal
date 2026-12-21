@@ -16,6 +16,7 @@ import { PeoplePage } from './people/PeoplePage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
+import { saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
 // You sign into zaentrum (the portal) once; products + apps ride the same SSO
@@ -36,7 +37,9 @@ export function App() {
   }, [inviting, auth.isLoading, auth.isAuthenticated, auth.activeNavigator, auth.error]);
 
   if (inviting) return <InvitePage />;
-  if (auth.error) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
+  // Where the sign-in the home page asked for after a 401 fails, the app
+  // stays: the home page says so itself, with try again (H.C15).
+  if (auth.error && !saidByThePage(auth)) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
   if (!auth.isAuthenticated) return <Splash message="signing you in…" />;
   return <AuthedApp />;
 }

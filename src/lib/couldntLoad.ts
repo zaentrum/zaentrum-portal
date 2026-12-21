@@ -21,6 +21,10 @@ export function failureOf(e: unknown): LoadFailure {
   return { status: null, unreachable: e instanceof TypeError };
 }
 
+// noConnection is a request that never reached its server, such as the
+// sign-in service's.
+export const noConnection: LoadFailure = { status: null, unreachable: true };
+
 // The causes the home page tells apart. signedOut has no empty state: the
 // portal signs the person in again.
 export type Cause = 'unreachable' | 'problem' | 'busy' | 'refused' | 'signedOut';
