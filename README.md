@@ -273,6 +273,7 @@ mail of a kind was sent or refused, never an address and never the text.
 |---|---|---|
 | `GET /api/portal/mail` | admin | the settings without the password, `passwordSet`, `setUp`, `ready`, `secretMissing` (the condition `Mail` says the password's Secret is missing), `runByOperator` (false where the operator does not run the platform), `identity` (bundled or external), `alertMail`, and `recipients`: each admin's name and address, and the further addresses |
 | `PUT /api/portal/mail` | admin | `{host, port, encryption, from, fromName, user, password, alertsTo}` into `spec.mail`, a password left out keeping the one kept and a port left out the encryption's default; checked first in a dry run, and written, with strict field validation (`fieldValidation=Strict`), so that a cluster that does not know `spec.mail` refuses it; answers `{generation}` |
+| `PATCH /api/portal/mail` | admin | the fields of `PUT`, each optional: a field left out keeps what the resource holds, a port never set included; `port` `null` goes back to the encryption's own, an empty `user` or `fromName` and `alertsTo` `[]` empty them, and a password left out, `null` or empty keeps the one kept; the result is checked, refused and written as `PUT`'s |
 | `DELETE /api/portal/mail` | admin | `spec.mail` removed; answers `{generation}` |
 | `POST /api/portal/mail/test` | admin | `{to}`: the test mail, sent while the admin waits; answers `{to, message}` |
 
@@ -282,7 +283,11 @@ sentence names, numbers and names as they are; `message` is the sentence a page 
 the portal takes it from its message catalogue, and `detail` what the cluster said, for a
 page's details and never its message. `values` and `detail` are there only where there is
 something in them. a code the mail page words its own way starts with `mail_`; one worded
-the same on every page is shared.
+the same on every page is shared. `PATCH` refuses with whatever `PUT` refuses with.
+
+from a terminal the routes are `zae portal mail`, `mail set` (which calls `PATCH`),
+`mail test <address>` and `mail remove`: portal-api declares them in its capability
+descriptor (`server/internal/api/mailcommands.go`).
 
 | code | status | route | the case |
 |---|---|---|---|

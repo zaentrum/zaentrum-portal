@@ -338,6 +338,7 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				// the platform's resource, and the test mail (mail.go).
 				ar.Get("/mail", a.getMail)
 				ar.Put("/mail", a.putMail)
+				ar.Patch("/mail", a.patchMail)
 				ar.Delete("/mail", a.deleteMail)
 				ar.Post("/mail/test", a.testMail)
 
