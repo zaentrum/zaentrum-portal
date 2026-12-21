@@ -172,3 +172,35 @@ func TestRC24PortalDeclaresTheMailCommands(t *testing.T) {
 		t.Errorf("mail test takes the address as its argument and prints the answer: %+v", test)
 	}
 }
+
+// R.C24: where the password's Secret is missing, `mail` says so in the mail
+// page's words, and does not say that a password is kept.
+func TestRC24MailSaysThePasswordIsMissing(t *testing.T) {
+	var out struct {
+		Fields []struct {
+			Label string          `json:"label"`
+			When  json.RawMessage `json:"when"`
+		} `json:"fields"`
+		Sections []json.RawMessage `json:"sections"`
+	}
+	for _, c := range ownDescriptor().Commands {
+		if c.Name == "mail" {
+			if err := json.Unmarshal(c.Output, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	kept := ""
+	for _, f := range out.Fields {
+		if f.Label == "password" {
+			kept = string(f.When)
+		}
+	}
+	if kept != `{"is":[false],"path":"secretMissing"}` {
+		t.Errorf("the password is said to be kept only where its Secret is there: %q", kept)
+	}
+	want := `{"lines":[{"text":"The mail server's password is missing. Type it again."}],"when":{"is":[true],"path":"secretMissing"}}`
+	if !slices.ContainsFunc(out.Sections, func(s json.RawMessage) bool { return string(s) == want }) {
+		t.Errorf("mail prints %s: %s", want, out.Sections)
+	}
+}
