@@ -6,7 +6,7 @@ import { Navigate, useHref, useLocation, useNavigate, useNavigationType } from '
 import { useAuth } from 'react-oidc-context';
 import type { Me } from './lib/api';
 import { useLaunchpad } from './lib/launchpad';
-import { CouldntLoad, CouldntLoadLine } from './home/CouldntLoad';
+import { CouldntLoad, CouldntLoadBanner } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
 import { NothingToOpen } from './home/NothingToOpen';
 import { causeOf } from './lib/couldntLoad';
@@ -92,13 +92,19 @@ export function Launchpad({
     const { pathname, search, hash } = window.location;
     void auth.signinRedirect({ state: { returnTo: pathname + search + hash } });
   }, [signedOut, signingIn, auth]);
+  // retried: try again was pressed, and no good answer has come since.
+  const retried = useRef(false);
   useEffect(() => {
-    if (answer && !err) signedInAgain = false;
+    if (!answer || err) return;
+    signedInAgain = false;
+    retried.current = false;
   }, [answer, err]);
-  const couldntLoad = failed && !answer && !signedOut ? failed : null;
+  const shownFailure = signedOut ? null : failed;
+  const couldntLoad = answer ? null : shownFailure;
   // try again asks once more, and the page shows the loading state until the
   // answer comes.
   const tryAgain = () => {
+    retried.current = true;
     setAsked({ arrival, at: settled });
     reload();
   };
@@ -142,10 +148,10 @@ export function Launchpad({
     <div className="lp">
       {spaces && space && <Spaces spaces={spaces} current={looking ? undefined : space} clearSearch={search.clear} />}
 
-      {/* Asking again failed with an answer held: the line that says why is
+      {/* Asking again failed with an answer held: the banner that says why is
           about every space, so it stands directly under the spaces bar, above
           the first space's checklist. */}
-      {failed && answer && !signedOut && <CouldntLoadLine failure={failed} />}
+      {shownFailure && answer && <CouldntLoadBanner failure={shownFailure} onTryAgain={tryAgain} refocus={retried} />}
 
       {/* The first-run checklist, above the first space's title and tiles, for
           an admin until one marks setup done. It renders nothing for anyone

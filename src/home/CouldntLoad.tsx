@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Button, EmptyState } from '@nalet/design-system';
+import { useEffect, useRef, type MutableRefObject } from 'react';
+import { Banner, Button, EmptyState } from '@nalet/design-system';
 import { couldntLoadWords, detailsOf, reasonOf, type LoadFailure } from '../lib/couldntLoad';
 import './couldntLoad.css';
 
@@ -28,13 +28,37 @@ export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onT
   );
 }
 
-// CouldntLoadLine is the line above the spaces a page still holds when asking
-// again failed: the same words, the title and the reason.
-export function CouldntLoadLine({ failure }: { failure: LoadFailure }) {
+// CouldntLoadBanner stands above the spaces a page still holds when asking
+// again failed: the design system's warning banner with the same words, the
+// title and the reason, try again, and the status under details. It is read
+// out as it appears. It takes no focus, except back onto try again where the
+// person pressed that (refocus): the button went while the page asked.
+export function CouldntLoadBanner({
+  failure,
+  onTryAgain,
+  refocus,
+}: {
+  failure: LoadFailure;
+  onTryAgain: () => void;
+  refocus: MutableRefObject<boolean>;
+}) {
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    tryAgain.current?.focus();
+  }, [refocus]);
   return (
-    <p className="lp-couldnt__line">
+    <Banner
+      state="warning"
+      // An alert is read out when it is put into the page; a polite region
+      // that arrives with its words often isn't.
+      live="assertive"
+      actions={<Button ref={tryAgain} variant="ghost" onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>}
+      details={detailsOf(failure) ?? undefined}
+    >
       {couldntLoadWords.title}. {reasonOrRefused(failure)}
-    </p>
+    </Banner>
   );
 }
 

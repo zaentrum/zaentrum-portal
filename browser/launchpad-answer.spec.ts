@@ -116,13 +116,13 @@ test('P2 H.C15 a request that fails after an earlier answer keeps that answer: t
   // the same spaces and tiles with the line that says why above them.
   await toOperator();
   await page.getByRole('link', { name: 'zaentrum, home' }).click();
-  await expect(page.getByText("couldn't load your apps. The server ran into a problem.", { exact: true })).toBeVisible();
+  const lineAt = page.getByRole('alert').filter({ hasText: "couldn't load your apps. The server ran into a problem." });
+  await expect(lineAt).toBeVisible();
   await expect(h1(page)).toHaveText('apps');
   await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
   await expect(page.getByRole('main').getByText('chino', { exact: true })).toBeVisible();
   // The line is about every space: directly under the spaces bar, above the
   // first space's checklist and its title, in the page's order as on screen.
-  const lineAt = page.getByText("couldn't load your apps. The server ran into a problem.", { exact: true });
   const checklist = page.getByLabel('Set Up Your Server', { exact: true });
   await expect(checklist).toBeVisible();
   // In the document's order too, as a screen reader reads it.
