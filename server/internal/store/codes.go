@@ -36,15 +36,20 @@ func (s *Store) OpenCode(ctx context.Context, accountID string) (model.CodeToCle
 	return pgx.CollectExactlyOneRow(rows, scanCode)
 }
 
-// ClaimCodes claims at most limit accounts nobody has claimed, the one
-// longest untried first. Two callers at once never get the same one.
+// ClaimCodes claims at most limit accounts nobody has claimed, and answers
+// them the one longest untried first: what an UPDATE returns has no order of
+// its own. Two callers at once never get the same one.
 func (s *Store) ClaimCodes(ctx context.Context, limit int) ([]model.CodeToClear, error) {
 	rows, err := s.pool.Query(ctx, `
-		UPDATE codes_to_clear SET claimed_until = now() + make_interval(secs => $1)
-		WHERE account_id IN (
-			SELECT account_id FROM codes_to_clear WHERE claimed_until <= now()
-			ORDER BY claimed_until, account_id LIMIT $2 FOR UPDATE SKIP LOCKED)
-		RETURNING account_id, opened_at`, codeClaim.Seconds(), limit)
+		WITH due AS (
+			SELECT account_id, claimed_until FROM codes_to_clear WHERE claimed_until <= now()
+			ORDER BY claimed_until, account_id LIMIT $2 FOR UPDATE SKIP LOCKED
+		), claimed AS (
+			UPDATE codes_to_clear c SET claimed_until = now() + make_interval(secs => $1)
+			FROM due WHERE c.account_id = due.account_id
+			RETURNING c.account_id, c.opened_at, due.claimed_until AS since
+		)
+		SELECT account_id, opened_at FROM claimed ORDER BY since, account_id`, codeClaim.Seconds(), limit)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -109,6 +110,34 @@ func TestCodesClaimedAtOnce(t *testing.T) {
 	wg.Wait()
 	if got := ids(t, all); len(got) != 3 {
 		t.Errorf("claimed: %v", got)
+	}
+}
+
+// #82: the claimed come in the order of their turns, the longest untried
+// first, whatever order the database keeps them in: a run that stops at one
+// leaves the others for the next.
+func TestCodesComeInTheOrderOfTheirTurns(t *testing.T) {
+	st := inviteStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := st.OpenCode(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE codes_to_clear SET claimed_until = now() -
+		make_interval(secs => CASE account_id WHEN 'c' THEN 30 WHEN 'a' THEN 20 ELSE 10 END)`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ClaimCodes(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, c := range got {
+		order = append(order, c.AccountID)
+	}
+	if !slices.Equal(order, []string{"c", "a", "b"}) {
+		t.Errorf("claimed in the order %v", order)
 	}
 }
 
