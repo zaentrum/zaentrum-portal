@@ -307,7 +307,9 @@ addon, with a pass, and answers the template's fields.
   `model.Answerable` holds for, of an addon installed and switched on, and to admins alone
   what is for them (the admin role, whichever app). of all addons an app is answered two
   groups in search, three sections on a title's page and four pages, those of the addons
-  installed first. without a key to sign a pass with, nothing.
+  installed first. without a key to sign a pass with, nothing. such an account is also not
+  answered the slot rows an addon owns (`GET /api/portal/slots/{slot}`); rows of no addon
+  stay.
 - **values.** only what a contribution declares is called, with the values it declares,
   each held to its type (a whole number as it is written: `7`, never `+7` or `07`) and its
   `values`; a value that fills a segment of a path fills that one alone — one with `/` or

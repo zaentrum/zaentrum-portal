@@ -779,15 +779,22 @@ func coreRefusal(kind, key, instead string) string {
 
 // slotExtensions serves the enabled contributions for one slot (product-app
 // read path — any signed-in user). A row written before the slot rules that
-// breaks them is not served (servable).
+// breaks them is not served (servable). A row an addon owns is left out for an
+// account with a rating cap or limited to some libraries, as its
+// contributions are (person): an addon can't hold what it offers to either.
 func (a *API) slotExtensions(w http.ResponseWriter, r *http.Request) {
 	exts, err := a.reg.ListExtensionsForSlot(r.Context(), chi.URLParam(r, "slot"))
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	p, _ := auth.PrincipalFrom(r.Context())
+	limited := p == nil || p.RatingCapped || p.LibraryLimited
 	out := make([]model.Extension, 0, len(exts))
 	for _, e := range exts {
+		if limited && e.Addon != "" {
+			continue
+		}
 		if e, ok := servable(e); ok {
 			out = append(out, e)
 		}
