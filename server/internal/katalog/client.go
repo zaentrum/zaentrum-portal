@@ -1,7 +1,8 @@
-// Package katalog is katalog-manager's GraphQL API, as much of it as the
-// setup checklist reads and writes: whether a TMDB key is in effect, how many
-// titles the catalog holds, the latest scan — and setting the key, starting a
-// scan.
+// Package katalog is katalog-manager's GraphQL API, as much of it as
+// portal-api reads and writes: for the setup checklist whether a TMDB key is in
+// effect, how many titles the catalog holds and the latest scan, and setting
+// the key and starting a scan; the libraries' names; and for the storage page
+// what the library takes.
 //
 // It has no identity of its own. Every call carries the bearer of the admin
 // whose request it serves, so katalog-manager decides what that admin may do,
@@ -64,8 +65,8 @@ func New(base string) *Client {
 	}
 	return &Client{
 		endpoint: base + "/query",
+		// Each call has its own bound (doWithin), so the client has none.
 		http: &http.Client{
-			Timeout: callTimeout,
 			// An answer that redirects is no answer of katalog-manager's.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -253,11 +254,16 @@ type gqlError struct {
 
 // do sends one GraphQL request with the caller's bearer and decodes its data.
 func (c *Client) do(ctx context.Context, bearer, query string, vars map[string]any, out any) error {
+	return c.doWithin(ctx, callTimeout, bearer, query, vars, out)
+}
+
+// doWithin is do with its own bound, for a call that takes the catalog longer.
+func (c *Client) doWithin(ctx context.Context, timeout time.Duration, bearer, query string, vars map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
