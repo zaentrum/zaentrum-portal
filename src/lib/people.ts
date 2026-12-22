@@ -70,12 +70,22 @@ export interface PeopleDoc {
   inviteDays: number;
 }
 
-// InviteLink is a new invite, shown once.
-export interface InviteLink {
+// InviteLink is a new invite, shown once, with what became of its mail where
+// one was asked for.
+export interface InviteLink extends InviteMail {
   url: string;
   path: string;
   token: string;
   expiresAt: string;
+}
+
+export interface InviteMail {
+  mail?: 'sent' | 'not-set-up' | 'no-address' | 'failed';
+  // Why it failed: portal-api's sentence, and apart from it the cluster's own
+  // words.
+  mailError?: { message: string; detail?: string };
+  // The address the mail was for.
+  email?: string;
 }
 
 export interface PasswordPolicy {
@@ -335,6 +345,37 @@ export const reachOf = (doc: { setUp: boolean; ready: boolean }): MailReach => (
 // the person has an address.
 export function offersMail(reach: MailReach, email: string | undefined): boolean {
   return reach === 'ready' && !!email?.trim() && emailProblem(email) === null;
+}
+
+// LinkMail is what the link's dialog says of mail; state failed stands in an
+// error banner.
+export interface LinkMail {
+  state: 'sent' | 'failed' | 'not-set-up' | 'no-address';
+  text: string;
+  detail?: string;
+}
+
+// linkMail is what the dialog of a link says of mail for the person name, whose
+// address is kept: what became of the mail where one was asked for, else why
+// no switch was offered, and null where there is nothing to say.
+export function linkMail(link: InviteMail, name: string, kept: string | undefined, reach: MailReach): LinkMail | null {
+  const address = link.email ?? kept ?? '';
+  const notSetUp = { state: 'not-set-up', text: linkWords.notSetUp } as const;
+  const noAddress = { state: 'no-address', text: linkWords.noAddress(name) } as const;
+  switch (link.mail) {
+    case 'sent':
+      return { state: 'sent', text: linkWords.sent(address) };
+    case 'failed': {
+      const { message = '', detail } = link.mailError ?? {};
+      return { state: 'failed', text: linkWords.failed(address, message), ...(detail ? { detail } : {}) };
+    }
+    case 'not-set-up':
+      return notSetUp;
+    case 'no-address':
+      return noAddress;
+  }
+  if (reach === 'off') return notSetUp;
+  return address ? null : noAddress;
 }
 
 // add person.

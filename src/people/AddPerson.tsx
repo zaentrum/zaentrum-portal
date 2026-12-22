@@ -23,7 +23,7 @@ export function AddPerson({ reach, onClose, onAdd }: { reach: MailReach; onClose
   // would then not know where the focus was to go back to.)
   useEffect(() => name.current?.focus(), []);
   const problems = tried ? addProblems(draft) : {};
-  const emailProblem = problems.email ?? (refused && refused.email === draft.email.trim() ? refused.why : undefined);
+  const emailError = problems.email ?? (refused && refused.email === draft.email.trim() ? refused.why : undefined);
   const set = (d: Partial<NewPerson>) => setDraft((cur) => ({ ...cur, ...d }));
 
   async function submit(e?: FormEvent) {
@@ -77,7 +77,7 @@ export function AddPerson({ reach, onClose, onAdd }: { reach: MailReach; onClose
         <Field label={addWords.username} hint={addWords.usernameHint} error={problems.username}>
           <Input ref={username} value={draft.username} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ username: e.target.value })} />
         </Field>
-        <Field label={emailWords.label} hint={emailWords.hint} error={emailProblem}>
+        <Field label={emailWords.label} hint={emailWords.hint} error={emailError}>
           <Input ref={email} value={draft.email} inputMode="email" spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ email: e.target.value })} />
         </Field>
         {offersMail(reach, draft.email) && <Switch label={linkWords.byMail} checked={draft.send} onChange={(e) => set({ send: e.target.checked })} />}

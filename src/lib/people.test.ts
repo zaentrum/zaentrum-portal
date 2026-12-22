@@ -28,6 +28,7 @@ import {
   isInvitePath,
   lastAdmin,
   limitsOf,
+  linkMail,
   NOT_HELD_YET,
   adminClears,
   accountSave,
@@ -270,6 +271,31 @@ test('R.C4 send the link by mail is offered where mail is ready and the person h
   assert.equal('sendInvite' in createBody({ ...mia, send: false }, 'ready'), false);
   assert.equal('sendInvite' in createBody(mia, 'off'), false, 'no switch, nothing asked');
   assert.equal('sendInvite' in createBody({ ...mia, email: '' }, 'ready'), false);
+});
+
+test('R.C4 the link’s dialog says what became of the mail, in the chapter’s words', () => {
+  const to = 'mia@example.org';
+  const sent = 'The link was sent to mia@example.org. It is also here, and shown only now.';
+  assert.deepEqual(linkMail({ mail: 'sent', email: to }, 'Mia', 'old@example.org', 'ready'), { state: 'sent', text: sent }, 'the address the answer names');
+  assert.deepEqual(linkMail({ mail: 'sent' }, 'Mia', to, 'ready'), { state: 'sent', text: sent }, 'else the person’s');
+  const mailError = { message: 'The mail server didn’t answer in time.', detail: 'as the cluster said' };
+  assert.deepEqual(linkMail({ mail: 'failed', mailError, email: to }, 'Mia', to, 'ready'), {
+    state: 'failed',
+    text: 'The mail to mia@example.org could not be sent. The mail server didn’t answer in time. Hand the link over yourself.',
+    detail: 'as the cluster said',
+  });
+  const notSetUp = { state: 'not-set-up', text: 'Mail is not set up, so the link is not sent. Hand it over yourself.' };
+  const noAddress = { state: 'no-address', text: 'Mia has no address, so the link is not sent. Hand it over yourself.' };
+  assert.deepEqual(linkMail({ mail: 'not-set-up' }, 'Mia', to, 'ready'), notSetUp);
+  assert.deepEqual(linkMail({ mail: 'no-address' }, 'Mia', to, 'ready'), noAddress);
+  // Nothing was asked: where no switch was offered, why.
+  assert.deepEqual(linkMail({}, 'Mia', to, 'off'), notSetUp);
+  assert.deepEqual(linkMail({}, 'Mia', undefined, 'off'), notSetUp, 'mail first, as portal-api answers');
+  assert.deepEqual(linkMail({}, 'Mia', undefined, 'ready'), noAddress);
+  // The switch was off, or where mail stands is not known: nothing of mail.
+  assert.equal(linkMail({}, 'Mia', to, 'ready'), null);
+  assert.equal(linkMail({}, 'Mia', to, 'pending'), null);
+  assert.equal(linkMail({}, 'Mia', to, null), null);
 });
 
 test('R.C4 portal-api’s refusal of an address is the field’s, in the chapter’s words, and no other refusal is', () => {

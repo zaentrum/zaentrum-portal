@@ -166,6 +166,12 @@ export const linkWords = {
   works: (days: number, until: string) => `Works once, for ${count(days, 'day', 'days')}, until ${until}. It is shown only now; a new one replaces it.`,
   done: 'done',
   byMail: 'send the link by mail',
+  // What the dialog says of the mail (chapter "Running the platform").
+  sent: (address: string) => `The link was sent to ${address}. It is also here, and shown only now.`,
+  failed: (address: string, why: string) => `The mail to ${address} could not be sent. ${why} Hand the link over yourself.`,
+  notSetUp: 'Mail is not set up, so the link is not sent. Hand it over yourself.',
+  setUp: 'set up mail',
+  noAddress: (name: string) => `${name} has no address, so the link is not sent. Hand it over yourself.`,
 } as const;
 
 export const toastWords = {

@@ -6,7 +6,7 @@ import { useHref, useMatch, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePortalApi } from '../lib/api';
 import type { Confirmation } from '../lib/confirm';
-import { consoleViews, errorText, offersMail, type createBody, type Filters, type InviteLink, type Person } from '../lib/people';
+import { consoleViews, errorText, linkMail, offersMail, type createBody, type Filters, type InviteLink, type InviteMail, type Person } from '../lib/people';
 import { addWords, consoleWords, linkWords, toastWords } from '../lib/peopleWords';
 import { windowTitle } from '../lib/spaces';
 import { PRODUCT } from '../lib/topBar';
@@ -153,21 +153,23 @@ export function PeopleConsole() {
   async function add(body: ReturnType<typeof createBody>) {
     const mine = visit.current;
     const stillTheirs = linkAsked(who);
-    const res = await api<{ person: Person; invite: InviteLink | null; note?: string }>('/people', {
+    const res = await api<{ person: Person; invite: InviteLink | null; note?: string } & InviteMail>('/people', {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    const { id: added, displayName } = res.person;
+    const { id: added, displayName, email } = res.person;
+    // The link with what became of its mail, so that both wait together.
+    const invite = res.invite && { ...res.invite, mail: res.mail, mailError: res.mailError, email };
     const stayed = mine === visit.current;
     data.put(res.person);
     toast(toastWords.added(displayName), { id: 'people' });
     // A link made for them meanwhile has replaced the one this answered with.
     const current = stillTheirs(added);
-    if (current && (!stayed || !res.invite)) keepLink(who, added, res.invite);
+    if (current && (!stayed || !invite)) keepLink(who, added, invite);
     if (!stayed) return;
     setAdding(false);
     navigate(personPath(added));
-    if (current && res.invite) setShown({ id: added, name: displayName, link: res.invite });
+    if (current && invite) setShown({ id: added, name: displayName, link: invite });
   }
 
   return (
@@ -207,7 +209,10 @@ export function PeopleConsole() {
           key={offered.id}
           name={offered.name}
           link={offered.link}
+          mail={linkMail(offered.link, offered.name, data.doc?.people.find((p) => p.id === offered.id)?.email, reach)}
           now={Date.now()}
+          // The link is shown only now: it waits for the admin to come back.
+          onSetUp={() => keepLink(who, offered.id, offered.link)}
           onClose={() => {
             dropLink(who, offered.id);
             setShown(null);

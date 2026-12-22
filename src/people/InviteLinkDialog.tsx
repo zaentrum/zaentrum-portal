@@ -1,11 +1,27 @@
 import { useState } from 'react';
-import { Button, Input, KeepCase, Modal } from '@nalet/design-system';
+import { Banner, Button, Input, KeepCase, Modal } from '@nalet/design-system';
 import { Copy } from 'lucide-react';
-import { expiryText, inviteUrl, type InviteLink } from '../lib/people';
+import { Link } from 'react-router-dom';
+import { expiryText, inviteUrl, type InviteLink, type LinkMail } from '../lib/people';
 import { linkWords } from '../lib/peopleWords';
 
-// A new invite link, shown once.
-export function InviteLinkDialog({ name, link, now, onClose }: { name: string; link: InviteLink; now: number; onClose: () => void }) {
+// A new invite link, shown once, with what became of its mail. onSetUp is
+// called as set up mail is followed, out of the dialog.
+export function InviteLinkDialog({
+  name,
+  link,
+  mail,
+  now,
+  onSetUp,
+  onClose,
+}: {
+  name: string;
+  link: InviteLink;
+  mail: LinkMail | null;
+  now: number;
+  onSetUp: () => void;
+  onClose: () => void;
+}) {
   const url = inviteUrl(link, window.location.origin);
   const [copied, setCopied] = useState(false);
 
@@ -46,6 +62,25 @@ export function InviteLinkDialog({ name, link, now, onClose }: { name: string; l
           </Button>
         </div>
         <p className="ppl-hinttext">{expiryText(link.expiresAt, now)}</p>
+        {mail?.state === 'failed' ? (
+          <Banner state="error" details={mail.detail}>
+            {mail.text}
+          </Banner>
+        ) : (
+          mail && (
+            <p className="ppl-text">
+              {mail.text}
+              {mail.state === 'not-set-up' && (
+                <>
+                  {' '}
+                  <Link className="nc-link" to="/mail" onClick={onSetUp}>
+                    {linkWords.setUp}
+                  </Link>
+                </>
+              )}
+            </p>
+          )
+        )}
       </div>
     </Modal>
   );

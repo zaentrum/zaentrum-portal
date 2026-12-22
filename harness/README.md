@@ -186,6 +186,13 @@ it, and a link made in the console works there too — once:
 The console offers only the limits named nowhere in `NOT_HELD_YET`
 (src/lib/people.ts). The harness can show either side of that list.
 
+`mail=` (below) also picks what becomes of an invite's mail: not set up without
+it; with `ready` the console offers **send the link by mail** and the mail is
+sent, with `sendfail` the server refuses it:
+
+    http://localhost:8792/?view=shell&at=/people&mail=ready
+    http://localhost:8792/?view=shell&at=/people&mail=sendfail
+
 The mail page is inside the shell, at `at=/mail`. `mail=` picks where mail
 stands: not set up without it, `ready`, `applying`, `missing` (the password's
 Secret), `external` and `external-off` (an external identity provider),
