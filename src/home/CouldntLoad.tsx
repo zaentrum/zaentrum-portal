@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Banner, Button, EmptyState } from '@nalet/design-system';
 import { Link } from 'react-router-dom';
 import { couldntLoadWords, detailsOf, reasonOf, type LoadFailure } from '../lib/couldntLoad';
+import { useLeaveOutPicture } from './useLeaveOutPicture';
 import './couldntLoad.css';
 
 // CouldntLoad is the home page when the spaces couldn't load (H.C15, figure
@@ -12,14 +13,17 @@ import './couldntLoad.css';
 // reason phrase. try again takes the focus each time the state appears, after
 // a try again that failed too, unless something else has it: the way out gets
 // the focus first, and the state is in no live region, so the focus is what
-// tells a screen reader. An admin also gets a link to the platform's logs.
+// tells a screen reader. An admin also gets a link to the platform's logs,
+// and in a window too short for both the picture is left out.
 export function CouldntLoad({ failure, isAdmin, onTryAgain }: { failure: LoadFailure; isAdmin: boolean; onTryAgain: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
   const tryAgain = useRef<HTMLButtonElement>(null);
+  useLeaveOutPicture(box);
   useEffect(() => {
     if (document.activeElement === document.body) tryAgain.current?.focus();
   }, []);
   return (
-    <div className="lp-couldnt">
+    <div className="lp-couldnt" ref={box}>
       <EmptyState
         illustration="error"
         size="lg"

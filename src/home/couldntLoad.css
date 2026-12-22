@@ -20,6 +20,11 @@
   align-items: center;
   justify-content: center;
 }
+/* A window too short for both (useLeaveOutPicture): the picture goes, the
+   large size stays. */
+.lp-couldnt[data-short] .nc-illu__art {
+  display: none;
+}
 .lp-couldnt__logs {
   text-decoration: none;
 }
