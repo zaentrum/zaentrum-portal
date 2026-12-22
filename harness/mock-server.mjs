@@ -860,15 +860,23 @@ async function serveSetup(req, res, pathname) {
 
 // ─── people ──────────────────────────────────────────────────────────────────
 //
-// The People page and the invite page, as portal-api answers them, with the
+// The people console and the invite page, as portal-api answers them, with the
 // same rules: the last enabled admin stays one, nobody changes their own role
-// or switches themselves off, the first admin is Keycloak's, a cap is for a
+// or switches themselves off, the first admin is Keycloak's, a limit is for a
 // user, an invite works once and a new one revokes the old. ?people= picks
 // the mode: '' the platform's own realm, external an identity provider,
-// unavailable the people client without its secret. ?view=invite&token=…
-// opens an invite: the token of the seeded open invite is logged at start.
+// unavailable the people client without its secret. ?libraries= picks what the
+// catalog answers: '' three libraries, one, or none (it does not say).
+// ?change=stops makes a promotion stop part way, once for each person: the role
+// is granted, the limits stay. ?view=invite&token=… opens an invite: the token
+// of the seeded open invite is logged at start.
 
 const peopleMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-people=([a-z]*)/)?.[1] ?? '';
+const librariesMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-libraries=([a-z]*)/)?.[1] ?? '';
+const changeMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-change=([a-z]*)/)?.[1] ?? '';
+const LIBRARIES = [{ id: 'movies', name: 'Movies' }, { id: 'shows', name: 'Shows' }, { id: 'kids', name: 'Kids' }];
+const librariesFor = (req) => (librariesMode(req) === 'none' ? null : librariesMode(req) === 'one' ? LIBRARIES.slice(0, 1) : LIBRARIES);
+const stopped = new Set();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
 const newToken = () => randomBytes(32).toString('base64url');
@@ -877,13 +885,15 @@ const POLICY = { minLength: 8, notUsername: true, notEmail: true, hints: ['At le
 let personSeq = 0;
 const person = (over) => ({
   id: `p-${++personSeq}`, username: '', displayName: '', enabled: true, role: 'user', maxRating: null,
+  libraries: null, downloads: true, maxHeight: null, maxStreams: null,
   createdAt: isoIn(-3 * DAY_MS), managed: '', ...over,
 });
 const people = [
   person({ id: 'user-owner', username: 'admin', displayName: 'Zaentrum Administrator', email: 'admin@zaentrum.local', role: 'admin', createdAt: null, managed: 'keycloak' }),
   person({ id: 'user-harness', username: 'harness', displayName: 'Anna', role: 'admin' }),
   person({ username: 'lukas', displayName: 'Lukas', role: 'admin', createdAt: isoIn(-2 * DAY_MS) }),
-  person({ username: 'mia', displayName: 'Mia', maxRating: 12, createdAt: isoIn(-1 * DAY_MS) }),
+  person({ username: 'mia', displayName: 'Mia', email: 'mia@example.org', maxRating: 12, libraries: ['kids', 'shows'],
+    downloads: false, maxHeight: 1080, maxStreams: 2, createdAt: isoIn(-1 * DAY_MS) }),
   person({ username: 'leo', displayName: 'Leo', maxRating: 6, createdAt: isoIn(-2 * DAY_MS) }),
   person({ username: 'opa', displayName: 'Opa Hans', createdAt: isoIn(-9 * DAY_MS) }),
   person({ username: 'gast', displayName: 'Gast', enabled: false, createdAt: isoIn(-20 * DAY_MS) }),
@@ -937,26 +947,26 @@ async function servePeople(req, res, pathname) {
   const mode = peopleMode(req);
   if (mode === 'external') {
     if (req.method !== 'GET') return text(res, 409, 'People live in your identity provider: add and change them there.'), true;
-    return json(res, 200, { mode: 'external', manageUrl: 'https://sso.example.org/admin/household/console/', people: [], deletesData: false, inviteDays: 7 }), true;
+    return json(res, 200, { mode: 'external', manageUrl: 'https://sso.example.org/admin/household/console/', people: [], libraries: null, deletesData: false, inviteDays: 7 }), true;
   }
   if (mode === 'unavailable') {
     const note = 'The People page is not set up: it needs Secret zaentrum-people (key client-secret). The operator makes it; where Secrets are made by hand, make it with a random value, and the realm Job sets it in the realm.';
     if (req.method !== 'GET') return text(res, 503, note), true;
-    return json(res, 200, { mode: 'unavailable', note, people: [], deletesData: false, inviteDays: 7 }), true;
+    return json(res, 200, { mode: 'unavailable', note, people: [], libraries: null, deletesData: false, inviteDays: 7 }), true;
   }
   const m = pathname.match(/^\/api\/portal\/people(?:\/([^/]+))?(\/invite)?$/);
   if (!m) return text(res, 404, '404 page not found'), true;
   const [, id, inviting] = m;
   if (!id && req.method === 'GET') {
     const list = [...people].sort((a, b) => a.displayName.localeCompare(b.displayName)).map(view);
-    return json(res, 200, { mode: 'bundled', people: list, deletesData: true, inviteDays: 7 }), true;
+    return json(res, 200, { mode: 'bundled', people: list, libraries: librariesFor(req), deletesData: true, inviteDays: 7 }), true;
   }
   if (!id && req.method === 'POST') {
     const b = (await readBody(req)) ?? {};
     const username = String(b.username ?? '').trim().toLowerCase();
     if (!/^[a-z0-9]([a-z0-9._-]{1,62})[a-z0-9]$/.test(username)) return text(res, 400, 'A username has letters a to z, digits, and . _ - between them.'), true;
     if (people.some((p) => p.username === username)) return text(res, 409, 'That username is taken: choose another.'), true;
-    if (b.role === 'admin' && b.maxRating != null) return text(res, 400, 'An admin can change every rating cap, their own too: a cap is for a user.'), true;
+    if (b.role === 'admin' && b.maxRating != null) return text(res, 400, 'An admin has no limits: a limit is for a user.'), true;
     const p = person({ username, displayName: String(b.displayName ?? '').trim(), role: b.role === 'admin' ? 'admin' : 'user',
       maxRating: b.maxRating ?? null, createdAt: new Date().toISOString() });
     people.push(p);
@@ -978,13 +988,24 @@ async function servePeople(req, res, pathname) {
     const b = (await readBody(req)) ?? {};
     const role = b.role ?? p.role;
     const enabled = b.enabled ?? p.enabled;
-    const rating = 'maxRating' in b ? b.maxRating : p.maxRating;
-    if (role === 'admin' && rating != null) return text(res, 400, 'An admin can change every rating cap, their own too: a cap is for a user.'), true;
+    const next = {};
+    for (const right of ['maxRating', 'libraries', 'downloads', 'maxHeight', 'maxStreams']) next[right] = right in b ? b[right] : p[right];
+    const limited = (l) => l.maxRating != null || l.libraries != null || l.downloads === false || l.maxHeight != null || l.maxStreams != null;
+    const sets = limited({ maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null, ...b });
+    if (role === 'admin' && (sets || (p.role !== 'admin' && limited(next)))) return text(res, 400, 'An admin has no limits: a limit is for a user.'), true;
+    if (Array.isArray(b.libraries) && b.libraries.some((l) => !(librariesFor(req) ?? []).some((known) => known.id === l))) {
+      return text(res, 400, 'The catalog has no library with that id.'), true;
+    }
     if (self && (role !== p.role || enabled !== p.enabled)) return text(res, 409, 'You cannot change your own role or switch yourself off: another admin can.'), true;
     if (p.role === 'admin' && p.enabled && (role !== 'admin' || !enabled) && enabledAdmins(p.id) === 0) {
       return text(res, 409, `${p.displayName} is the last admin: make someone else an admin first.`), true;
     }
-    Object.assign(p, { role, enabled, maxRating: rating, ...(b.displayName ? { displayName: b.displayName } : {}) });
+    if (changeMode(req) === 'stops' && role === 'admin' && p.role !== 'admin' && limited(p) && !stopped.has(p.id)) {
+      stopped.add(p.id);
+      p.role = 'admin';
+      return text(res, 502, `The change did not finish: ${p.displayName} is an admin with limits now. Send the change again.`), true;
+    }
+    Object.assign(p, { role, enabled, ...next, ...(b.displayName ? { displayName: b.displayName } : {}) });
     if (!enabled) for (const i of invites.values()) if (i.personId === p.id && !i.usedAt && !i.revokedAt) i.revokedAt = new Date().toISOString();
     console.log(`mock: changed ${p.username}`);
     return json(res, 200, view(p)), true;

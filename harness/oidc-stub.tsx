@@ -25,6 +25,10 @@ declare global {
 }
 window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
 
+// The access token in a token's shape, five minutes long: the console reads
+// from its lifetime how long a change takes to apply.
+const ACCESS_TOKEN = `harness.${btoa(JSON.stringify({ iat: 0, exp: 300 }))}.harness`;
+
 type SignIn = { state?: { returnTo?: string } };
 type Failure = { name: string; message: string; source: 'signinRedirect'; args?: SignIn };
 
@@ -38,7 +42,7 @@ const subscribe = (listener: () => void) => {
 // Who holds the session. window.harnessSignInAs(sub) plays another user
 // signing in without the page loading anew, as a silent renewal does after a
 // sign-in in another tab.
-let user = { access_token: 'harness', profile: { ...profile, sub: 'harness' } };
+let user = { access_token: ACCESS_TOKEN, profile: { ...profile, sub: 'harness' } };
 declare global {
   interface Window {
     harnessSignInAs?: (sub: string) => void;
