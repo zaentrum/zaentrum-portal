@@ -99,7 +99,7 @@ func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
 		t.Fatalf("an admin's spaces are %v, want one settings, last", got)
 	}
 	tiles := lp.Spaces[2].Tiles
-	if len(tiles) != 10 || tiles[9].Key != "chino.settings" || tiles[0].Title != "registry" {
+	if len(tiles) != 11 || tiles[10].Key != "chino.settings" || tiles[0].Title != "registry" {
 		t.Errorf("settings' tiles are %+v, want the consoles and then the registry's", tiles)
 	}
 	if got := tileKeysOf(launchpadOf(t, e, viewerPortal)); !slices.Contains(got, "settings/chino.settings") {
