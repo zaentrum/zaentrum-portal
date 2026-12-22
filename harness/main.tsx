@@ -149,6 +149,7 @@ createRoot(document.getElementById('root')!).render(
       // The app itself, with its own routes and what it shows in their place
       // while nobody is signed in or a sign-in failed.
       <MemoryRouter basename="/portal" initialEntries={[`/portal${params.get('at') ?? '/'}`]}>
+        <History />
         <App />
       </MemoryRouter>
     ) : view === 'shell' ? (

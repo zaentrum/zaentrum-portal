@@ -82,6 +82,11 @@ export function forget(who: string, still: (id: string) => boolean) {
   if (gone) told();
 }
 
+// forgetOthersPeople drops what another user than who typed, or was given.
+export function forgetOthersPeople(who: string | undefined) {
+  if (who !== undefined) forget(who, () => true);
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);

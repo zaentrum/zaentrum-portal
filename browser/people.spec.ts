@@ -1153,6 +1153,44 @@ test('P.C3 a delete that is answered after its page was left does not move the a
   await expect(row(page, 'Gus')).toHaveCount(0);
 });
 
+// Whether the browser would ask before the page is loaded anew.
+const reloadAsks = (page: Page) =>
+  page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+const signInAs = (page: Page, sub: string) =>
+  page.evaluate((who) => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs(who), sub);
+
+test('P.C3 another user signs in without a reload: what was typed is let go, and a link that waited', async ({ page, request, mock }) => {
+  await add(request, mock, 'ada', 'Ada');
+  await page.goto('/?view=app&at=%2Fpeople');
+  await openRow(page, 'Ada');
+  await nameOf(page).fill('Ada King');
+  await views(page).click();
+  await home(page).click();
+  await go(page, -1);
+  const release = await holdAt(page, 'POST', '**/api/portal/people');
+  await sendNewPerson(page, 'Nora', 'nora');
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('apps');
+  await release();
+  expect(await reloadAsks(page)).toBe(true);
+
+  // The console is not shown: only the app can let it go.
+  await signInAs(page, 'another-admin');
+  await expect.poll(() => reloadAsks(page)).toBe(false);
+  await signInAs(page, 'harness');
+  await go(page, -1);
+  await openRow(page, 'Nora');
+  await expect(h1(page)).toHaveText('Nora');
+  await expect(dialog(page)).toHaveCount(0);
+  await views(page).click();
+  await openRow(page, 'Ada');
+  await expect(nameOf(page)).toHaveValue('Ada');
+});
+
 test('P.C6 highest quality is offered: the field in the chapter’s words, the limits column, the claim, and save sends it', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'ada', 'Ada');
   await page.goto(at(id, '%3Ftab%3Drights'));

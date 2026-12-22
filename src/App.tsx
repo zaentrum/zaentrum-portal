@@ -13,6 +13,7 @@ import { KafkaConsole } from './debug/KafkaConsole';
 import { DbConsole } from './debug/DbConsole';
 import { ExportConsole } from './debug/ExportConsole';
 import { PeopleConsole } from './people/PeopleConsole';
+import { forgetOthersPeople } from './people/drafts';
 import { MailPage, forgetOthersEdits } from './mail/MailPage';
 import { BackupsPage } from './backups/BackupsPage';
 import { InvitePage } from './invite/InvitePage';
@@ -80,9 +81,13 @@ function AuthedApp() {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
   // Another user signed in without a reload: what the one before typed on the
-  // mail page and didn't save is dropped, whatever page is shown.
+  // mail page or about a person and didn't save is dropped, whatever page is
+  // shown.
   const who = useAuth().user?.profile.sub;
-  useEffect(() => forgetOthersEdits(who), [who]);
+  useEffect(() => {
+    forgetOthersEdits(who);
+    forgetOthersPeople(who);
+  }, [who]);
 
   return (
     <Routes>
