@@ -8,6 +8,7 @@ import { OperatorConsole } from '../src/operator/OperatorConsole';
 import { SettingsConsole } from '../src/settings/SettingsConsole';
 import { Launchpad } from '../src/Launchpad';
 import { PeoplePage } from '../src/people/PeoplePage';
+import { MailPage } from '../src/mail/MailPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
 import { PORTAL_API, useMe } from '../src/lib/api';
@@ -46,6 +47,7 @@ const InShell = () => {
         <Route path="settings/*" element={<SettingsConsole />} />
         <Route path="operator/*" element={<OperatorConsole />} />
         <Route path="people/*" element={<PeoplePage />} />
+        <Route path="mail/*" element={<MailPage />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
@@ -94,6 +96,10 @@ document.cookie = `mock-notices=${params.get('notices') ?? ''}; path=/; SameSite
 document.cookie = `mock-settings=${params.get('settings') ?? ''}; path=/; SameSite=Lax`;
 // ?me=viewer: someone who is not an admin is signed in.
 document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;
+// ?mail=ready|applying|missing|external|external-off|unmanaged|nobody|unread|
+// testfail|forbidden|down: where mail stands on the mail page (not set up by
+// default).
+document.cookie = `mock-mail=${params.get('mail') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

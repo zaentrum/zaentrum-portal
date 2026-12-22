@@ -13,6 +13,7 @@ import { KafkaConsole } from './debug/KafkaConsole';
 import { DbConsole } from './debug/DbConsole';
 import { ExportConsole } from './debug/ExportConsole';
 import { PeoplePage } from './people/PeoplePage';
+import { MailPage } from './mail/MailPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
@@ -109,6 +110,14 @@ function AuthedApp() {
           element={
             <RequireAdmin me={me}>
               <PeoplePage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="mail/*"
+          element={
+            <RequireAdmin me={me}>
+              <MailPage />
             </RequireAdmin>
           }
         />

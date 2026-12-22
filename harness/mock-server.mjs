@@ -1040,6 +1040,61 @@ const spaceNotices = [
   seedNotice({ title: 'A page inside the shell', body: 'Open another page.', link: '/portal/elsewhere', createdAt: ago(2 * MIN_MS) }),
 ];
 
+// The mail page's routes (server/internal/api/mail.go), as ?mail= plays them.
+// GET answers where mail stands; a write is answered and changes nothing, so
+// a test that needs the state after it answers the route itself.
+const mailMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-mail=([a-z-]*)/)?.[1] ?? '';
+const MAIL_ADMINS = [
+  { name: 'Anna Urban', address: 'anna.urban@example.org' },
+  { name: 'Ben Weber', address: '' },
+];
+const mailDoc = (mode) => {
+  const off = {
+    host: '', port: 587, encryption: 'starttls', from: '', fromName: 'zaentrum', user: '', alertsTo: [],
+    passwordSet: false, setUp: false, ready: false, secretMissing: false, runByOperator: true,
+    identity: 'bundled', alertMail: true, recipients: { admins: MAIL_ADMINS, further: [] },
+  };
+  const external = { identity: 'external', recipients: { admins: [], further: [] } };
+  if (mode === '') return off;
+  if (mode === 'external-off') return { ...off, ...external };
+  const ready = {
+    ...off, host: 'smtp.example.org', from: 'zaentrum@example.org', user: 'zaentrum@example.org',
+    alertsTo: ['ops@example.org'], passwordSet: true, setUp: true, ready: true,
+    recipients: { admins: MAIL_ADMINS, further: ['ops@example.org'] },
+  };
+  if (mode === 'applying') return { ...ready, ready: false };
+  if (mode === 'missing') return { ...ready, ready: false, secretMissing: true };
+  if (mode === 'unmanaged') return { ...ready, runByOperator: false };
+  if (mode === 'nobody') return { ...ready, alertsTo: [], recipients: { admins: [{ name: 'Ben Weber', address: '' }], further: [] } };
+  if (mode === 'unread') return { ...ready, recipients: { admins: null, further: ['ops@example.org'] } };
+  if (mode === 'external') return { ...ready, identity: 'external', recipients: { admins: [], further: ['ops@example.org'] } };
+  return ready;
+};
+async function serveMail(req, res, pathname) {
+  if (pathname !== '/api/portal/mail' && pathname !== '/api/portal/mail/test' && pathname !== '/api/portal/alerts/settings') return false;
+  const mode = mailMode(req);
+  if (pathname === '/api/portal/mail/test' && req.method === 'POST') {
+    const { to } = (await readBody(req)) ?? {};
+    if (mode === 'testfail') {
+      return json(res, 502, { error: 'mail_sign_in_refused', message: 'The mail server refused the user or the password.' }), true;
+    }
+    return json(res, 200, { to, message: `A test mail was sent to ${to}.` }), true;
+  }
+  if (req.method === 'GET') {
+    if (mode === 'forbidden') {
+      return json(res, 503, {
+        error: 'platform_read_forbidden',
+        message: "The portal is not allowed to read the platform's settings. Update the operator, which gives the portal that right.",
+        detail: 'zaentrums.zaentrum.io is forbidden: User "system:serviceaccount:zaentrum:portal-api" cannot list resource "zaentrums"',
+      }), true;
+    }
+    if (mode === 'down') return text(res, 500, 'internal error'), true;
+    return json(res, 200, mailDoc(mode)), true;
+  }
+  await readBody(req);
+  return json(res, 200, { generation: 2 }), true;
+}
+
 function serveNotices(req, res, pathname) {
   if (pathname !== '/api/portal/me/notices' && !pathname.startsWith('/api/portal/me/notices/')) return false;
   const mode = noticesMode(req);
@@ -1097,13 +1152,14 @@ const registrySpaces = (roles) => ({
 });
 
 // The settings space as portal-api answers it to an admin of the portal's own
-// clients since H.C4: last, with the seven consoles, then the tiles of a
+// clients since H.C4: last, with the consoles, then the tiles of a
 // registry space keyed settings. ?settings=old plays a portal-api from
 // before, which answers the registry's spaces alone.
 const SETTINGS_TILES = [
   ['registry', 'Apps, spaces, tiles and addons', 'settings', '/portal/settings'],
   ['people', 'Accounts, invites and rating caps', 'users', '/portal/people'],
   ['operator', 'Instances, scaling and updates', 'boxes', '/portal/operator'],
+  ['mail', 'Mail server, and what is sent', 'mail', '/portal/mail'],
   ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
   ['events', 'The event bus and a live tail', 'radio', '/portal/events'],
   ['database', 'Chosen tables, read-only', 'database', '/portal/database'],
@@ -1134,6 +1190,7 @@ createServer(async (req, res) => {
   if (await serveRegistry(req, res, pathname)) return;
   if (await serveSetup(req, res, pathname)) return;
   if (await servePeople(req, res, pathname)) return;
+  if (await serveMail(req, res, pathname)) return;
   if (serveNotices(req, res, pathname)) return;
   if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(req));
   if (pathname === '/api/portal/me') {

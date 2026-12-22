@@ -160,6 +160,18 @@ made on the People page works there too — once:
     http://localhost:8792/?view=people&people=external     # people in an identity provider
     http://localhost:8792/?view=people&people=unavailable  # a People page without its client's secret
 
+The mail page is inside the shell, at `at=/mail`. `mail=` picks where mail
+stands: not set up without it, `ready`, `applying`, `missing` (the password's
+Secret), `external` and `external-off` (an external identity provider),
+`unmanaged` (no operator), `nobody` (no admin has an address), `unread` (the
+admins can't be read), `testfail` (the server refuses the test mail), and
+`forbidden` and `down` (the page couldn't load). A write is answered and
+changes nothing:
+
+    http://localhost:8792/?view=shell&at=/mail              # not set up
+    http://localhost:8792/?view=shell&at=/mail&mail=ready   # set up and ready
+    http://localhost:8792/?view=shell&at=/mail&mail=testfail
+
 The shell view is the launchpad inside the shell, under the design system's top
 bar: the product's name, the notices bell and the user menu behind the
 person's avatar. It takes the whole window, as the shell does. The person
@@ -176,7 +188,7 @@ consoles, whose name the bar then shows beside the product's:
 
 The launchpad shows one space at a time, with the spaces bar under the top
 bar. The admin has three: apps, manage, and settings, which the mock answers
-last with the seven consoles, as portal-api does since H.C4; `settings=old`
+last with the consoles, as portal-api does since H.C4; `settings=old`
 plays a portal-api from before, which answers no settings, so the page draws it
 itself. The viewer has apps alone, and so no bar; `me=ops` signs in someone of
 the ops role, who has two, apps and ops. `at=` opens a space at its address,

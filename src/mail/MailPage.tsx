@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useAuth } from 'react-oidc-context';
+import { Banner, Button, EmptyState, Field, Heading, Input, Modal, Select, Switch, Table, Text, Textarea, Toaster, toast } from '@nalet/design-system';
+import type { TableColumn } from '@nalet/design-system';
+import { ExternalLink } from 'lucide-react';
+import { authority } from '../auth/oidc';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { QUIET_MS } from '../home/Loading';
+import { usePortalApi } from '../lib/api';
+import {
+  ENCRYPTIONS,
+  accountUrl,
+  applying,
+  bodyOf,
+  changed,
+  formOf,
+  mailChanged,
+  mailWords as words,
+  nobodyHasAnAddress,
+  problemOf,
+  problemsOf,
+  recipientsOf,
+  removedDoc,
+  savedDoc,
+  testAddress,
+  withEncryption,
+  type Encryption,
+  type FieldName,
+  type Form,
+  type MailDoc,
+  type Problem,
+  type Problems,
+  type Recipient,
+} from '../lib/mail';
+import './mail.css';
+
+// How often the page asks again while the platform applies the settings.
+export const APPLY_POLL_MS = 3000;
+
+// What was edited and not saved, kept while the admin is on another page of
+// the portal: coming back shows it again, as long as the saved settings are
+// still the ones it was typed over. The password is never kept, and a reload
+// or a sign-out forgets all of it.
+let kept: { base: Form; form: Form } | null = null;
+
+// The saved settings and the form over them.
+interface Edit {
+  base: Form;
+  form: Form;
+}
+
+// MailPage is the mail page (R.C3): the server and the sender, what is sent,
+// and who alerts go to, for admins. portal-api writes the settings into the
+// platform's resource, which the operator then applies, starting portal-api
+// again: until mail is ready the page asks again, and a request that fails
+// meanwhile changes nothing on the page.
+export function MailPage() {
+  const api = usePortalApi();
+  const auth = useAuth();
+  const [doc, setDoc] = useState<MailDoc | null>(null);
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [loadProblem, setLoadProblem] = useState<Problem | null>(null);
+  const [problems, setProblems] = useState<Problems>({});
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [testTo, setTestTo] = useState<string | null>(null);
+  const [lastTo, setLastTo] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const problemRef = useRef<HTMLDivElement>(null);
+  const tried = useRef(false);
+
+  const dirty = !!edit && changed(edit.base, edit.form);
+
+  // show takes an answer: the settings saved, and the form over them, which
+  // keeps what was edited and not saved.
+  const show = useCallback((next: MailDoc) => {
+    const base = formOf(next);
+    setDoc(next);
+    setEdit((cur) => {
+      if (cur && changed(cur.base, cur.form)) return cur;
+      const back = kept && JSON.stringify(kept.base) === JSON.stringify(base) ? kept.form : base;
+      return { base, form: back };
+    });
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoadProblem(null);
+    try {
+      show(await api<MailDoc>('/mail'));
+    } catch (e) {
+      setLoadProblem(problemOf(e));
+    }
+  }, [api, show]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Ask again until mail is ready. While portal-api starts again it may not
+  // answer: what the page shows stays.
+  const isApplying = !!doc && applying(doc);
+  useEffect(() => {
+    if (!isApplying) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      void api<MailDoc>('/mail')
+        .then((next) => live && show(next))
+        .catch(() => {});
+    }, APPLY_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [api, show, isApplying]);
+
+  useEffect(() => {
+    if (!edit) return;
+    const form = { ...edit.form, password: '' };
+    kept = changed(edit.base, form) ? { base: edit.base, form } : null;
+  }, [edit]);
+
+  // The browser asks before a reload or a close loses what isn't saved.
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [dirty]);
+
+  // A save that the page refused puts the focus on the first such field.
+  useEffect(() => {
+    if (!tried.current) return;
+    tried.current = false;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [problems]);
+
+  useEffect(() => {
+    if (problem) problemRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [problem]);
+
+  if (!doc || !edit) {
+    return (
+      <div className="mail">
+        <Heading level={1} chevron>
+          {words.title}
+        </Heading>
+        {loadProblem ? (
+          <EmptyState
+            illustration="error"
+            title={words.couldntLoad}
+            description={loadProblem.message}
+            actions={<Button onClick={() => void load()}>{words.tryAgain}</Button>}
+            details={loadProblem.detail}
+          />
+        ) : (
+          <MailLoading />
+        )}
+      </div>
+    );
+  }
+
+  const { form } = edit;
+  const readOnly = !doc.runByOperator;
+  const external = doc.identity === 'external';
+  const passwordKept = doc.passwordSet && !doc.secretMissing;
+
+  const set = (patch: Partial<Form>, ...fields: FieldName[]) => {
+    setEdit((cur) => cur && { base: cur.base, form: { ...cur.form, ...patch } });
+    if (fields.some((f) => problems[f])) {
+      setProblems((cur) => {
+        const next = { ...cur };
+        for (const f of fields) delete next[f];
+        return next;
+      });
+    }
+  };
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!edit || !dirty || busy || readOnly) return;
+    const sent = edit.form;
+    const mail = mailChanged(edit.base, sent);
+    const alerts = sent.alerts !== edit.base.alerts;
+    const found = mail ? problemsOf(sent, passwordKept) : {};
+    tried.current = true;
+    setProblems(found);
+    setProblem(null);
+    if (Object.keys(found).length) return;
+    setBusy(true);
+    let mailSaved = false;
+    try {
+      if (mail) {
+        await api('/mail', { method: 'PUT', body: JSON.stringify(bodyOf(sent)) });
+        mailSaved = true;
+      }
+      if (alerts) await api('/alerts/settings', { method: 'PATCH', body: JSON.stringify({ mail: sent.alerts }) });
+    } catch (err) {
+      setProblem(problemOf(err));
+      // The settings were taken and the switch wasn't: the switch alone is
+      // still to be saved.
+      if (mailSaved) setEdit({ base: { ...sent, password: '', alerts: edit.base.alerts }, form: { ...sent, password: '' } });
+      setBusy(false);
+      return;
+    }
+    toast(words.saved, { state: 'success' });
+    // What was sent is what is saved, and the password field empties. What was
+    // typed while the save was on its way stays.
+    const saved = { ...sent, password: '' };
+    setEdit((cur) => ({ base: saved, form: !cur || cur.form === sent ? saved : cur.form }));
+    setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
+    try {
+      show(await api<MailDoc>('/mail'));
+    } catch {
+      // portal-api is starting again: the page asks until it answers.
+    }
+    setBusy(false);
+  }
+
+  async function sendTest(to: string) {
+    setBusy(true);
+    setProblem(null);
+    setLastTo(to);
+    try {
+      const res = await api<{ to: string }>('/mail/test', { method: 'POST', body: JSON.stringify({ to }) });
+      toast(words.test.sent(res.to), { state: 'success' });
+    } catch (e) {
+      setProblem(problemOf(e));
+    }
+    setTestTo(null);
+    setBusy(false);
+  }
+
+  async function remove() {
+    setProblem(null);
+    setProblems({});
+    try {
+      await api('/mail', { method: 'DELETE' });
+    } catch (e) {
+      setProblem(problemOf(e));
+      return;
+    }
+    kept = null;
+    const gone = removedDoc(doc!);
+    setDoc(gone);
+    setEdit({ base: formOf(gone), form: formOf(gone) });
+    try {
+      show(await api<MailDoc>('/mail'));
+    } catch {
+      // portal-api is starting again: the form stands empty, as removed.
+    }
+  }
+
+  return (
+    <div className="mail">
+      <Heading level={1} chevron>
+        {words.title}
+      </Heading>
+
+      {readOnly && <Banner state="warning">{words.notByOperator}</Banner>}
+      {!doc.setUp && <Banner state="information">{external ? words.notSetUpExternal : words.notSetUp}</Banner>}
+      {doc.secretMissing && <Banner state="error">{words.secretMissing}</Banner>}
+
+      <form className="mail__form" ref={formRef} onSubmit={(e) => void save(e)} noValidate>
+        <section className="mail__part" aria-labelledby="mail-server">
+          <Heading level={2} id="mail-server">
+            {words.server}
+          </Heading>
+          <Field label={words.fields.host} hint={words.under.host} error={problems.host}>
+            <Input value={form.host} readOnly={readOnly} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ host: e.target.value }, 'host')} />
+          </Field>
+          <Field label={words.fields.port} error={problems.port} className="mail__port">
+            <Input value={form.port} readOnly={readOnly} inputMode="numeric" autoComplete="off" onChange={(e) => set({ port: e.target.value }, 'port')} />
+          </Field>
+          <Field label={words.fields.encryption} hint={form.encryption === 'starttls' && !external ? words.underStartTls : undefined}>
+            <Select
+              value={form.encryption}
+              disabled={readOnly}
+              onChange={(e) => set(withEncryption(form, e.target.value as Encryption), 'port')}
+              options={ENCRYPTIONS.map((value) => ({ value, label: words.encryption[value] }))}
+            />
+          </Field>
+          {form.encryption === 'none' && <Banner state="warning">{words.noEncryption}</Banner>}
+          <Field label={words.fields.user} hint={words.under.user}>
+            <Input value={form.user} readOnly={readOnly} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ user: e.target.value }, 'password')} />
+          </Field>
+          <Field
+            label={words.fields.password}
+            hint={readOnly ? undefined : passwordKept ? words.under.passwordKept : words.under.password}
+            error={problems.password}
+          >
+            {/* new-password: a browser must not put the admin's own password
+                here. Where nothing can be typed, the field says whether one
+                is kept. */}
+            <Input
+              type="password"
+              value={form.password}
+              readOnly={readOnly}
+              placeholder={readOnly && passwordKept ? words.kept : undefined}
+              autoComplete="new-password"
+              onChange={(e) => set({ password: e.target.value }, 'password')}
+            />
+          </Field>
+        </section>
+
+        <section className="mail__part" aria-labelledby="mail-sender">
+          <Heading level={2} id="mail-sender">
+            {words.sender}
+          </Heading>
+          <Field label={words.fields.from} error={problems.from}>
+            <Input type="email" value={form.from} readOnly={readOnly} spellCheck={false} autoComplete="off" onChange={(e) => set({ from: e.target.value }, 'from')} />
+          </Field>
+          <Field label={words.fields.fromName} error={problems.fromName}>
+            <Input value={form.fromName} readOnly={readOnly} autoComplete="off" onChange={(e) => set({ fromName: e.target.value }, 'fromName')} />
+          </Field>
+        </section>
+
+        <section className="mail__part" aria-labelledby="mail-sent">
+          <Heading level={2} id="mail-sent">
+            {words.sent}
+          </Heading>
+          <dl className="mail__sent">
+            <div className="mail__kind">
+              <dt>{words.invites.name}</dt>
+              <dd>{words.invites.text}</dd>
+            </div>
+            <div className="mail__kind">
+              <dt>{words.resets.name}</dt>
+              <dd>{external ? words.resets.external : words.resets.text}</dd>
+            </div>
+            <div className="mail__kind">
+              <dt>{words.alerts.name}</dt>
+              <dd>
+                <span>{words.alerts.text}</span>
+                <Switch label={words.mailAlerts} checked={form.alerts} disabled={readOnly} onChange={(e) => set({ alerts: e.target.checked })} />
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="mail__part mail__part--wide" aria-labelledby="mail-alerts">
+          <Heading level={2} id="mail-alerts">
+            {words.alertsGoTo}
+          </Heading>
+          {nobodyHasAnAddress(doc) && <Banner state="warning">{words.nobody}</Banner>}
+          {external && <Text as="p" variant="muted">{words.external}</Text>}
+          <Recipients rows={recipientsOf(doc)} />
+          {!external && (
+            <a className="mail__link" href={accountUrl(authority)} target="_blank" rel="noreferrer">
+              {words.changeAddress} <ExternalLink size={12} aria-hidden />
+            </a>
+          )}
+          <Field label={words.fields.further} hint={readOnly ? undefined : words.under.further} error={problems.further}>
+            <Textarea rows={3} value={form.further} readOnly={readOnly} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ further: e.target.value }, 'further')} />
+          </Field>
+        </section>
+
+        <div className="mail__foot">
+          <p className="mail__state" role="status">
+            {isApplying ? words.applying : doc.setUp && doc.ready ? words.ready : ''}
+          </p>
+          {problem && (
+            <div ref={problemRef}>
+              <Banner state="error" details={problem.detail}>
+                {problem.message}
+              </Banner>
+            </div>
+          )}
+          <div className="mail__buttons">
+            <Button type="submit" variant="primary" loading={busy && testTo === null} disabled={readOnly || !dirty || busy}>
+              {words.save}
+            </Button>
+            {/* The test mail goes with the saved settings, so none goes while others stand in the form. */}
+            <Button type="button" disabled={!doc.setUp || !doc.ready || dirty || busy} onClick={() => setTestTo(lastTo ?? testAddress(auth.user?.profile.email))}>
+              {words.sendTest}
+            </Button>
+            <Button type="button" variant="ghost" disabled={readOnly || busy || !(doc.setUp || doc.host || doc.passwordSet)} onClick={() => setRemoving(true)}>
+              {words.remove}
+            </Button>
+            {dirty && <span className="mail__unsaved">{words.unsaved}</span>}
+          </div>
+        </div>
+      </form>
+
+      {testTo !== null && <TestDialog to={testTo} busy={busy} onChange={setTestTo} onClose={() => setTestTo(null)} onSend={(to) => void sendTest(to)} />}
+      {removing && (
+        <ConfirmDialog
+          confirmation={{ title: words.removing.title, lines: [words.removing.text], confirm: words.removing.confirm, danger: true }}
+          onConfirm={remove}
+          onClose={() => setRemoving(false)}
+        />
+      )}
+      <Toaster />
+    </div>
+  );
+}
+
+function Recipients({ rows }: { rows: Recipient[] }) {
+  const columns: TableColumn<Recipient>[] = [
+    { key: 'who', header: words.who },
+    { key: 'address', header: words.address, render: (r) => r.address || <Text variant="dim">{r.address === null ? words.adminsUnread : words.noAddress}</Text> },
+  ];
+  if (!rows.length) return null;
+  return (
+    <div className="mail__table">
+      <Table columns={columns} rows={rows} rowKey={(r) => r.key} />
+    </div>
+  );
+}
+
+function TestDialog({ to, busy, onChange, onClose, onSend }: { to: string; busy: boolean; onChange: (to: string) => void; onClose: () => void; onSend: (to: string) => void }) {
+  // The dialog's own effect puts the focus on its first button. This one runs
+  // after it and takes it to the field; autoFocus would come before it, and
+  // the dialog would then give the focus back to the field that is gone.
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+  const send = () => {
+    if (to.trim() && !busy) onSend(to.trim());
+  };
+  return (
+    <Modal
+      open
+      width={480}
+      onClose={() => !busy && onClose()}
+      title={words.test.title}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+            {words.test.cancel}
+          </Button>
+          <Button size="sm" variant="primary" loading={busy} disabled={!to.trim()} onClick={send}>
+            {words.test.send}
+          </Button>
+        </>
+      }
+    >
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <Field label={words.test.to}>
+          <Input ref={input} type="email" value={to} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />
+        </Field>
+        {/* Enter sends, as the button does. */}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+// Nothing for 0.4 seconds, then grey blocks in the shape of the form.
+function MailLoading() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(true), QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="mail__loading">
+      <span className="nc-sr-only" role="status">
+        {shown ? words.loading : ''}
+      </span>
+      {shown && (
+        <div aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="mail__block">
+              <div />
+              <div />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
