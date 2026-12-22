@@ -2,11 +2,10 @@
 // it (section The person's page): the view people, a worklist whose row opens
 // a person's page; that page's account, rights and security tabs; add person;
 // the questions before what can't be undone; and the states. Against the
-// harness's mock, whose seeded people other tests only read; a test that
-// changes someone adds that person first.
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+// harness's mock, one of its own for each test; a test that changes someone
+// adds that person first and leaves the seeded ones as they are.
+import { expect, test, type APIRequestContext, type Page } from './test';
 
-const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
 const console_ = '/?view=shell&at=%2Fpeople';
 const at = (id: string, more = '') => `/?view=shell&at=%2Fpeople%2F${id}${more}`;
 
@@ -21,7 +20,7 @@ const field = (page: Page, label: string) => page.getByRole('tabpanel').getByLab
 const save = (page: Page) => button(page, 'save changes');
 const unsaved = (page: Page) => page.getByRole('tabpanel').getByText('unsaved changes', { exact: true });
 
-async function add(request: APIRequestContext, username: string, displayName: string, rest: { role?: string; maxRating?: number; [right: string]: unknown } = {}) {
+async function add(request: APIRequestContext, mock: string, username: string, displayName: string, rest: { role?: string; maxRating?: number; [right: string]: unknown } = {}) {
   const { role = 'user', maxRating, ...rights } = rest;
   const made = await request.post(`${mock}/api/portal/people`, { data: { username, displayName, role, maxRating } });
   expect(made.status()).toBe(201);
@@ -194,8 +193,8 @@ test('P.C3 add person asks name, username, role and cap, runs at once, and opens
   await expect(page.locator('.ppl-head__facts')).toContainText('nora');
 });
 
-test('P.C3 the account form: unsaved changes, cancel, and a save that asks nothing', async ({ page, request }) => {
-  const id = await add(request, 'ada', 'Ada');
+test('P.C3 the account form: unsaved changes, cancel, and a save that asks nothing', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
   await page.goto(at(id));
   await expect(h1(page)).toHaveText('Ada');
   await expect(field(page, 'Username')).toHaveValue('ada');
@@ -226,8 +225,8 @@ test('P.C3 the account form: unsaved changes, cancel, and a save that asks nothi
   await expect(unsaved(page)).toHaveCount(0);
 });
 
-test('P.C3 the rights form sets the five limits, the libraries with the pointer, and the list says them', async ({ page, request }) => {
-  const id = await add(request, 'ben', 'Ben');
+test('P.C3 the rights form sets the five limits, the libraries with the pointer, and the list says them', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ben', 'Ben');
   await page.goto(at(id, '%3Ftab%3Drights'));
   await expect(tab(page, 'rights')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('None chosen: every library, and each one added later.', { exact: true })).toBeVisible();
@@ -272,8 +271,8 @@ test('P.C3 an admin has no limits: the five fields are off under a banner', asyn
   await expect(toast(page, 'No changes to save')).toBeVisible();
 });
 
-test('P.C3 libraries are not shown while the catalog has one, or none yet', async ({ page, request }) => {
-  const id = await add(request, 'cleo', 'Cleo');
+test('P.C3 libraries are not shown while the catalog has one, or none yet', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'cleo', 'Cleo');
   for (const some of ['one', 'none']) {
     await page.goto(`${at(id, '%3Ftab%3Drights')}&libraries=${some}`);
     await expect(field(page, 'Rating cap')).toBeVisible();
@@ -281,8 +280,8 @@ test('P.C3 libraries are not shown while the catalog has one, or none yet', asyn
   }
 });
 
-test('P.C3 a change that stopped part way shows what stands now and is sent again', async ({ page, request }) => {
-  const id = await add(request, 'dora', 'Dora', { maxRating: 12 });
+test('P.C3 a change that stopped part way shows what stands now and is sent again', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'dora', 'Dora', { maxRating: 12 });
   await page.goto(`${at(id)}&change=stops`);
   await expect(h1(page)).toHaveText('Dora');
   await field(page, 'Role').selectOption('admin');
@@ -304,8 +303,8 @@ test('P.C3 a change that stopped part way shows what stands now and is sent agai
   expect(sent).toEqual([{ role: 'admin', maxRating: null }, { maxRating: null }]);
 });
 
-test('P.C3 switch off asks first, switch on runs at once', async ({ page, request }) => {
-  const id = await add(request, 'emil', 'Emil');
+test('P.C3 switch off asks first, switch on runs at once', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'emil', 'Emil');
   await page.goto(at(id));
   await button(page, 'switch off').click();
   const question = dialog(page);
@@ -332,8 +331,8 @@ test('P.C3 switch off asks first, switch on runs at once', async ({ page, reques
   await expect(page.locator('.ppl-head__facts')).toContainText('enabled');
 });
 
-test('P.C3 new invite link asks first and shows the link, from the actions and from the security tab', async ({ page, request }) => {
-  const id = await add(request, 'fina', 'Fina');
+test('P.C3 new invite link asks first and shows the link, from the actions and from the security tab', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'fina', 'Fina');
   await page.goto(at(id, '%3Ftab%3Dsecurity'));
   await expect(page.getByRole('heading', { level: 2, name: 'password' })).toBeVisible();
   await expect(page.getByText('A new invite link lets Fina choose a new password. The old one works until then.', { exact: true })).toBeVisible();
@@ -349,8 +348,8 @@ test('P.C3 new invite link asks first and shows the link, from the actions and f
   }
 });
 
-test('P.C3 delete asks first, and leads back to the list', async ({ page, request }) => {
-  const id = await add(request, 'gus', 'Gus');
+test('P.C3 delete asks first, and leads back to the list', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'gus', 'Gus');
   await page.goto(at(id));
   await button(page, 'delete').click();
   await expect(dialog(page).getByRole('heading')).toHaveText('delete Gus?');
