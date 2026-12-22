@@ -233,6 +233,13 @@ export function hasMore(shown: number, lastPage: number, titles: number): boolea
   return lastPage >= PAGE && shown < titles;
 }
 
+// keptLibrary is a read as the page shows it after what it had: one of which
+// the catalog's part alone failed keeps the library's figures, under
+// libraryError.
+export function keptLibrary(before: StorageDoc | null, next: StorageDoc): StorageDoc {
+  return next.libraryError && before?.library ? { ...next, library: before.library, otherBytes: before.otherBytes } : next;
+}
+
 // ─── a measuring asked for ──────────────────────────────────────────────────
 
 // How often the page asks while it waits for a measuring, and for how long.

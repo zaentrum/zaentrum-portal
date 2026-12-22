@@ -11,6 +11,7 @@ import {
   MEASURE_POLL_MS,
   PAGE,
   hasMore,
+  keptLibrary,
   kindWord,
   libraryRows,
   moreTitles,
@@ -81,10 +82,11 @@ function Storage() {
       if (nth !== reads.current) return;
       setLoadProblem(null);
       setMoreProblem(null);
-      setDoc(next);
+      // A catalog that did not answer this time leaves what it said before.
+      setDoc((cur) => keptLibrary(cur, next));
       // Further pages that were shown stay: these titles are the first alone.
       setShown((cur) =>
-        !next.libraryError && cur.titles.length > PAGE && next.largest.length === PAGE
+        next.libraryError || (cur.titles.length > PAGE && next.largest.length === PAGE)
           ? cur
           : { titles: next.largest, lastPage: next.largest.length },
       );
@@ -221,7 +223,7 @@ function Storage() {
           ) : (
             <Banner state="warning">{words.notRun}</Banner>
           )}
-          {doc.libraryError ? (
+          {doc.libraryError && (
             <Banner
               state="error"
               actions={
@@ -232,11 +234,10 @@ function Storage() {
             >
               {doc.libraryError}
             </Banner>
-          ) : (
-            <Library doc={doc} />
           )}
+          {doc.library && <Library doc={doc} />}
           {doc.databases.length > 0 && <Databases rows={doc.databases} />}
-          {!doc.libraryError && doc.library && (
+          {doc.library && (
             <Largest
               shown={shown}
               titles={doc.library.titles}
