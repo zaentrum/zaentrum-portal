@@ -76,7 +76,8 @@ in the place of `{id}` these routes take `username:` and a username, as
 `/api/portal/people/username:mia`; a value without that start is an id. from a terminal
 the page's work is `zae portal people`, `people add`, `people invite`, `people set` and
 `people remove`: portal-api declares them in its capability descriptor
-(`server/internal/api/peoplecommands.go`).
+(`server/internal/api/peoplecommands.go`). `people set` sends as `ifRole` the role its
+question showed, so a change is not made once the person has another.
 
 "admin" is the rule of every console: the admin role on a token of the portal's own
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched

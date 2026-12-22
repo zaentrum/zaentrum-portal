@@ -98,9 +98,11 @@ func peopleCommands() []Command {
 			Method: http.MethodPatch, Path: one, Role: "admin",
 			Params: []Param{username, name, role, newRating, newEmail, in("enabled", "bool", "false switches the account off"),
 				libraries, downloads, height, streams},
+			// ifRole: the role the question showed. A change typed for one role
+			// is not made once the person has the other.
 			Body: raw(`{"displayName": "{name}", "role": "{role}", "maxRating": "{ratingCap}", "email": "{email}",
 				"enabled": "{enabled}", "onlyLibraries": "{libraries}", "downloads": "{downloads}",
-				"maxHeight": "{maxHeight}", "maxStreams": "{maxStreams}"}`),
+				"maxHeight": "{maxHeight}", "maxStreams": "{maxStreams}", "ifRole": "{plan.role}"}`),
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"sections": [{"title": "now", "fields": [
 				{"label": "name", "path": "displayName"}, {"label": "role", "path": "role"},
 				{"label": "rating cap", "path": "maxRating", "values": {` + strings.Join(caps, ", ") + `}},

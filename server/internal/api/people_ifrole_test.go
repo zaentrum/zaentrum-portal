@@ -66,6 +66,36 @@ func TestPC3TheRoleOfAConditionIsOneOfTheTwo(t *testing.T) {
 	}
 }
 
+// `zae portal people set` (P.C17) reads the person for its question and sends
+// the role it showed with the change, so that a change typed for one role is
+// not made once the person has the other.
+func TestPC3PeopleSetSendsTheRoleItsQuestionShowed(t *testing.T) {
+	var body map[string]string
+	for _, c := range ownDescriptor().Commands {
+		if c.Name == "people set" {
+			if err := json.Unmarshal(c.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// {plan.role}: zae fills it from the answer of the command's plan.
+	if body["ifRole"] != "{plan.role}" {
+		t.Fatalf("set's body has the role its plan read: %q", body["ifRole"])
+	}
+
+	e, id := newCappedAdmin(t)
+	const byLukas = "/api/portal/people/username:lukas"
+	shown := decodeAs[personView](t, e.do(adminCLI, http.MethodGet, byLukas, nil)).Role
+	// Between the question and the answer to it, another admin demotes him.
+	if rec := e.patch(adminPortal, id, map[string]any{"role": "user"}); rec.Code != http.StatusOK {
+		t.Fatalf("demoted: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do(adminCLI, http.MethodPatch, byLukas, map[string]any{"maxRating": nil, "ifRole": shown})
+	if shown != "admin" || rec.Code != http.StatusConflict || e.attrs(id) != capped {
+		t.Errorf("shown %q, then: %d %s, %s", shown, rec.Code, rec.Body, e.attrs(id))
+	}
+}
+
 // The role is read where the change is made: one that waited for a demotion
 // under way meets the role the demotion left.
 func TestPC3AChangeThatWaitedForADemotion(t *testing.T) {
