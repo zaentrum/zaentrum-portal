@@ -1414,3 +1414,21 @@ test('P.C3 an invite link that a newer one has replaced is not offered when its 
   await page.waitForLoadState('networkidle');
   await expect(dialog(page)).toHaveCount(0);
 });
+
+test('P.C3 what is being saved is not let go when the list is read meanwhile', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  const release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  await nameOf(page).fill('Ada King');
+  await save(page).click();
+  await request.patch(`${mock}/api/portal/people/${id}`, { data: { displayName: 'Ada Other' } });
+  // A new invite link reads the list again.
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(h1(page)).toHaveText('Ada Other');
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await release();
+  await expect(h1(page)).toHaveText('Ada King');
+  await expect(unsaved(page)).toHaveCount(0);
+});
