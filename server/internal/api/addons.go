@@ -1066,6 +1066,17 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The space it brings, if it brings one, is held to the registry's rules
+	// for spaces (H.C12), at a check as at an install.
+	switch why, err := a.addonSpaceRefusal(ctx, plan.Space); {
+	case err != nil:
+		serverError(w, err)
+		return
+	case why != "":
+		http.Error(w, why, http.StatusUnprocessableEntity)
+		return
+	}
+
 	// What it would add, for a check: decided as an install would, over what
 	// the registry holds. An install answers what the store decided.
 	var before []model.AddonContribution

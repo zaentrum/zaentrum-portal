@@ -418,6 +418,7 @@ func TestH_C20TheDeclaredBodiesAreTakenByTheirRoutes(t *testing.T) {
 		{"tiles add", "new.all", all}, {"tiles add", "new.least", required},
 	} {
 		e := registryEnv(t)
+		delete(e.store.spaces, "ops") // room for a space (H.C12)
 		cmd := declared[c.name]
 		b := body(cmd, c.given, with(c.key))
 		if rec := e.do(adminPortal, cmd.Method, portalServiceBase+cmd.Path, b); rec.Code != http.StatusOK {

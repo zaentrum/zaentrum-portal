@@ -42,6 +42,11 @@ routes:
 | `DELETE` of the same | as `PATCH` | removes the row |
 | `GET /api/portal/notices` | admin | each addon's notices, counted; `?addon=` one addon's |
 
+the registry takes four spaces at most, settings being the fifth on the home page, each
+named with one word of eight letters at most, also for a space an addon's manifest brings.
+spaces and names kept from before stay: an addon's update whose longer title would rename
+its space keeps the stored title.
+
 `zae` has no `slots add`, and `slots set` takes no address: the specification names the
 flag `--url` for it, which `zae` takes the instance's address with.
 
