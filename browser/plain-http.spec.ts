@@ -6,7 +6,7 @@
 // harness's mock. The stand-in checks the sign-in's check value (PKCE) as the
 // identity provider does.
 import { createHash } from 'node:crypto';
-import { expect, test, type Page } from './test';
+import { expect, outlasting, test, type Page, type Route } from './test';
 
 const app = `http://localhost:${Number(process.env.BROWSER_APP_PORT) || 8893}`;
 
@@ -21,7 +21,7 @@ const jwt = (claims: object) =>
 async function serveAs(page: Page, origin: string, mock: string) {
   const asked: string[] = [];
   const signIn = { challenge: '', method: '', checked: false };
-  await page.route(`${origin}/**`, async (route) => {
+  const answer = async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
     asked.push(url.pathname);
@@ -58,12 +58,10 @@ async function serveAs(page: Page, origin: string, mock: string) {
       headers: { ...request.headers(), host: new URL(from).host },
     });
     return route.fulfill({ response });
-  });
+  };
+  await page.route(`${origin}/**`, outlasting(answer));
   return { asked, signIn };
 }
-
-// A request still being answered when a test ends is no failure of the test.
-test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 test('N.C4 at a home address on plain http the portal signs in, with its own SHA-256 for the check value', async ({ page, mock }) => {
   const { signIn } = await serveAs(page, HOME, mock);

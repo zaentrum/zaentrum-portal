@@ -1,7 +1,7 @@
 // The backups page's questions, for the tests that say how the platform stands
 // while the page asks (R.C15).
 import type { Request } from '@playwright/test';
-import { expect, type Page, type Route } from './test';
+import { expect, outlasting, type Page, type Route } from './test';
 
 const DOC = '**/api/portal/backups';
 
@@ -16,12 +16,15 @@ export async function platform(page: Page) {
   };
   page.on('requestfinished', over);
   page.on('requestfailed', over);
-  await page.route(DOC, (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    mine.add(route.request());
-    state.asked++;
-    return state.stands(route);
-  });
+  await page.route(
+    DOC,
+    outlasting((route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      mine.add(route.request());
+      state.asked++;
+      return state.stands(route);
+    }),
+  );
   return state;
 }
 

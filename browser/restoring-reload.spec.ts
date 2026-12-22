@@ -5,7 +5,7 @@
 // token has run out. Every request is answered here: portal-api by the
 // harness's mock.
 import { platform, tick } from './asked';
-import { expect, test, type Page, type Route } from './test';
+import { expect, outlasting, test, type Page, type Route } from './test';
 
 const app = `http://localhost:${Number(process.env.BROWSER_APP_PORT) || 8893}`;
 const issuer = 'https://id.example.org/realms/media';
@@ -19,16 +19,20 @@ async function serve(page: Page, mock: string) {
   const up = { config: true, signIn: true, api: true };
   const stopped = (route: Route) => route.fulfill({ status: 503, body: 'Service Unavailable' });
   const cors = { 'access-control-allow-origin': app };
-  await page.route(`${app}/api/config`, (route) =>
-    up.config ? route.fulfill({ json: { oidcIssuer: issuer, oidcClientId: { portal: 'portal-web' } } }) : stopped(route),
+  await page.route(
+    `${app}/api/config`,
+    outlasting((route) => (up.config ? route.fulfill({ json: { oidcIssuer: issuer, oidcClientId: { portal: 'portal-web' } } }) : stopped(route))),
   );
-  await page.route(`${app}/api/portal/**`, async (route) => {
-    if (!up.api) return stopped(route);
-    const url = new URL(route.request().url());
-    const headers = { ...route.request().headers(), host: new URL(mock).host };
-    return route.fulfill({ response: await route.fetch({ url: mock + url.pathname + url.search, headers }) });
-  });
-  await page.route('https://id.example.org/**', (route) => {
+  await page.route(
+    `${app}/api/portal/**`,
+    outlasting(async (route) => {
+      if (!up.api) return stopped(route);
+      const url = new URL(route.request().url());
+      const headers = { ...route.request().headers(), host: new URL(mock).host };
+      return route.fulfill({ response: await route.fetch({ url: mock + url.pathname + url.search, headers }) });
+    }),
+  );
+  const signInService = (route: Route) => {
     if (!up.signIn) return route.abort();
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/.well-known/openid-configuration')) {
@@ -51,7 +55,8 @@ async function serve(page: Page, mock: string) {
       headers: cors,
       json: { access_token: jwt(claims), id_token: jwt(claims), refresh_token: 'one', token_type: 'Bearer', expires_in: 3600, scope: 'openid profile email' },
     });
-  });
+  };
+  await page.route('https://id.example.org/**', outlasting(signInService));
   return up;
 }
 
@@ -64,9 +69,6 @@ const expire = (page: Page) =>
       localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), expires_at: 1 }));
     }
   });
-
-// A request still being answered when a test ends is no failure of the test.
-test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 test('R.C15 a page loaded again with the sign-in service and its configuration stopped shows the restoring page, and signs in where it did', async ({ page, mock }) => {
   await page.clock.install();

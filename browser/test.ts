@@ -7,11 +7,24 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { test as base } from '@playwright/test';
+import { test as base, type Route } from '@playwright/test';
 
 export { expect, type APIRequestContext, type BrowserContext, type Page, type Route } from '@playwright/test';
 
 const server = fileURLToPath(new URL('../harness/mock-server.mjs', import.meta.url));
+
+// outlasting wraps a route handler that may still be at work when its test ends,
+// as one that fetches may: what it fails with then, the page being gone, is no
+// failure of the test, and anything else it throws still is. So a test unroutes
+// nothing at its end: that asks the browser for a change and waits for it, and
+// no answer may come while the page is on its way elsewhere.
+export const outlasting = (handler: (route: Route) => unknown) => async (route: Route) => {
+  try {
+    await handler(route);
+  } catch (error) {
+    if (!/Test ended|has been closed|context disposed/.test(String(error))) throw error;
+  }
+};
 
 export const test = base.extend<{ mock: string }>({
   // mock: where this test's mock answers, for what a test asks of it itself.
