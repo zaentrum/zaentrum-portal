@@ -110,13 +110,16 @@ portal-api asks chino-api to undo its deletion — `DELETE
 /api/v1/admin/accounts/{sub}/deleted?deletion=…`, with the value chino-api's answer
 named, the admin's bearer and the token — within 10 seconds of its own, also where
 the admin has gone before the answer: the person, who keeps their account, writes
-again at once, and their data stays deleted. it is asked only where the realm shows
-the account still there: nothing is asked where chino-api named no deletion, as one
-from before it named them answers, where the realm says the account is gone after
-all, or where the look at the realm fails and cannot tell; then chino-api keeps the
-deletion. chino-api's `409` `deletion_not_kept` is nothing to undo; portal-api's log
-says what became of the look and the undo. where the account stays and the undo is
-not asked for or fails, the person cannot write to chino-api for up to an hour.
+again at once, and their data stays deleted. nothing is asked where chino-api named no
+deletion, as one from before it named them answers, or where the realm says the account
+is gone after all: it answers that it has no such user (`404` `User not found`) and a
+read of the realm's users answers too. where the look cannot tell, the undo is asked all
+the same, so that an account that is there is not kept from writing. an account that was
+deleted after all then keeps no deletion at chino-api: a token of it still valid can
+write there until it expires, and what it writes stays. chino-api's `409`
+`deletion_not_kept` is nothing to undo; portal-api's log says what became of the look and
+the undo. where the account stays and the undo fails, the person cannot write to
+chino-api for up to an hour.
 
 chino-api keeps the account's code through an admin's deletion, as the account may stay.
 once the identity provider has deleted the account, portal-api has chino-api clear the
@@ -131,9 +134,11 @@ answers too; after any other answer the id stays open. an account it has is neve
 and its id is dropped ten minutes after the deletion began. a failure that may be one
 account's alone holds up no other. a run over the open ids stops at one that would meet the
 next account too (no answer, `401`, `403`, `429`, `502`, `503`, `504`): the next run is a
-minute later at the earliest, and tries the account that failed last. a chino-api older
-than the account lock (`404`) keeps no codes, and the id is dropped. a person's own
-deletion opens none: chino-api deletes their code with their data.
+minute later at the earliest, and tries the account that failed last. a `404` of the lock
+route is taken for a chino-api older than the account lock, which keeps no codes, only
+where `GET /api/config` answers at the same address with chino-api's configuration, read
+once in a run: then the id is dropped, else it stays open and the run stops. a person's
+own deletion opens none: chino-api deletes their code with their data.
 
 configuration: `PORTAL_PEOPLE_KEYCLOAK_URL` (in-cluster, e.g. `http://keycloak:80/auth`),
 `PORTAL_PEOPLE_REALM`, `PORTAL_PEOPLE_CLIENT_ID`, `PORTAL_PEOPLE_CLIENT_SECRET`,

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -822,11 +823,31 @@ func TestNoUndoWhereNothingIsToUndo(t *testing.T) {
 	}
 }
 
-// After the account's deletion failed, the realm is looked at first, and only
-// an account it shows still there gets the undo. One gone after all — the
-// answer to its deletion lost — gets none, and nor does one where the look
-// fails and cannot tell: chino-api keeps the deletion, and the log says so.
+// After the account's deletion failed, the realm is looked at first. Only one
+// it shows gone after all — the answer to its deletion lost — gets no undo.
+// An account still there gets it, and so does one the look cannot tell of,
+// which may be there: the log says which.
 func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
+	// cannotTell fails the deletion and leaves the account, and answers every
+	// look after it with status and body.
+	cannotTell := func(status int, body string) func(*peopleEnv, *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
+		return func(_ *peopleEnv, deleted *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
+			return func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case r.Method == http.MethodDelete:
+					deleted.Store(true)
+					w.WriteHeader(http.StatusInternalServerError)
+				case deleted.Load():
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, body)
+				default:
+					return false
+				}
+				return true
+			}
+		}
+	}
+	const asked = "chino-api is asked to undo its deletion of their data"
 	for _, c := range []struct {
 		name   string
 		answer func(e *peopleEnv, deleted *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool
@@ -855,21 +876,12 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 					return true
 				}
 			}},
-		{name: "the look fails", log: "could not tell whether the account {id} is gone (keycloak answered 503): chino-api keeps its deletion",
-			answer: func(_ *peopleEnv, deleted *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
-				return func(w http.ResponseWriter, r *http.Request) bool {
-					switch {
-					case r.Method == http.MethodDelete:
-						deleted.Store(true)
-						w.WriteHeader(http.StatusInternalServerError)
-					case deleted.Load():
-						w.WriteHeader(http.StatusServiceUnavailable)
-					default:
-						return false
-					}
-					return true
-				}
-			}},
+		{name: "the look fails", undos: 1, answer: cannotTell(http.StatusServiceUnavailable, ""),
+			log: "could not tell whether the account {id} is gone (keycloak answered 503): " + asked},
+		{name: "an empty 404", undos: 1, answer: cannotTell(http.StatusNotFound, ""), log: asked},
+		{name: "a 404 page", undos: 1, answer: cannotTell(http.StatusNotFound, "<html>404 Not Found</html>"), log: asked},
+		{name: "no such realm", undos: 1, log: asked,
+			answer: cannotTell(http.StatusNotFound, `{"error":"Realm not found.  Did you type in a bad URL?"}`)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newPeopleEnv(t)

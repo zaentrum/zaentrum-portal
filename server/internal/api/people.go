@@ -494,13 +494,15 @@ const (
 // the value its answer named, with the admin's bearer and the deletion token
 // — so that the person, who keeps their account, writes again at once and
 // not after an hour. It runs apart from the request, which neither ends nor
-// cancels it. It is asked only where the realm shows the account still
-// there. Nothing is asked where chino-api named no deletion, as a chino-api
-// from before it named them answers, where the realm says the account is
-// gone after all, or where the look fails and cannot tell: then chino-api
-// keeps the deletion, and a bearer of the account still valid writes nothing.
-// It logs what became of the look and the undo; the admin's answer is the
-// failure either way.
+// cancels it. Nothing is asked where chino-api named no deletion, as a
+// chino-api from before it named them answers, or where the realm says the
+// account is gone after all (keycloak.Client.Has): then chino-api keeps the
+// deletion, and a bearer of the account still valid writes nothing. Where the
+// look cannot tell, the undo is asked: the account may be there, and is not
+// to be kept from writing. One that was deleted after all can then write with
+// a bearer still valid, until that expires, and what it writes stays at
+// chino-api. It logs what became of the look and the undo; the admin's answer
+// is the failure either way.
 func (a *API) undoDataDeletion(r *http.Request, id, deletion string) {
 	if deletion == "" {
 		log.Printf("people: chino-api named no deletion of the data of the account %s: nothing to undo", id)
@@ -508,14 +510,13 @@ func (a *API) undoDataDeletion(r *http.Request, id, deletion string) {
 	}
 	detached := context.WithoutCancel(r.Context())
 	look, cancel := context.WithTimeout(detached, accountLookTimeout)
-	_, err := a.people.Keycloak().User(look, id)
+	there, err := a.people.Keycloak().Has(look, id)
 	cancel()
 	switch {
-	case errors.Is(err, keycloak.ErrNotFound):
-		log.Printf("people: the account %s is gone after all: chino-api keeps its deletion of their data", id)
-		return
 	case err != nil:
-		log.Printf("people: could not tell whether the account %s is gone (%v): chino-api keeps its deletion of their data, and an account that stays cannot write there for up to an hour", id, err)
+		log.Printf("people: could not tell whether the account %s is gone (%v): chino-api is asked to undo its deletion of their data, as the account may stay", id, err)
+	case !there:
+		log.Printf("people: the account %s is gone after all: chino-api keeps its deletion of their data", id)
 		return
 	}
 	undo, cancel := context.WithTimeout(detached, undoTimeout)
