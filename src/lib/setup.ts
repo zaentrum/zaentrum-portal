@@ -108,6 +108,10 @@ export const DOCS_FIRST_RUN = `${DOCS}#first-run`;
 export const DOCS_ADMIN_CONSOLE = `${DOCS}#the-admin-console`;
 export const TMDB_KEYS = 'https://www.themoviedb.org/settings/api';
 
+// The line the checklist ends with (R.C16, spec/portal/operations.md, section
+// Moving to another machine), and its button, which opens the backups page.
+export const MOVING = { line: 'Moving from another machine?', button: 'restore from a backup', route: '/backups' } as const;
+
 // ─── the card ────────────────────────────────────────────────────────────────
 
 // showChecklist: the launchpad shows the card to an admin until setup is

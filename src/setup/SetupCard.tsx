@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Card, Input, Spinner, Text } from '@nalet/design-system';
 import { Check, ExternalLink, KeyRound, Power, ScanSearch, Server } from 'lucide-react';
 import { usePortalApi } from '../lib/api';
@@ -9,6 +9,7 @@ import {
   DOCS,
   DOCS_ADMIN_CONSOLE,
   DOCS_FIRST_RUN,
+  MOVING,
   STEPS,
   TMDB_KEYS,
   completeConfirmation,
@@ -53,6 +54,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // console's do.
 export function SetupCard({ isAdmin }: { isAdmin: boolean }) {
   const api = usePortalApi();
+  const navigate = useNavigate();
   // The record says whether to show the card at all: null is open, a record
   // is done, undefined is a portal-api without setup (or one that refused).
   const [record, setRecord] = useState<SetupCompletion | null | undefined>(undefined);
@@ -230,6 +232,14 @@ export function SetupCard({ isAdmin }: { isAdmin: boolean }) {
           })}
         </ol>
       )}
+      <div className="setup__moving">
+        <Text as="p" variant="muted" className="setup__text">
+          {MOVING.line}
+        </Text>
+        <Button size="sm" onClick={() => navigate(MOVING.route)}>
+          {MOVING.button}
+        </Button>
+      </div>
       {pending && <ConfirmDialog confirmation={pending.confirmation} onConfirm={pending.run} onClose={() => setPending(null)} />}
     </Card>
   );
