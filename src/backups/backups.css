@@ -156,6 +156,11 @@
   margin: 0;
 }
 
+/* the restoring page where nobody is signed in: there is no shell around it */
+.bkp-alone {
+  padding: var(--s-6, 24px);
+}
+
 /* loading: the page's shape, holding still */
 .bkp__loading > div {
   display: flex;

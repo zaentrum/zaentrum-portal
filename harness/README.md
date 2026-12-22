@@ -33,7 +33,10 @@ address the page asked to return to, as a sign-in that succeeds does; with
 can't be reached, until `window.harnessSignIn` is set to `'reachable'`; with
 `?signin=away` the sign-in page is never answered, and the promise resolves on
 `pageshow`, as after the browser's Back. `window.harnessSignInAs('…')` signs in
-another user without the page loading anew.
+another user without the page loading anew. `?session=none` plays a page that
+holds no sign-in and `?session=expired` one whose access token has run out;
+either way a renewal that is asked for fails, until `window.harnessSilent` is
+set to `'renews'`.
 `federation-stub.ts` stands in for the federation plugin in `?view=app`.
 The component, its CSS and the design system are all the real ones.
 

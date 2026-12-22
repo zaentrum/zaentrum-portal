@@ -161,6 +161,136 @@ for (const [status, still] of [
   });
 }
 
+const DOWN_TEXT = 'The platform is down while its databases are set back. This takes a few minutes.';
+const KEEP_TEXT = 'Keep this page open, or come back later.';
+const ENDED_TEXT = 'The restore has ended. Sign in to see how it went.';
+const failed = (page: Page) => page.getByText(/sign-in failed/);
+// Shown on the restoring page: a screen reader's region says it too.
+const shown = (page: Page, text: string) => page.locator('.bkp--restoring').getByText(text);
+const signIn = (page: Page) => page.getByRole('button', { name: 'sign in' });
+const down = (route: Route) => route.fulfill({ status: 503, body: 'Service Unavailable' });
+
+// loaded is the backups page loaded again while a restore is followed, with no
+// sign-in it can use and the platform down.
+async function loaded(page: Page, query: string) {
+  await page.addInitScript((key) => {
+    if (sessionStorage.getItem('test.loaded')) return;
+    sessionStorage.setItem('test.loaded', '1');
+    sessionStorage.setItem(key, '2026-11-20T00-00-05Z#mine');
+  }, KEPT);
+  await page.route('**/api/portal/**', down);
+  await page.goto(`/?view=app&at=%2Fbackups&${query}`);
+}
+
+for (const [how, query] of [
+  ['a sign-in that has run out', 'session=expired'],
+  ['no sign-in', 'session=none'],
+] as const) {
+  test(`R.C15 loaded again with ${how} and no sign-in service, the restoring page stays`, async ({ page }) => {
+    await page.clock.install();
+    const signIns: string[] = [];
+    page.on('console', (m) => m.text().startsWith('harness: signin') && signIns.push(m.text()));
+    await loaded(page, `${query}&signin=unreachable`);
+    await expect(title(page)).toHaveText('restoring');
+    await page.clock.runFor(1_000);
+    await expect(title(page)).toHaveText('restoring');
+    await expect(failed(page)).toHaveCount(0);
+    // Nobody is sent to sign in while it restores.
+    expect(signIns).toEqual([]);
+
+    // portal-api is back and takes no sign-in of before; the sign-in service too.
+    await page.unroute('**/api/portal/**', down);
+    const state = await asking(page);
+    await page.route(DISCOVERY, (route) => route.fulfill({ json: {} }));
+    state.stands = down;
+    await tick(page, state);
+    await expect(shown(page, DOWN_TEXT)).toBeVisible();
+    state.stands = unsigned;
+    await tick(page, state);
+    await expect(signIn(page)).toBeVisible();
+    await expect(shown(page, ENDED_TEXT)).toBeVisible();
+    // A renewal was tried first; it failed, and is not said as a failed sign-in.
+    expect(signIns).toContain('harness: signinSilent');
+    await expect(failed(page)).toHaveCount(0);
+    // Signing in that fails leaves the page.
+    await signIn(page).click();
+    await page.clock.runFor(1_000);
+    await expect(page.getByText("Can't reach the server.")).toBeVisible();
+    await expect(failed(page)).toHaveCount(0);
+  });
+}
+
+test('R.C15 loaded again with a sign-in that has run out while the restore waits, it is renewed and the restoring page stays', async ({ page, mock }) => {
+  await page.clock.install();
+  const doc = await (await page.request.get(`${mock}/api/portal/backups`)).json();
+  const state = await asking(page);
+  state.stands = unsigned;
+  await page.addInitScript((key) => {
+    window.harnessSilent = 'renews';
+    sessionStorage.setItem(key, '2026-11-20T00-00-05Z#mine');
+  }, KEPT);
+  await page.goto('/?view=app&at=%2Fbackups&session=expired');
+  await expect(title(page)).toHaveText('restoring');
+  await tick(page, state);
+  state.stands = says({ ...doc, restoreAsked: '2026-11-20T00-00-05Z#mine' });
+  // Signed in again: the page stands in the shell, and still follows.
+  await expect(page.getByRole('link', { name: /zaentrum/ }).first()).toBeVisible();
+  await tick(page, state);
+  await expect(title(page)).toHaveText('restoring');
+  await expect(signIn(page)).toHaveCount(0);
+  await expect(shown(page, ENDED_TEXT)).toHaveCount(0);
+  await expect(shown(page, DOWN_TEXT)).toHaveCount(0);
+});
+
+test('R.C15 a token that ran out while the restore only waits is renewed, not taken for its end', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  await page.evaluate(() => (window.harnessSilent = 'renews'));
+  state.stands = unsigned;
+  await tick(page, state);
+  state.stands = says({ ...doc, restoreAsked: request });
+  await tick(page, state);
+  await expect(title(page)).toHaveText('restoring');
+  await expect(signIn(page)).toHaveCount(0);
+  await expect(shown(page, ENDED_TEXT)).toHaveCount(0);
+});
+
+test('R.C15 a sign-in that cannot be renewed, with the platform never seen away, offers sign in without saying it has ended', async ({ page, mock }) => {
+  await page.clock.install();
+  const { state } = await platform(page, mock);
+  await open(page);
+  await restore(page);
+  state.stands = unsigned;
+  await tick(page, state);
+  await expect(signIn(page)).toBeVisible();
+  await expect(shown(page, ENDED_TEXT)).toHaveCount(0);
+  await expect(shown(page, DOWN_TEXT)).toHaveCount(0);
+});
+
+test('R.C15 while the restore only waits, the platform is not said to be down', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  await expect(shown(page, KEEP_TEXT)).toBeVisible();
+  state.stands = says({ ...doc, restoreAsked: request });
+  await tick(page, state);
+  await tick(page, state);
+  await expect(title(page)).toHaveText('restoring');
+  await expect(shown(page, DOWN_TEXT)).toHaveCount(0);
+  await page.clock.runFor(500);
+  await expect(page.locator('.bkp__said')).toHaveText(KEEP_TEXT);
+
+  // The operator has taken it: it is down, and said to be.
+  state.stands = says({ ...doc, restore: { request, result: 'Stopping' } });
+  await tick(page, state);
+  await expect(shown(page, DOWN_TEXT)).toBeVisible();
+  await page.clock.runFor(500);
+  await expect(page.locator('.bkp__said')).toHaveText(`${DOWN_TEXT} ${KEEP_TEXT}`);
+});
+
 // Home by the top bar, and back to the backups page by its tile.
 const leave = (page: Page) => page.getByRole('link', { name: /zaentrum/ }).first().click();
 async function back(page: Page) {

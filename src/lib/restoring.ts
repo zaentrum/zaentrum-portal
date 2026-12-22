@@ -9,9 +9,17 @@ import type { SignInState } from './signIn.ts';
 export interface Following {
   // request: the value portal-api answered, or the one the status names.
   request: string;
-  // ended: portal-api answered again; only signing in is left.
+  // ended: only signing in is left. unsure: nothing says the restore has
+  // ended: the sign-in is not taken, and cannot be renewed.
   ended: boolean;
+  unsure: boolean;
+  // away: a poll got no answer. runs: the status said the restore is being
+  // made. With neither, it may only wait, and nothing is down.
+  away: boolean;
+  runs: boolean;
 }
+
+const followed = (request: string, runs = false): Following => ({ request, ended: false, unsure: false, away: false, runs });
 
 // The request's place in the tab's storage.
 export const KEPT = 'zaentrum.restore';
@@ -30,7 +38,7 @@ function keep(request: string): void {
 function kept(): Following | null {
   try {
     const request = sessionStorage.getItem(KEPT);
-    return request ? { request, ended: false } : null;
+    return request ? followed(request) : null;
   } catch {
     return null;
   }
@@ -57,17 +65,24 @@ export function following(): Following | null {
   return current;
 }
 
-export function follow(request: string): void {
+export function follow(request: string, runs = false): void {
   keep(request);
-  change({ request, ended: false });
+  change(followed(request, runs));
+}
+
+// noteFollowed keeps what an answer, or the lack of one, has told of the
+// restore. It stays for as long as the document does.
+export function noteFollowed(learnt: { away?: true; runs?: true }): void {
+  const now = following();
+  if (now && ((learnt.away && !now.away) || (learnt.runs && !now.runs))) change({ ...now, ...learnt });
 }
 
 // restoreEnded: the page says so for as long as it is there; a page loaded
-// again is the page as ever.
-export function restoreEnded(): void {
+// again is the page as ever. unsure: only signing in can tell.
+export function restoreEnded(unsure = false): void {
   const now = following();
   keep('');
-  if (now) change({ ...now, ended: true });
+  if (now) change({ ...now, ended: true, unsure });
 }
 
 export function stopFollowing(): void {
@@ -79,6 +94,7 @@ export function stopFollowing(): void {
 // reason to take the app's place with "sign-in failed": the sign-in service is
 // down with the platform, so a renewal fails, and so may signing in again. The
 // restoring page stays, and offers sign in when portal-api answers again.
-export function keptWhileRestoring({ isAuthenticated, error }: SignInState): boolean {
-  return following() !== null && isAuthenticated && (error?.source === 'renewSilent' || error?.source === 'signinRedirect');
+export function keptWhileRestoring({ error }: SignInState): boolean {
+  const source = error?.source;
+  return following() !== null && (source === 'renewSilent' || source === 'signinSilent' || source === 'signinRedirect');
 }

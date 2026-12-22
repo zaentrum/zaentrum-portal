@@ -18,6 +18,7 @@ import {
   mayRestore,
   problemOf,
   restoreDialogOf,
+  restoreRuns,
   restoreToFollow,
   setsOf,
   settingsFormOf,
@@ -37,7 +38,7 @@ import {
   type SettingsForm,
   type Warning,
 } from '../lib/backups';
-import { follow, following, onFollowing, restoreEnded, stopFollowing, type Following } from '../lib/restoring';
+import { follow, following, noteFollowed, onFollowing, restoreEnded, stopFollowing, type Following } from '../lib/restoring';
 import './backups.css';
 
 // How often the page asks while a restore is followed, while a backup runs or
@@ -76,13 +77,21 @@ const SAY_AFTER_MS = 100;
 // restoring page.
 export function BackupsPage() {
   const restoring = useSyncExternalStore(onFollowing, following);
-  const w = words.restoring;
   return (
     <>
-      <Said text={!restoring ? '' : restoring.ended ? w.ended : `${w.down} ${w.keep}`} />
+      <Said text={restoring ? restoringText(restoring).join(' ') : ''} />
       <Backups />
     </>
   );
+}
+
+// What the restoring page says of the restore it follows. The platform is
+// called down only once it was away or the status says the restore runs: while
+// the restore waits, it is not.
+function restoringText({ ended, unsure, away, runs }: Following): string[] {
+  const w = words.restoring;
+  if (ended) return unsure ? [] : [w.ended];
+  return away || runs ? [w.down, w.keep] : [w.keep];
 }
 
 // What a screen reader is told of the restoring page: a region that is there
@@ -124,7 +133,8 @@ function Backups() {
   const [unsure, setUnsure] = useState(false);
 
   // take turns the page into the restoring page, and closes what was open.
-  const take = useCallback((request: string) => {
+  // runs: the status says the restore is being made.
+  const take = useCallback((request: string, runs = false) => {
     doubt.current = null;
     setUnsure(false);
     setRestore(null);
@@ -132,7 +142,7 @@ function Backups() {
     setAsked(null);
     setLooking(null);
     setProblem(null);
-    follow(request);
+    follow(request, runs);
   }, []);
 
   // show takes an answer. A restore that runs or waits, asked for here or
@@ -147,7 +157,7 @@ function Backups() {
       const later = doubt.current && last && last !== doubt.current.before ? last : '';
       const request = restoreToFollow(next) || later;
       setUnsure(false);
-      if (request) take(request);
+      if (request) take(request, restoreRuns(next.restore) && next.restore!.request === request);
     },
     [take],
   );
@@ -743,15 +753,21 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
 
 // The page while the platform restores. portal-api is stopped with the other
 // parts, so the page asks every 10 seconds: nothing answering, it stays.
-function Restoring({ following: restore, onEnded, onBack }: { following: Following; onEnded: () => void; onBack: (doc: BackupsAnswer) => void }) {
+function Restoring({ following: restore, onEnded, onBack }: { following: Following; onEnded: (unsure?: boolean) => void; onBack: (doc: BackupsAnswer) => void }) {
   const api = usePortalApi();
   const auth = useAuth();
   const apiRef = useRef(api);
   apiRef.current = api;
   const [signInFailed, setSignInFailed] = useState(false);
   const w = words.restoring;
-  // A poll got no answer: the platform was away.
-  const missed = useRef(false);
+  // The sign-in has been renewed since portal-api last took it.
+  const renewed = useRef(false);
+  // A renewal that fails resolves null, its error set.
+  const renew = () =>
+    auth.signinSilent().then(
+      (user: unknown) => !!user,
+      () => false,
+    );
 
   // Where signing in fails, the page stays and says so.
   const signIn = () => {
@@ -760,8 +776,8 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
       if (failed === null) setSignInFailed(true);
     });
   };
-  const done = useRef({ onEnded, onBack, signIn, signInError: auth.error });
-  done.current = { onEnded, onBack, signIn, signInError: auth.error };
+  const done = useRef({ onEnded, onBack, signIn, renew, signInError: auth.error });
+  done.current = { onEnded, onBack, signIn, renew, signInError: auth.error };
 
   // The page that was there, with what had the focus, is gone: the heading
   // takes it, and sign in once the restore has ended.
@@ -788,8 +804,14 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
         answer = { error };
       }
       if (!live) return;
-      const where = followed(restore.request, answer, missed.current);
-      if (unanswered(answer)) missed.current = true;
+      // Kept with the restore, not here: a renewal can draw the page anew.
+      const away = following()?.away ?? false;
+      const where = followed(restore.request, answer, away);
+      if (unanswered(answer)) noteFollowed({ away: true });
+      else if ('doc' in answer && answer.doc.available) {
+        renewed.current = false;
+        if (answer.doc.restore?.request === restore.request && restoreRuns(answer.doc.restore)) noteFollowed({ runs: true });
+      }
       // Refused, or gone without the platform having been away: the page comes back.
       if ((where === 'refused' || where === 'left') && 'doc' in answer) {
         // A renewal that failed meanwhile is still the sign-in's error, which
@@ -798,8 +820,13 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
         done.current.onEnded();
         return done.current.signIn();
       }
-      if (where === 'ended' && (await signInAnswers())) {
-        if (live) done.current.onEnded();
+      // A token that has run out is not taken either, while the restore only
+      // waits: the sign-in is renewed first, once. Where it can't be, only
+      // signing in is left, and only after the platform was away has the
+      // restore ended for certain.
+      if (where === 'unsigned' && !renewed.current && (await done.current.renew())) renewed.current = true;
+      else if ((where === 'ended' || where === 'unsigned') && (await signInAnswers())) {
+        if (live) done.current.onEnded(where === 'unsigned' && !away);
         return;
       }
       if (live) timer = window.setTimeout(() => void ask(), RESTORE_POLL_MS);
@@ -815,7 +842,9 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
     return (
       <div className="bkp bkp--restoring">
         <Heading level={1}>{words.title}</Heading>
-        <p>{w.ended}</p>
+        {restoringText(restore).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
         {signInFailed && <Banner state="error">{problemOf(new TypeError()).message}</Banner>}
         <Button ref={button} variant="primary" loading={auth.activeNavigator === 'signinRedirect'} onClick={signIn}>
           {words.buttons.signIn}
@@ -828,8 +857,9 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
       <Heading ref={heading} level={1} tabIndex={-1}>
         {w.title}
       </Heading>
-      <p>{w.down}</p>
-      <p>{w.keep}</p>
+      {restoringText(restore).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
       <Spinner />
     </div>
   );

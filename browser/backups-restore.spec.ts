@@ -341,6 +341,10 @@ test.describe('R.C15 the restoring page', () => {
     await restore(page);
     await expect(title(page)).toBeFocused();
     await page.clock.runFor(500);
+    await expect(said(page)).toHaveText('Keep this page open, or come back later.');
+    state.stands = down;
+    await tick(page, state);
+    await page.clock.runFor(500);
     await expect(said(page)).toHaveText('The platform is down while its databases are set back. This takes a few minutes. Keep this page open, or come back later.');
     await expect(said(page)).toHaveAttribute('data-there', 'before');
     state.stands = unsigned;

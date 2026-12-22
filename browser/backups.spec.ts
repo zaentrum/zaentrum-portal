@@ -346,7 +346,8 @@ test.describe('R.C15 the restore dialog', () => {
     await expect(dialog(page).getByRole('button', { name: 'cancel' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toBeVisible();
-    expect(posts).toBe(1);
+    // The press reads before it sends.
+    await expect.poll(() => posts).toBe(1);
     release();
     await expect(title(page)).toHaveText('restoring');
     expect(posts).toBe(1);
@@ -395,7 +396,7 @@ test.describe('R.C15 the restore dialog', () => {
     await name(page).fill(PLATFORM);
     const sent = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/restore'));
     await confirm(page).click();
-    expect((await sent).postDataJSON()).toEqual({ confirm: PLATFORM, anyVersion: false });
+    expect((await sent).postDataJSON()).toEqual({ confirm: PLATFORM, anyVersion: false, lastRestore: '' });
   });
 });
 
@@ -448,8 +449,7 @@ test.describe('R.C15 the restoring page', () => {
     let signIn = 200;
     await page.route(DISCOVERY, (route) => route.fulfill({ status: signIn, json: {} }));
     await open(page);
-    await restore(page);
-    await expect(main(page)).toContainText('The platform is down while its databases are set back. This takes a few minutes.');
+    const request_ = await restore(page);
     await expect(main(page)).toContainText('Keep this page open, or come back later.');
 
     // Asked every 10 seconds, not sooner.
@@ -459,12 +459,15 @@ test.describe('R.C15 the restoring page', () => {
 
     // First, while the platform has not been away yet: the restore before this
     // one, which the status holds until the operator takes this one up.
-    for (const stands of [says({ ...doc, restore: { request: 'another#1', result: 'Succeeded' } }), down, gone, says({ ...doc, restore: null }), says({ available: false, reason: 'no-operator' })]) {
+    const waits = { ...doc, restoreAsked: request_ };
+    for (const stands of [says({ ...waits, restore: { request: 'another#1', result: 'Succeeded' } }), down, gone, says({ ...waits, restore: null }), says({ available: false, reason: 'no-operator' })]) {
       state.stands = stands;
       await tick(page, state);
       await tick(page, state);
       await expect(title(page)).toHaveText('restoring');
     }
+    // It has been away: it is said to be down from here on.
+    await expect(main(page)).toContainText('The platform is down while its databases are set back. This takes a few minutes.');
 
     // portal-api answers again, but signing in would lead nowhere yet.
     signIn = 503;

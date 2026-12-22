@@ -39,14 +39,16 @@ export function App() {
   }, [pathname]);
 
   useEffect(() => {
-    if (inviting) return;
+    // While a restore is followed nobody is sent to sign in: the restoring
+    // page says when (R.C15).
+    if (inviting || (following() && pathname.startsWith('/backups'))) return;
     if (!auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error) {
       // Remember where the user was going; onSigninCallback restores it.
       const { pathname, search, hash } = window.location;
       const returnTo = pathname.startsWith('/portal/auth/') ? '/portal/' : pathname + search + hash;
       void auth.signinRedirect({ state: { returnTo } });
     }
-  }, [inviting, auth.isLoading, auth.isAuthenticated, auth.activeNavigator, auth.error]);
+  }, [inviting, pathname, restore !== null, auth.isLoading, auth.isAuthenticated, auth.activeNavigator, auth.error]);
 
   if (inviting) return <InvitePage />;
   // Where the sign-in the home page asked for after a 401 fails, the app
@@ -54,7 +56,19 @@ export function App() {
   // while a restore is followed: the sign-in service is down with the platform
   // (R.C15).
   if (auth.error && !saidByThePage(auth) && !keptWhileRestoring(auth)) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
-  if (!auth.isAuthenticated) return <Splash message="signing you in…" />;
+  if (!auth.isAuthenticated) {
+    // A page loaded again while it restores may hold no sign-in it can use,
+    // and the sign-in service is down with the platform: the restoring page
+    // stays, outside the shell, which needs one.
+    if (restore && pathname.startsWith('/backups') && !(auth.isLoading && !auth.activeNavigator)) {
+      return (
+        <main className="bkp-alone">
+          <BackupsPage />
+        </main>
+      );
+    }
+    return <Splash message="signing you in…" />;
+  }
   return <AuthedApp />;
 }
 

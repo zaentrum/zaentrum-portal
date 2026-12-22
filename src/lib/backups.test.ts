@@ -11,6 +11,7 @@ import {
   everyOf,
   firstRunText,
   followed,
+  unanswered,
   lastRestoreOf,
   madeText,
   mayHaveRestored,
@@ -292,8 +293,15 @@ test('a restore is followed while the platform is away', () => {
   // portal-api answers again.
   assert.equal(followed(REQUEST, answer('Succeeded')), 'ended');
   assert.equal(followed(REQUEST, answer('Failed')), 'ended');
-  assert.equal(followed(REQUEST, { error: { status: 401 } }), 'ended');
-  assert.equal(followed(REQUEST, { error: { status: 403 } }), 'ended');
+  // A sign-in not taken says neither: a token that ran out is answered so too.
+  assert.equal(followed(REQUEST, { error: { status: 401 } }), 'unsigned');
+  assert.equal(followed(REQUEST, { error: { status: 403 } }), 'unsigned');
+  assert.equal(followed(REQUEST, { error: { status: 401 } }, true), 'unsigned');
+  // And it is an answer: the platform is not away.
+  for (const status of [401, 403]) assert.equal(unanswered({ error: { status } }), false, String(status));
+  for (const error of [new TypeError('Failed to fetch'), { status: 503 }]) assert.equal(unanswered({ error }), true);
+  assert.equal(unanswered({ doc: { available: false, reason: 'no-operator' } }), true);
+  assert.equal(unanswered(answer('Running')), false);
   // Refused before anything stopped: nothing changed, the sign-in stands.
   assert.equal(followed(REQUEST, answer('Refused')), 'refused');
 });

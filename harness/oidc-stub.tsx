@@ -17,10 +17,17 @@ const profile = {
 // ?signin=away plays a sign-in page that the person is on: the promise stays
 // open, and as the library's does it resolves, not with null, on `pageshow`,
 // when the browser's Back brings the document back.
+//
+// Not signed in: ?session=none plays a page that holds no sign-in, and
+// ?session=expired one whose access token has run out, which the library
+// reports as not signed in too. A renewal that is asked for fails, as after a
+// restore or with the sign-in service down; window.harnessSilent = 'renews'
+// has it sign in instead.
 type Reach = 'reachable' | 'unreachable' | 'away';
 declare global {
   interface Window {
     harnessSignIn?: Reach;
+    harnessSilent?: 'renews';
     // harnessRenewFails plays the library's own silent renewal failing, as it
     // does while the sign-in service is down.
     harnessRenewFails?: () => void;
@@ -30,29 +37,42 @@ declare global {
   }
 }
 window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
+const session = params.get('session');
 
 // The access token in a token's shape, five minutes long: the console reads
 // from its lifetime how long a change takes to apply.
 const ACCESS_TOKEN = `harness.${btoa(JSON.stringify({ iat: 0, exp: 300 }))}.harness`;
 
 type SignIn = { state?: { returnTo?: string } };
-type Failure = { name: string; message: string; source: 'signinRedirect' | 'renewSilent'; args?: SignIn };
+type Failure = { name: string; message: string; source: 'signinRedirect' | 'renewSilent' | 'signinSilent'; args?: SignIn };
 
 let failure: Failure | undefined;
+// A renewal asked for that is under way.
+let renewing: 'signinSilent' | undefined;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
+const tell = () => listeners.forEach((listener) => listener());
 window.harnessRenewFails = () => {
   failure = { name: 'TypeError', message: 'Failed to fetch', source: 'renewSilent' };
-  listeners.forEach((listener) => listener());
+  tell();
 };
+// After the page has drawn the step before, on no clock a test can hold.
+const next = () =>
+  new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
 
 // Who holds the session. window.harnessSignInAs(sub) plays another user
 // signing in without the page loading anew, as a silent renewal does after a
 // sign-in in another tab.
-let user = { access_token: ACCESS_TOKEN, profile: { ...profile, sub: 'harness' } };
+let signedIn = session === null;
+let user: { access_token: string; profile: typeof profile & { sub: string } } | undefined =
+  session === 'none' ? undefined : { access_token: ACCESS_TOKEN, profile: { ...profile, sub: 'harness' } };
 declare global {
   interface Window {
     harnessSignInAs?: (sub: string) => void;
@@ -60,22 +80,42 @@ declare global {
 }
 window.harnessSignInAs = (sub) => {
   user = { access_token: `harness-${sub}`, profile: { ...profile, sub } };
-  listeners.forEach((listener) => listener());
+  signedIn = true;
+  tell();
 };
 window.harnessRenews = () => {
-  user = { ...user, access_token: `${user.access_token}+` };
-  listeners.forEach((listener) => listener());
+  user = { access_token: `${user?.access_token ?? ACCESS_TOKEN}+`, profile: user?.profile ?? { ...profile, sub: 'harness' } };
+  signedIn = true;
+  failure = undefined;
+  tell();
 };
 
 export function useAuth() {
   const error = useSyncExternalStore(subscribe, () => failure);
-  const signedIn = useSyncExternalStore(subscribe, () => user);
+  const holder = useSyncExternalStore(subscribe, () => user);
+  const isAuthenticated = useSyncExternalStore(subscribe, () => signedIn);
+  const activeNavigator = useSyncExternalStore(subscribe, () => renewing);
   return {
-    isAuthenticated: true,
-    isLoading: false,
-    activeNavigator: undefined,
+    isAuthenticated,
+    isLoading: activeNavigator !== undefined,
+    activeNavigator,
     error,
-    user: signedIn,
+    user: holder,
+    // As the library does it, a renewal that fails does not reject: its error
+    // is set, and the promise resolves null.
+    signinSilent: async () => {
+      console.log('harness: signinSilent');
+      renewing = 'signinSilent';
+      tell();
+      await next();
+      renewing = undefined;
+      if (window.harnessSilent === 'renews') window.harnessRenews!();
+      else {
+        failure = { name: 'Error', message: 'Session not active', source: 'signinSilent' };
+        tell();
+      }
+      return window.harnessSilent === 'renews' ? user! : null;
+    },
     // Said in the console, so a browser test can see the page sign in again;
     // like a sign-in that succeeds, it comes back to the address it is given
     // to return to, and the console says which. Its promise never resolves

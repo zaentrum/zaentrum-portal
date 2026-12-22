@@ -415,18 +415,24 @@ export function lastRestoreOf(doc: BackupsDoc): LastRestore {
 // it: it asks until portal-api answers again.
 export type Answer = { doc: BackupsAnswer } | { error: unknown };
 
-export type Followed = 'restoring' | 'ended' | 'refused' | 'left';
+export type Followed = 'restoring' | 'ended' | 'refused' | 'left' | 'unsigned';
+
+// notTaken: portal-api answered, and takes no sign-in of this one's.
+const notTaken = (error: unknown): boolean => {
+  const { status } = failureOf(error);
+  return status === 401 || status === 403;
+};
 
 // unanswered: nothing of the platform's came back.
-export const unanswered = (answer: Answer): boolean => ('error' in answer ? true : !answer.doc?.available);
+export const unanswered = (answer: Answer): boolean => ('error' in answer ? !notTaken(answer.error) : !answer.doc?.available);
 
 // followed is where the restore asked for (request) stands, by an answer.
 // missed: a poll before this one got no answer.
 //
 // - No answer, or one that is not the platform's: the platform is down or
 //   stopping.
-// - The sign-in is not taken any more: portal-api answers again, and the
-//   sign-in went with what was written since the set was made.
+// - The sign-in is not taken: it went with what was written since the set was
+//   made, or its token has run out, which a renewal tells apart.
 // - The operator answers the request with an end: the restore has ended. One it
 //   refused changed nothing, and the sign-in stands.
 // - The request still waits to be taken up, or a restore runs: restoring.
@@ -437,10 +443,7 @@ export const unanswered = (answer: Answer): boolean => ('error' in answer ? true
 // - An older portal-api does not say what waits: only another restore that has
 //   ended while the platform was away tells.
 export function followed(request: string, answer: Answer, missed = false): Followed {
-  if ('error' in answer) {
-    const { status } = failureOf(answer.error);
-    return status === 401 || status === 403 ? 'ended' : 'restoring';
-  }
+  if ('error' in answer) return notTaken(answer.error) ? 'unsigned' : 'restoring';
   const { doc } = answer;
   // An empty answer, or one of no platform, is none.
   if (!doc?.available) return 'restoring';
