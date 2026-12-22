@@ -22,6 +22,7 @@ import (
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
 	"github.com/zaentrum/zaentrum-portal/server/internal/chino"
+	"github.com/zaentrum/zaentrum-portal/server/internal/katalog"
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
@@ -42,7 +43,7 @@ import (
 //
 //	GET    /people               admin   everyone, with their invite's state
 //	POST   /people               admin   add a person; answers their invite link, mailed on request
-//	PATCH  /people/{id}          admin   name, address, role, rating cap, switched on or off
+//	PATCH  /people/{id}          admin   name, address, role, rights, switched on or off (rights.go)
 //	DELETE /people/{id}          admin   delete a person, chino's data of them first, their notices after
 //	POST   /people/{id}/invite   admin   a new invite link, mailed on request; older ones stop working
 //	GET    /people/{id}          admin   one person, with their code and second factor (security.go)
@@ -180,6 +181,9 @@ type peopleDoc struct {
 	ManageURL string       `json:"manageUrl,omitempty"`
 	Note      string       `json:"note,omitempty"`
 	People    []personView `json:"people"`
+	// Libraries are the catalog's, for setting a person's; empty while the
+	// catalog has none, null where it was not asked or did not answer.
+	Libraries []katalog.Library `json:"libraries"`
 	// DeletesData: deleting a person also deletes chino's data of them.
 	DeletesData bool `json:"deletesData"`
 	// InviteDays is how many days an invite link holds.
@@ -263,6 +267,7 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 		}
 		doc.People = append(doc.People, v)
 	}
+	doc.Libraries = a.listedLibraries(r)
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -328,8 +333,10 @@ func ratingNote(n *int) string {
 }
 
 // patchPerson handles PATCH /people/{id} {displayName, email, role,
-// maxRating, enabled}: what is sent changes, an empty email removes the
-// address, maxRating null removes the cap.
+// maxRating, libraries, downloads, maxHeight, maxStreams, enabled}: what is
+// sent changes, an empty email removes the address, null removes the cap or
+// another limit. Nothing else of the account can be named. Who asked is
+// logged with every change and every refusal, the account by its id.
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
@@ -340,14 +347,18 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		Role        *string         `json:"role"`
 		MaxRating   json.RawMessage `json:"maxRating"`
 		Enabled     *bool           `json:"enabled"`
+		rightsBody
 	}
+	id := chi.URLParam(r, "id")
 	if !decode(w, r, &body) {
+		logRefusal(r, id, "a body that is not taken")
 		return
 	}
 	ch := people.Change{DisplayName: body.DisplayName, Role: body.Role, Enabled: body.Enabled}
 	if body.Email != nil {
 		email, refused := personAddress(*body.Email)
 		if refused.Error != "" {
+			logRefusal(r, id, "a value that is not taken")
 			refuse(w, http.StatusBadRequest, refused)
 			return
 		}
@@ -360,14 +371,22 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	default:
 		var n int
 		if err := json.Unmarshal(body.MaxRating, &n); err != nil {
+			logRefusal(r, id, "a value that is not taken")
 			badRequest(w, "maxRating is an age from 0 to 21, or null for no cap")
 			return
 		}
 		ch.MaxRating = &n
 	}
-	id := chi.URLParam(r, "id")
-	p, err := a.people.Update(r.Context(), caller(r), id, ch)
+	var err error
+	if ch.RightsChange, err = body.change(); err == nil {
+		err = a.knownLibraries(r, ch.Libraries)
+	}
+	var p people.Person
+	if err == nil {
+		p, err = a.people.Update(r.Context(), caller(r), id, ch)
+	}
 	if err != nil {
+		logRefusal(r, id, refusalReason(err))
 		peopleFailure(w, err)
 		return
 	}
@@ -378,7 +397,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 			log.Printf("people: the invites of %s stay open: %v", p.Username, err)
 		}
 	}
-	log.Printf("people: %s changed %s", requester(r), p.Username)
+	log.Printf("people: %s (%s) changed the account %s: %s", requester(r), caller(r), p.ID, changedFields(ch))
 	v := personView{Person: shown(p), Self: p.ID == caller(r)}
 	if invites, err := a.invites.LatestInvites(r.Context()); err == nil {
 		if inv, ok := invites[p.ID]; ok {
@@ -399,13 +418,12 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	id := chi.URLParam(r, "id")
-	p, err := a.people.CanDelete(r.Context(), caller(r), id)
+	p, err := a.people.CanDelete(r.Context(), caller(r), chi.URLParam(r, "id"))
 	if err != nil {
 		peopleFailure(w, err)
 		return
 	}
-	id = p.ID // the data, the invites and the notices are kept under this one
+	id := p.ID // the data, the invites and the notices are kept under this one
 	data, deletion := "kept", ""
 	if a.chino != nil {
 		deletion, err = a.chino.DeleteData(r.Context(), r.Header.Get("Authorization"), id)
@@ -778,7 +796,14 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	var inv *people.Invalid
 	var kcInvalid *keycloak.Invalid
 	var kcFailed *keycloak.Failed
+	var notKept *people.NotKept
 	switch {
+	case errors.Is(err, errLibrariesUnknown):
+		http.Error(w, "The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.", http.StatusBadGateway)
+	case errors.As(err, &notKept):
+		log.Printf("people: %v", err)
+		http.Error(w, fmt.Sprintf("Keycloak did not keep %s: the realm's user profile does not declare it yet, or another change came between. The realm Job declares it (see the RealmConfigured condition); then try again.",
+			strings.Join(notKept.Attributes, ", ")), http.StatusBadGateway)
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, keycloak.ErrNotFound):
 		http.Error(w, "No such person.", http.StatusNotFound)
 	case errors.Is(err, people.ErrUsernameUsed):

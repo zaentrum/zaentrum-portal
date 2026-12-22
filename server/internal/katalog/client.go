@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -205,6 +206,42 @@ func (c *Client) TriggerScan(ctx context.Context, bearer string) (ScanJob, error
 	}
 	return data.TriggerScan.job(), nil
 }
+
+// Library is one of the catalog's libraries: its id, which never changes, its
+// name and its kind, movies or shows.
+type Library struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// Libraries are the catalog's libraries, by name as it answers them. A
+// katalog-manager from before the catalog kept libraries knows no such field:
+// it has none.
+func (c *Client) Libraries(ctx context.Context, bearer string) ([]Library, error) {
+	var data struct {
+		Libraries []Library `json:"libraries"`
+	}
+	err := c.do(ctx, bearer, `{ libraries { id name kind } }`, nil, &data)
+	var failed *Failed
+	if errors.As(err, &failed) && noLibrariesField.MatchString(failed.Message) {
+		return []Library{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Library, 0, len(data.Libraries))
+	for _, l := range data.Libraries {
+		// GraphQL names the kinds in capitals, the rest of the platform not.
+		l.Kind = strings.ToLower(l.Kind)
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// noLibrariesField is how GraphQL refuses a query for the field libraries it
+// does not have; the quotes are escaped where the message is a raw body.
+var noLibrariesField = regexp.MustCompile(`Cannot query field \\*"libraries\\*" on type \\*"Query`)
 
 // gqlError is one entry of a GraphQL answer's errors.
 type gqlError struct {

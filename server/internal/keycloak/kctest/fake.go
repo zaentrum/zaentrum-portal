@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -67,6 +68,10 @@ type Server struct {
 	// DeclareRating: the user profile declares max_rating. Off, Keycloak
 	// drops it as it drops every attribute it does not declare.
 	DeclareRating bool
+	// UndeclaredRights are the attributes among libraries, downloads,
+	// max_height and max_streams the user profile does not declare, as in a
+	// realm from before them.
+	UndeclaredRights []string
 	// MinPassword is the realm's password policy: length(n). ExtraDigits
 	// asks for digits(n) besides, a rule portal-api does not know about.
 	MinPassword int
@@ -109,6 +114,7 @@ type Server struct {
 	groupRM   map[string][]string     // user id -> realm-management roles through a group
 	composite map[string][]string     // realm role -> realm-management roles it holds
 	saID      string                  // the people client's service account
+	service   map[string]bool         // the ids of other clients' service accounts
 }
 
 // realmManagementID is the id of the client realm-management, as the role
@@ -136,7 +142,7 @@ func New(t *testing.T) *Server {
 		users: map[string]map[string]any{}, mappings: map[string][]string{}, clients: map[string]map[string][]string{},
 		groupRole: map[string][]string{}, passwords: map[string]string{}, tokens: map[string]time.Time{}, lockouts: map[string]bool{},
 		roles: map[string]string{}, creds: map[string][]credential{},
-		groupRM: map[string][]string{}, composite: map[string][]string{}, saID: newID(),
+		groupRM: map[string][]string{}, composite: map[string][]string{}, saID: newID(), service: map[string]bool{},
 	}
 	for _, r := range []string{AdminRole, UserRole, "offline_access", "uma_authorization", "zaentrum-addon", defaultRole} {
 		s.roles[r] = newID()
@@ -205,6 +211,11 @@ type Seed struct {
 	GroupRealmManagement                     []string // roles of realm-management through a group
 	MaxRating                                string   // the attribute, "" for none
 	Imported                                 bool     // no createdTimestamp, as an import leaves it
+	// Attributes are other attributes the account holds, as they are.
+	Attributes map[string][]string
+	// ServiceAccount: a client's own account, answered by its id and left out
+	// of the list of users.
+	ServiceAccount bool
 }
 
 // Add seeds an account and answers its id.
@@ -231,6 +242,16 @@ func (s *Server) add(u Seed) string {
 	}
 	if u.MaxRating != "" {
 		rep["attributes"] = map[string]any{"max_rating": []any{u.MaxRating}}
+	}
+	for name, vals := range u.Attributes {
+		list := make([]any, len(vals))
+		for i, v := range vals {
+			list[i] = v
+		}
+		rep["attributes"].(map[string]any)[name] = list
+	}
+	if u.ServiceAccount {
+		s.service[id] = true
 	}
 	s.users[id] = rep
 	s.mappings[id] = append([]string{defaultRole}, u.Roles...)
@@ -477,7 +498,9 @@ func (s *Server) listOrCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		var ids []string
 		for id := range s.users {
-			ids = append(ids, id)
+			if !s.service[id] {
+				ids = append(ids, id)
+			}
 		}
 		sort.Slice(ids, func(i, j int) bool {
 			return s.users[ids[i]]["username"].(string) < s.users[ids[j]]["username"].(string)
@@ -523,9 +546,18 @@ func (s *Server) listOrCreate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// rightValues are the values the bundled realm's user profile takes for the
+// rights beside max_rating.
+var rightValues = map[string]*regexp.Regexp{
+	"libraries":   regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`),
+	"downloads":   regexp.MustCompile(`^false$`),
+	"max_height":  regexp.MustCompile(`^(480|720|1080|2160)$`),
+	"max_streams": regexp.MustCompile(`^([1-9]|10)$`),
+}
+
 // apply writes rep over stored as Keycloak's user profile does: the profile's
 // attributes are what rep says, absent ones cleared; an attribute the profile
-// does not declare is dropped; max_rating is checked.
+// does not declare is dropped; max_rating and the other rights are checked.
 func (s *Server) apply(w http.ResponseWriter, stored, rep map[string]any) bool {
 	for _, k := range []string{"firstName", "lastName", "email"} {
 		v, _ := rep[k].(string)
@@ -549,6 +581,21 @@ func (s *Server) apply(w http.ResponseWriter, stored, rep map[string]any) bool {
 	attrs := map[string]any{}
 	in, _ := rep["attributes"].(map[string]any)
 	for k, v := range in {
+		if check, ok := rightValues[k]; ok && !slices.Contains(s.UndeclaredRights, k) {
+			vals, _ := v.([]any)
+			if len(vals) == 0 {
+				continue
+			}
+			if len(vals) > 1 && k != "libraries" || slices.ContainsFunc(vals, func(v any) bool { return !check.MatchString(fmt.Sprint(v)) }) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"field": k, "errorMessage": "error-invalid-value", "params": []any{k}})
+				return false
+			}
+			// The values come back in no order of the write's.
+			kept := slices.Clone(vals)
+			slices.Reverse(kept)
+			attrs[k] = kept
+			continue
+		}
 		if k != "max_rating" || !s.DeclareRating {
 			continue // not declared: dropped, without a word
 		}

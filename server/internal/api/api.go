@@ -55,6 +55,9 @@ type API struct {
 	// checklist reads, nil when none is configured (setup.go).
 	setup   setupStore
 	katalog katalogAPI
+	// libraries is katalog-manager as the people routes ask it for the
+	// catalog's libraries (rights.go); nil when none is configured.
+	libraries librariesAPI
 
 	// people is the realm's people (people.go), nil with an external
 	// identity provider; invites their invites; inviteIP and inviteToken
@@ -157,6 +160,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 	}
 	if kc := katalog.New(cfg.KatalogManagerURL); kc != nil {
 		a.katalog = kc // likewise
+		a.libraries = kc
 	}
 	return a
 }
@@ -238,6 +242,7 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 
 			// Registry administration (settings console).
 			r.Group(func(ar chi.Router) {
+				ar.Use(noteRefusedChange)
 				ar.Use(mw.RequireAdmin)
 
 				// Addon installation: pull the addon's manifest and materialise

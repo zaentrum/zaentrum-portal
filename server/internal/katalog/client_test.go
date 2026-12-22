@@ -167,6 +167,37 @@ func TestSetSecretSetting(t *testing.T) {
 	}
 }
 
+// P.C2: the catalog's libraries, asked with the caller's bearer, their kinds in
+// lower case. A katalog-manager that knows no such field has none; every other
+// failure is one.
+func TestPC2Libraries(t *testing.T) {
+	code, answer := 200, `{"data":{"libraries":[{"id":"kids","name":"Kids","kind":"MOVIES"},{"id":"shows","name":"Shows","kind":"shows"}]}}`
+	f := newFakeManager(t, func(string, map[string]any) (int, string) { return code, answer })
+	c := New(f.URL)
+	got, err := c.Libraries(context.Background(), "Bearer admin")
+	if err != nil || fmt.Sprint(got) != "[{kids Kids movies} {shows Shows shows}]" || f.bearers[0] != "Bearer admin" {
+		t.Errorf("libraries = %v, %v, asked as %q", got, err, f.bearers)
+	}
+	unknown := `{"errors":[{"message":"Cannot query field \"libraries\" on type \"Query\".","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}],"data":null}`
+	for _, status := range []int{200, 422} {
+		code, answer = status, unknown
+		if got, err := c.Libraries(context.Background(), ""); err != nil || got == nil || len(got) != 0 {
+			t.Errorf("a catalog without the field, %d: %v, %v", status, got, err)
+		}
+	}
+	for status, body := range map[int]string{
+		200: `{"errors":[{"message":"the database did not answer"}],"data":null}`,
+		403: `forbidden`,
+		422: `{"errors":[{"message":"Cannot query field \"kind\" on type \"Library\"."}]}`,
+		500: `oops`,
+	} {
+		code, answer = status, body
+		if got, err := c.Libraries(context.Background(), ""); err == nil {
+			t.Errorf("%d %s: %v, want an error", status, body, got)
+		}
+	}
+}
+
 func TestTriggerScan(t *testing.T) {
 	f := newFakeManager(t, func(query string, _ map[string]any) (int, string) {
 		if !strings.Contains(query, "triggerScan") {

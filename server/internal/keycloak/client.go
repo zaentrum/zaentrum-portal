@@ -225,6 +225,38 @@ func (u *User) SetAttribute(name, value string) {
 	u.rep["attributes"] = attrs
 }
 
+// Values are all the user's values of a user attribute, none for one it has
+// not.
+func (u *User) Values(name string) []string {
+	attrs, _ := u.rep["attributes"].(map[string]any)
+	vals, _ := attrs[name].([]any)
+	var out []string
+	for _, v := range vals {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SetValues sets a user attribute to the values, or removes it for none.
+func (u *User) SetValues(name string, values []string) {
+	attrs, _ := u.rep["attributes"].(map[string]any)
+	if attrs == nil {
+		attrs = map[string]any{}
+	}
+	if len(values) == 0 {
+		delete(attrs, name)
+	} else {
+		vals := make([]any, len(values))
+		for i, v := range values {
+			vals[i] = v
+		}
+		attrs[name] = vals
+	}
+	u.rep["attributes"] = attrs
+}
+
 // SetName sets the user's first name to name and clears the last: a person
 // here has one name, the one the People page shows.
 func (u *User) SetName(name string) {

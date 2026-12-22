@@ -1,7 +1,8 @@
 // Package people is the realm's people as the People page manages them: one
-// account per person, a role — admin or user — and, for a child, a rating
-// cap. It works through the realm's people client (package keycloak), and
-// keeps the rules that make the page safe to hand to more than one admin:
+// account per person, a role — admin or user — and, for a user, what limits
+// them: a rating cap and the other rights (rights.go). It works through the
+// realm's people client (package keycloak), and keeps the rules that make the
+// page safe to hand to more than one admin:
 //
 //   - The last enabled admin is never deleted, disabled or made a user: the
 //     platform would have nobody left to administer it.
@@ -12,8 +13,10 @@
 //     The people client could reset such an account's password or delete it
 //     (manage-users reaches every user of the realm); the page does not, so
 //     an admin of the platform cannot make themselves one of Keycloak's.
-//   - Accounts of the platform's own (the self-test's) are not people and
-//     are neither listed nor changed.
+//   - Accounts of the platform's own (the self-test's) and the service
+//     accounts of clients are not people and are neither listed nor changed.
+//   - One change of an account runs at a time (alone, in rights.go), so that
+//     none is lost and two admins cannot take the role from each other at once.
 //   - One address belongs to one account: an address another account of the
 //     realm has — the platform's own too — is refused. The look before a
 //     write finds one already there; the realm's own refusal at the write
@@ -33,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -72,6 +76,7 @@ type Person struct {
 	Role string `json:"role"`
 	// MaxRating is the rating cap, an age; null for none.
 	MaxRating *int `json:"maxRating"`
+	Rights
 	// CreatedAt is when the account was made; null for one Keycloak keeps no
 	// time of (an imported one).
 	CreatedAt *time.Time `json:"createdAt"`
@@ -89,13 +94,20 @@ var (
 	ErrEmailUsed = errors.New("another account has that address")
 )
 
-// Refused is a change the rules do not allow, in words for the admin.
-type Refused struct{ Message string }
+// Refused is a change the rules do not allow, in words for the admin. Rule
+// names the rule for the log, without naming the person; "" for one that has
+// no name.
+type Refused struct{ Message, Rule string }
 
 func (e *Refused) Error() string { return e.Message }
 
 func refused(format string, args ...any) error {
 	return &Refused{Message: fmt.Sprintf(format, args...)}
+}
+
+// ruled is refused, with the rule's name.
+func ruled(rule, format string, args ...any) error {
+	return &Refused{Rule: rule, Message: fmt.Sprintf(format, args...)}
 }
 
 // Invalid is a value the page does not take, in words for the admin.
@@ -114,12 +126,14 @@ type Service struct {
 	adminRole, userRole string
 	// hidden are usernames of the platform's own accounts.
 	hidden []string
+	// changing holds the one change that runs (alone).
+	changing chan struct{}
 }
 
 // New is the realm's people through kc. hidden names the platform's own
 // accounts, which are not people.
 func New(kc *keycloak.Client, adminRole, userRole string, hidden []string) *Service {
-	return &Service{kc: kc, adminRole: adminRole, userRole: userRole, hidden: hidden}
+	return &Service{kc: kc, adminRole: adminRole, userRole: userRole, hidden: hidden, changing: make(chan struct{}, 1)}
 }
 
 // Configured reports whether the people client has its credential.
@@ -154,7 +168,7 @@ func (s *Service) person(a account) Person {
 	u := a.user
 	p := Person{
 		ID: u.ID(), Username: u.Username(), DisplayName: displayName(u), Email: u.Email(),
-		Enabled: u.Enabled(), Role: RoleUser,
+		Enabled: u.Enabled(), Role: RoleUser, Rights: rights(u),
 	}
 	if a.admin(s.adminRole) {
 		p.Role = RoleAdmin
@@ -270,7 +284,8 @@ func (s *Service) accounts(ctx context.Context) ([]account, error) {
 	return out, nil
 }
 
-// one reads a person's account by id; a hidden or missing one is ErrNotFound.
+// one reads a person's account by id; a hidden or missing one, and a client's
+// service account, is ErrNotFound.
 func (s *Service) one(ctx context.Context, id string) (account, error) {
 	u, err := s.kc.User(ctx, id)
 	if errors.Is(err, keycloak.ErrNotFound) {
@@ -280,6 +295,13 @@ func (s *Service) one(ctx context.Context, id string) (account, error) {
 		return account{}, err
 	}
 	if s.isHidden(u) {
+		return account{}, ErrNotFound
+	}
+	service, err := s.isServiceAccount(ctx, u)
+	if err != nil {
+		return account{}, err
+	}
+	if service {
 		return account{}, ErrNotFound
 	}
 	return s.load(ctx, u)
@@ -501,7 +523,7 @@ func keptRating(u *keycloak.User, want *int) error {
 }
 
 func adminCapped() error {
-	return invalid("An admin can change every rating cap, their own too: a cap is for a user.")
+	return &Invalid{Message: adminHasNone}
 }
 
 // addressFree refuses an address that an account of the realm other than
@@ -533,15 +555,28 @@ type Change struct {
 	MaxRating   *int
 	ClearRating bool
 	Enabled     *bool
+	RightsChange
 }
 
 // Update changes a person, as caller (the subject of the admin's token).
 func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Person, error) {
+	changed, err := ch.attributes()
+	if err != nil {
+		return Person{}, err
+	}
+	done, err := s.alone(ctx)
+	if err != nil {
+		return Person{}, err
+	}
+	defer done()
 	a, err := s.one(ctx, id)
 	if err != nil {
 		return Person{}, err
 	}
 	p := s.person(a)
+	// From here on the account is named by the id the identity provider
+	// answered, not as the request spelled it: the rules compare it.
+	id = p.ID
 	if a.keycloakAdmin() {
 		return Person{}, keycloakManaged(p)
 	}
@@ -579,13 +614,26 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		}
 		rating = ch.MaxRating
 	}
-	if role == RoleAdmin && rating != nil {
+	held := rightsHeld(a.user)
+	limits, limitsChanged, limiting := maps.Clone(held), false, ch.MaxRating != nil
+	for name, vals := range changed {
+		limitsChanged = limitsChanged || !slices.Equal(vals, held[name])
+		if len(vals) == 0 {
+			delete(limits, name)
+		} else {
+			limits[name], limiting = vals, true
+		}
+	}
+	// No limit is set on an admin, and nobody becomes one who keeps some. An
+	// admin who holds one from elsewhere can still be changed: switched off,
+	// above all.
+	if role == RoleAdmin && (limiting || p.Role != RoleAdmin && (rating != nil || len(limits) > 0)) {
 		return Person{}, adminCapped()
 	}
 	// One's own account is told by the id the identity provider answered,
 	// however the request spelled it.
 	if p.ID == caller && (role != p.Role || enabled != p.Enabled) {
-		return Person{}, refused("You cannot change your own role or switch yourself off: another admin can.")
+		return Person{}, ruled("their own role or switch", "You cannot change your own role or switch yourself off: another admin can.")
 	}
 	if p.Role == RoleAdmin && p.Enabled && (role != RoleAdmin || !enabled) {
 		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
@@ -615,7 +663,12 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		}
 		u.SetAttribute(RatingAttribute, v)
 	}
-	if name != p.DisplayName || enabled != p.Enabled || emailChanged || !sameRating(rating, p.MaxRating) {
+	if limitsChanged {
+		for name := range changed {
+			u.SetValues(name, limits[name])
+		}
+	}
+	if name != p.DisplayName || enabled != p.Enabled || emailChanged || limitsChanged || !sameRating(rating, p.MaxRating) {
 		err := s.kc.Update(ctx, u)
 		// An update never changes the username: a conflict is the address.
 		if emailChanged && (errors.Is(err, keycloak.ErrEmailConflict) || errors.Is(err, keycloak.ErrConflict)) {
@@ -635,6 +688,9 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		return Person{}, err
 	}
 	if err := keptRating(after.user, rating); err != nil {
+		return Person{}, err
+	}
+	if err := keptRights(after.user, limits); err != nil {
 		return Person{}, err
 	}
 	np := s.person(after)
@@ -682,11 +738,11 @@ func (s *Service) notLastAdmin(ctx context.Context, id string, p Person) error {
 			return nil
 		}
 	}
-	return refused("%s is the last admin: make someone else an admin first.", p.DisplayName)
+	return ruled("the last admin", "%s is the last admin: make someone else an admin first.", p.DisplayName)
 }
 
 func keycloakManaged(p Person) error {
-	return refused("%s administers Keycloak itself: change this account in Keycloak's admin console.", p.DisplayName)
+	return ruled("an administrator of the identity provider", "%s administers Keycloak itself: change this account in Keycloak's admin console.", p.DisplayName)
 }
 
 // CanDelete says whether caller may delete the person id, and answers them.
@@ -696,6 +752,7 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 		return Person{}, err
 	}
 	p := s.person(a)
+	id = p.ID
 	switch {
 	case a.keycloakAdmin():
 		return p, keycloakManaged(p)
@@ -709,9 +766,28 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 	return p, nil
 }
 
-// Delete deletes a person's account. Gone already is no error.
+// Delete deletes a person's account. Gone already is no error. That it is not
+// the last admin's is looked at again here, where no other change runs:
+// another admin may have lost the role since CanDelete said yes.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	err := s.kc.Delete(ctx, id)
+	done, err := s.alone(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	a, err := s.one(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p := s.person(a); p.Role == RoleAdmin && p.Enabled {
+		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
+			return err
+		}
+	}
+	err = s.kc.Delete(ctx, id)
 	if errors.Is(err, keycloak.ErrNotFound) {
 		return nil
 	}
@@ -868,6 +944,11 @@ func (s *Service) Accept(ctx context.Context, id, password string) error {
 	if err := s.kc.SetPassword(ctx, id, password); err != nil {
 		return err
 	}
+	done, err := s.alone(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	u, err := s.kc.User(ctx, id)
 	if err != nil {
 		return err
