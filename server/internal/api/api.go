@@ -213,6 +213,10 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 		// for and when it ends (apps.go).
 		r.Get("/contributions/chino/{addon}/pictures/{seal}", a.picture)
 
+		// Whether an account is gone, for chino-api with the account deletion
+		// token and nobody's sign-in (accountgone.go).
+		r.Get("/accounts/{sub}", a.accountState)
+
 		// Everything below needs a signed-in user.
 		r.Group(func(r chi.Router) {
 			r.Use(mw.Authn)
@@ -221,8 +225,8 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 			r.Get("/launchpad", a.launchpad)
 			r.Get("/me", a.me)
 			// The signed-in person's own account, deleted: chino-api calls it
-			// with the person's bearer and the account deletion token, once
-			// it deleted their data (people.go).
+			// with the person's bearer and the account deletion token, and
+			// deletes their data once it is gone (people.go).
 			r.Delete("/me", a.deleteMe)
 			// Product apps read the enabled extension contributions for a slot
 			// (chino forwards the user's bearer here). Any signed-in user.

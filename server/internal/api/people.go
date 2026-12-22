@@ -774,22 +774,33 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// deleteMe handles DELETE /me, which chino-api calls for the signed-in
-// person once it deleted their data: the account deletion token
-// (chino.DeletionHeader) and the person's own bearer. The account deleted is
-// the token's subject, never one the request names; the last admin and a
-// Keycloak administrator are refused. Their invites and notices go with it.
-func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
+// fromChino reports whether r shows the account deletion token
+// (chino.DeletionHeader); else it has answered r: 503 where none is set up,
+// 403 with refused where it is missing or wrong.
+func (a *API) fromChino(w http.ResponseWriter, r *http.Request, refused string) bool {
 	want := a.cfg.AccountDeletionToken
 	if want == "" {
 		http.Error(w, "account deletion is not set up here", http.StatusServiceUnavailable)
-		return
+		return false
 	}
 	got := r.Header.Get(chino.DeletionHeader)
 	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		log.Printf("people: an account deletion without the deletion token was refused (%s)", caller(r))
-		http.Error(w, "forbidden: an account is deleted through chino-api's DELETE /api/v1/me, which deletes its data first",
-			http.StatusForbidden)
+		log.Printf("people: %s without the deletion token was refused (%s)", r.Method, caller(r))
+		http.Error(w, refused, http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+// deleteMe handles DELETE /me, which chino-api calls for the signed-in
+// person, whose data it deletes once the account is gone: the account
+// deletion token (chino.DeletionHeader) and the person's own bearer. The
+// account deleted is the token's subject, never one the request names; the
+// last admin and a Keycloak administrator are refused. Their invites and
+// notices go with it. 204, and 404 {"account":"gone"}, are answered only for
+// an account that is gone for certain (ownAccountGone).
+func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
+	if !a.fromChino(w, r, "forbidden: an account is deleted through chino-api's DELETE /api/v1/me, which deletes its data too") {
 		return
 	}
 	p, _ := auth.PrincipalFrom(r.Context())
@@ -802,15 +813,21 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := a.people.CanDeleteOwn(r.Context(), p.Subject)
 	if errors.Is(err, people.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]any{"account": "gone"})
+		if a.ownAccountGone(w, r, p.Subject, false) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"account": accountGone})
+		}
 		return
 	}
 	if err != nil {
 		peopleFailure(w, err)
 		return
 	}
-	if err := a.people.Delete(r.Context(), p.Subject); err != nil {
+	found, err := a.people.DeleteFound(r.Context(), p.Subject)
+	if err != nil {
 		peopleFailure(w, err)
+		return
+	}
+	if !found && !a.ownAccountGone(w, r, p.Subject, true) {
 		return
 	}
 	ctx, cancel := afterChange(r)

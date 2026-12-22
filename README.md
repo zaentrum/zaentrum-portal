@@ -49,6 +49,7 @@ identity provider people live there: the page says so and links to it.
 | `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
 | `POST /api/portal/invites/{token}` | anyone with the link | `{password}`: set (not temporary), required actions cleared, the invite used — once; answers where to sign in |
 | `DELETE /api/portal/me` | chino-api | the signed-in person's own account (see below) |
+| `GET /api/portal/accounts/{sub}` | chino-api | whether an account is gone (see below) |
 
 "admin" is the rule of every console: the admin role on a token of the portal's own
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched
@@ -99,11 +100,24 @@ public routes are limited per client address and per token (`429`, `Retry-After`
 password the realm's policy refuses is answered in words, and the link keeps working.
 
 **deleting an account.** a person deletes their own from the apps: chino-api's
-`DELETE /api/v1/me` deletes their data and calls `DELETE /api/portal/me` with the
+`DELETE /api/v1/me` calls `DELETE /api/portal/me` with the
 person's bearer and the account deletion token (`X-Account-Deletion-Token`,
-`PORTAL_ACCOUNT_DELETION_TOKEN`), and only commits once the account is gone. the account
-deleted is the bearer's own; a service account, the last admin and a Keycloak
-administrator are refused. an admin's delete on the People page asks chino-api
+`PORTAL_ACCOUNT_DELETION_TOKEN`), and deletes their data once the account is gone. the account
+deleted is the bearer's own; a service account, the last admin, a Keycloak
+administrator and an account the People page hides are refused. `204`, and `404`
+`{"account":"gone"}`, say that the account is gone for certain: where the identity
+provider answers that it has no such account, it is asked whether it answers at all, and
+`503` is the answer where that can't be told.
+
+where chino-api could not delete the data then, it does later, by itself. it asks
+`GET /api/portal/accounts/{sub}` first, `{sub}` the account's subject, with the account
+deletion token and no bearer, as the person can't sign in any more: `200`
+`{"account":"…","state":"gone"}` or `"there"`; `403` without the token; `502` where the
+identity provider did not answer of that one account, and `503` where it did not answer,
+where no token is set up and with an outside identity provider. a chino-api that does not
+ask it deletes as before.
+
+an admin's delete on the People page asks chino-api
 (`PORTAL_CHINO_API_URL`) for the person's data first, with the same token.
 where the account's deletion then fails, the admin is answered that failure, and
 portal-api asks chino-api to undo its deletion — `DELETE

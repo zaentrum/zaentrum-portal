@@ -875,30 +875,38 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 // the last admin's is looked at again here, where no other change runs:
 // another admin may have lost the role since CanDelete said yes.
 func (s *Service) Delete(ctx context.Context, id string) error {
+	_, err := s.DeleteFound(ctx, id)
+	return err
+}
+
+// DeleteFound is Delete, and says whether the identity provider deleted the
+// account now. false, without an error, where it was not found: it may be
+// gone, or hidden here, or the identity provider answered wrongly.
+func (s *Service) DeleteFound(ctx context.Context, id string) (bool, error) {
 	done, err := s.alone(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer done()
 	a, err := s.one(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if p := s.person(a); p.Role == RoleAdmin && p.Enabled {
 		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
-			return err
+			return false, err
 		}
 	}
 	ctx, cancel := writing(ctx)
 	defer cancel()
 	err = s.kc.Delete(ctx, id)
 	if errors.Is(err, keycloak.ErrNotFound) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // CanDeleteOwn says whether the person id may delete their own account: not
