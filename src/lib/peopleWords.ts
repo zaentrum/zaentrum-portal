@@ -91,7 +91,6 @@ export const rightsWords = {
   everyLibrary: 'every library',
   librariesHint: 'None chosen: every library, and each one added later.',
   rating: 'Rating cap',
-  ratingHint: addWords.ratingHint,
   downloads: 'Downloads',
   downloadsHint: 'Off: no app offers this account a download.',
   quality: 'Highest quality',
@@ -100,12 +99,9 @@ export const rightsWords = {
   streams: 'Streams at once',
   streamsHint: 'How many devices this account plays on at the same time.',
   // How long a change takes, from the life of the admin's own access token;
-  // without a number where it can't be read. The words on stopping a title
-  // that is playing come with the view watching now (P.C11).
+  // without a number where it can't be read.
   change: (minutes: number | null) =>
-    minutes === null
-      ? 'A change applies to what this account starts next. A title that is playing plays on.'
-      : `A change applies to what this account starts next, within ${count(minutes, 'minute', 'minutes')}. A title that is playing plays on.`,
+    `A change applies to what this account starts next${minutes === null ? '' : `, within ${count(minutes, 'minute', 'minutes')}`}. A title that is playing plays on; stop it under watching now.`,
 } as const;
 
 export const securityWords = {

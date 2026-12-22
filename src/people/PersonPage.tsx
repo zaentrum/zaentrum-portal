@@ -1,5 +1,6 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Banner, Button, EmptyState, Facts, Field, Heading, Input, MultiSelect, Select, Switch, Tabs, toast } from '@nalet/design-system';
+import { flushSync } from 'react-dom';
 import { useAuth } from 'react-oidc-context';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePortalApi } from '../lib/api';
@@ -7,17 +8,25 @@ import type { Confirmation } from '../lib/confirm';
 import {
   accountOf,
   accountPatch,
+  accountTrim,
+  accountUnsaved,
   deleteQuestion,
   errorText,
   inviteQuestion,
   lastAdmin,
   nameProblem,
+  NO_LIMITS,
   offReason,
   ratingOf,
   rightsOf,
   rightsPatch,
+  rightsTrim,
+  rightsUnsaved,
+  stillOver,
   switchOffQuestion,
   tokenMinutes,
+  typedSince,
+  under,
   type AccountDraft,
   type InviteLink,
   type Library,
@@ -28,6 +37,7 @@ import {
 } from '../lib/people';
 import { cellWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
+import { formsOf, setForms, useForms, type FormState } from './drafts';
 import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
 
@@ -58,9 +68,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab: Tab = TABS.find((t) => t === params.get('tab')) ?? 'account';
-  // What was typed and not yet kept; a field not in it follows what is kept.
-  const [account, setAccount] = useState<Partial<AccountDraft>>({});
-  const [rights, setRights] = useState<Partial<RightsDraft>>({});
+  const who = useAuth().user?.profile.sub ?? '';
   // An action that was refused.
   const [refused, setRefused] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -73,6 +81,32 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   const last = lastAdmin(doc.people, p);
 
   const patch = (body: Patch) => api<Person>(path, { method: 'PATCH', body: JSON.stringify(body) });
+  const save = async (body: Patch) => {
+    const next = await patch(body);
+    data.put(next);
+    return next;
+  };
+  // Both forms are held here, whichever tab is open.
+  const account = useForm(who, p, 'account', save, data.reload);
+  const rights = useForm(who, p, 'rights', save, data.reload);
+
+  // What is kept may have changed: the drafts keep their differences from it.
+  // As the page comes back, only what was typed over what still stands.
+  const back = useRef(true);
+  useEffect(() => {
+    account.settle(back.current);
+    rights.settle(back.current);
+    back.current = false;
+  }, [p]);
+
+  // Another person's page: their name takes the focus.
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.querySelector('[role="dialog"]')) return;
+    const heading = page.current?.querySelector('h1');
+    heading?.setAttribute('tabindex', '-1');
+    heading?.focus();
+  }, []);
 
   // switch: off asks first, on runs at once.
   async function setEnabled(enabled: boolean) {
@@ -87,6 +121,8 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
     toast(enabled ? toastWords.switchedOn(p.displayName) : toastWords.switchedOff(p.displayName), { id: 'people' });
   }
 
+  const switchButton = useRef<HTMLButtonElement>(null);
+  useFocusBack(switching, switchButton);
   function onSwitch() {
     if (p.enabled) {
       ask(switchOffQuestion(p, last), () => setEnabled(false));
@@ -148,7 +184,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   );
 
   return (
-    <div className="ppl-person">
+    <div className="ppl-person" ref={page}>
       <header className="ppl-head">
         <Heading level={1} className="ppl-head__name">
           {p.displayName}
@@ -160,7 +196,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         </div>
         <div className="ppl-head__actions">
           {invite}
-          <Button disabled={!!reasons.switch} loading={switching} aria-describedby={describedBy('switch')} onClick={onSwitch}>
+          <Button ref={switchButton} disabled={!!reasons.switch} loading={switching} aria-describedby={describedBy('switch')} onClick={onSwitch}>
             {switchLabel}
           </Button>
           <Button variant="danger" disabled={!!reasons.delete} aria-describedby={describedBy('delete')} onClick={onDelete}>
@@ -190,33 +226,9 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         onChange={(t) => setParams(t === 'account' ? {} : { tab: t }, { replace: true })}
       />
       <div role="tabpanel" aria-label={personWords[tab]} className="ppl-panel">
-        {tab === 'account' && (
-          <AccountForm
-            p={p}
-            draft={account}
-            onDraft={setAccount}
-            save={async (body) => {
-              data.put(await patch(body));
-              setAccount({});
-              // Choosing admin empties the rights: what was typed there too.
-              if (body.role === 'admin') setRights({});
-            }}
-            reload={data.reload}
-          />
-        )}
-        {tab === 'rights' && (
-          <RightsForm
-            p={p}
-            libraries={doc.libraries}
-            draft={rights}
-            onDraft={setRights}
-            save={async (body) => {
-              data.put(await patch(body));
-              setRights({});
-            }}
-            reload={data.reload}
-          />
-        )}
+        {/* Choosing admin empties the rights at once. */}
+        {tab === 'account' && <AccountForm p={p} form={account} onAdmin={rights.clear} />}
+        {tab === 'rights' && <RightsForm p={p} libraries={doc.libraries} form={rights} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />}
         {tab === 'security' && (
           <section aria-labelledby={`${ids}-password`} className="ppl-section">
             <h2 id={`${ids}-password`} className="ppl-section__title">
@@ -231,34 +243,85 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   );
 }
 
-// useSave is a form's footer: a save asks nothing, and says after it what was
-// done; a refused one keeps what was typed, under why.
-function useSave(reload: () => Promise<void>) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function run(body: Patch, save: (body: Patch) => Promise<void>) {
-    if (saving) return;
-    setError(null);
-    if (Object.keys(body).length === 0) {
-      toast(toastWords.nothing, { id: 'people' });
-      return;
-    }
-    setSaving(true);
-    try {
-      await save(body);
-      toast(toastWords.saved, { id: 'people' });
-    } catch (e) {
-      setError(errorText(e));
-      // A change may have stopped part way: show what stands now.
-      await reload();
-    } finally {
-      setSaving(false);
-    }
-  }
-  return { saving, error, setError, run };
+// A button that was busy could not hold the focus: it gets it back, unless the
+// focus has gone somewhere else meanwhile.
+function useFocusBack(busy: boolean, to: RefObject<HTMLButtonElement | null>) {
+  const was = useRef(busy);
+  useEffect(() => {
+    if (was.current && !busy && (document.activeElement === document.body || document.activeElement === to.current)) to.current?.focus();
+    was.current = busy;
+  }, [busy, to]);
 }
 
+type Drafts = { account: AccountDraft; rights: RightsDraft };
+const KINDS: { [N in keyof Drafts]: { kept: (p: Person) => Drafts[N]; trim: (p: Person, d: Partial<Drafts[N]>) => Partial<Drafts[N]> } } = {
+  account: { kept: accountOf, trim: accountTrim },
+  rights: { kept: rightsOf, trim: rightsTrim },
+};
+
+// useForm is one of the two forms: its draft, and its saving. A save asks
+// nothing, and says after it what was done; a refused one keeps what was
+// typed, under why.
+function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: (body: Patch) => Promise<Person>, reload: PeopleData['reload']) {
+  type D = Drafts[N];
+  const state = useForms(who, p.id)[name] as FormState<D>;
+  const { kept, trim } = KINDS[name];
+  const now = () => formsOf(who, p.id)[name] as FormState<D>;
+  const set = (change: Partial<FormState<D>>, person?: Person) =>
+    setForms(who, p.id, { ...(person ? { person } : {}), [name]: { ...now(), ...change } });
+  // The draft beside what is kept: its differences and, while a save is under
+  // way, what that carries, so that typing it back counts as a change.
+  const beside = (person: Person, draft: Partial<D>, sent: Partial<D> | null) => {
+    const next: Partial<D> = { ...trim(person, draft), ...(sent ? under<Partial<D>>(draft, sent) : {}) };
+    return { draft: next, over: under(kept(person), next) };
+  };
+
+  return {
+    ...state,
+    type(d: Partial<D>) {
+      set(beside(p, { ...now().draft, ...d }, now().sent), p);
+    },
+    clear() {
+      set({ draft: {}, over: {}, error: null, tried: false }, p);
+    },
+    press() {
+      set({ tried: true }, p);
+    },
+    settle(back: boolean) {
+      const cur = now();
+      const draft = back && !cur.sent ? stillOver(kept(p), cur.draft, cur.over) : cur.draft;
+      const next = beside(p, draft, cur.sent);
+      set({ ...next, ...(back && Object.keys(next.draft).length === 0 ? { error: null, tried: false } : {}) }, p);
+    },
+    async run(body: Patch) {
+      if (now().sent) return;
+      set({ error: null });
+      if (Object.keys(body).length === 0) {
+        toast(toastWords.nothing, { id: 'people' });
+        return;
+      }
+      const sent = now().draft;
+      set({ sent });
+      try {
+        const saved = await save(body);
+        // What was typed while it ran stays.
+        set({ ...beside(saved, typedSince(now().draft, sent), null), sent: null, tried: false }, saved);
+        toast(toastWords.saved, { id: 'people' });
+      } catch (e) {
+        set({ error: errorText(e) });
+        // A change may have stopped part way: show what stands now.
+        const stands = (await reload())?.people.find((o) => o.id === p.id) ?? p;
+        set({ ...beside(stands, now().draft, null), sent: null }, stands);
+      }
+    },
+  };
+}
+
+type Form<N extends keyof Drafts> = ReturnType<typeof useForm<N>>;
+
 function Footer({ unsaved, saving, onCancel }: { unsaved: boolean; saving: boolean; onCancel: () => void }) {
+  const submit = useRef<HTMLButtonElement>(null);
+  useFocusBack(saving, submit);
   return (
     <div className="ppl-footer">
       <span className="ppl-footer__unsaved" role="status">
@@ -267,49 +330,42 @@ function Footer({ unsaved, saving, onCancel }: { unsaved: boolean; saving: boole
       <Button type="button" variant="ghost" onClick={onCancel}>
         {personWords.cancel}
       </Button>
-      <Button type="submit" variant="primary" loading={saving}>
+      <Button ref={submit} type="submit" variant="primary" loading={saving}>
         {personWords.save}
       </Button>
     </div>
   );
 }
 
-function AccountForm({
-  p,
-  draft,
-  onDraft,
-  save,
-  reload,
-}: {
-  p: Person;
-  draft: Partial<AccountDraft>;
-  onDraft: (d: Partial<AccountDraft>) => void;
-  save: (body: Patch) => Promise<void>;
-  reload: () => Promise<void>;
-}) {
-  const form = useSave(reload);
-  const [tried, setTried] = useState(false);
+function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; onAdmin: () => void }) {
   const off = p.managed === 'keycloak';
-  const values = { ...accountOf(p), ...draft };
-  const problem = tried ? nameProblem(values.displayName) : null;
+  const values = { ...accountOf(p), ...form.draft };
+  const problem = form.tried ? nameProblem(values.displayName) : null;
+  const name = useRef<HTMLInputElement>(null);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    setTried(true);
-    if (!off && nameProblem(values.displayName)) return;
-    void form.run(off ? {} : accountPatch(p, draft), save);
-  }
-  function cancel() {
-    onDraft({});
-    setTried(false);
-    form.setError(null);
+    // Drawn first, so that the field is read with why it is not taken.
+    flushSync(form.press);
+    if (!off && nameProblem(values.displayName)) {
+      name.current?.focus();
+      return;
+    }
+    void form.run(off ? {} : accountPatch(p, form.draft));
   }
 
   return (
     <form className="ppl-form" onSubmit={submit} noValidate>
       {form.error && <Banner state="error">{form.error}</Banner>}
       <Field label={personWords.name} error={problem ?? undefined}>
-        <Input value={values.displayName} disabled={off} onChange={(e) => onDraft({ ...draft, displayName: e.target.value })} />
+        <Input
+          ref={name}
+          value={values.displayName}
+          disabled={off}
+          onChange={(e) => form.type({ displayName: e.target.value })}
+          // Spaces around the kept name are no change.
+          onBlur={() => values.displayName.trim() === p.displayName && form.type({ displayName: p.displayName })}
+        />
       </Field>
       <Field label={personWords.username}>
         <Input value={p.username} readOnly disabled={off} spellCheck={false} />
@@ -318,14 +374,18 @@ function AccountForm({
         <Select
           value={values.role}
           disabled={!!offReason(p, 'role')}
-          onChange={(e) => onDraft({ ...draft, role: e.target.value as AccountDraft['role'] })}
+          onChange={(e) => {
+            const role = e.target.value as AccountDraft['role'];
+            form.type({ role });
+            if (role === 'admin' && p.role !== 'admin') onAdmin();
+          }}
           options={[
             { value: 'user', label: personWords.roleUser },
             { value: 'admin', label: personWords.roleAdmin },
           ]}
         />
       </Field>
-      <Footer unsaved={Object.keys(accountPatch(p, draft)).length > 0} saving={form.saving} onCancel={cancel} />
+      <Footer unsaved={accountUnsaved(p, form.draft)} saving={!!form.sent} onCancel={form.clear} />
     </form>
   );
 }
@@ -333,35 +393,20 @@ function AccountForm({
 const HEIGHTS = [2160, 1080, 720, 480];
 const STREAMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-function RightsForm({
-  p,
-  libraries,
-  draft,
-  onDraft,
-  save,
-  reload,
-}: {
-  p: Person;
-  libraries: Library[] | null;
-  draft: Partial<RightsDraft>;
-  onDraft: (d: Partial<RightsDraft>) => void;
-  save: (body: Patch) => Promise<void>;
-  reload: () => Promise<void>;
-}) {
-  const form = useSave(reload);
-  const [tried, setTried] = useState(false);
+function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; libraries: Library[] | null; form: Form<'rights'>; choosingAdmin: boolean }) {
   const ids = useId();
   const auth = useAuth();
   // A limit nothing holds a person to has no field, so it is never drafted and
   // a save leaves what the account has of it as it is.
   const leftOut = useLeftOut();
   const offered = (limit: LimitName) => !leftOut.includes(limit);
-  const admin = p.role === 'admin';
+  const admin = p.role === 'admin' || choosingAdmin;
   const off = admin || p.managed === 'keycloak';
-  // Fields that are off show what is kept, not what was typed before.
-  const values = off ? rightsOf(p) : { ...rightsOf(p), ...draft };
-  const problem = tried && !off ? ratingOf(values.maxRating).problem : null;
-  const set = (d: Partial<RightsDraft>) => onDraft({ ...draft, ...d });
+  // Fields that are off show what is kept, not what was typed before; an admin
+  // being made has none of it.
+  const values = choosingAdmin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
+  const problem = form.tried && !off ? ratingOf(values.maxRating).problem : null;
+  const rating = useRef<HTMLInputElement>(null);
 
   // A library the account names and the catalog no longer does can still be
   // taken out.
@@ -373,14 +418,17 @@ function RightsForm({
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    setTried(true);
-    if (!off && ratingOf(values.maxRating).problem) return;
-    void form.run(off ? {} : rightsPatch(p, draft), save);
+    flushSync(form.press);
+    if (!off && ratingOf(values.maxRating).problem) {
+      rating.current?.focus();
+      return;
+    }
+    void form.run(off ? {} : rightsPatch(p, form.draft));
   }
-  function cancel() {
-    onDraft({});
-    setTried(false);
-    form.setError(null);
+  // A cap typed another way, "06" for 6, is no change.
+  function leftRating() {
+    const { cap, problem } = ratingOf(values.maxRating);
+    if (!off && !problem && cap === p.maxRating) form.type({ maxRating: rightsOf(p).maxRating });
   }
 
   return (
@@ -395,7 +443,7 @@ function RightsForm({
             options={options}
             value={values.libraries}
             disabled={off}
-            onChange={(next) => set({ libraries: next })}
+            onChange={(next) => form.type({ libraries: next })}
           />
           <p className="ppl-hinttext" id={`${ids}-libraries`}>
             {rightsWords.librariesHint}
@@ -403,13 +451,13 @@ function RightsForm({
         </div>
       )}
       {offered('maxRating') && (
-        <Field label={rightsWords.rating} hint={rightsWords.ratingHint} error={problem ?? undefined}>
-          <Input inputMode="numeric" value={values.maxRating} disabled={off} onChange={(e) => set({ maxRating: e.target.value })} />
+        <Field label={rightsWords.rating} error={problem ?? undefined}>
+          <Input ref={rating} inputMode="numeric" value={values.maxRating} disabled={off} onChange={(e) => form.type({ maxRating: e.target.value })} onBlur={leftRating} />
         </Field>
       )}
       {offered('downloads') && (
         <Field label={rightsWords.downloads} hint={rightsWords.downloadsHint}>
-          <Switch checked={values.downloads} disabled={off} onChange={(e) => set({ downloads: e.target.checked })} />
+          <Switch checked={values.downloads} disabled={off} onChange={(e) => form.type({ downloads: e.target.checked })} />
         </Field>
       )}
       {offered('maxHeight') && (
@@ -417,7 +465,7 @@ function RightsForm({
           <Select
             value={values.maxHeight}
             disabled={off}
-            onChange={(e) => set({ maxHeight: e.target.value })}
+            onChange={(e) => form.type({ maxHeight: e.target.value })}
             options={[{ value: '', label: rightsWords.noLimit }, ...HEIGHTS.map((h) => ({ value: String(h), label: cellWords.quality[h] }))]}
           />
         </Field>
@@ -427,14 +475,13 @@ function RightsForm({
           <Select
             value={values.maxStreams}
             disabled={off}
-            onChange={(e) => set({ maxStreams: e.target.value })}
+            onChange={(e) => form.type({ maxStreams: e.target.value })}
             options={[{ value: '', label: rightsWords.noLimit }, ...STREAMS.map((n) => ({ value: String(n), label: String(n) }))]}
           />
         </Field>
       )}
       <p className="ppl-hinttext">{rightsWords.change(tokenMinutes(auth.user?.access_token))}</p>
-      {/* A cap that is not an age is typed and not kept, too. */}
-      <Footer unsaved={!off && (Object.keys(rightsPatch(p, draft)).length > 0 || !!ratingOf(values.maxRating).problem)} saving={form.saving} onCancel={cancel} />
+      <Footer unsaved={!off && rightsUnsaved(p, form.draft)} saving={!!form.sent} onCancel={form.clear} />
     </form>
   );
 }

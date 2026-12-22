@@ -1,0 +1,73 @@
+import { useSyncExternalStore } from 'react';
+import { accountUnsaved, rightsUnsaved, type AccountDraft, type Person, type RightsDraft } from '../lib/people';
+
+// The two forms of a person's page: what was typed and not yet kept, and how
+// saving it stands. Held beside the pages, as the mail page holds its form: a
+// look at another tab, person or page of the portal loses none of it, and
+// while something is not saved the browser asks before a reload or a close. A
+// reload or a sign-out forgets all of it.
+
+export interface FormState<D> {
+  draft: Partial<D>;
+  // over: what was kept, of the drafted fields, when last seen.
+  over: Partial<D>;
+  // sent: the draft a save under way was made from; null while none is.
+  sent: Partial<D> | null;
+  // error: why the last save was refused.
+  error: string | null;
+  // tried: save was pressed, so a field that is not taken says why.
+  tried: boolean;
+}
+
+export interface Forms {
+  // person: whose forms, as last seen.
+  person: Person | null;
+  account: FormState<AccountDraft>;
+  rights: FormState<RightsDraft>;
+}
+
+const blank = { draft: {}, over: {}, sent: null, error: null, tried: false };
+const NONE: Forms = { person: null, account: blank, rights: blank };
+
+// By who is signed in and by whose page: nobody else sees what was typed.
+const held = new Map<string, Forms>();
+const listeners = new Set<() => void>();
+const keyOf = (who: string, id: string) => `${who}\n${id}`;
+
+function ask(e: BeforeUnloadEvent) {
+  e.preventDefault();
+  e.returnValue = '';
+}
+
+function told() {
+  const unsaved = [...held.values()].some((f) => !!f.person && (accountUnsaved(f.person, f.account.draft) || rightsUnsaved(f.person, f.rights.draft)));
+  if (unsaved) window.addEventListener('beforeunload', ask);
+  else window.removeEventListener('beforeunload', ask);
+  for (const listener of listeners) listener();
+}
+
+export const formsOf = (who: string, id: string): Forms => held.get(keyOf(who, id)) ?? NONE;
+
+export function setForms(who: string, id: string, change: Partial<Forms>) {
+  held.set(keyOf(who, id), { ...formsOf(who, id), ...change });
+  told();
+}
+
+// forget drops the forms of anyone else's, and of people who are no more.
+export function forget(who: string, still: (id: string) => boolean) {
+  let gone = false;
+  for (const key of [...held.keys()]) {
+    const [by, id] = key.split('\n');
+    if (by === who && still(id)) continue;
+    held.delete(key);
+    gone = true;
+  }
+  if (gone) told();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export const useForms = (who: string, id: string) => useSyncExternalStore(subscribe, () => formsOf(who, id));

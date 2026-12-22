@@ -293,7 +293,10 @@ test('P.C3 the rights form sets the five limits, the libraries with the pointer,
   await page.goto(`${at(id, '%3Ftab%3Drights')}${all}`);
   await expect(tab(page, 'rights')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('None chosen: every library, and each one added later.', { exact: true })).toBeVisible();
-  await expect(page.getByText('A change applies to what this account starts next, within 5 minutes. A title that is playing plays on.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('A change applies to what this account starts next, within 5 minutes. A title that is playing plays on; stop it under watching now.', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('tabpanel')).not.toContainText('An age from 0 to 21');
 
   const libraries = page.getByRole('group', { name: 'Libraries' });
   await expect(libraries.getByRole('button').first()).toContainText('every library');
@@ -522,6 +525,362 @@ test('P.C3 on a phone each person is a card with the same facts, which opens the
       await tab(page, name).click();
       await noSidewaysScroll(page);
     }
+  }
+});
+
+const nameOf = (page: Page) => field(page, 'Name');
+const panelAlert = (page: Page) => page.getByRole('tabpanel').getByRole('alert');
+const views = (page: Page) => page.getByRole('navigation', { name: 'views' }).getByRole('link', { name: 'people' });
+const openRow = (page: Page, name: string) => row(page, name).click();
+const go = (page: Page, by: number) => page.evaluate((n) => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(n), by);
+
+// Every PATCH of a person, and what was sent.
+function patches(page: Page) {
+  const sent: unknown[] = [];
+  page.on('request', (r) => r.method() === 'PATCH' && sent.push(r.postDataJSON()));
+  return sent;
+}
+
+// Holds every PATCH until release() is called, then lets it through, or
+// refuses it with the sentence given.
+async function hold(page: Page, refusal?: string) {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/api/portal/people/*', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    await held;
+    if (refusal) return route.fulfill({ status: 409, contentType: 'text/plain', body: refusal });
+    return route.fallback();
+  });
+  return () => release();
+}
+
+test('P.C3 a field touched and put back is not sent, and does not undo what another admin changed', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  await field(page, 'Role').selectOption('admin');
+  await field(page, 'Role').selectOption('user');
+  await nameOf(page).fill('Adax');
+  await nameOf(page).fill('Ada');
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('6');
+  await field(page, 'Rating cap').fill('');
+  await expect(unsaved(page)).toHaveCount(0);
+  await tab(page, 'account').click();
+
+  await request.patch(`${mock}/api/portal/people/${id}`, { data: { role: 'admin', displayName: 'Ada Other' } });
+  // Anything that reads the list again: a new invite link does.
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(h1(page)).toHaveText('Ada Other');
+  await expect(nameOf(page)).toHaveValue('Ada Other');
+  await expect(field(page, 'Role')).toHaveValue('admin');
+  await expect(unsaved(page)).toHaveCount(0);
+  const sent = patches(page);
+  await save(page).click();
+  await expect(toast(page, 'No changes to save')).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('P.C3 what is typed while a save runs is kept', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  let release = await hold(page);
+  await nameOf(page).fill('Ada King');
+  await save(page).click();
+  await nameOf(page).fill('Ada Lovelace');
+  release();
+  await expect(h1(page)).toHaveText('Ada King');
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(nameOf(page)).toHaveValue('Ada Lovelace');
+  await expect(unsaved(page)).toBeVisible();
+
+  // Typed back to what was there before the save: that is a change now.
+  await page.unroute('**/api/portal/people/*');
+  release = await hold(page);
+  await nameOf(page).fill('Ada Byron');
+  await save(page).click();
+  await nameOf(page).fill('Ada King');
+  release();
+  await expect(h1(page)).toHaveText('Ada Byron');
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await expect(unsaved(page)).toBeVisible();
+
+  await page.unroute('**/api/portal/people/*');
+  release = await hold(page);
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('6');
+  await save(page).click();
+  await field(page, 'Rating cap').fill('12');
+  const done = page.waitForResponse((r) => r.request().method() === 'PATCH');
+  release();
+  await done;
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+  await expect(unsaved(page)).toBeVisible();
+});
+
+test('P.C3 a save under way and a refusal are still there after a look at another tab', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  for (const [form, other, type] of [
+    ['account', 'rights', () => nameOf(page).fill('Ada King')],
+    ['rights', 'account', () => field(page, 'Rating cap').fill('6')],
+  ] as const) {
+    await page.goto(at(id, form === 'rights' ? '%3Ftab%3Drights' : ''));
+    const release = await hold(page, 'Refused for the test.');
+    const sent = patches(page);
+    await type();
+    await save(page).click();
+    await tab(page, other).click();
+    await tab(page, form).click();
+    // Still under way: pressing again sends nothing. A busy button has no
+    // name, so it is found by what it is.
+    await expect(page.getByRole('tabpanel').locator('button[type="submit"]'), form).toBeDisabled();
+    await tab(page, other).click();
+    release();
+    await page.waitForLoadState('networkidle');
+    await tab(page, form).click();
+    await expect(panelAlert(page), form).toContainText('Refused for the test.');
+    await expect(unsaved(page), form).toBeVisible();
+    await tab(page, other).click();
+    await tab(page, form).click();
+    await expect(panelAlert(page), form).toContainText('Refused for the test.');
+    expect(sent, form).toHaveLength(1);
+    await page.unroute('**/api/portal/people/*');
+  }
+});
+
+test('P.C3 what isn’t saved stays through the views and other pages, and a reload asks first', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  await nameOf(page).fill('Ada King');
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('6');
+
+  // The side navigation's view, and the person again.
+  await views(page).click();
+  await expect(h1(page)).toHaveText('people');
+  await openRow(page, 'Ada');
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await expect(unsaved(page)).toBeVisible();
+
+  // Another page of the portal, and back.
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await expect(h1(page)).toHaveText('apps');
+  await go(page, -1);
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('6');
+
+  const asked: string[] = [];
+  page.on('dialog', (d) => {
+    asked.push(d.type());
+    void d.dismiss();
+  });
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => asked).toEqual(['beforeunload']);
+
+  // With nothing to lose, a reload asks nothing.
+  await go(page, -1);
+  await button(page, 'cancel').click();
+  await tab(page, 'account').click();
+  await button(page, 'cancel').click();
+  await page.reload();
+  expect(asked).toEqual(['beforeunload']);
+});
+
+test('P.C3 what was typed over a value that has changed since is not shown again', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(console_);
+  await openRow(page, 'Ada');
+  await nameOf(page).fill('Ada King');
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('6');
+
+  // Away from the console, which reads the list anew when it comes back.
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await expect(h1(page)).toHaveText('apps');
+  await request.patch(`${mock}/api/portal/people/${id}`, { data: { displayName: 'Ada Other' } });
+  await go(page, -1);
+  await expect(h1(page)).toHaveText('Ada Other');
+  // The name was typed over a value that is gone; the cap's is still there.
+  await tab(page, 'account').click();
+  await expect(nameOf(page)).toHaveValue('Ada Other');
+  await expect(unsaved(page)).toHaveCount(0);
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('6');
+  await expect(unsaved(page)).toBeVisible();
+});
+
+test('P.C3 after a save and after switching off or on, the focus is where it was; a person’s page takes it to their name', async ({ page, request, mock }) => {
+  await add(request, mock, 'ada', 'Ada');
+  await page.goto(console_);
+  await row(page, 'Ada').click();
+  await expect(h1(page)).toBeFocused();
+
+  await nameOf(page).fill('Ada King');
+  await save(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(h1(page)).toHaveText('Ada King');
+  await expect(save(page)).toBeFocused();
+
+  await button(page, 'switch off').focus();
+  await page.keyboard.press('Enter');
+  await dialog(page).getByRole('button', { name: 'switch off' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(button(page, 'switch on')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button(page, 'switch off')).toBeFocused();
+
+  await views(page).click();
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Bo');
+  await dialog(page).getByLabel('Username', { exact: true }).fill('bobby');
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(h1(page)).toBeFocused();
+});
+
+test('P.C3 a save with a field that is not taken puts the focus on that field', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  await nameOf(page).fill('');
+  await save(page).click();
+  await expect(nameOf(page)).toBeFocused();
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('99');
+  await save(page).click();
+  await expect(field(page, 'Rating cap')).toBeFocused();
+
+  await page.goto(console_);
+  await button(page, 'add person').click();
+  const inDialog = (label: string) => dialog(page).getByLabel(label, { exact: true });
+  const press = () => dialog(page).getByRole('button', { name: 'add person' }).click();
+  await press();
+  await expect(inDialog('Name')).toBeFocused();
+  await inDialog('Name').fill('Bo');
+  await press();
+  await expect(inDialog('Username')).toBeFocused();
+  await inDialog('Username').fill('bobby');
+  await inDialog('Rating cap').fill('99');
+  await press();
+  await expect(inDialog('Rating cap')).toBeFocused();
+});
+
+test('P.C3 choosing the role admin empties the rights tab at once, and user brings back what is kept', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'mona', 'Mona', { maxRating: 12, downloads: false, maxStreams: 2 });
+  await page.goto(`${at(id, '%3Ftab%3Drights')}${all}`);
+  await field(page, 'Rating cap').fill('6');
+  await tab(page, 'account').click();
+  await field(page, 'Role').selectOption('admin');
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('');
+  await expect(field(page, 'Downloads')).toBeChecked();
+  await expect(field(page, 'Streams at once')).toHaveValue('');
+  for (const label of ['Rating cap', 'Downloads', 'Highest quality', 'Streams at once']) await expect(field(page, label), label).toBeDisabled();
+  await expect(page.getByRole('tabpanel').getByText('An admin has no limits. Make this account a user to set some.')).toBeVisible();
+  await expect(unsaved(page)).toHaveCount(0);
+
+  await tab(page, 'account').click();
+  await field(page, 'Role').selectOption('user');
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+  await expect(field(page, 'Rating cap')).toBeEnabled();
+  await expect(field(page, 'Downloads')).not.toBeChecked();
+  await expect(field(page, 'Streams at once')).toHaveValue('2');
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test('P.C3 a dialog closes when another page is opened, by back and forward too', async ({ page, request, mock }) => {
+  await add(request, mock, 'ada', 'Ada');
+  await page.goto(console_);
+  await openRow(page, 'Ada');
+  for (const [name, confirm] of [['switch off', ''], ['delete', ''], ['new invite link', ''], ['new invite link', 'make link']]) {
+    await button(page, name).click();
+    if (confirm) {
+      await dialog(page).getByRole('button', { name: confirm }).click();
+      await expect(dialog(page).getByRole('textbox')).toBeVisible();
+    }
+    await expect(dialog(page)).toBeVisible();
+    await go(page, -1);
+    await expect(h1(page)).toHaveText('people');
+    await expect(dialog(page), `${name} ${confirm}`).toHaveCount(0);
+    await go(page, 1);
+    await expect(h1(page)).toHaveText('Ada');
+    await expect(dialog(page), `${name} ${confirm}`).toHaveCount(0);
+  }
+  await go(page, -1);
+  await button(page, 'add person').click();
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('Ada');
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The link of the add flow is shown on the page it leads to, and closes
+  // with it.
+  await go(page, -1);
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Bo');
+  await dialog(page).getByLabel('Username', { exact: true }).fill('bobby');
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  await expect(dialog(page).getByRole('textbox', { name: 'invite link for Bo' })).toBeVisible();
+  await expect(h1(page)).toHaveText('Bo');
+  await go(page, -1);
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+// What runs out of the open dialog: an element over its edge, or one whose own
+// words are wider than it.
+const sticksOut = (page: Page) =>
+  page.evaluate(() => {
+    const d = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const box = d.getBoundingClientRect();
+    const said = (e: Element) => `${e.tagName}.${e.getAttribute('class')} "${(e.textContent ?? '').slice(0, 24)}"`;
+    const found = [d, ...d.querySelectorAll<HTMLElement>('*')]
+      .filter((e) => e.tagName !== 'INPUT' && e.clientWidth > 0 && !e.closest('.nc-sr-only'))
+      .filter((e) => {
+        const b = e.getBoundingClientRect();
+        return b.right > box.right + 1 || b.left < box.left - 1 || e.scrollWidth > e.clientWidth + 1;
+      })
+      .map(said);
+    if (box.left < -1 || box.right > window.innerWidth + 1) found.push(`the dialog itself, ${Math.round(box.width)}px`);
+    return found;
+  });
+
+// Every button of the open dialog can be brought on screen.
+async function reachable(page: Page, what: string) {
+  for (const b of await dialog(page).getByRole('button').all()) {
+    await b.scrollIntoViewIfNeeded();
+    await expect.soft(b, `${what}: ${await b.textContent()}`).toBeInViewport({ ratio: 0.9 });
+  }
+}
+
+test('P.C3 at 320 px and the largest text a dialog’s title and buttons stay inside it', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'maximiliane.longname.example', 'Maximiliane-Antoinette Featherstonehaugh');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const large = () => page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  await page.goto(console_);
+  await large();
+  await button(page, 'add person').click();
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  expect.soft(await sticksOut(page), 'add person').toEqual([]);
+  await reachable(page, 'add person');
+
+  await page.goto(at(id));
+  await large();
+  for (const [name, confirm] of [['switch off', ''], ['delete', ''], ['new invite link', 'make link']]) {
+    await button(page, name).click();
+    expect.soft(await sticksOut(page), name).toEqual([]);
+    await reachable(page, name);
+    if (confirm) {
+      await dialog(page).getByRole('button', { name: confirm }).click();
+      await expect(dialog(page).getByRole('textbox')).toBeVisible();
+      expect.soft(await sticksOut(page), 'the link').toEqual([]);
+      await reachable(page, 'the link');
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
   }
 });
 

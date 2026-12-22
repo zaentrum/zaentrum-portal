@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   accountPatch,
+  accountTrim,
+  accountUnsaved,
   addProblems,
   consoleViews,
   createBody,
@@ -27,9 +29,13 @@ import {
   peopleStepText,
   ratingOf,
   rightsPatch,
+  rightsTrim,
+  rightsUnsaved,
+  stillOver,
   switchOffQuestion,
   tokenMinutes,
   tokenOfPath,
+  typedSince,
   usernameProblem,
   type InviteStatus,
   type PasswordPolicy,
@@ -198,9 +204,45 @@ test('P.C3 the rights tab says how long a change takes, from the admin’s own t
   assert.equal(tokenMinutes(token({ iat: 1000, exp: 1300 })), 5);
   assert.equal(tokenMinutes(token({ iat: 1000, exp: 1301 })), 6, 'rounded up');
   for (const none of [undefined, '', 'opaque', 'a.b.c', token({ exp: 1300 }), token({ iat: 1300, exp: 1000 })]) assert.equal(tokenMinutes(none), null, String(none));
-  assert.match(rightsWords.change(5), /within 5 minutes\./);
+  assert.equal(rightsWords.change(5), 'A change applies to what this account starts next, within 5 minutes. A title that is playing plays on; stop it under watching now.');
   assert.match(rightsWords.change(1), /within 1 minute\./);
   assert.doesNotMatch(rightsWords.change(null), /within/);
+});
+
+test('P.C3 a draft holds what differs from what is kept, and nothing else', () => {
+  const mia = limited();
+  // Touched and put back: gone. Libraries are a set.
+  assert.deepEqual(accountTrim(mia, { displayName: 'Mia', role: 'user' }), {});
+  assert.deepEqual(accountTrim(mia, { displayName: 'Mia ', role: 'admin' }), { displayName: 'Mia ', role: 'admin' }, 'a space being typed stays');
+  assert.deepEqual(rightsTrim(mia, { libraries: ['shows', 'kids'], maxRating: '12', downloads: false, maxHeight: '1080', maxStreams: '2' }), {});
+  assert.deepEqual(rightsTrim(mia, { libraries: ['kids'], maxRating: '6' }), { libraries: ['kids'], maxRating: '6' });
+  // The role admin stays while it takes limits away: a change that stopped
+  // part way is sent again.
+  assert.deepEqual(accountTrim(person({ role: 'admin', maxRating: 12 }), { role: 'admin' }), { role: 'admin' });
+  assert.deepEqual(accountTrim(person({ role: 'admin' }), { role: 'admin' }), {});
+  // A form that is off holds nothing.
+  assert.deepEqual(rightsTrim(person({ role: 'admin' }), { maxRating: '6' }), {});
+  assert.deepEqual(accountTrim(person({ managed: 'keycloak' }), { displayName: 'Mo' }), {});
+
+  // What was typed while a save was under way stays.
+  assert.deepEqual(typedSince({ displayName: 'Mo', role: 'admin' as const }, { displayName: 'Mo', role: 'user' }), { role: 'admin' });
+  assert.deepEqual(typedSince({ libraries: ['a', 'b'] }, { libraries: ['b', 'a'] }), {});
+
+  // A page that comes back shows what was typed over values that still stand.
+  const over = { displayName: 'Mia', maxRating: '12' };
+  const draft = { displayName: 'Mia King', maxRating: '6' };
+  assert.deepEqual(stillOver({ displayName: 'Mia Other', maxRating: '12' }, draft, over), { maxRating: '6' });
+  assert.deepEqual(stillOver({ displayName: 'Mia', maxRating: '12' }, draft, over), draft);
+});
+
+test('P.C3 the form says unsaved changes while a value differs from what is kept', () => {
+  const mia = limited();
+  assert.equal(accountUnsaved(mia, {}), false);
+  assert.equal(accountUnsaved(mia, { displayName: 'Mia ' }), false);
+  assert.equal(accountUnsaved(mia, { displayName: 'Mo' }), true);
+  assert.equal(rightsUnsaved(mia, {}), false);
+  assert.equal(rightsUnsaved(mia, { maxRating: '6' }), true);
+  assert.equal(rightsUnsaved(mia, { maxRating: 'six' }), true, 'typed, and not kept');
 });
 
 test('P.C3 a view is listed only once it has a page: people, and not yet watching now', () => {

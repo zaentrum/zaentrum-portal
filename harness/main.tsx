@@ -1,6 +1,6 @@
-import { StrictMode } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import '@nalet/design-system/styles.css';
 import '../src/app.css';
 import { App } from '../src/App';
@@ -46,10 +46,21 @@ const People = () => (
     <PeopleConsole />
   </LeftOut.Provider>
 );
+// The routes are kept in memory, so the browser's own back and forward don't
+// move them: window.harnessGo(-1) and harnessGo(1) do.
+const History = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    (window as unknown as { harnessGo: (by: number) => void }).harnessGo = (by) => navigate(by);
+  }, [navigate]);
+  return null;
+};
 const InShell = () => {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
   return (
+    <>
+    <History />
     <Routes>
       <Route element={<Shell isAdmin={isAdmin} />}>
         <Route element={<Launchpad me={me} />}>
@@ -64,6 +75,7 @@ const InShell = () => {
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
     </Routes>
+    </>
   );
 };
 const View =

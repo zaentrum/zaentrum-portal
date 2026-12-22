@@ -12,7 +12,9 @@ export interface PeopleData {
   failure: LoadFailure | null;
   // now: when the answer came, for the invite's days.
   now: number;
-  reload: () => Promise<void>;
+  // reload answers what it took in; null where it failed or a newer request
+  // overtook it.
+  reload: () => Promise<PeopleDoc | null>;
   // put takes in one person as a change answered them, a new one among them;
   // drop takes one out.
   put: (p: Person) => void;
@@ -30,16 +32,19 @@ export function usePeopleData(): PeopleData {
 
   const reload = useCallback(async () => {
     const mine = ++newest.current;
+    let taken: PeopleDoc | null = null;
     try {
       const answer = await api<PeopleDoc>('/people');
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return null;
       setDoc(answer);
       setFailure(null);
+      taken = answer;
     } catch (e) {
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return null;
       setFailure(failureOf(e));
     }
     setNow(Date.now());
+    return taken;
   }, [api]);
 
   useEffect(() => {

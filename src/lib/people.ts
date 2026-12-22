@@ -409,6 +409,58 @@ export function rightsPatch(p: Person, d: Partial<RightsDraft>): Patch {
   return out;
 }
 
+// ─── typed, and not yet kept ─────────────────────────────────────────────────
+
+// A draft holds what was typed and is not kept; a field not in it follows what
+// is kept. A draft left holding what is kept would later be sent over what
+// another admin changed meanwhile, so it holds differences alone.
+
+const sameTyped = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? sameSet(a, b) : a === b);
+
+// only is d with the keys that pass.
+function only<D extends object>(d: Partial<D>, passes: (key: keyof D) => boolean): Partial<D> {
+  return Object.fromEntries(Object.entries(d).filter(([key]) => passes(key as keyof D))) as Partial<D>;
+}
+
+// The fields of kept that d has.
+export const under = <D extends object>(kept: D, d: Partial<D>): Partial<D> => only<D>(kept, (key) => key in d);
+
+// accountTrim drops what equals what is kept. The role admin stays while it
+// still takes limits away: after a change that stopped part way it is what
+// sends the rest.
+export function accountTrim(p: Person, d: Partial<AccountDraft>): Partial<AccountDraft> {
+  if (p.managed === 'keycloak') return {};
+  const kept = accountOf(p);
+  return only<AccountDraft>(d, (key) => d[key] !== kept[key] || (key === 'role' && Object.keys(accountPatch(p, { role: d.role })).length > 0));
+}
+
+// rightsTrim is the same of the rights form, which is off, and so holds
+// nothing, for an admin.
+export function rightsTrim(p: Person, d: Partial<RightsDraft>): Partial<RightsDraft> {
+  if (p.managed === 'keycloak' || p.role === 'admin') return {};
+  const kept = rightsOf(p);
+  return only<RightsDraft>(d, (key) => !sameTyped(d[key], kept[key]));
+}
+
+// typedSince is what of the draft was typed since sent was sent.
+export function typedSince<D extends object>(d: Partial<D>, sent: Partial<D>): Partial<D> {
+  return only<D>(d, (key) => !(key in sent) || !sameTyped(d[key], sent[key]));
+}
+
+// stillOver is what of a draft comes back with a page: what was typed over
+// values that are still kept (over: what was kept when last seen).
+export function stillOver<D extends object>(kept: D, d: Partial<D>, over: Partial<D>): Partial<D> {
+  return only<D>(d, (key) => sameTyped(over[key], kept[key]) || sameTyped(d[key], kept[key]));
+}
+
+// accountUnsaved and rightsUnsaved: a value differs from what is kept. A cap
+// that is not an age is typed and not kept, too.
+export const accountUnsaved = (p: Person, d: Partial<AccountDraft>) => Object.keys(accountPatch(p, d)).length > 0;
+export const rightsUnsaved = (p: Person, d: Partial<RightsDraft>) => Object.keys(rightsPatch(p, d)).length > 0 || !!ratingOf(d.maxRating ?? '').problem;
+
+// NO_LIMITS is the rights form of someone who has none.
+export const NO_LIMITS: RightsDraft = { libraries: [], maxRating: '', downloads: true, maxHeight: '', maxStreams: '' };
+
 // ─── the questions ───────────────────────────────────────────────────────────
 
 // A question before what can't be undone. blocked where the platform will not

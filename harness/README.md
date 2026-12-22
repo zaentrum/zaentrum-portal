@@ -182,6 +182,9 @@ changes nothing:
     http://localhost:8792/?view=shell&at=/mail&mail=ready   # set up and ready
     http://localhost:8792/?view=shell&at=/mail&mail=testfail
 
+The shell view keeps its routes in memory: `window.harnessGo(-1)` and
+`harnessGo(1)` in the browser's console go back and forward.
+
 The shell view is the launchpad inside the shell, under the design system's top
 bar: the product's name, the notices bell and the user menu behind the
 person's avatar. It takes the whole window, as the shell does. The person

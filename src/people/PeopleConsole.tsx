@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppLayout, Icon, toast, Toaster } from '@nalet/design-system';
 import { Users } from 'lucide-react';
+import { useAuth } from 'react-oidc-context';
 import { useHref, useMatch, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePortalApi } from '../lib/api';
@@ -11,6 +12,7 @@ import { windowTitle } from '../lib/spaces';
 import { PRODUCT } from '../lib/topBar';
 import { AddPerson } from './AddPerson';
 import { usePeopleData } from './data';
+import { forget } from './drafts';
 import { InviteLinkDialog } from './InviteLinkDialog';
 import { PeopleList, personPath } from './PeopleList';
 import { PersonPage, type ShowLink } from './PersonPage';
@@ -39,6 +41,23 @@ export function PeopleConsole() {
   // Only a list the portal keeps has pages for its people.
   const id = !data.doc || data.doc.mode === 'bundled' ? (match?.params.id ?? null) : null;
   const person = id ? data.doc?.people.find((p) => p.id === id) : undefined;
+
+  // Another page, by a link or by back and forward: a dialog belongs to the
+  // page it was opened on. The link add person leads to is on its own page.
+  const open = useRef(id);
+  open.current = id;
+  useEffect(() => {
+    setAdding(false);
+    setPending(null);
+    setShown((cur) => (cur?.id === id ? cur : null));
+  }, [id]);
+
+  // What was typed for someone who is gone, or by someone else, is let go.
+  const who = useAuth().user?.profile.sub ?? '';
+  useEffect(() => {
+    const doc = data.doc;
+    if (doc) forget(who, (of) => doc.people.some((p) => p.id === of));
+  }, [who, data.doc]);
 
   const name = person?.displayName;
   useEffect(() => {
@@ -86,7 +105,9 @@ export function PeopleConsole() {
         }),
     });
 
+  // A link that arrives after its page was left opens nothing.
   const showLink: ShowLink = (link) => {
+    if (open.current !== link.id) return;
     setUnsent(null);
     setShown(link);
   };
@@ -100,8 +121,8 @@ export function PeopleConsole() {
     data.put(res.person);
     navigate(personPath(res.person.id));
     toast(toastWords.added(res.person.displayName), { id: 'people' });
-    if (res.invite) showLink({ id: res.person.id, name: res.person.displayName, link: res.invite });
-    else setUnsent(res.person.id);
+    setUnsent(res.invite ? null : res.person.id);
+    if (res.invite) setShown({ id: res.person.id, name: res.person.displayName, link: res.invite });
   }
 
   return (
@@ -126,7 +147,10 @@ export function PeopleConsole() {
       </AppLayout>
 
       {adding && <AddPerson onClose={() => setAdding(false)} onAdd={add} />}
-      {pending && <ConfirmDialog confirmation={pending.confirmation} onConfirm={pending.run} onClose={() => setPending(null)} />}
+      {pending && (
+        // An answer that comes after its question was left closes no other one.
+        <ConfirmDialog confirmation={pending.confirmation} onConfirm={pending.run} onClose={() => setPending((cur) => (cur === pending ? null : cur))} />
+      )}
       {/* After a question has closed, so that the focus stays in this one. */}
       {shown && !pending && <InviteLinkDialog name={shown.name} link={shown.link} now={Date.now()} onClose={() => setShown(null)} />}
       <Toaster />

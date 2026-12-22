@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Banner, Button, Field, Input, Modal, Select } from '@nalet/design-system';
+import { flushSync } from 'react-dom';
 import { addProblems, createBody, emptyNewPerson, errorText, type NewPerson } from '../lib/people';
 import { addWords } from '../lib/peopleWords';
 
@@ -11,6 +12,8 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = useRef<HTMLInputElement>(null);
+  const username = useRef<HTMLInputElement>(null);
+  const rating = useRef<HTMLInputElement>(null);
   // After the dialog's own effect, which takes the focus to its first control:
   // typing starts in the name. (autoFocus would come before it, and the dialog
   // would then not know where the focus was to go back to.)
@@ -20,8 +23,12 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
-    setTried(true);
-    if (busy || Object.keys(addProblems(draft)).length > 0) return;
+    // Drawn first, so that the field is read with why it is not taken.
+    flushSync(() => setTried(true));
+    const found = addProblems(draft);
+    const first = found.displayName ? name : found.username ? username : found.maxRating ? rating : null;
+    first?.current?.focus();
+    if (busy || first) return;
     setBusy(true);
     setError(null);
     try {
@@ -55,7 +62,7 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
           <Input ref={name} value={draft.displayName} autoComplete="off" onChange={(e) => set({ displayName: e.target.value })} />
         </Field>
         <Field label={addWords.username} hint={addWords.usernameHint} error={problems.username}>
-          <Input value={draft.username} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ username: e.target.value })} />
+          <Input ref={username} value={draft.username} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ username: e.target.value })} />
         </Field>
         <Field label={addWords.role}>
           <Select
@@ -71,7 +78,7 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
           />
         </Field>
         <Field label={addWords.rating} hint={addWords.ratingHint} error={problems.maxRating}>
-          <Input inputMode="numeric" value={draft.maxRating} disabled={draft.role === 'admin'} onChange={(e) => set({ maxRating: e.target.value })} />
+          <Input ref={rating} inputMode="numeric" value={draft.maxRating} disabled={draft.role === 'admin'} onChange={(e) => set({ maxRating: e.target.value })} />
         </Field>
         {/* Enter submits, as the button under the form does. */}
         <button type="submit" hidden />

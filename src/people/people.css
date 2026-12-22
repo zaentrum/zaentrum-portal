@@ -299,7 +299,25 @@
   inline-size: min(32rem, 100%);
 }
 
-/* the dialogs */
+/* the dialogs. They are drawn outside the console's own box, so they are named
+   by the console being there. Where a large text leaves no room, a title, a
+   line and a button break their words and stay inside. */
+body:has(.ppl) .nc-modal__dialog {
+  overflow-wrap: anywhere;
+  /* The whole of it scrolls: with a large text the title and the buttons alone
+     are taller than a small screen. */
+  overflow-y: auto;
+}
+body:has(.ppl) .nc-modal__dialog > * {
+  flex-shrink: 0;
+}
+body:has(.ppl) .nc-modal .nc-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+body:has(.ppl) .nc-modal .nc-btn__label {
+  min-width: 0;
+}
 .ppl-form--dialog {
   max-width: none;
 }
