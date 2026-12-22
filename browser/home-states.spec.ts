@@ -127,6 +127,25 @@ test('H.C15 a 401 above a held answer with the sign-in service out of reach: the
   await expect(h1(page)).toHaveText('apps');
 });
 
+// The browser's Back from the sign-in page brings the document back as it
+// was left, and the sign-in's promise resolves then too.
+test('H.C15 Back from the sign-in page is no failure of the sign-in: the page is loaded anew', async ({ page, context }) => {
+  const said = lines(context);
+  let status = 401;
+  await page.route(LAUNCHPAD, (route) => (status === 200 ? route.fallback() : route.fulfill({ status })));
+  await page.goto('/?view=shell&signin=away');
+  await expect.poll(() => signedIn(said)).toHaveLength(1);
+
+  status = 200;
+  await page.evaluate(() => {
+    (window as unknown as { left?: boolean }).left = true;
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await expect(h1(page)).toHaveText('apps');
+  await expect(page.getByText("Can't reach the server.")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { left?: boolean }).left)).toBeUndefined();
+});
+
 test('H.C15 a duplicated tab signs in again at its first 401: it does not carry the other tab’s try', async ({ page, context }) => {
   const said = lines(context);
   await context.route(LAUNCHPAD, (route) => route.fulfill({ status: 401 }));

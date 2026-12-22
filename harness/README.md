@@ -30,7 +30,9 @@ Ports taken? `MOCK_PORT` moves the mock, and the dev proxy with it;
 Signing in again says so in the browser's console and comes back to the
 address the page asked to return to, as a sign-in that succeeds does; with
 `?signin=unreachable` it fails as the library's does where the sign-in service
-can't be reached, until `window.harnessSignIn` is set to `'reachable'`.
+can't be reached, until `window.harnessSignIn` is set to `'reachable'`; with
+`?signin=away` the sign-in page is never answered, and the promise resolves on
+`pageshow`, as after the browser's Back.
 `federation-stub.ts` stands in for the federation plugin in `?view=app`.
 The component, its CSS and the design system are all the real ones.
 

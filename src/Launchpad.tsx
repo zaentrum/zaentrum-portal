@@ -93,9 +93,12 @@ export function Launchpad({
     sessionStorage.setItem(SIGNED_IN_AGAIN, '1');
     setSigningIn(true);
     const { pathname, search, hash } = window.location;
-    // A sign-in that goes through leaves the page, and its promise never
-    // resolves. It resolves where the sign-in failed.
-    void auth.signinRedirect({ state: { returnTo: pathname + search + hash } }).then(() => {
+    // A sign-in that goes through leaves the page. Its promise resolves null
+    // where the sign-in failed, and with something else where the browser's
+    // Back brought the page back from the sign-in page: the page then starts
+    // anew.
+    void auth.signinRedirect({ state: { returnTo: pathname + search + hash } }).then((failed: unknown) => {
+      if (failed !== null) return window.location.reload();
       sessionStorage.removeItem(SIGNED_IN_AGAIN);
       setUnreached(true);
     });

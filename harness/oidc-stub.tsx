@@ -12,14 +12,18 @@ const profile = {
 
 // ?signin=unreachable plays a sign-in service that can't be reached. As the
 // library does, signing in then fails without rejecting: its error is set,
-// naming what was asked, and the promise resolves. A test flips
+// naming what was asked, and the promise resolves null. A test flips
 // window.harnessSignIn to 'reachable' to bring the service back.
+// ?signin=away plays a sign-in page that the person is on: the promise stays
+// open, and as the library's does it resolves, not with null, on `pageshow`,
+// when the browser's Back brings the document back.
+type Reach = 'reachable' | 'unreachable' | 'away';
 declare global {
   interface Window {
-    harnessSignIn?: 'reachable' | 'unreachable';
+    harnessSignIn?: Reach;
   }
 }
-window.harnessSignIn = params.get('signin') === 'unreachable' ? 'unreachable' : 'reachable';
+window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
 
 type SignIn = { state?: { returnTo?: string } };
 type Failure = { name: string; message: string; source: 'signinRedirect'; args?: SignIn };
@@ -43,7 +47,7 @@ export function useAuth() {
     // like a sign-in that succeeds, it comes back to the address it is given
     // to return to, and the console says which. Its promise never resolves
     // then: the page is left.
-    signinRedirect: (args?: SignIn): Promise<void> => {
+    signinRedirect: (args?: SignIn): Promise<null | void> => {
       const returnTo = args?.state?.returnTo;
       console.log(returnTo ? `harness: signinRedirect ${returnTo}` : 'harness: signinRedirect');
       if (window.harnessSignIn === 'unreachable') {
@@ -52,9 +56,12 @@ export function useAuth() {
           setTimeout(() => {
             failure = { name: 'TypeError', message: 'Failed to fetch', source: 'signinRedirect', args };
             listeners.forEach((listener) => listener());
-            resolve();
+            resolve(null);
           }, 50),
         );
+      }
+      if (window.harnessSignIn === 'away') {
+        return new Promise((resolve) => window.addEventListener('pageshow', () => resolve(), { once: true }));
       }
       if (returnTo) location.assign(returnTo);
       return new Promise(() => {});
