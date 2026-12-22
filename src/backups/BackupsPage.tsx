@@ -14,6 +14,7 @@ import {
   followed,
   lastRestoreOf,
   madeText,
+  mayHaveRestored,
   mayRestore,
   problemOf,
   restoreDialogOf,
@@ -85,22 +86,71 @@ export function BackupsPage() {
   const apiRef = useRef(api);
   apiRef.current = api;
 
-  // show takes an answer. A restore that runs or waits, asked for here or
-  // elsewhere, turns the page into the restoring page.
-  const show = useCallback((next: BackupsAnswer) => {
-    setAnswer(next);
-    setLoadProblem(null);
-    const request = next.available ? restoreToFollow(next) : '';
-    if (request) setRestoring(follow(request));
+  // A restore whose answer did not come: the status's last restore at the
+  // press, by which a later one is known. unsure: nothing has been read since.
+  const doubt = useRef<{ before: string } | null>(null);
+  const [unsure, setUnsure] = useState(false);
+
+  // take turns the page into the restoring page, and closes what was open.
+  const take = useCallback((request: string) => {
+    doubt.current = null;
+    setUnsure(false);
+    setRestore(null);
+    setSettings(false);
+    setAsked(null);
+    setLooking(null);
+    setProblem(null);
+    setRestoring(follow(request));
   }, []);
+
+  // show takes an answer. A restore that runs or waits, asked for here or
+  // elsewhere, turns the page into the restoring page; so does one that came
+  // after a press whose answer did not, ended or not.
+  const show = useCallback(
+    (next: BackupsAnswer) => {
+      setAnswer(next);
+      setLoadProblem(null);
+      if (!next.available) return;
+      const last = next.restore?.request;
+      const later = doubt.current && last && last !== doubt.current.before ? last : '';
+      const request = restoreToFollow(next) || later;
+      setUnsure(false);
+      if (request) take(request);
+    },
+    [take],
+  );
+
+  const read = useCallback(async () => {
+    const next = await apiRef.current<BackupsAnswer | null>('/backups', { signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
+    // An empty answer says nothing: the page stays as it is.
+    if (!next) throw new TypeError('an empty answer');
+    show(next);
+  }, [show]);
 
   const load = useCallback(async () => {
     try {
-      show(await apiRef.current<BackupsAnswer>('/backups'));
+      await read();
     } catch (e) {
       setLoadProblem(problemOf(e));
     }
-  }, [show]);
+  }, [read]);
+
+  // After an answer that did not come, a press asks what there is before it
+  // sends: false where there is a restore to follow.
+  const stillToSend = async () => {
+    if (!doubt.current) return true;
+    await read();
+    return !following();
+  };
+  // A press that failed: the page reads again, as a restore may run or have
+  // been asked for, and where the answer did not come, until it can.
+  const failed = (before: string, mayHave: boolean) => {
+    if (mayHave) {
+      doubt.current ??= { before };
+      setUnsure(true);
+    }
+    void read().catch(() => {});
+  };
 
   // Read on opening, unless the page is following a restore.
   const followsOne = restoring !== null;
@@ -112,14 +162,15 @@ export function BackupsPage() {
 
   // Ask again while something is under way. A request that fails meanwhile
   // changes nothing on the page.
-  const every = !doc || followsOne ? 0 : looking ? LOOK_POLL_MS : asked ? ASKED_POLL_MS : doc.state === 'running' ? RUNNING_POLL_MS : 0;
+  const every =
+    !doc || followsOne ? 0 : looking ? LOOK_POLL_MS : asked ? ASKED_POLL_MS : unsure ? RESTORE_POLL_MS : doc.state === 'running' ? RUNNING_POLL_MS : 0;
   useEffect(() => {
     if (!every) return;
     let live = true;
     const timer = window.setInterval(() => {
       void apiRef
-        .current<BackupsAnswer>('/backups')
-        .then((next) => live && show(next))
+        .current<BackupsAnswer | null>('/backups')
+        .then((next) => live && next && show(next))
         .catch(() => {});
     }, every);
     return () => {
@@ -321,10 +372,9 @@ export function BackupsPage() {
           doc={d}
           set={restore}
           onClose={() => setRestore(null)}
-          onAccepted={(request) => {
-            setRestore(null);
-            setRestoring(follow(request));
-          }}
+          stillToSend={stillToSend}
+          onFailed={failed}
+          onAccepted={take}
         />
       )}
       {settings && (
@@ -423,9 +473,24 @@ function LastRestoreSection({ doc }: { doc: BackupsDoc }) {
   );
 }
 
-// The restore's dialog: what happens, and the platform's name typed. A refusal
-// stays in the dialog, in the server's words.
-function RestoreDialog({ doc, set, onClose, onAccepted }: { doc: BackupsDoc; set: BackupSet; onClose: () => void; onAccepted: (request: string) => void }) {
+// The restore's dialog: what happens, and the platform's name typed. A failure
+// stays in the dialog, in the server's words. Where it may have restored all
+// the same, the name is to be typed again.
+function RestoreDialog({
+  doc,
+  set,
+  onClose,
+  stillToSend,
+  onFailed,
+  onAccepted,
+}: {
+  doc: BackupsDoc;
+  set: BackupSet;
+  onClose: () => void;
+  stillToSend: () => Promise<boolean>;
+  onFailed: (before: string, mayHaveRestored: boolean) => void;
+  onAccepted: (request: string) => void;
+}) {
   const api = usePortalApi();
   const text = restoreDialogOf(set, doc.version);
   const [typed, setTyped] = useState('');
@@ -450,16 +515,25 @@ function RestoreDialog({ doc, set, onClose, onAccepted }: { doc: BackupsDoc; set
     input.current?.focus();
     setBusy(true);
     setProblem(null);
+    const before = doc.restore?.request ?? '';
     try {
-      const res = await api<{ request: string }>(`/backups/${encodeURIComponent(set.name)}/restore`, {
+      if (!(await stillToSend())) return;
+      const res = await api<{ request: string } | null>(`/backups/${encodeURIComponent(set.name)}/restore`, {
         method: 'POST',
         body: JSON.stringify({ confirm: typed, anyVersion: text.anyVersion !== null && anyVersion }),
       });
+      if (!res?.request) throw new TypeError('an empty answer');
       onAccepted(res.request);
     } catch (err) {
       setProblem(problemOf(err));
       setBusy(false);
       sent.current = false;
+      const mayHave = mayHaveRestored(err);
+      if (mayHave) {
+        setTyped('');
+        setAnyVersion(false);
+      }
+      onFailed(before, mayHave);
     }
   }
 

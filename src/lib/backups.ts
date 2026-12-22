@@ -434,6 +434,19 @@ export function followed(request: string, answer: Answer): Followed {
   return doc.restore.result === 'Succeeded' || doc.restore.result === 'Failed' ? 'ended' : 'restoring';
 }
 
+// mayHaveRestored: a request for a restore that failed may have been taken all
+// the same, its answer lost or garbled on the way. Only a refusal of
+// portal-api's by name says that nothing was asked for, and not the one for a
+// write the cluster may have taken.
+export function mayHaveRestored(e: unknown): boolean {
+  try {
+    const body = JSON.parse(e instanceof Error ? e.message : String(e)) as { error?: unknown; message?: unknown } | null;
+    return typeof body?.error !== 'string' || typeof body.message !== 'string' || body.error === 'cluster_unexpected_answer';
+  } catch {
+    return true;
+  }
+}
+
 // ─── a backup now, and a reading of the claim ───────────────────────────────
 
 // backupOutcome is what to say of the backup asked for, once the operator has
