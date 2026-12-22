@@ -234,6 +234,20 @@ func TestTheOwnAccountInOtherLetters(t *testing.T) {
 	}
 }
 
+// P.C17: of two usernames that are one another's in other letters, the one
+// typed is the one meant.
+func TestAUsernameAsItIsWrittenComesFirst(t *testing.T) {
+	s, kc := service(t)
+	// "ſ" is an "s" in other letters, and the list has sam first.
+	plain := kc.Add(kctest.Seed{ID: "a-sam", Username: "sam", Roles: []string{kctest.UserRole}})
+	long := kc.Add(kctest.Seed{ID: "b-sam", Username: "ſam", Roles: []string{kctest.UserRole}})
+	for username, want := range map[string]string{"sam": plain, "ſam": long, "SAM": plain} {
+		if got, err := s.IDOf(context.Background(), username); err != nil || got != want {
+			t.Errorf("%q is %q, %v, want %q", username, got, err, want)
+		}
+	}
+}
+
 // #46: the last admin is told by the id the identity provider answered too:
 // with other letters they are not "another admin" who would be left.
 func TestTheLastAdminInOtherLetters(t *testing.T) {

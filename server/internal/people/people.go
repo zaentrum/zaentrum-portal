@@ -391,20 +391,31 @@ func (s *Service) Get(ctx context.Context, id string) (Person, error) {
 	return s.person(a), nil
 }
 
-// IDOf is the id of the person who signs in with username, in whatever
-// letters; ErrNotFound for one that is no person's, one of the platform's own
-// accounts among them.
+// IDOf is the id of the person who signs in with username: as it is written,
+// and only where nobody has that, in whatever letters, as two usernames can
+// be one another's in other letters. ErrNotFound for one that is no person's,
+// one of the platform's own accounts among them.
 func (s *Service) IDOf(ctx context.Context, username string) (string, error) {
 	users, err := s.kc.Users(ctx)
 	if err != nil {
 		return "", err
 	}
+	folded := ""
 	for _, u := range users {
-		if strings.EqualFold(u.Username(), username) && !s.isHidden(u) {
+		if s.isHidden(u) {
+			continue
+		}
+		if u.Username() == username {
 			return u.ID(), nil
 		}
+		if folded == "" && strings.EqualFold(u.Username(), username) {
+			folded = u.ID()
+		}
 	}
-	return "", ErrNotFound
+	if folded == "" {
+		return "", ErrNotFound
+	}
+	return folded, nil
 }
 
 // ─── validation ──────────────────────────────────────────────────────────────
