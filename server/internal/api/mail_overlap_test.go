@@ -246,6 +246,8 @@ func TestRC3NoRequestMovesTheKeptPassword(t *testing.T) {
 		"a saved port left out, then another":  {map[string]any{"port": nil}, []step{patch(`{"port":2526}`)}},
 		"put without a user, then with one":    {nil, []step{put(`"mail.example.net"`, `"none"`, `25`, `""`), put(`"mail.example.net"`, `"none"`, `25`, `"zaentrum@example.org"`)}},
 		"an IPv4 address mapped":               {map[string]any{"host": "192.0.2.7"}, []step{patch(`{"host":"::ffff:192.0.2.7"}`)}},
+		"an IPv6 address written another way":  {map[string]any{"host": "2001:db8::1"}, []step{patch(`{"host":"2001:db8:0:0:0:0:0:1"}`)}},
+		"the server changed, then back":        {nil, []step{patch(`{"host":"mail.example.net"}`), patch(`{"host":"smtp.example.org"}`)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newMailEnv(t, false, mailtest.Options{})
