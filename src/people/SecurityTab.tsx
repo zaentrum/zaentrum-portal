@@ -86,7 +86,8 @@ export function SecurityTab({
   // they may be someone by now whom it is refused of. Where there was nothing
   // to clear, nothing is said to have been.
   async function clear(what: 'lock' | 'second-factor', cleared: Partial<Security>, said: string) {
-    let answer: { cleared?: boolean; removed?: boolean };
+    // An older portal-api answers without a body: then it is done.
+    let answer: { cleared?: boolean; removed?: boolean } | undefined;
     try {
       answer = await api(`${path}/${what}`, { method: 'DELETE' });
     } catch (e) {
@@ -95,7 +96,7 @@ export function SecurityTab({
     }
     newest.current++;
     setState((cur) => (cur.security ? { security: { ...cur.security, ...cleared }, failure: null } : cur));
-    if (answer.cleared || answer.removed) toast(said, { id: 'people' });
+    if (!answer || answer.cleared || answer.removed) toast(said, { id: 'people' });
   }
 
   const since = lockSince(security?.lock ?? null);

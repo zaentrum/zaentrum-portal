@@ -95,6 +95,23 @@ test('P.C14 remove second factor asks first, then removes it and nothing else', 
   expect(sent).toEqual([`${MIA}/second-factor`]);
 });
 
+// An older portal-api answers the two with 204 and no body.
+test('P.C14 a clearing answered without a body is done, and said to be', async ({ page }) => {
+  await page.route(`**/api/portal/people/${MIA}/*`, (route) => route.fulfill({ status: 204 }));
+  await page.goto(at(MIA));
+  for (const [action, said] of [
+    ['clear code', CODE_CLEARED],
+    ['remove second factor', FACTOR_REMOVED],
+  ]) {
+    await press(page, action).click();
+    await dialog(page).getByRole('button', { name: action }).click();
+    await expect(toast(page, said)).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
+  }
+  await says(page, LOCK, NO_CODE);
+  await says(page, FACTOR, OFF);
+});
+
 test('P.C14 what someone else cleared meanwhile is not said to be cleared here', async ({ page, request, mock }) => {
   await page.goto(at(MIA));
   await expect(press(page, 'clear code')).toBeVisible();
