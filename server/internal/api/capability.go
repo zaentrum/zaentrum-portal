@@ -185,13 +185,14 @@ const (
 // descriptor's test holds every one to a route this router serves. What the
 // addons add to the apps is declared (19.C3): its list, its switches and its
 // approval (switches.go). So are mail (R.C24, mailcommands.go), the backups
-// (R.C18, backupcommands.go) and people (P.C17, peoplecommands.go).
+// (R.C18, backupcommands.go), people (P.C17, peoplecommands.go) and the
+// registry (H.C20, registrycommands.go).
 func ownDescriptor() Descriptor {
 	return Descriptor{
 		CapabilityVersion: capabilityVersion,
 		Service:           portalServiceName,
 		Base:              portalServiceBase,
-		Commands:          slices.Concat(contributionCommands(), mailCommands(), backupCommands(), peopleCommands()),
+		Commands:          slices.Concat(registryCommands(), contributionCommands(), mailCommands(), backupCommands(), peopleCommands()),
 	}
 }
 

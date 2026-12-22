@@ -132,19 +132,27 @@ type registryStore interface {
 	ListApps(ctx context.Context) ([]model.App, error)
 	GetApp(ctx context.Context, key string) (*model.App, error)
 	UpsertApp(ctx context.Context, app model.App) error
+	InsertApp(ctx context.Context, row model.App) error
+	PatchApp(ctx context.Context, key string, change func(*model.App) error) error
 	DeleteApp(ctx context.Context, key string) error
 	ListSpaces(ctx context.Context) ([]model.Space, error)
 	GetSpace(ctx context.Context, key string) (*model.Space, error)
 	UpsertSpace(ctx context.Context, sp model.Space) error
+	InsertSpace(ctx context.Context, row model.Space) error
+	PatchSpace(ctx context.Context, key string, change func(*model.Space) error) error
 	DeleteSpace(ctx context.Context, key string) error
 	ListTiles(ctx context.Context) ([]model.Tile, error)
 	GetTile(ctx context.Context, key string) (*model.Tile, error)
 	UpsertTile(ctx context.Context, t model.Tile) error
+	InsertTile(ctx context.Context, row model.Tile) error
+	PatchTile(ctx context.Context, key string, change func(*model.Tile) error) error
 	DeleteTile(ctx context.Context, key string) error
 	ListExtensions(ctx context.Context) ([]model.Extension, error)
 	ListExtensionsForSlot(ctx context.Context, slot string) ([]model.Extension, error)
 	GetExtension(ctx context.Context, key string) (*model.Extension, error)
 	UpsertExtension(ctx context.Context, e model.Extension) error
+	InsertExtension(ctx context.Context, row model.Extension) error
+	PatchExtension(ctx context.Context, key string, change func(*model.Extension) error) error
 	DeleteExtension(ctx context.Context, key string) error
 }
 
@@ -286,17 +294,17 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Post("/addon-charts/{name}/install", a.installAddonChart)
 
 				ar.Get("/apps", a.listApps)
-				ar.Post("/apps", a.upsertApp)
+				ar.Post("/apps", a.addApp)
 				ar.Patch("/apps/{key}", a.patchApp)
 				ar.Delete("/apps/{key}", a.deleteApp)
 
 				ar.Get("/spaces", a.listSpaces)
-				ar.Post("/spaces", a.upsertSpace)
+				ar.Post("/spaces", a.addSpace)
 				ar.Patch("/spaces/{key}", a.patchSpace)
 				ar.Delete("/spaces/{key}", a.deleteSpace)
 
 				ar.Get("/tiles", a.listTiles)
-				ar.Post("/tiles", a.upsertTile)
+				ar.Post("/tiles", a.addTile)
 				ar.Patch("/tiles/{key}", a.patchTile)
 				ar.Delete("/tiles/{key}", a.deleteTile)
 
@@ -388,7 +396,7 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 			r.Group(func(er chi.Router) {
 				er.Use(mw.RequireAdminOrAddon)
 				er.Get("/extensions", a.listExtensions)
-				er.Post("/extensions", a.upsertExtension)
+				er.Post("/extensions", a.addExtension)
 				er.Patch("/extensions/{key}", a.patchExtension)
 				er.Delete("/extensions/{key}", a.deleteExtension)
 			})
@@ -662,7 +670,9 @@ func (a *API) listApps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, nonNil(apps))
 }
 
-func (a *API) upsertApp(w http.ResponseWriter, r *http.Request) {
+// addApp adds an app; a key that is there is refused, and nothing written
+// (H.C20).
+func (a *API) addApp(w http.ResponseWriter, r *http.Request) {
 	var app model.App
 	if !decode(w, r, &app) {
 		return
@@ -671,54 +681,67 @@ func (a *API) upsertApp(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "app requires key and title")
 		return
 	}
-	if err := appKey(app.Key); err != nil {
-		badRequest(w, badAppKey(app.Key, err))
+	if why := checkApp(&app); why != "" {
+		badRequest(w, why)
 		return
 	}
-	if app.Kind == "" {
-		app.Kind = "tool"
-	}
-	if app.ProxyURL = strings.TrimSpace(app.ProxyURL); app.ProxyURL != "" {
-		if why := proxyAddress(app.ProxyURL); why != "" {
-			badRequest(w, why)
-			return
-		}
-	}
-	if err := a.reg.UpsertApp(r.Context(), app); err != nil {
-		serverError(w, err)
+	if err := a.reg.InsertApp(r.Context(), app); err != nil {
+		registryRefused(w, err, rowApp, app.Key)
 		return
 	}
 	writeJSON(w, http.StatusOK, app)
 }
 
+// patchApp changes the fields the body holds of a stored app, and keeps every
+// other (H.C20).
 func (a *API) patchApp(w http.ResponseWriter, r *http.Request) {
-	var app model.App
-	if !decode(w, r, &app) {
+	body, ok := patchBody[model.App](w, r)
+	if !ok {
 		return
 	}
-	app.Key = chi.URLParam(r, "key")
-	if strings.TrimSpace(app.Title) == "" {
-		badRequest(w, "app requires title")
+	key := chi.URLParam(r, "key")
+	// No app is added under a key that breaks the rule of a key, and one
+	// kept from before under such a key is not changed: it says why.
+	if err := appKey(key); err != nil {
+		badRequest(w, badAppKey(key, err))
 		return
 	}
+	var stored model.App
+	err := a.reg.PatchApp(r.Context(), key, func(app *model.App) error {
+		core := app.Core
+		if err := overlay(body, app); err != nil {
+			return err
+		}
+		app.Key, app.Core = key, core
+		if strings.TrimSpace(app.Title) == "" {
+			return ruleRefusal("app requires title")
+		}
+		if why := checkApp(app); why != "" {
+			return ruleRefusal(why)
+		}
+		stored = *app
+		return nil
+	})
+	if err != nil {
+		registryRefused(w, err, rowApp, key)
+		return
+	}
+	writeJSON(w, http.StatusOK, stored)
+}
+
+// checkApp holds an app to the rules of a row as it will be stored, and fills
+// what the registry fills: "" where it may be written.
+func checkApp(app *model.App) string {
 	if err := appKey(app.Key); err != nil {
-		badRequest(w, badAppKey(app.Key, err))
-		return
+		return badAppKey(app.Key, err)
 	}
 	if app.Kind == "" {
 		app.Kind = "tool"
 	}
 	if app.ProxyURL = strings.TrimSpace(app.ProxyURL); app.ProxyURL != "" {
-		if why := proxyAddress(app.ProxyURL); why != "" {
-			badRequest(w, why)
-			return
-		}
+		return proxyAddress(app.ProxyURL)
 	}
-	if err := a.reg.UpsertApp(r.Context(), app); err != nil {
-		serverError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, app)
+	return ""
 }
 
 // deleteApp deletes an app and its tiles — never a core app, which the
@@ -866,32 +889,20 @@ func (a *API) listExtensions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, nonNil(exts))
 }
 
-func (a *API) upsertExtension(w http.ResponseWriter, r *http.Request) {
+// addExtension writes a slot row by its key (POST). For an admin it adds one,
+// and a key that is there is refused (H.C20); an addon's service account
+// keeps its own rows by their keys, whole, as slot rows promise addons.
+func (a *API) addExtension(w http.ResponseWriter, r *http.Request) {
 	var e model.Extension
 	if !decode(w, r, &e) {
 		return
 	}
-	a.writeExtension(w, r, e, true)
-}
-
-func (a *API) patchExtension(w http.ResponseWriter, r *http.Request) {
-	var e model.Extension
-	if !decode(w, r, &e) {
-		return
-	}
-	e.Key = chi.URLParam(r, "key")
-	a.writeExtension(w, r, e, false)
-}
-
-// writeExtension checks a row and stores it. requireKey is true on create
-// (POST) — PATCH takes the key from the path.
-func (a *API) writeExtension(w http.ResponseWriter, r *http.Request, e model.Extension, requireKey bool) {
 	addon, ok := extensionCaller(r)
 	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if requireKey && strings.TrimSpace(e.Key) == "" {
+	if strings.TrimSpace(e.Key) == "" {
 		badRequest(w, "extension requires key")
 		return
 	}
@@ -912,11 +923,77 @@ func (a *API) writeExtension(w http.ResponseWriter, r *http.Request, e model.Ext
 		badRequest(w, "extension "+err.Error())
 		return
 	}
-	if err := a.reg.UpsertExtension(r.Context(), e); err != nil {
-		serverError(w, err)
+	write := a.reg.InsertExtension
+	if addon != "" {
+		write = a.reg.UpsertExtension
+	}
+	if err := write(r.Context(), e); err != nil {
+		registryRefused(w, err, rowSlot, e.Key)
 		return
 	}
 	writeJSON(w, http.StatusOK, e)
+}
+
+// patchExtension changes the fields the body holds of a stored slot row, and
+// keeps every other (H.C20). An addon's service account changes its own.
+func (a *API) patchExtension(w http.ResponseWriter, r *http.Request) {
+	body, ok := patchBody[model.Extension](w, r)
+	if !ok {
+		return
+	}
+	addon, ok := extensionCaller(r)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	key := chi.URLParam(r, "key")
+	// An addon is refused a row that is not its own before it is told
+	// whether there is one.
+	if addon != "" {
+		var asked model.Extension
+		if err := overlay(body, &asked); err != nil {
+			badRequest(w, "invalid json: "+err.Error())
+			return
+		}
+		asked.Key = key
+		if err := a.addonMayWrite(r.Context(), addon, asked); err != nil {
+			extensionRefused(w, err)
+			return
+		}
+	}
+	origins := a.instanceOrigins(r)
+	var stored model.Extension
+	err := a.reg.PatchExtension(r.Context(), key, func(e *model.Extension) error {
+		if addon != "" && e.Addon != addon {
+			return notTheAddons("row %q is not addon %q's — it belongs to %s", key, addon, ownerOf(e))
+		}
+		if err := overlay(body, e); err != nil {
+			return err
+		}
+		e.Key = key
+		if strings.TrimSpace(e.Slot) == "" {
+			return ruleRefusal("extension requires slot")
+		}
+		actions := ""
+		if addon != "" {
+			e.Addon, actions = addon, proxyPath(addon)
+		}
+		checked, err := checkSlot(*e, origins, actions)
+		if err != nil {
+			return ruleRefusal("extension " + err.Error())
+		}
+		*e, stored = checked, checked
+		return nil
+	})
+	var nt *errNotTheAddons
+	switch {
+	case errors.As(err, &nt):
+		extensionRefused(w, err)
+	case err != nil:
+		registryRefused(w, err, rowSlot, key)
+	default:
+		writeJSON(w, http.StatusOK, stored)
+	}
 }
 
 func (a *API) deleteExtension(w http.ResponseWriter, r *http.Request) {
@@ -954,7 +1031,8 @@ func (a *API) listSpaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, nonNil(spaces))
 }
 
-func (a *API) upsertSpace(w http.ResponseWriter, r *http.Request) {
+// addSpace adds a space; a key that is there is refused (H.C20).
+func (a *API) addSpace(w http.ResponseWriter, r *http.Request) {
 	var sp model.Space
 	if !decode(w, r, &sp) {
 		return
@@ -963,25 +1041,6 @@ func (a *API) upsertSpace(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "space requires key and title")
 		return
 	}
-	a.writeSpace(w, r, sp)
-}
-
-func (a *API) patchSpace(w http.ResponseWriter, r *http.Request) {
-	var sp model.Space
-	if !decode(w, r, &sp) {
-		return
-	}
-	sp.Key = chi.URLParam(r, "key")
-	if strings.TrimSpace(sp.Title) == "" {
-		badRequest(w, "space requires title")
-		return
-	}
-	a.writeSpace(w, r, sp)
-}
-
-// writeSpace stores a space and answers with it as stored — an audience the
-// request left out is the one kept.
-func (a *API) writeSpace(w http.ResponseWriter, r *http.Request, sp model.Space) {
 	if isSettingsKey(sp.Key) {
 		badRequest(w, settingsRefusal)
 		return
@@ -991,11 +1050,50 @@ func (a *API) writeSpace(w http.ResponseWriter, r *http.Request, sp model.Space)
 		badRequest(w, "space "+err.Error())
 		return
 	}
-	if err := a.reg.UpsertSpace(r.Context(), sp); err != nil {
-		serverError(w, err)
+	if err := a.reg.InsertSpace(r.Context(), sp); err != nil {
+		registryRefused(w, err, rowSpace, sp.Key)
 		return
 	}
-	stored, err := a.reg.GetSpace(r.Context(), sp.Key)
+	a.answerSpace(w, r, sp.Key)
+}
+
+// patchSpace changes the fields the body holds of a stored space, and keeps
+// every other (H.C20).
+func (a *API) patchSpace(w http.ResponseWriter, r *http.Request) {
+	body, ok := patchBody[model.Space](w, r)
+	if !ok {
+		return
+	}
+	key := chi.URLParam(r, "key")
+	if isSettingsKey(key) {
+		badRequest(w, settingsRefusal)
+		return
+	}
+	err := a.reg.PatchSpace(r.Context(), key, func(sp *model.Space) error {
+		if err := overlay(body, sp); err != nil {
+			return err
+		}
+		sp.Key = key
+		if strings.TrimSpace(sp.Title) == "" {
+			return ruleRefusal("space requires title")
+		}
+		var err error
+		if sp.Audience, err = cleanAudience(sp.Audience); err != nil {
+			return ruleRefusal("space " + err.Error())
+		}
+		return nil
+	})
+	if err != nil {
+		registryRefused(w, err, rowSpace, key)
+		return
+	}
+	a.answerSpace(w, r, key)
+}
+
+// answerSpace answers with a space as stored — an audience the request left
+// out is the one kept.
+func (a *API) answerSpace(w http.ResponseWriter, r *http.Request, key string) {
+	stored, err := a.reg.GetSpace(r.Context(), key)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -1015,51 +1113,79 @@ func (a *API) deleteSpace(w http.ResponseWriter, r *http.Request) {
 
 // ─── tiles ───────────────────────────────────────────────────────────────────
 
+// listTiles answers every tile, or with space the tiles of that space alone
+// (H.C20).
 func (a *API) listTiles(w http.ResponseWriter, r *http.Request) {
 	tiles, err := a.reg.ListTiles(r.Context())
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	if space := r.URL.Query().Get("space"); space != "" {
+		tiles = slices.DeleteFunc(tiles, func(t model.Tile) bool { return t.SpaceKey != space })
+	}
 	writeJSON(w, http.StatusOK, nonNil(tiles))
 }
 
-func (a *API) upsertTile(w http.ResponseWriter, r *http.Request) {
+// addTile adds a tile; a key that is there is refused (H.C20).
+func (a *API) addTile(w http.ResponseWriter, r *http.Request) {
 	var t model.Tile
 	if !decode(w, r, &t) {
 		return
 	}
-	if !a.validTile(w, t, false) {
+	if strings.TrimSpace(t.Key) == "" {
+		badRequest(w, "tile requires key")
 		return
 	}
-	a.writeTile(w, r, t)
-}
-
-func (a *API) patchTile(w http.ResponseWriter, r *http.Request) {
-	var t model.Tile
-	if !decode(w, r, &t) {
+	if why := checkTile(t); why != "" {
+		badRequest(w, why)
 		return
 	}
-	t.Key = chi.URLParam(r, "key")
-	if !a.validTile(w, t, true) {
-		return
-	}
-	a.writeTile(w, r, t)
-}
-
-// writeTile stores a tile and answers with it as stored — an audience the
-// request left out is the one kept.
-func (a *API) writeTile(w http.ResponseWriter, r *http.Request, t model.Tile) {
 	var err error
 	if t.Audience, err = cleanAudience(t.Audience); err != nil {
 		badRequest(w, "tile "+err.Error())
 		return
 	}
-	if err := a.reg.UpsertTile(r.Context(), t); err != nil {
-		a.tileWriteError(w, err)
+	if err := a.reg.InsertTile(r.Context(), t); err != nil {
+		registryRefused(w, err, rowTile, t.Key)
 		return
 	}
-	stored, err := a.reg.GetTile(r.Context(), t.Key)
+	a.answerTile(w, r, t.Key)
+}
+
+// patchTile changes the fields the body holds of a stored tile, and keeps
+// every other, its title, app and space among them (H.C20).
+func (a *API) patchTile(w http.ResponseWriter, r *http.Request) {
+	body, ok := patchBody[model.Tile](w, r)
+	if !ok {
+		return
+	}
+	key := chi.URLParam(r, "key")
+	err := a.reg.PatchTile(r.Context(), key, func(t *model.Tile) error {
+		if err := overlay(body, t); err != nil {
+			return err
+		}
+		t.Key = key
+		if why := checkTile(*t); why != "" {
+			return ruleRefusal(why)
+		}
+		var err error
+		if t.Audience, err = cleanAudience(t.Audience); err != nil {
+			return ruleRefusal("tile " + err.Error())
+		}
+		return nil
+	})
+	if err != nil {
+		registryRefused(w, err, rowTile, key)
+		return
+	}
+	a.answerTile(w, r, key)
+}
+
+// answerTile answers with a tile as stored — an audience the request left out
+// is the one kept.
+func (a *API) answerTile(w http.ResponseWriter, r *http.Request, key string) {
+	stored, err := a.reg.GetTile(r.Context(), key)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -1103,28 +1229,16 @@ func (a *API) deleteTile(w http.ResponseWriter, r *http.Request) {
 	a.handleDelete(w, a.reg.DeleteTile(r.Context(), key), "tile", key)
 }
 
-func (a *API) validTile(w http.ResponseWriter, t model.Tile, patch bool) bool {
-	if !patch && strings.TrimSpace(t.Key) == "" {
-		badRequest(w, "tile requires key")
-		return false
-	}
+// checkTile holds a tile to the rules of a row as it will be stored: "" where
+// it may be written.
+func checkTile(t model.Tile) string {
 	if strings.TrimSpace(t.Title) == "" || strings.TrimSpace(t.AppKey) == "" || strings.TrimSpace(t.SpaceKey) == "" {
-		badRequest(w, "tile requires title, appKey and spaceKey")
-		return false
+		return "tile requires title, appKey and spaceKey"
 	}
 	if t.Open != "" && t.Open != "inline" && t.Open != "newtab" {
-		badRequest(w, `tile open must be "inline", "newtab", or empty`)
-		return false
+		return `tile open must be "inline", "newtab", or empty`
 	}
-	return true
-}
-
-func (a *API) tileWriteError(w http.ResponseWriter, err error) {
-	if strings.Contains(err.Error(), "does not exist") {
-		badRequest(w, err.Error())
-		return
-	}
-	serverError(w, err)
+	return ""
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────

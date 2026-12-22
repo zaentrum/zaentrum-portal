@@ -1,11 +1,14 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 )
 
 // #24: an install's address that is not one portal-api can read is the
@@ -88,6 +91,9 @@ func TestAnInstallTellsARefusedAnswerFromAFailedOne(t *testing.T) {
 // keep an address that answers 502 for ever after. No proxyUrl is none.
 func TestTheRegistryRefusesAProxyAddressItCannotRead(t *testing.T) {
 	e := audienceEnv(t)
+	// An app that is there: a change of one that isn't is answered 404
+	// (H.C20).
+	e.store.apps["kept"] = model.App{Key: "kept", Title: "x"}
 	for address, want := range map[string]string{
 		"http://exa mple":           `proxyUrl "http://exa mple" is no URL portal-api can read`,
 		"example":                   `proxyUrl "example" is no http(s) URL`,
@@ -98,16 +104,16 @@ func TestTheRegistryRefusesAProxyAddressItCannotRead(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("POST an app at %q: %d %s, want 400 and %q", address, rec.Code, rec.Body, want)
 		}
-		rec = e.do(adminPortal, http.MethodPatch, "/api/portal/apps/mine", map[string]any{"title": "x", "proxyUrl": address})
+		rec = e.do(adminPortal, http.MethodPatch, "/api/portal/apps/kept", map[string]any{"title": "x", "proxyUrl": address})
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("PATCH an app at %q: %d %s, want 400 and %q", address, rec.Code, rec.Body, want)
 		}
-		if _, stored := e.store.apps["mine"]; stored {
+		if _, stored := e.store.apps["mine"]; stored || e.store.apps["kept"].ProxyURL != "" {
 			t.Errorf("an app at %q is stored", address)
 		}
 	}
-	for _, address := range []string{"", "http://example", "http://example.media.svc:8080", " http://example "} {
-		if rec := e.do(adminPortal, http.MethodPost, "/api/portal/apps", map[string]any{"key": "mine", "title": "x", "proxyUrl": address}); rec.Code != http.StatusOK {
+	for i, address := range []string{"", "http://example", "http://example.media.svc:8080", " http://example "} {
+		if rec := e.do(adminPortal, http.MethodPost, "/api/portal/apps", map[string]any{"key": fmt.Sprintf("mine-%d", i), "title": "x", "proxyUrl": address}); rec.Code != http.StatusOK {
 			t.Errorf("POST an app at %q: %d %s", address, rec.Code, rec.Body)
 		}
 	}
