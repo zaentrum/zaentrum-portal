@@ -53,7 +53,21 @@ var (
 	// (duplicateEmailsAllowed false), or a write it refused in other words
 	// met a user who has it.
 	ErrEmailConflict = errors.New("a user of that address exists")
+	// ErrThatUser: Has could not tell of the one user, while Keycloak may
+	// well tell of others: the read of that user failed, or was answered
+	// with no such user in it.
+	ErrThatUser = errors.New("keycloak did not answer of that user")
 )
+
+// userNotFound is what Keycloak answers, with 404, to a read of a user its
+// realm has not (26.0.7). It is a message and no part of what the admin API
+// promises, so Has takes it for no proof by itself.
+const userNotFound = "User not found"
+
+// errNoSuchUser is the ErrNotFound of an answer in exactly those words. A 404
+// in other words, or in none, may come of a realm that is not there or of
+// whatever stands in front of Keycloak.
+var errNoSuchUser = fmt.Errorf("%w", ErrNotFound)
 
 // What Keycloak answers a write that would give a user what another user has,
 // exactly: an address, in a realm that lets no two users have one — on a
@@ -314,6 +328,40 @@ func (c *Client) User(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	return &User{rep: rep}, nil
+}
+
+// Has says whether the realm has the account id, for a caller that acts on
+// its being gone. true: the read of it answered that very account. false:
+// Keycloak answered in its own words that it has no such user, and a read of
+// the realm's users answers too. Every other answer is an error, as it cannot
+// be told; ErrThatUser where the fault may be that one user's.
+func (c *Client) Has(ctx context.Context, id string) (bool, error) {
+	u, err := c.User(ctx, id)
+	var failed *Failed
+	switch {
+	case err == nil && u.ID() == id:
+		return true, nil
+	case err == nil:
+		return false, fmt.Errorf("%w: an answer without the account asked for", ErrThatUser)
+	case errors.As(err, &failed) && failed.Status == http.StatusInternalServerError && failed.Code != tokenFailed:
+		return false, fmt.Errorf("%w: %v", ErrThatUser, err)
+	case errors.Is(err, errNoSuchUser):
+	case errors.Is(err, ErrNotFound):
+		return false, fmt.Errorf("%w: a 404 that does not say the realm has no such user", ErrUnreachable)
+	default:
+		return false, err
+	}
+	var users []struct {
+		ID string `json:"id"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/users?briefRepresentation=true&first=0&max=1", nil, &users); err != nil {
+		return false, fmt.Errorf("%w: the realm's users could not be read: %v", ErrUnreachable, err)
+	}
+	// The realm has at least the account of whoever is asking.
+	if len(users) == 0 || users[0].ID == "" {
+		return false, fmt.Errorf("%w: a read of the realm's users named none", ErrUnreachable)
+	}
+	return false, nil
 }
 
 // Create makes a user and answers its id.
@@ -788,6 +836,9 @@ func answerError(status int, raw []byte) error {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return ErrRefused
 	case http.StatusNotFound:
+		if e.Error == userNotFound {
+			return errNoSuchUser
+		}
 		return ErrNotFound
 	case http.StatusConflict:
 		switch e.ErrorMessage {
@@ -826,6 +877,9 @@ func params(in []any) []string {
 
 // ─── the people client's token ───────────────────────────────────────────────
 
+// tokenFailed is the Code of a Failed that the token endpoint answered.
+const tokenFailed = "token"
+
 // accessToken is a token of the people client from the client credentials
 // grant, kept until shortly before it expires.
 func (c *Client) accessToken(ctx context.Context) (string, error) {
@@ -860,7 +914,7 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 		// invalid_client: a secret Keycloak does not take, or no such client.
 		return "", ErrRefused
 	case resp.StatusCode/100 != 2:
-		return "", &Failed{Status: resp.StatusCode, Code: "token"}
+		return "", &Failed{Status: resp.StatusCode, Code: tokenFailed}
 	}
 	if err := json.Unmarshal(raw, &tok); err != nil || tok.AccessToken == "" {
 		return "", fmt.Errorf("%w: a token answer without a token", ErrUnreachable)

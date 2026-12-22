@@ -108,10 +108,18 @@ func TestAgainstARealKeycloak(t *testing.T) {
 	if err != nil || !slices.Contains(effective, "zaentrum-user") || slices.Contains(effective, "zaentrum-admin") {
 		t.Errorf("roles %v, %v", effective, err)
 	}
+	// #82: a code goes on Has saying the account is gone, which rests on the
+	// words this Keycloak answers an unknown user in.
+	if there, err := s.kc.Has(ctx, mia.ID); err != nil || !there {
+		t.Errorf("before delete: %v, %v", there, err)
+	}
 	if err := s.Delete(ctx, mia.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Get(ctx, mia.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("after delete: %v", err)
+	}
+	if there, err := s.kc.Has(ctx, mia.ID); err != nil || there {
+		t.Errorf("after delete: %v, %v", there, err)
 	}
 }
