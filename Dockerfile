@@ -15,6 +15,11 @@ RUN npm run build
 FROM ${BASE}nginxinc/nginx-unprivileged:1.27-alpine
 COPY --from=build /src/dist /usr/share/nginx/html/portal
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Run by the base image before nginx starts: the redirect to PUBLIC_ORIGIN.
+USER root
+COPY docker-entrypoint.d/40-portal-origin.sh /docker-entrypoint.d/40-portal-origin.sh
+RUN chmod +x /docker-entrypoint.d/40-portal-origin.sh
+USER 101
 EXPOSE 8080
 LABEL org.opencontainers.image.source="https://github.com/zaentrum/zaentrum-portal"
 LABEL org.opencontainers.image.title="zaentrum-portal"

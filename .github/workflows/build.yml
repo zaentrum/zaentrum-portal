@@ -26,6 +26,8 @@ jobs:
       - run: npm test
       - name: container build (sanity)
         run: docker build -t zaentrum-portal:ci .
+      - name: container check (the redirect to the origin)
+        run: bash scripts/check-image.sh zaentrum-portal:ci
 
   # The browser tests: the shell and its views in Chromium, against the
   # harness's recorded answers.
