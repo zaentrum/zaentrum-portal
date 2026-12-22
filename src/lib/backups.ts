@@ -66,6 +66,10 @@ export interface BackupsDoc {
   timeZone?: string;
   nextRun?: string | null;
   timeZoneRefused?: string;
+  // runningSchedule: the schedule that runs, where the operator names one:
+  // schedule is the one asked for. "" where it names none, left out by an
+  // older portal-api.
+  runningSchedule?: string;
 }
 
 export type BackupsAnswer = BackupsDoc | { available: false; reason: string };
@@ -74,7 +78,7 @@ export type BackupsAnswer = BackupsDoc | { available: false; reason: string };
 
 export const backupsWords = {
   title: 'backups',
-  summary: { last: 'last backup', where: 'where', schedule: 'schedule', next: 'next backup', kept: 'kept', timeZone: 'time zone' },
+  summary: { last: 'last backup', where: 'where', schedule: 'schedule', next: 'next backup', kept: 'kept', waiting: 'waiting schedule', timeZone: 'time zone' },
   // The time zone asked for that the schedule is not read in.
   refused: 'refused',
   columns: { made: 'made', size: 'size', version: 'version', state: 'state' },
@@ -239,14 +243,16 @@ function timesOf(schedule: string, zone = ''): { times: string; zone: string } {
   return own ? { times: own[2], zone: own[1] } : { times: schedule, zone };
 }
 
-// A time of day of the schedule's, in its zone: without one, the cluster's.
-const inZone = (time: string, zone: string) => `${time}, ${zone || backupsWords.clustersTime}`;
+// A time of day of the schedule's, in its zone: without one, what unzoned says,
+// and nothing where it says nothing.
+const inZone = (time: string, zone: string, unzoned: string = backupsWords.clustersTime) =>
+  [time, zone || unzoned].filter(Boolean).join(', ');
 
-export function scheduleText(schedule: string, timeZone?: string): string {
+export function scheduleText(schedule: string, timeZone?: string, unzoned?: string): string {
   const { times, zone } = timesOf(schedule, timeZone);
   switch (everyOf(times)) {
     case 'daily':
-      return inZone('every day at 00:00', zone);
+      return inZone('every day at 00:00', zone, unzoned);
     case 'twelve':
       return 'every 12 hours';
     case 'six':
@@ -255,9 +261,12 @@ export function scheduleText(schedule: string, timeZone?: string): string {
       return 'every week';
     default:
       // An interval hangs on the run before it, in no zone.
-      return times.startsWith('@every') ? times : inZone(times, zone);
+      return times.startsWith('@every') ? times : inZone(times, zone, unzoned);
   }
 }
+
+// The schedule that runs: the one the operator names, else the one asked for.
+const runsOf = (doc: BackupsDoc): string => doc.runningSchedule || doc.schedule;
 
 // scheduleHintOf is what stands under the field of another schedule: the zone
 // the schedule there is read in, its own where it names one.
@@ -280,8 +289,8 @@ function timeOfDay(schedule: string): string {
 // where the status says when the next run is: the summary's next backup says
 // it then.
 export function firstRunText(doc: BackupsDoc): string {
-  const { times, zone } = timesOf(doc.schedule, doc.timeZone);
-  const time = doc.state === 'none-yet' && !doc.nextRun ? timeOfDay(times) : '';
+  const { times, zone } = timesOf(runsOf(doc), doc.timeZone);
+  const time =doc.state === 'none-yet' && !doc.nextRun ? timeOfDay(times) : '';
   return time ? backupsWords.empty.first(inZone(time, zone)) : '';
 }
 
@@ -305,10 +314,12 @@ export function summaryOf(doc: BackupsDoc): SummaryField[] {
   return [
     { label: w.summary.last, value: lastText },
     { label: w.summary.where, value: `claim ${claim.name}${room}` },
-    { label: w.summary.schedule, value: scheduleText(doc.schedule, doc.timeZone) },
+    { label: w.summary.schedule, value: scheduleText(runsOf(doc), doc.timeZone) },
     // In the browser's time zone, as every date on the page.
     ...(doc.nextRun ? [{ label: w.summary.next, value: dateText(doc.nextRun) }] : []),
     { label: w.summary.kept, value: `the newest ${doc.retention}` },
+    // Nothing says which zone a schedule that waits will be read in.
+    ...(runsOf(doc) === doc.schedule ? [] : [{ label: w.summary.waiting, value: scheduleText(doc.schedule, '', '') }]),
     ...(doc.timeZoneRefused ? [{ label: w.summary.timeZone, value: w.refused, detail: doc.timeZoneRefused }] : []),
   ];
 }

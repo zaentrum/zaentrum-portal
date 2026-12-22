@@ -162,7 +162,8 @@ yet), `failed`, `old`, `disk` (backups and databases on one disk), `off`,
 `restore-asked` (a restore nothing has taken up), `restore-failed`,
 `restore-refused`, `external`, `unmanaged` and `forbidden`, and, for a
 schedule with a time zone, `zone`, `zone-none` (no backup yet), `zone-refused`,
-`zone-own` (the schedule names its zone itself) and `every` (an interval):
+`zone-waits` (another schedule runs than the one asked for), `zone-own` (the schedule
+names its zone itself) and `every` (an interval):
 
     http://localhost:8792/?view=shell&at=/backups&backups=failed
 

@@ -6,8 +6,10 @@
 // unmanaged, forbidden (the platform's resource can't be read); else backups as
 // they should be. A schedule with a time zone: zone (Europe/Zurich), zone-none
 // (no backup yet), zone-refused (the operator refuses the zone asked for),
-// zone-own (the schedule names its zone itself), every (an interval); in every
-// other state the operator reports no zone, as an older one does. The cluster's
+// zone-waits (the zone refused, another schedule running than the one asked
+// for), zone-own (the schedule names its zone itself), every (an interval); in
+// every other state the operator reports no zone, and in none but zone-waits
+// the schedule that runs, as an older one does. The cluster's
 // time is UTC. A backup asked for is made, a reading is answered and settings
 // are written after a moment; a restore is taken, then nothing answers for a
 // while, then it has ended.
@@ -90,6 +92,14 @@ const seed = (mode) => {
         schedule: '30 2 * * *',
         timeZoneRefused:
           'spec.backup.timeZone "Europe/Zuerich" is not a name of the time zone database, such as Europe/Zurich; the schedule is applied without a zone',
+      };
+    case 'zone-waits':
+      return {
+        ...zoned,
+        schedule: '30 2 * * *',
+        runningSchedule: '0 0 * * *',
+        timeZoneRefused:
+          'spec.backup.timeZone "Europe/Zuerich" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too',
       };
     case 'zone-own':
       return { ...doc, schedule: 'CRON_TZ=Asia/Tokyo 30 2 * * *' };

@@ -72,6 +72,36 @@ const doc = (over: Partial<BackupsDoc> = {}): BackupsDoc => ({
 // The date as this machine's time zone writes it.
 const at = (iso: string) => dateText(iso);
 
+test('the summary names the schedule that runs, and apart the one that waits', () => {
+  const labels = (d: BackupsDoc) => summaryOf(d).map((f) => f.label);
+  const value = (d: BackupsDoc, label: string) => summaryOf(d).find((f) => f.label === label)?.value;
+  const said = 'spec.backup.timeZone "Mars/Olympus" is not a name of the time zone database';
+  const waits = doc({ schedule: '30 2 * * *', runningSchedule: '0 3 * * *', timeZone: 'Europe/Zurich', nextRun: '2026-11-16T02:00:00Z', timeZoneRefused: said });
+  assert.deepEqual(labels(waits), ['last backup', 'where', 'schedule', 'next backup', 'kept', 'waiting schedule', 'time zone']);
+  assert.equal(value(waits, 'schedule'), '0 3 * * *, Europe/Zurich');
+  // Nothing says which zone it will be read in.
+  assert.equal(value(waits, 'waiting schedule'), '30 2 * * *');
+
+  const unzoned = doc({ schedule: '@daily', runningSchedule: '0 */6 * * *', timeZoneRefused: said });
+  assert.equal(value(unzoned, 'schedule'), 'every 6 hours');
+  assert.equal(value(unzoned, 'waiting schedule'), 'every day at 00:00');
+  const own = doc({ schedule: 'CRON_TZ=Asia/Tokyo 30 2 * * *', runningSchedule: '@daily' });
+  assert.equal(value(own, 'schedule'), "every day at 00:00, the cluster's time");
+  assert.equal(value(own, 'waiting schedule'), '30 2 * * *, Asia/Tokyo');
+
+  // The one asked for runs, or the operator names none: nothing waits.
+  for (const runningSchedule of [undefined, '', '30 2 * * *']) {
+    const d = doc({ schedule: '30 2 * * *', runningSchedule });
+    assert.deepEqual(labels(d), ['last backup', 'where', 'schedule', 'kept'], String(runningSchedule));
+    assert.equal(value(d, 'schedule'), "30 2 * * *, the cluster's time");
+  }
+});
+
+test('the first backup runs when the schedule that runs says', () => {
+  const d = doc({ state: 'none-yet', last: null, backups: [], schedule: '30 2 * * *', runningSchedule: '0 3 * * *' });
+  assert.equal(firstRunText(d), "The first backup runs at 03:00, the cluster's time.");
+});
+
 test('a date is written as the chapter writes dates, in the browser’s time zone', () => {
   const d = new Date(2026, 10, 15, 0, 0);
   assert.equal(dateText(d.toISOString()), '15 November 2026, 00:00');

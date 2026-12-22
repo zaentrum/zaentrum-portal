@@ -318,6 +318,17 @@ test.describe('R.C15 the schedule’s time zone', () => {
     await expect(said).toContainText('spec.backup.timeZone "Europe/Zuerich" is not a name of the time zone database');
   });
 
+  test('the schedule that runs, apart the one that waits, and the settings keep the one asked for', async ({ page }) => {
+    await open(page, '&backups=zone-waits');
+    await expect(page.locator('.bkp__summary dt')).toHaveText(['last backup', 'where', 'schedule', 'next backup', 'kept', 'waiting schedule', 'time zone']);
+    await expect(summary(page).nth(2)).toHaveText('every day at 00:00, Europe/Zurich');
+    await expect(summary(page).nth(5)).toHaveText('30 2 * * *');
+    await expect(summary(page).nth(6)).toContainText('refused');
+    await page.getByRole('button', { name: 'settings', exact: true }).click();
+    await expect(dialog(page).getByRole('combobox')).toHaveValue('other');
+    await expect(dialog(page).getByLabel('schedule', { exact: true })).toHaveValue('30 2 * * *');
+  });
+
   test('a schedule that names its zone, an interval, and the first backup to come', async ({ page }) => {
     await open(page, '&backups=zone-own');
     await expect(summary(page).nth(2)).toHaveText('30 2 * * *, Asia/Tokyo');
