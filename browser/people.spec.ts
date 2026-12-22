@@ -319,7 +319,7 @@ test('P.C3 the rights form sets the five limits, the libraries with the pointer,
 
   const sent = page.waitForRequest((r) => r.method() === 'PATCH');
   await save(page).click();
-  expect((await sent).postDataJSON()).toEqual({ libraries: ['kids', 'shows'], maxRating: 12, downloads: false, maxHeight: 1080, maxStreams: 2 });
+  expect((await sent).postDataJSON()).toEqual({ libraries: ['kids', 'shows'], maxRating: 12, downloads: false, maxHeight: 1080, maxStreams: 2, ifLibraries: null });
   await expect(toast(page, 'Changes saved')).toBeVisible();
   await expect(unsaved(page)).toHaveCount(0);
 
@@ -376,7 +376,7 @@ test('P.C5 libraries are offered: chosen and saved, said in the list, and none c
   await save(page).click();
   await expect(toast(page, 'Changes saved')).toBeVisible();
   await expect(unsaved(page)).toHaveCount(0);
-  expect(sent).toEqual([{ libraries: ['kids'] }]);
+  expect(sent).toEqual([{ libraries: ['kids'], ifLibraries: null }]);
   await views(page).click();
   await expect(row(page, 'Ada').getByRole('gridcell').nth(2)).toHaveText('1 library');
 
@@ -388,7 +388,7 @@ test('P.C5 libraries are offered: chosen and saved, said in the list, and none c
   await save(page).click();
   await expect(toast(page, 'Changes saved')).toBeVisible();
   // Every library is no list at all, never an empty one.
-  await expect.poll(() => sent).toEqual([{ libraries: null }]);
+  await expect.poll(() => sent).toEqual([{ libraries: null, ifLibraries: ['kids'] }]);
   expect(await librariesOfAccount(request, mock, id)).toBeNull();
 });
 
@@ -407,7 +407,7 @@ test('P.C5 a list an account holds is shown and can be taken off with one librar
     await expect(librariesTrigger(page)).toContainText('every library');
     await save(page).click();
     await expect(toast(page, 'Changes saved')).toBeVisible();
-    await expect.poll(() => sent).toEqual([{ libraries: null }]);
+    await expect.poll(() => sent).toEqual([{ libraries: null, ifLibraries: ['movies'] }]);
     expect(await librariesOfAccount(request, mock, id)).toBeNull();
   }
 });
@@ -429,7 +429,7 @@ test('P.C5 an id the catalog no longer names is shown, kept by a save, and can b
   await choose(page, 'Shows');
   await save(page).click();
   await expect(unsaved(page)).toHaveCount(0);
-  await expect.poll(() => sent).toEqual([{ maxRating: 12 }, { libraries: ['attic', 'kids', 'shows'] }]);
+  await expect.poll(() => sent).toEqual([{ maxRating: 12 }, { libraries: ['attic', 'kids', 'shows'], ifLibraries: ['attic', 'kids'] }]);
   expect(await librariesOfAccount(request, mock, id)).toEqual(['attic', 'kids', 'shows']);
 
   // Taken out, it is still offered until that is saved.
@@ -466,7 +466,7 @@ test('P.C5 a catalog that does not answer: the field is off, the rest saves, the
   await expect(unsaved(page)).toBeVisible();
   await expect(librariesField(page).getByRole('status')).toContainText('not saved: the catalog did not answer');
   await expect(librariesTrigger(page)).toContainText('2 chosen');
-  expect(sent).toEqual([{ libraries: ['kids', 'shows'], maxRating: 12 }, { maxRating: 12 }]);
+  expect(sent).toEqual([{ libraries: ['kids', 'shows'], maxRating: 12, ifLibraries: ['kids'] }, { maxRating: 12 }]);
   expect(await librariesOfAccount(request, mock, id)).toEqual(['kids']);
 
   // Alone they are sent, and portal-api says why they were not kept.
@@ -474,7 +474,7 @@ test('P.C5 a catalog that does not answer: the field is off, the rest saves, the
   await save(page).click();
   await expect(page.getByRole('tabpanel').getByRole('alert')).toContainText('nothing was changed');
   await expect(unsaved(page)).toBeVisible();
-  expect(sent).toEqual([{ libraries: ['kids', 'shows'] }]);
+  expect(sent).toEqual([{ libraries: ['kids', 'shows'], ifLibraries: ['kids'] }]);
 
   // try again, while it still does not answer and once it does.
   const ask = librariesField(page).getByRole('button', { name: 'try again', exact: true });
@@ -488,7 +488,124 @@ test('P.C5 a catalog that does not answer: the field is off, the rest saves, the
   sent.length = 0;
   await save(page).click();
   await expect(unsaved(page)).toHaveCount(0);
-  await expect.poll(() => sent).toEqual([{ libraries: ['kids', 'shows'] }]);
+  await expect.poll(() => sent).toEqual([{ libraries: ['kids', 'shows'], ifLibraries: ['kids'] }]);
+});
+
+// A second admin, from somewhere else.
+const elsewhere = async (request: APIRequestContext, mock: string, id: string, data: Record<string, unknown>) =>
+  expect((await request.patch(`${mock}/api/portal/people/${id}`, { data })).ok()).toBe(true);
+const refusedSave = (page: Page) => page.getByRole('tabpanel').getByRole('alert');
+
+test('P.C5 a page older than another admin’s narrowing writes nothing, and lets what was typed go', async ({ page, request, mock }) => {
+  const id = await holding(request, mock, 'hal', 'Hal', ['kids', 'movies', 'shows']);
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  await expect(librariesTrigger(page)).toContainText('3 chosen');
+  await elsewhere(request, mock, id, { libraries: ['kids'] });
+
+  // The older page takes Shows off alone: sent, that would give Movies back.
+  await choose(page, 'Shows');
+  const sent = patches(page);
+  await save(page).click();
+  await expect(refusedSave(page)).toContainText('The libraries of Hal have changed. Nothing was saved.');
+  expect(sent).toEqual([{ libraries: ['kids', 'movies'], ifLibraries: ['kids', 'movies', 'shows'] }]);
+  await expect(librariesTrigger(page)).toContainText('Kids');
+  await expect(unsaved(page)).toHaveCount(0);
+
+  sent.length = 0;
+  await save(page).click();
+  await expect(toast(page, 'No changes to save')).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(await librariesOfAccount(request, mock, id)).toEqual(['kids']);
+});
+
+test('P.C5 after a save refused for something else, libraries typed over an older list are not sent over what stands', async ({ page, request, mock }) => {
+  const id = await holding(request, mock, 'ida', 'Ida', ['kids', 'movies', 'shows']);
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  await choose(page, 'Shows');
+  await field(page, 'Rating cap').fill('12');
+  await elsewhere(request, mock, id, { libraries: ['kids'] });
+  // The catalog stops answering, which is said before anything is compared.
+  await catalogNow(page, 'none');
+  await save(page).click();
+  await expect(refusedSave(page)).toContainText('The catalog did not say which libraries it has');
+  // The one library that stands, under its id while the catalog is silent.
+  await expect(librariesTrigger(page)).toContainText('kids');
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+
+  await catalogNow(page, '');
+  const sent = patches(page);
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ maxRating: 12 }]);
+  expect(await librariesOfAccount(request, mock, id)).toEqual(['kids']);
+});
+
+test('P.C5 libraries held back by a silent catalog are let go once the list has changed', async ({ page, request, mock }) => {
+  const id = await holding(request, mock, 'jan', 'Jan', ['kids', 'movies', 'shows']);
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  await choose(page, 'Shows');
+  await field(page, 'Rating cap').fill('12');
+  await catalogNow(page, 'none');
+  await save(page).click();
+  await expect(librariesField(page).getByRole('status')).toContainText('not saved: the catalog did not answer');
+  await elsewhere(request, mock, id, { libraries: ['kids'] });
+
+  // The rest is saved, and the answer shows the narrowed list.
+  const sent = patches(page);
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ maxRating: 12 }]);
+  await expect(librariesTrigger(page)).toContainText('kids');
+  await expect(librariesField(page).getByRole('status')).not.toContainText('not saved');
+  await expect(unsaved(page)).toHaveCount(0);
+  expect(await librariesOfAccount(request, mock, id)).toEqual(['kids']);
+});
+
+test('P.C5 every library, chosen before the catalog went silent, is saved and never said to be not saved', async ({ page, request, mock }) => {
+  const id = await holding(request, mock, 'kim', 'Kim', ['kids']);
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  await choose(page, 'Kids');
+  await field(page, 'Rating cap').fill('12');
+  // The page reads the people anew, and the catalog no longer answers.
+  await catalogNow(page, 'none');
+  await button(page, 'new invite link').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'make link', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'done', exact: true }).click();
+  await expect(librariesTrigger(page)).toBeDisabled();
+  await expect(librariesTrigger(page)).toContainText('every library');
+  await expect(librariesField(page).getByRole('status')).toContainText('the catalog did not answer');
+  await expect(librariesField(page).getByRole('status')).not.toContainText('not saved');
+
+  const sent = patches(page);
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ libraries: null, maxRating: 12, ifLibraries: ['kids'] }]);
+  await expect(unsaved(page)).toHaveCount(0);
+  expect(await librariesOfAccount(request, mock, id)).toBeNull();
+});
+
+test('P.C5 the field Libraries has its label above it like its neighbours, and takes their width', async ({ page, request, mock }) => {
+  const id = await holding(request, mock, 'lea', 'Lea', ['kids', 'shows']);
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const label = librariesField(page).locator('.nc-field__label');
+    await expect(label).toHaveText('Libraries');
+    const above = (await label.boundingBox())!;
+    const trigger = (await librariesTrigger(page).boundingBox())!;
+    // The box around the input, not the input inside its padding.
+    const neighbour = (await field(page, 'Rating cap').locator('xpath=..').boundingBox())!;
+    expect(above.y + above.height).toBeLessThanOrEqual(trigger.y);
+    expect(Math.abs(trigger.x - neighbour.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(trigger.width - neighbour.width)).toBeLessThanOrEqual(1);
+    // The trigger keeps the label for a screen reader, and shows it once only.
+    await expect(librariesTrigger(page)).toHaveAccessibleName(/libraries.*2 chosen/i);
+    expect((await librariesTrigger(page).locator('.nc-multiselect__label').boundingBox())!.width).toBeLessThanOrEqual(1);
+    await noSidewaysScroll(page);
+  }
 });
 
 test('P.C5 a catalog that does not answer from the start: every account’s libraries read as held, and the account tab saves', async ({ page, request, mock }) => {

@@ -1044,8 +1044,17 @@ async function servePeople(req, res, pathname) {
   }
   if (req.method === 'PATCH') {
     const b = (await readBody(req)) ?? {};
+    // As portal-api, in its order: the catalog is asked about a list first,
+    // then the two conditions are judged on the account as it stands.
+    const known = librariesFor(req);
+    const named = Array.isArray(b.libraries) && b.libraries.length > 0;
+    if (named && known === null) return text(res, 502, 'The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.'), true;
     if (b.ifRole && b.ifRole !== p.role) {
       return json(res, 409, { error: 'role_changed', values: { name: p.displayName }, message: `The role of ${p.displayName} has changed. Nothing was saved.` }), true;
+    }
+    const sorted = (ids) => JSON.stringify([...new Set(ids ?? [])].sort());
+    if ('ifLibraries' in b && sorted(b.ifLibraries) !== sorted(p.libraries)) {
+      return json(res, 409, { error: 'libraries_changed', values: { name: p.displayName }, message: `The libraries of ${p.displayName} have changed. Nothing was saved.` }), true;
     }
     const role = b.role ?? p.role;
     const enabled = b.enabled ?? p.enabled;
@@ -1056,12 +1065,8 @@ async function servePeople(req, res, pathname) {
     if (role === 'admin' && (sets || (p.role !== 'admin' && limited(next)))) return text(res, 400, 'An admin has no limits: a limit is for a user.'), true;
     // As portal-api: ids are held to what the catalog names; one the account
     // holds already stays.
-    if (Array.isArray(b.libraries) && b.libraries.length > 0) {
-      const known = librariesFor(req);
-      if (known === null) return text(res, 502, 'The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.'), true;
-      if (b.libraries.some((l) => !known.some((k) => k.id === l) && !p.libraries?.includes(l))) {
-        return text(res, 400, 'The catalog has no library with that id.'), true;
-      }
+    if (named && b.libraries.some((l) => !known.some((k) => k.id === l) && !p.libraries?.includes(l))) {
+      return text(res, 400, 'The catalog has no library with that id.'), true;
     }
     if (self && (role !== p.role || enabled !== p.enabled)) return text(res, 409, 'You cannot change your own role or switch yourself off: another admin can.'), true;
     if (p.role === 'admin' && p.enabled && (role !== 'admin' || !enabled) && enabledAdmins(p.id) === 0) {

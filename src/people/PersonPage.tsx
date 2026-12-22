@@ -13,6 +13,7 @@ import {
   addressRefusal,
   carriedRights,
   deleteQuestion,
+  draftAfterSave,
   emailProblem,
   errorText,
   inviteQuestion,
@@ -23,6 +24,7 @@ import {
   NO_LIMITS,
   offReason,
   ratingOf,
+  refusalCode,
   rightsOf,
   rightsPatch,
   rightsSave,
@@ -322,8 +324,10 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
       set({ sent });
       try {
         const saved = await save(body);
-        // What was typed while it ran stays.
-        set({ ...beside(saved, typedSince(now().draft, sent), null), sent: null, tried: false }, saved);
+        // What was typed while it ran stays, and what was held back: not the
+        // libraries, where their list is another than the one typed over.
+        const left = typedSince(now().draft, sent);
+        set({ ...beside(saved, 'libraries' in sent ? left : draftAfterSave<D>(left, p, saved), null), sent: null, tried: false }, saved);
         toast(toastWords.saved, { id: 'people' });
       } catch (e) {
         // A refused address is its field's error, anything else the form's.
@@ -333,7 +337,7 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
         const stands = (await reload())?.people.find((o) => o.id === p.id) ?? latest.current;
         // A role left to send was chosen for the one they had. Where they have
         // another by now, and not the chosen one, it is let go.
-        const draft: Partial<D> & Partial<AccountDraft> = { ...now().draft };
+        const draft: Partial<D> & Partial<AccountDraft> = { ...draftAfterSave<D>(now().draft, p, stands, refusalCode(e)) };
         if (stands.role !== p.role && draft.role !== stands.role) delete draft.role;
         set({ ...beside(stands, draft, null), sent: null }, stands);
       }
@@ -488,7 +492,8 @@ function RightsForm({
   const rating = useRef<HTMLInputElement>(null);
 
   const { options, unknown } = librariesOf(libraries, p.libraries, values.libraries);
-  const unsavedLibraries = !off && 'libraries' in rightsPatch(p, form.draft);
+  // A list typed and not kept. Every library is sent without the catalog.
+  const unsavedLibraries = !off && !!rightsPatch(p, form.draft).libraries;
   // try again, and the focus to the field once the catalog answered.
   const librariesGroup = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
@@ -530,7 +535,10 @@ function RightsForm({
       {form.error && <Banner state="error">{form.error}</Banner>}
       {admin && <Banner state="information">{stateWords.adminNoLimits}</Banner>}
       {offered('libraries') && librariesShown(p, form.draft.libraries, libraries) && (
-        <div ref={librariesGroup} className="ppl-libraries" role="group" aria-label={rightsWords.libraries} aria-describedby={`${ids}-libraries`}>
+        <div ref={librariesGroup} className="nc-field ppl-libraries" role="group" aria-labelledby={`${ids}-libraries-label`} aria-describedby={`${ids}-libraries`}>
+          <span className="nc-field__label" id={`${ids}-libraries-label`}>
+            {rightsWords.libraries}
+          </span>
           <MultiSelect
             label={rightsWords.libraries}
             emptyText={rightsWords.everyLibrary}

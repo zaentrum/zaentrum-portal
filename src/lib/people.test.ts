@@ -40,6 +40,7 @@ import {
   accountSave,
   rightsSave,
   carriedRights,
+  draftAfterSave,
   librariesOf,
   librariesShown,
   nameProblem,
@@ -101,10 +102,11 @@ test('P.C3 a save takes an admin’s limits off where one is shown', () => {
 test('P.C3 a save says which role it acted on wherever it takes something off untyped or changes the role', () => {
   const admin = limited({ role: 'admin' });
   const off = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
-  assert.deepEqual(accountSave(admin, {}, false, []), { ...off, ifRole: 'admin' });
-  assert.deepEqual(rightsSave(admin, {}, true, false, []), { ...off, ifRole: 'admin' });
+  const was = { ifLibraries: ['kids', 'shows'] };
+  assert.deepEqual(accountSave(admin, {}, false, []), { ...off, ifRole: 'admin', ...was });
+  assert.deepEqual(rightsSave(admin, {}, true, false, []), { ...off, ifRole: 'admin', ...was });
   assert.deepEqual(accountSave(admin, { role: 'user' }, false, []), { role: 'user', ifRole: 'admin' });
-  assert.deepEqual(accountSave(limited(), { role: 'admin' }, false, []), { role: 'admin', ...off, ifRole: 'user' });
+  assert.deepEqual(accountSave(limited(), { role: 'admin' }, false, []), { role: 'admin', ...off, ifRole: 'user', ...was });
   // Nothing taken off that was not typed, and the same role: no condition.
   assert.deepEqual(accountSave(limited(), { displayName: 'Ada K' }, false, []), { displayName: 'Ada K' });
   assert.deepEqual(accountSave(person({ role: 'admin' }), { displayName: 'Ada K' }, false, []), { displayName: 'Ada K' });
@@ -114,7 +116,7 @@ test('P.C3 a save says which role it acted on wherever it takes something off un
 test('P.C3 on an admin’s page any limit a save takes off goes with the role the page acted on', () => {
   // Only a limit that isn't shown is held: it goes with the role left to send.
   const admin = limited({ role: 'admin', maxRating: null, downloads: true, maxHeight: null, maxStreams: null });
-  assert.deepEqual(accountSave(admin, { role: 'admin' }, false, ['libraries']), { libraries: null, ifRole: 'admin' });
+  assert.deepEqual(accountSave(admin, { role: 'admin' }, false, ['libraries']), { libraries: null, ifRole: 'admin', ifLibraries: ['kids', 'shows'] });
 });
 
 test('P.C3 while another save of the person runs, nothing is taken off that was not typed', () => {
@@ -131,7 +133,7 @@ test('P.C3 while another save of the person runs, nothing is taken off that was 
   assert.deepEqual(accountSave(admin, { role: 'admin', displayName: 'Ada K' }, true, []), { displayName: 'Ada K' });
   // A promotion goes with its removals, on the condition of the role.
   const off = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
-  assert.deepEqual(accountSave(limited(), { role: 'admin' }, true, []), { role: 'admin', ...off, ifRole: 'user' });
+  assert.deepEqual(accountSave(limited(), { role: 'admin' }, true, []), { role: 'admin', ...off, ifRole: 'user', ifLibraries: ['kids', 'shows'] });
   // And where there is nothing to take off, a save is as at any other time.
   assert.deepEqual(accountSave(limited(), {}, true, []), {});
   assert.deepEqual(rightsSave(limited(), { maxRating: '6' }, false, true, []), { maxRating: 6 });
@@ -182,9 +184,31 @@ test('P.C5 while the catalog does not say its libraries, a save carries the rest
   assert.deepEqual(carriedRights(mia, draft, false), { maxRating: '6' });
   assert.deepEqual(rightsSave(mia, carriedRights(mia, draft, false), false, false), { maxRating: 6 });
   assert.deepEqual(carriedRights(mia, draft, true), draft);
-  // Alone it goes, so that portal-api says why it was not kept.
-  assert.deepEqual(carriedRights(mia, { libraries: [] }, false), { libraries: [] });
-  assert.deepEqual(carriedRights(mia, { libraries: [], maxRating: '12' }, false), { libraries: [], maxRating: '12' }, 'a cap typed as it is kept is nothing else to save');
+  // Every library is no list: portal-api takes it without the catalog, so it
+  // goes with the rest.
+  assert.deepEqual(rightsSave(mia, carriedRights(mia, { libraries: [], maxRating: '6' }, false), false, false), { libraries: null, maxRating: 6, ifLibraries: ['kids'] });
+  // A list alone goes, so that portal-api says why it was not kept.
+  assert.deepEqual(carriedRights(mia, { libraries: ['movies'] }, false), { libraries: ['movies'] });
+  assert.deepEqual(carriedRights(mia, { libraries: ['movies'], maxRating: '12' }, false), { libraries: ['movies'], maxRating: '12' }, 'a cap typed as it is kept is nothing else to save');
+});
+
+test('P.C5 a change of the libraries says which list the page showed, and no other change does', () => {
+  const mia = person({ libraries: ['kids', 'movies'] });
+  assert.deepEqual(rightsSave(mia, { libraries: ['kids'] }, false, false), { libraries: ['kids'], ifLibraries: ['kids', 'movies'] });
+  assert.deepEqual(rightsSave(person(), { libraries: ['kids'] }, false, false), { libraries: ['kids'], ifLibraries: null });
+  assert.deepEqual(rightsSave(mia, { maxRating: '6' }, false, false), { maxRating: 6 });
+});
+
+test('P.C5 libraries typed over a list that has changed, or was refused for that, are let go after a save', () => {
+  const draft = { libraries: ['kids', 'movies'], maxRating: '6' };
+  const shown = person({ libraries: ['kids', 'movies', 'shows'] });
+  assert.deepEqual(draftAfterSave(draft, shown, person({ libraries: ['shows', 'kids', 'movies'] })), draft, 'the same list in another order');
+  assert.deepEqual(draftAfterSave(draft, shown, person({ libraries: ['kids'] })), { maxRating: '6' });
+  assert.deepEqual(draftAfterSave(draft, shown, person()), { maxRating: '6' });
+  assert.deepEqual(draftAfterSave(draft, person(), person({ libraries: ['kids'] })), { maxRating: '6' });
+  // Refused for it, and the person could not be read anew.
+  assert.deepEqual(draftAfterSave(draft, shown, shown, 'libraries_changed'), { maxRating: '6' });
+  assert.deepEqual(draftAfterSave(draft, shown, shown, 'role_changed'), draft);
 });
 
 test('P.C3 a limit nothing holds a person to yet is not said', () => {

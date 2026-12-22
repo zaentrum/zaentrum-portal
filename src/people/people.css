@@ -49,13 +49,30 @@
 .ppl-hint .nc-badge__label {
   min-width: 0;
 }
+/* Libraries is a field like its neighbours: its label above it, its trigger as
+   wide as they are. The label the trigger has of its own is read, not seen. */
 .ppl-libraries .nc-multiselect {
   max-width: 100%;
   min-width: 0;
 }
 .ppl-libraries .nc-multiselect__trigger {
+  width: 100%;
   flex-wrap: wrap;
   min-width: 0;
+}
+.ppl-libraries .nc-multiselect__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.ppl-libraries .nc-multiselect__summary {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
 }
 .ppl-badges {
   min-width: 0;
@@ -252,12 +269,6 @@
   flex-direction: column;
   gap: var(--s-4);
   max-width: 32rem;
-}
-.ppl-libraries {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s-1);
 }
 /* A catalog that did not answer: the status, with try again beside it. */
 .ppl-silent {

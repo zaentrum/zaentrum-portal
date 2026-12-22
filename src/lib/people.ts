@@ -362,9 +362,15 @@ const ADDRESS_REFUSALS: Record<string, string> = {
 // addressRefusal is a refused request's sentence for the address field, or
 // null where the refusal is of something else.
 export function addressRefusal(e: unknown): string | null {
+  const code = refusalCode(e);
+  return code === null ? null : (ADDRESS_REFUSALS[code] ?? null);
+}
+
+// refusalCode is the code of a refusal that has one.
+export function refusalCode(e: unknown): string | null {
   try {
     const code: unknown = JSON.parse((e as Error).message).error;
-    return typeof code === 'string' ? (ADDRESS_REFUSALS[code] ?? null) : null;
+    return typeof code === 'string' ? code : null;
   } catch {
     return null;
   }
@@ -505,6 +511,8 @@ export interface Patch {
   // The role the page acted on: where the person has another by now,
   // portal-api writes nothing.
   ifRole?: Role;
+  // The same of the list of libraries the page showed, with each change of it.
+  ifLibraries?: string[] | null;
 }
 
 // accountSave is what saving the account tab sends: what was typed, and for an
@@ -539,7 +547,7 @@ function saveOf(p: Person, typed: Patch, clears: Patch, busy: boolean): Patch | 
     if (Object.keys(body).length === 0) return null;
   }
   const conditional = body.role !== undefined || (!busy && untyped.length > 0);
-  return { ...body, ...(conditional ? { ifRole: p.role } : {}) };
+  return { ...body, ...(conditional ? { ifRole: p.role } : {}), ...('libraries' in body ? { ifLibraries: p.libraries } : {}) };
 }
 
 // adminClears is what a save takes off an admin's account. An admin has no
@@ -623,15 +631,25 @@ export function librariesOf(catalog: Library[] | null, kept: string[] | null, ch
 }
 
 // carriedRights is what of a rights draft a save carries. While the catalog
-// does not say which libraries it has, a change of them can't be kept: it
-// stays typed, and the rest is saved without it. Where it is all there is to
-// save, it is sent, and portal-api says why it was not.
+// does not say which libraries it has, a list of them can't be kept: it stays
+// typed, and the rest is saved without it. Where it is all there is to save,
+// it is sent, and portal-api says why it was not. Every library is no list:
+// portal-api takes it without the catalog, so it is carried.
 export function carriedRights(p: Person, d: Partial<RightsDraft>, listed: boolean): Partial<RightsDraft> {
   const patch = rightsPatch(p, d);
-  if (listed || !('libraries' in patch) || Object.keys(patch).length === 1) return d;
+  if (listed || !patch.libraries || Object.keys(patch).length === 1) return d;
   const rest = { ...d };
   delete rest.libraries;
   return rest;
+}
+
+// draftAfterSave is what of a draft holds once a save was answered and the
+// person read anew. Libraries typed over a list that is another by now, or
+// that portal-api refused for that, are let go: sent again over what stands,
+// they would give back what was taken off.
+export function draftAfterSave<D extends object>(d: Partial<D>, shown: Pick<Person, 'libraries'>, stands: Pick<Person, 'libraries'>, refused: string | null = null): Partial<D> {
+  if (refused !== 'libraries_changed' && sameSet(shown.libraries, stands.libraries)) return d;
+  return only<D>(d, (key) => (key as string) !== 'libraries');
 }
 
 // ─── typed, and not yet kept ─────────────────────────────────────────────────
