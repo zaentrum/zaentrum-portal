@@ -1165,6 +1165,41 @@ func TestRC9ARouteSaysOnceThatTheClusterCannotBeRead(t *testing.T) {
 	said(2, "after a caller who has gone")
 }
 
+// A check runs each minute: that it could not read the cluster is in the log
+// once while it is so, whatever the cluster's words, and again after a check
+// could read it.
+func TestRC8ACheckSaysOnceThatTheClusterCannotBeRead(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	logs := captureLog(t)
+	e.status(nil, e.allReady())
+	line := "alerts: the platform's resource could not be read, so no alert starts or ends: "
+	for outage := 1; outage <= 2; outage++ {
+		for _, code := range []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusInternalServerError, http.StatusServiceUnavailable} {
+			e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+				return code, "unavailable", c.Method == http.MethodGet
+			}
+			e.pass(time.Minute)
+			e.api.checkAlerts(context.Background())
+			// What a route could not read is said by its own line.
+			e.list()
+		}
+		if n := strings.Count(logs.String(), line); n != outage {
+			t.Errorf("outage %d: said %d times: %s", outage, n, logs)
+		}
+		e.kube.Fail = nil
+		e.pass(time.Minute)
+		e.api.checkAlerts(context.Background())
+	}
+
+	// A check that ends as portal-api stops says nothing of the cluster.
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.api.alertWatch.checkRead(gone, context.Canceled)
+	if n := strings.Count(logs.String(), line); n != 2 {
+		t.Errorf("said %d times after portal-api stopped", n)
+	}
+}
+
 // The log's words for a cluster that gives no answer hold no address, neither
 // the route's nor the check's.
 func TestRC9TheLogHasNoAddressOfTheCluster(t *testing.T) {

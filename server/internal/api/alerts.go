@@ -90,14 +90,25 @@ type alertWatch struct {
 		known    bool
 	}
 	kick chan struct{}
-	// unread is that it was said that a route could not read the resource.
-	unread bool
+	// unread is that it was said that a route could not read the resource,
+	// checkUnread that it was said of a check.
+	unread, checkUnread bool
 }
 
-// routeRead notes how a route's read of the platform's resource went. That
-// it could not be read is said once while it is so: the page and the bell of
-// every admin ask each minute.
+// routeRead notes how a route's read of the platform's resource went: the
+// page and the bell of every admin ask each minute.
 func (w *alertWatch) routeRead(ctx context.Context, err error) {
+	w.read(ctx, err, &w.unread, "alerts: the platform's resource could not be read")
+}
+
+// checkRead notes how a check's read of it went: one runs each minute.
+func (w *alertWatch) checkRead(ctx context.Context, err error) {
+	w.read(ctx, err, &w.checkUnread, "alerts: the platform's resource could not be read, so no alert starts or ends")
+}
+
+// read says that the platform's resource could not be read once while it is
+// so, whatever the cluster's words; said is whether it was.
+func (w *alertWatch) read(ctx context.Context, err error, said *bool, line string) {
 	if ctx.Err() != nil {
 		// Whoever asked is gone: that says nothing of the cluster.
 		return
@@ -105,10 +116,10 @@ func (w *alertWatch) routeRead(ctx context.Context, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	failed := err != nil && !errors.Is(err, operator.ErrNoResource)
-	if failed && !w.unread {
-		log.Printf("alerts: the platform's resource could not be read: %s", clusterWords(err))
+	if failed && !*said {
+		log.Printf("%s: %s", line, clusterWords(err))
 	}
-	w.unread = failed
+	*said = failed
 }
 
 // clusterWords are the words of a failed read for the log, without the
@@ -264,6 +275,7 @@ func (a *API) checkAlerts(ctx context.Context) {
 		rctx, cancel := context.WithTimeout(ctx, alertCheckReads)
 		defer cancel()
 		st, err := a.op.AlertStatus(rctx)
+		a.alertWatch.checkRead(ctx, err)
 		switch {
 		case errors.Is(err, operator.ErrNoResource):
 			said = "alerts: the platform is not run by the operator, so no alert is raised"
@@ -287,7 +299,6 @@ func (a *API) checkAlerts(ctx context.Context) {
 	case errors.As(err, &unread):
 		if ctx.Err() == nil {
 			a.alertWatch.once("")
-			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", unread)
 		}
 		return
 	case errors.Is(err, store.ErrAlertsUnread):
