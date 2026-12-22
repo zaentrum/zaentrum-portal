@@ -291,6 +291,57 @@ test.describe('R.C15 a backup, the claim and the settings', () => {
   });
 });
 
+test.describe('R.C15 the schedule’s time zone', () => {
+  // The next run the mock reports, as the browser, in Tokyo, writes it.
+  test.use({ timezoneId: 'Asia/Tokyo' });
+
+  test('the schedule names its zone, and the next backup is in the browser’s', async ({ page, request, mock }) => {
+    await open(page, '&backups=zone');
+    await expect(page.locator('.bkp__summary dt')).toHaveText(['last backup', 'where', 'schedule', 'next backup', 'kept']);
+    await expect(summary(page).nth(2)).toHaveText('every day at 00:00, Europe/Zurich');
+    const { nextRun } = (await (await request.get(`${mock}/api/portal/backups`, { headers: { cookie: 'mock-backups=zone' } })).json()) as { nextRun: string };
+    // 23:00 in UTC is 08:00 the next day in Tokyo.
+    const day = new Date(Date.parse(nextRun) + 9 * 60 * 60_000);
+    const month = day.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' });
+    await expect(summary(page).nth(3)).toHaveText(`${day.getUTCDate()} ${month} ${day.getUTCFullYear()}, 08:00`);
+  });
+
+  test('a refused zone is said, with the operator’s words under details', async ({ page }) => {
+    await open(page, '&backups=zone-refused');
+    await expect(page.locator('.bkp__summary dt')).toHaveText(['last backup', 'where', 'schedule', 'kept', 'time zone']);
+    await expect(summary(page).nth(2)).toHaveText("30 2 * * *, the cluster's time");
+    const refused = summary(page).nth(4);
+    await expect(refused).toContainText('refused');
+    const said = refused.locator('.bkp__detail');
+    await expect(said).toBeHidden();
+    await refused.getByText('details').click();
+    await expect(said).toContainText('spec.backup.timeZone "Europe/Zuerich" is not a name of the time zone database');
+  });
+
+  test('a schedule that names its zone, an interval, and the first backup to come', async ({ page }) => {
+    await open(page, '&backups=zone-own');
+    await expect(summary(page).nth(2)).toHaveText('30 2 * * *, Asia/Tokyo');
+    await open(page, '&backups=every');
+    await expect(summary(page).nth(2)).toHaveText('@every 5h');
+    await open(page, '&backups=zone-none');
+    await expect(main(page)).toContainText('The first backup runs at 00:00, Europe/Zurich.');
+  });
+
+  test('saving a schedule sends no time zone, and the page keeps saying it', async ({ page }) => {
+    const written: unknown[] = [];
+    page.on('request', (req) => req.method() === 'PATCH' && written.push(req.postDataJSON()));
+    await open(page, '&backups=zone');
+    await page.getByRole('button', { name: 'settings', exact: true }).click();
+    await dialog(page).getByRole('combobox').selectOption('other');
+    await expect(dialog(page)).toContainText('A cron schedule, in Europe/Zurich.');
+    await dialog(page).getByLabel('schedule', { exact: true }).fill('30 2 * * *');
+    await dialog(page).getByRole('button', { name: 'save' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(summary(page).nth(2)).toHaveText('30 2 * * *, Europe/Zurich');
+    expect(written).toEqual([{ schedule: '30 2 * * *' }]);
+  });
+});
+
 test.describe('R.C15 the restore dialog', () => {
   test('R.C15 restore is off until the platform’s name is typed, to the letter', async ({ page }) => {
     let posts = 0;

@@ -160,7 +160,9 @@ while and then has ended. `backups=` picks another state: `none` (no backup
 yet), `failed`, `old`, `disk` (backups and databases on one disk), `off`,
 `no-volume` (the databases are not on a volume of their own), `running`,
 `restore-asked` (a restore nothing has taken up), `restore-failed`,
-`restore-refused`, `external`, `unmanaged` and `forbidden`:
+`restore-refused`, `external`, `unmanaged` and `forbidden`, and, for a
+schedule with a time zone, `zone`, `zone-none` (no backup yet), `zone-refused`,
+`zone-own` (the schedule names its zone itself) and `every` (an interval):
 
     http://localhost:8792/?view=shell&at=/backups&backups=failed
 

@@ -4,9 +4,13 @@
 // (the databases are not on a volume of their own), running, restore-asked (a
 // restore nothing has taken up), restore-failed, restore-refused, external,
 // unmanaged, forbidden (the platform's resource can't be read); else backups as
-// they should be. The cluster's time is UTC. A backup asked for is made, a
-// reading is answered and settings are written after a moment; a restore is
-// taken, then nothing answers for a while, then it has ended.
+// they should be. A schedule with a time zone: zone (Europe/Zurich), zone-none
+// (no backup yet), zone-refused (the operator refuses the zone asked for),
+// zone-own (the schedule names its zone itself), every (an interval); in every
+// other state the operator reports no zone, as an older one does. The cluster's
+// time is UTC. A backup asked for is made, a reading is answered and settings
+// are written after a moment; a restore is taken, then nothing answers for a
+// while, then it has ended.
 const ANSWER_MS = 1000;
 const TAKE_MS = 3000;
 const DOWN_MS = 12_000;
@@ -21,6 +25,13 @@ const night = (days) => {
   return d.toISOString().replace(/\.\d+Z$/, 'Z');
 };
 const nameOf = (iso) => iso.replaceAll(':', '-');
+// Midnight in Zurich in winter, the next one: when a zoned schedule is due.
+const tonight = () => {
+  const d = new Date();
+  d.setUTCHours(23, 0, 0, 0);
+  if (d <= new Date()) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().replace(/\.\d+Z$/, 'Z');
+};
 
 const set = (days, over = {}) => {
   const at = night(days);
@@ -59,11 +70,31 @@ const seed = (mode) => {
     backups: sets,
     restore: null,
     request: '',
+    timeZone: '',
+    nextRun: null,
+    timeZoneRefused: '',
   };
+  const zoned = { ...doc, timeZone: 'Europe/Zurich', nextRun: tonight() };
   const restored = { request: `${sets[1].name}#harness`, finishedAt: new Date(Date.now() - 3 * 60 * 60_000).toISOString() };
+  const noneYet = { state: 'none-yet', last: null, backups: [], claim: { ...doc.claim, freeBytes: 49_900_000_000 } };
   switch (mode) {
     case 'none':
-      return { ...doc, state: 'none-yet', last: null, backups: [], claim: { ...doc.claim, freeBytes: 49_900_000_000 } };
+      return { ...doc, ...noneYet };
+    case 'zone':
+      return zoned;
+    case 'zone-none':
+      return { ...zoned, ...noneYet };
+    case 'zone-refused':
+      return {
+        ...doc,
+        schedule: '30 2 * * *',
+        timeZoneRefused:
+          'spec.backup.timeZone "Europe/Zuerich" is not a name of the time zone database, such as Europe/Zurich; the schedule is applied without a zone',
+      };
+    case 'zone-own':
+      return { ...doc, schedule: 'CRON_TZ=Asia/Tokyo 30 2 * * *' };
+    case 'every':
+      return { ...doc, schedule: '@every 5h' };
     case 'failed':
       return { ...doc, state: 'failed', failure: { at: new Date().toISOString(), reason: 'pg_dump: error: could not write to the backups claim: no space left on device' } };
     case 'old':

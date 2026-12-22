@@ -20,6 +20,7 @@ import {
   restoreDialogOf,
   restoreRuns,
   restoreToFollow,
+  scheduleHintOf,
   setsOf,
   settingsFormOf,
   settingsPatch,
@@ -362,9 +363,17 @@ function Backups() {
         headerInfo={
           <dl className="bkp__summary">
             {summaryOf(d).map((field) => (
-              <div key={field.label}>
+              <div key={field.label} className={field.detail ? 'bkp__field--detail' : undefined}>
                 <dt>{field.label}</dt>
-                <dd>{field.value}</dd>
+                <dd>
+                  {field.value}
+                  {field.detail && (
+                    <details>
+                      <summary>{words.details}</summary>
+                      <p className="bkp__detail">{field.detail}</p>
+                    </details>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
@@ -730,7 +739,7 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
           <Select value={form.every} onChange={(e) => set({ every: e.target.value as Every })} options={EVERY.map((value) => ({ value, label: w.every[value] }))} />
         </Field>
         {form.every === 'other' && (
-          <Field label={w.schedule} hint={w.scheduleHint} error={under('schedule')}>
+          <Field label={w.schedule} hint={scheduleHintOf(doc)} error={under('schedule')}>
             <Input value={form.schedule} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ schedule: e.target.value })} />
           </Field>
         )}

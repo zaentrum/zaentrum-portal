@@ -27,6 +27,21 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+/* a field with details under it takes its own row, so the operator's words
+   have the width */
+.bkp__summary .bkp__field--detail {
+  flex: 1 1 100%;
+  grid-column: 1 / -1;
+}
+.bkp__summary summary {
+  margin-top: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+}
+.bkp__summary .bkp__detail {
+  margin: 4px 0 0;
+}
 /* the worklist's line under its title is the summary, across the page */
 .bkp .nc-worklist__titles {
   flex: 1 1 100%;

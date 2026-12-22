@@ -59,6 +59,13 @@ export interface BackupsDoc {
   restoreAsked: string;
   // request: the backup asked for that was answered last.
   request: string;
+  // timeZone: the zone the schedule is read in, nextRun when it is next due
+  // there and timeZoneRefused why the zone asked for is not used, as the
+  // operator reports them: "", null and "" where it says none, and all three
+  // left out by an older portal-api.
+  timeZone?: string;
+  nextRun?: string | null;
+  timeZoneRefused?: string;
 }
 
 export type BackupsAnswer = BackupsDoc | { available: false; reason: string };
@@ -67,7 +74,9 @@ export type BackupsAnswer = BackupsDoc | { available: false; reason: string };
 
 export const backupsWords = {
   title: 'backups',
-  summary: { last: 'last backup', where: 'where', schedule: 'schedule', kept: 'kept' },
+  summary: { last: 'last backup', where: 'where', schedule: 'schedule', next: 'next backup', kept: 'kept', timeZone: 'time zone' },
+  // The time zone asked for that the schedule is not read in.
+  refused: 'refused',
   columns: { made: 'made', size: 'size', version: 'version', state: 'state' },
   lastRestore: 'the last restore',
   running: 'a backup runs',
@@ -95,8 +104,9 @@ export const backupsWords = {
   oneDisk: 'The backups are on the same disk as the databases: a dead disk takes both. Keep them on other storage.',
   off: 'Backups are off. No new backup is made.',
   noVolume: 'The databases are not on a volume of their own yet. Backups start once they are.',
-  // What stands behind a time of day of the schedule's: the dates on the page
-  // are in the browser's time zone, and nothing says which the cluster's is.
+  // What stands behind a time of day of a schedule without a time zone: the
+  // dates on the page are in the browser's, and nothing says which the
+  // cluster's is.
   clustersTime: "the cluster's time",
   external: {
     title: "not the platform's to back up",
@@ -114,6 +124,7 @@ export const backupsWords = {
     every: { daily: 'every day', twelve: 'every 12 hours', six: 'every 6 hours', weekly: 'every week', other: 'another schedule' },
     schedule: 'schedule',
     scheduleHint: "A cron schedule, in the cluster's time zone.",
+    scheduleHintIn: (zone: string) => `A cron schedule, in ${zone}.`,
     keep: 'keep',
     keepHint: 'The newest backups are kept. Older ones are deleted.',
     claim: 'claim',
@@ -217,13 +228,25 @@ const SAME: Record<string, Exclude<Every, 'other'>> = {
 
 export const everyOf = (schedule: string): Every => (Object.hasOwn(SAME, schedule) ? SAME[schedule] : 'other');
 
-// A time of day of the schedule's, which is the cluster's.
-const clusterTime = (time: string) => `${time}, ${backupsWords.clustersTime}`;
+// A schedule that names its zone itself: TZ= or CRON_TZ=, the zone, then the
+// times.
+const OWN_ZONE = /^\s*(?:CRON_TZ|TZ)=(\S+)\s+(.+?)\s*$/;
 
-export function scheduleText(schedule: string): string {
-  switch (everyOf(schedule)) {
+// timesOf are a schedule's times and the zone they are read in: the schedule's
+// own where it names one, else the one the operator reports.
+function timesOf(schedule: string, zone = ''): { times: string; zone: string } {
+  const own = OWN_ZONE.exec(schedule);
+  return own ? { times: own[2], zone: own[1] } : { times: schedule, zone };
+}
+
+// A time of day of the schedule's, in its zone: without one, the cluster's.
+const inZone = (time: string, zone: string) => `${time}, ${zone || backupsWords.clustersTime}`;
+
+export function scheduleText(schedule: string, timeZone?: string): string {
+  const { times, zone } = timesOf(schedule, timeZone);
+  switch (everyOf(times)) {
     case 'daily':
-      return clusterTime('every day at 00:00');
+      return inZone('every day at 00:00', zone);
     case 'twelve':
       return 'every 12 hours';
     case 'six':
@@ -231,9 +254,15 @@ export function scheduleText(schedule: string): string {
     case 'weekly':
       return 'every week';
     default:
-      return clusterTime(schedule);
+      // An interval hangs on the run before it, in no zone.
+      return times.startsWith('@every') ? times : inZone(times, zone);
   }
 }
+
+// scheduleHintOf is what stands under the field of another schedule: the zone
+// a schedule typed there is read in.
+export const scheduleHintOf = (doc: BackupsDoc): string =>
+  doc.timeZone ? backupsWords.settingsDialog.scheduleHintIn(doc.timeZone) : backupsWords.settingsDialog.scheduleHint;
 
 // timeOfDay is the one time of day a schedule runs at, "" where it names none
 // or several.
@@ -244,16 +273,24 @@ function timeOfDay(schedule: string): string {
 }
 
 // firstRunText says when the first backup runs, while none has: at the
-// schedule's time of day, as the cluster's. "" for a schedule without one, as
-// when it next runs would depend on the time it is in the cluster.
+// schedule's time of day, in its zone or else the cluster's. "" for a schedule
+// without one, as when it next runs would depend on the time it is there.
 export function firstRunText(doc: BackupsDoc): string {
-  const time = doc.state === 'none-yet' ? timeOfDay(doc.schedule) : '';
-  return time ? backupsWords.empty.first(clusterTime(time)) : '';
+  const { times, zone } = timesOf(doc.schedule, doc.timeZone);
+  const time = doc.state === 'none-yet' ? timeOfDay(times) : '';
+  return time ? backupsWords.empty.first(inZone(time, zone)) : '';
 }
 
 // ─── the summary and the warnings ───────────────────────────────────────────
 
-export function summaryOf(doc: BackupsDoc): { label: string; value: string }[] {
+export interface SummaryField {
+  label: string;
+  value: string;
+  // detail: the operator's words, which stand under details.
+  detail?: string;
+}
+
+export function summaryOf(doc: BackupsDoc): SummaryField[] {
   const w = backupsWords;
   const { claim, last } = doc;
   let lastText: string = w.noneYet;
@@ -264,8 +301,11 @@ export function summaryOf(doc: BackupsDoc): { label: string; value: string }[] {
   return [
     { label: w.summary.last, value: lastText },
     { label: w.summary.where, value: `claim ${claim.name}${room}` },
-    { label: w.summary.schedule, value: scheduleText(doc.schedule) },
+    { label: w.summary.schedule, value: scheduleText(doc.schedule, doc.timeZone) },
+    // In the browser's time zone, as every date on the page.
+    ...(doc.nextRun ? [{ label: w.summary.next, value: dateText(doc.nextRun) }] : []),
     { label: w.summary.kept, value: `the newest ${doc.retention}` },
+    ...(doc.timeZoneRefused ? [{ label: w.summary.timeZone, value: w.refused, detail: doc.timeZoneRefused }] : []),
   ];
 }
 

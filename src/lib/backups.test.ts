@@ -20,6 +20,7 @@ import {
   restoreDialogOf,
   restoreRuns,
   restoreToFollow,
+  scheduleHintOf,
   scheduleText,
   sentence,
   setDateText,
@@ -391,6 +392,79 @@ test('the settings’ dialog sends what was changed, and nothing else', () => {
   // A cron schedule of its own stays unless it is edited.
   const cron = settingsFormOf(doc({ schedule: '15 3 * * *' }));
   assert.deepEqual(settingsPatch(cron, cron), {});
+});
+
+const ZURICH = 'Europe/Zurich';
+
+test('with a time zone the schedule names it, without one the time stays the cluster’s', () => {
+  for (const s of ['@daily', '@midnight', '0 0 * * *']) assert.equal(scheduleText(s, ZURICH), 'every day at 00:00, Europe/Zurich', s);
+  assert.equal(scheduleText('15 3 * * *', ZURICH), '15 3 * * *, Europe/Zurich');
+  assert.equal(scheduleText(CRON.weekly, ZURICH), 'every week');
+  // An older portal-api says no zone at all.
+  assert.equal(scheduleText('15 3 * * *', undefined), "15 3 * * *, the cluster's time");
+  assert.equal(scheduleText('15 3 * * *', ''), "15 3 * * *, the cluster's time");
+
+  const none = (schedule: string) => firstRunText(doc({ state: 'none-yet', last: null, backups: [], schedule, timeZone: ZURICH }));
+  assert.equal(none('@daily'), 'The first backup runs at 00:00, Europe/Zurich.');
+  assert.equal(none('5 3 * * *'), 'The first backup runs at 03:05, Europe/Zurich.');
+  assert.equal(none(CRON.weekly), '');
+
+  assert.equal(scheduleHintOf(doc({ timeZone: ZURICH })), 'A cron schedule, in Europe/Zurich.');
+  assert.equal(scheduleHintOf(doc()), "A cron schedule, in the cluster's time zone.");
+  assert.equal(scheduleHintOf(doc({ timeZone: '' })), "A cron schedule, in the cluster's time zone.");
+});
+
+test('a schedule that names its own zone is read in that one, an interval in none', () => {
+  for (const zone of [undefined, ZURICH]) {
+    assert.equal(scheduleText('CRON_TZ=Asia/Tokyo 30 2 * * *', zone), '30 2 * * *, Asia/Tokyo');
+    assert.equal(scheduleText('TZ=UTC @daily', zone), 'every day at 00:00, UTC');
+    assert.equal(scheduleText('TZ=UTC 0 */6 * * *', zone), 'every 6 hours');
+    assert.equal(scheduleText('@every 5h', zone), '@every 5h');
+    assert.equal(scheduleText('@every 90m', zone), '@every 90m');
+    assert.equal(scheduleText('@every 12h', zone), 'every 12 hours');
+    assert.equal(scheduleText('CRON_TZ=UTC @every 5h', zone), '@every 5h');
+  }
+  const none = (schedule: string) => firstRunText(doc({ state: 'none-yet', last: null, backups: [], schedule }));
+  assert.equal(none('CRON_TZ=Asia/Tokyo 30 2 * * *'), 'The first backup runs at 02:30, Asia/Tokyo.');
+  assert.equal(none('TZ=UTC @daily'), 'The first backup runs at 00:00, UTC.');
+  assert.equal(none('@every 5h'), '');
+});
+
+test('the summary has the next backup, in the browser’s time zone, and a refused time zone', () => {
+  const labels = (d: BackupsDoc) => summaryOf(d).map((f) => f.label);
+  const zoned = doc({ timeZone: ZURICH, nextRun: '2026-11-15T23:00:00Z', timeZoneRefused: '' });
+  assert.deepEqual(labels(zoned), ['last backup', 'where', 'schedule', 'next backup', 'kept']);
+  assert.deepEqual(summaryOf(zoned)[3], { label: 'next backup', value: at('2026-11-15T23:00:00Z') });
+  assert.equal(summaryOf(zoned)[2].value, 'every day at 00:00, Europe/Zurich');
+
+  // Where the resource says none, nothing is shown: an older operator.
+  for (const d of [doc(), doc({ timeZone: '', nextRun: null, timeZoneRefused: '' })]) {
+    assert.deepEqual(labels(d), ['last backup', 'where', 'schedule', 'kept']);
+  }
+
+  const said = 'spec.backup.timeZone "Mars/Olympus" is not a name of the time zone database; the schedule is applied without a zone';
+  const refused = summaryOf(doc({ timeZone: '', nextRun: null, timeZoneRefused: said }));
+  assert.deepEqual(refused.map((f) => f.label), ['last backup', 'where', 'schedule', 'kept', 'time zone']);
+  // The operator's own words stand under details, never as the value.
+  assert.deepEqual(refused[4], { label: 'time zone', value: 'refused', detail: said });
+  assert.equal(refused[2].value, "every day at 00:00, the cluster's time");
+
+  // A refusal over a zone that stays: the time is still the one that runs.
+  const stays = summaryOf(doc({ timeZone: ZURICH, nextRun: '2026-11-15T23:00:00Z', timeZoneRefused: said }));
+  assert.equal(stays[2].value, 'every day at 00:00, Europe/Zurich');
+  assert.deepEqual(stays.map((f) => f.label), ['last backup', 'where', 'schedule', 'next backup', 'kept', 'time zone']);
+});
+
+test('saving the settings never sends a time zone, and keeps a schedule that names one', () => {
+  const zoned = settingsFormOf(doc({ timeZone: ZURICH, nextRun: '2026-11-15T23:00:00Z', schedule: '15 3 * * *' }));
+  assert.deepEqual(settingsPatch(zoned, zoned), {});
+  assert.deepEqual(settingsPatch(zoned, { ...zoned, every: 'daily' }), { schedule: '@daily' });
+  assert.deepEqual(settingsPatch(zoned, { ...zoned, keep: '9' }), { retention: 9 });
+  const own = settingsFormOf(doc({ schedule: 'CRON_TZ=Asia/Tokyo 0 0 * * *' }));
+  assert.equal(own.every, 'other');
+  assert.equal(own.schedule, 'CRON_TZ=Asia/Tokyo 0 0 * * *');
+  assert.deepEqual(settingsPatch(own, own), {});
+  assert.deepEqual(settingsPatch(own, { ...own, enabled: false }), { enabled: false });
 });
 
 test('a refusal is shown with its sentence, the cluster’s words apart, under its field', () => {
