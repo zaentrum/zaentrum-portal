@@ -149,7 +149,7 @@ func TestPC17PortalDeclaresThePeopleCommands(t *testing.T) {
 			t.Errorf("%q takes %q, want %q", want.name, got, want.inputs)
 		}
 	}
-	if c := string(declared["people remove"].Confirm); c != `{"type":{"input":"username"}}` {
+	if c := string(declared["people remove"].Confirm); !strings.Contains(c, `"type":{"input":"username"}`) {
 		t.Errorf("remove asks for the username to be typed: %s", c)
 	}
 	if c := string(declared["people set"].Confirm); !strings.Contains(c, `"path":"/people/username:{username}"`) || !strings.Contains(c, `"title":"now"`) {

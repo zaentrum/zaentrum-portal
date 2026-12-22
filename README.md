@@ -80,6 +80,16 @@ declares them in its capability descriptor
 (`server/internal/api/peoplecommands.go`). `people set` sends as `ifRole` the role its
 question showed, so a change is not made once the person has another.
 
+a username can move to another account between a question and the change. the changes of
+one person — `PATCH` and `DELETE /api/portal/people/{id}`, its `/invite`, `/lock` and
+`/second-factor` — take `?ifAccount=` and the id of the account the change is meant for:
+where `{id}` is another account's by then, nothing is changed and the answer is `409`
+`account_changed`. the ids are compared letter by letter, and the change goes to the id
+that was compared. without it there is no such condition. `people invite`, `people set`,
+`people remove`, `people clear-code` and `people remove-second-factor` read the person
+before they ask and declare `confirm.bind`, so `zae` sends the id it read; a `zae` from
+before `bind` sends none.
+
 "admin" is the rule of every console: the admin role on a token of the portal's own
 clients. the rules hold whoever asks: the last enabled admin is never demoted, switched
 off or deleted; nobody changes their own role or switches themselves off; an account
@@ -116,6 +126,7 @@ or `cluster_unexpected_answer` with the cluster's words in `detail`.
 | `address_unsupported` | 400 | `POST`, `PATCH` | `email` has accented or non-Latin letters |
 | `address_placeholder` | 400 | `POST`, `PATCH` | `email` is at the placeholder domain `zaentrum.local` |
 | `address_taken` | 409 | `POST`, `PATCH` | another account has the address |
+| `account_changed` | 409 | `PATCH`, `DELETE`, the invite | `{id}` is another account than `ifAccount`; nothing is changed |
 | `role_changed` | 409 | `PATCH` | the person has another role than `ifRole`; nothing is written |
 | `libraries_changed` | 409 | `PATCH` | the person has another list than `ifLibraries`; nothing is written |
 

@@ -61,6 +61,14 @@ func peopleCommands() []Command {
 		enabled    = `{"true": "enabled", "false": "disabled"}`
 	)
 
+	// A person's username can be another account's by the time of the change.
+	// bind: zae sends the id its plan read with the change, as ifAccount, and
+	// the change is refused where the username is another account's by then. A
+	// zae from before it sends the change without.
+	const bind = `"bind": {"plan": "id", "query": "` + ifAccount + `"}`
+	// The plan of a command whose question has no line of its own.
+	const named = `"plan": {"path": "` + one + `", "output": {"fields": [{"label": "name", "path": "displayName"}]}}`
+
 	return []Command{
 		{
 			Name: "people", Summary: "everyone: name, username, email address, role, rating cap, status and invite",
@@ -90,8 +98,9 @@ func peopleCommands() []Command {
 		{
 			Name: "people invite", Summary: "makes a new invite link, which stops the older ones, and prints it once",
 			Method: http.MethodPost, Path: one + "/invite", Role: "admin",
-			Params: []Param{username, send}, Body: raw(`{"send": "{send}"}`), Confirm: raw(`{}`),
-			Output: linkOutput("{input.username}", "{email}", "", "url", ""),
+			Params: []Param{username, send}, Body: raw(`{"send": "{send}"}`),
+			Confirm: raw(`{` + named + `, ` + bind + `}`),
+			Output:  linkOutput("{input.username}", "{email}", "", "url", ""),
 		},
 		{
 			Name: "people set", Summary: "changes what it is given of a person",
@@ -110,14 +119,15 @@ func peopleCommands() []Command {
 				{"label": "libraries", "path": "librariesText"},
 				{"label": "downloads", "path": "downloads", "values": {"true": "on", "false": "no downloads"}},
 				{"label": "highest quality", "path": "maxHeight", "values": {` + strings.Join(heights, ", ") + `}},
-				{"label": "streams at once", "path": "maxStreams", "values": {` + strings.Join(atOnce, ", ") + `}}]}]}}}`),
+				{"label": "streams at once", "path": "maxStreams", "values": {` + strings.Join(atOnce, ", ") + `}}]}]}}, ` + bind + `}`),
 			Output: raw(`{"lines": [{"text": "Changes saved"}]}`),
 		},
 		{
 			Name: "people remove", Summary: "deletes a person with what the apps keep of them",
 			Method: http.MethodDelete, Path: one, Role: "admin",
-			Params: []Param{username}, Confirm: raw(`{"type": {"input": "username"}}`),
-			Output: raw(`{"lines": [{"text": "{input.username} deleted"}]}`),
+			Params:  []Param{username},
+			Confirm: raw(`{` + named + `, "type": {"input": "username"}, ` + bind + `}`),
+			Output:  raw(`{"lines": [{"text": "{input.username} deleted"}]}`),
 		},
 		// The two of the security tab (P.C18), each with the line of its
 		// question, which names the person as they are now.
@@ -128,7 +138,7 @@ func peopleCommands() []Command {
 				{"text": "{displayName}'s account opens without a code on a shared device until {displayName} sets a new one.",
 					"when": {"path": "security.lock.set", "is": [true]}},
 				{"text": "code: not set", "when": {"path": "security.lock.set", "is": [false]}},
-				{"text": "code: unknown", "when": {"path": "security.lock", "set": false}}]}}}`),
+				{"text": "code: unknown", "when": {"path": "security.lock", "set": false}}]}}, ` + bind + `}`),
 			Output: raw(`{"lines": [{"text": "{input.username}'s code cleared", "when": {"path": "cleared", "is": [true]}},
 				{"text": "code: not set", "when": {"path": "cleared", "is": [false]}}]}`),
 		},
@@ -138,7 +148,7 @@ func peopleCommands() []Command {
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
 				{"text": "{displayName} signs in with the password alone until {displayName} adds a second factor again.",
 					"when": {"path": "security.secondFactor.set", "is": [true]}},
-				{"text": "second factor: off", "when": {"path": "security.secondFactor.set", "is": [false]}}]}}}`),
+				{"text": "second factor: off", "when": {"path": "security.secondFactor.set", "is": [false]}}]}}, ` + bind + `}`),
 			Output: raw(`{"lines": [{"text": "{input.username}'s second factor removed", "when": {"path": "removed", "is": [true]}},
 				{"text": "second factor: off", "when": {"path": "removed", "is": [false]}}]}`),
 		},

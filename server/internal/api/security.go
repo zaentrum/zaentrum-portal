@@ -118,7 +118,8 @@ const (
 // bundled identity provider the person is looked up first, and an account
 // that is no person's is 404 and chino-api is not asked; it is asked of the
 // id the identity provider answered. With an outside one
-// the id is the account's subject, passed on as one segment.
+// the id is the account's subject, passed on as one segment. ifAccount in the
+// query holds it to one account.
 func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	whose := "the account's"
@@ -132,11 +133,15 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "No such person.", http.StatusNotFound)
 			return
 		}
+		if err := sameAccount(r, id); err != nil {
+			peopleFailure(w, err)
+			return
+		}
 	case peopleUnavailable:
 		http.Error(w, notSetUp, http.StatusServiceUnavailable)
 		return
 	default:
-		named, ok := a.personID(w, r)
+		named, ok := a.changedPersonID(w, r)
 		if !ok {
 			return
 		}
@@ -200,12 +205,12 @@ type factorRemoved struct {
 
 // removeSecondFactor handles DELETE /people/{id}/second-factor: every second
 // factor of the account goes, its password stays (people.RemoveSecondFactor
-// has the rules).
+// has the rules). ifAccount in the query holds it to one account.
 func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	id, ok := a.personID(w, r)
+	id, ok := a.changedPersonID(w, r)
 	if !ok {
 		return
 	}

@@ -217,6 +217,8 @@ func refusalReason(err error) string {
 	var roleChanged *people.RoleChanged
 	var librariesChanged *people.LibrariesChanged
 	switch {
+	case errors.Is(err, errOtherAccount):
+		return errOtherAccount.Error()
 	case errors.As(err, &roleChanged):
 		return "their role has changed"
 	case errors.As(err, &librariesChanged):

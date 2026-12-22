@@ -218,6 +218,53 @@ func (a *API) personID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
+// ifAccount is the query parameter that holds a change to one account: the id
+// of the account its caller decided on, as `zae` sends the one its question
+// was about. A username can stand for another account by the time of the
+// change. A call without it goes by {id} alone.
+const ifAccount = "ifAccount"
+
+// errOtherAccount: {id} is another account than ifAccount.
+var errOtherAccount = errors.New("another account than the one the change was meant for")
+
+// sameAccount holds a change of the account id to every ifAccount the request
+// carries, letter by letter. A query that can't be read may hold one, so it is
+// refused.
+func sameAccount(r *http.Request, id string) error {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return &people.Invalid{Message: "The parameters of the address cannot be read. Nothing was changed."}
+	}
+	for _, meant := range query[ifAccount] {
+		if meant != id {
+			return errOtherAccount
+		}
+	}
+	return nil
+}
+
+// changedID is accountID for a change, held to ifAccount. A username is looked
+// up here once, and the change goes to the id that was compared: from here on
+// it no longer matters whose the username is.
+func (a *API) changedID(r *http.Request) (string, error) {
+	id, err := a.accountID(r)
+	if err != nil {
+		return id, err
+	}
+	return id, sameAccount(r, id)
+}
+
+// changedPersonID is changedID for a route that answers a failure and no
+// more: false once it answered.
+func (a *API) changedPersonID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id, err := a.changedID(r)
+	if err != nil {
+		peopleFailure(w, err)
+		return "", false
+	}
+	return id, true
+}
+
 // peopleDoc is GET /people.
 type peopleDoc struct {
 	// Mode: bundled (managed here), external (manageUrl says where), or
@@ -415,7 +462,8 @@ func ratingNote(n *int) string {
 // such condition: `zae portal people set` sends the whole list it was typed.
 // Nothing else of the account can be named. A body that names none of them,
 // the two conditions alone too, is answered 400 "Nothing to change.". Each
-// change, made, refused or stopped part way, is logged (rights.go).
+// change, made, refused or stopped part way, is logged (rights.go). ifAccount
+// in the query holds it to one account.
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		logRefusal(r, chi.URLParam(r, "id"), "people are not changed here: "+a.peopleMode())
@@ -433,7 +481,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	// Who is named is looked up first, so that what is logged of a change
 	// that is refused names the account by its id.
-	id, err := a.accountID(r)
+	id, err := a.changedID(r)
 	if err != nil {
 		logRefusal(r, id, refusalReason(err))
 		peopleFailure(w, err)
@@ -546,12 +594,13 @@ func (a *API) revokeInvites(r *http.Request, id string) {
 // account is not gone for certain after it (goneAfterDeletion), it is looked
 // for once more (goneAfterAll): gone, it is deleted as any other; else the
 // admin is answered the failure. A person not found because an earlier try
-// deleted them leaves nothing here either.
+// deleted them leaves nothing here either. ifAccount in the query holds the
+// deletion to one account.
 func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	id, ok := a.personID(w, r)
+	id, ok := a.changedPersonID(w, r)
 	if !ok {
 		return
 	}
@@ -669,7 +718,8 @@ func (a *API) goneAfterAll(r *http.Request, id string, dataGone bool, deletion s
 // invitePerson handles POST /people/{id}/invite {send}, the body optional: a
 // new invite link; every older one of the person's stops working. With send,
 // the link is mailed to the person's address while the admin waits, and mail
-// says what became of it (invitemail.go), email where to (P.C17).
+// says what became of it (invitemail.go), email where to (P.C17). ifAccount in
+// the query holds it to one account.
 func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
@@ -680,7 +730,7 @@ func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptional(w, r, &body) {
 		return
 	}
-	id, ok := a.personID(w, r)
+	id, ok := a.changedPersonID(w, r)
 	if !ok {
 		return
 	}
@@ -1005,6 +1055,9 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	case errors.As(err, &librariesChanged):
 		refuse(w, http.StatusConflict, refusal{Error: "libraries_changed", Values: map[string]any{"name": librariesChanged.Name},
 			Message: "The libraries of " + librariesChanged.Name + " have changed. Nothing was saved."})
+	case errors.Is(err, errOtherAccount):
+		refuse(w, http.StatusConflict, refusal{Error: "account_changed",
+			Message: "This is another account than the one the change was meant for. Nothing was changed."})
 	case errors.Is(err, errNotGone):
 		http.Error(w, "Accounts cannot be deleted right now. Try again in a few minutes.", http.StatusServiceUnavailable)
 	case errors.Is(err, people.ErrBusy):
