@@ -32,6 +32,10 @@ export interface NoticeList {
 // How often the bell asks again while the page is shown.
 export const NOTICE_POLL_MS = 60_000;
 
+// How long an answer is waited for. portal-api waits 20 seconds for the
+// cluster, and then still answers with the alerts it keeps.
+export const READ_LIMIT_MS = 30_000;
+
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 // noticeListOf reads GET /me/notices as it came: what is no notice — no id,

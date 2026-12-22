@@ -7,11 +7,13 @@ import { QUIET_MS } from '../home/Loading';
 import {
   alertsShown,
   alertsWords as words,
+  allRead,
   changedOf,
   opensOn,
   patchOf,
   refusedOf,
   savedDoc,
+  typedOver,
   watchedRows,
   type Alert,
   type AlertsDoc,
@@ -22,6 +24,7 @@ import {
 import { usePortalApi } from '../lib/api';
 import { dateText } from '../lib/backups';
 import { problemOf, type Problem } from '../lib/mail';
+import { READ_LIMIT_MS } from '../lib/notices';
 import './alerts.css';
 
 // How often the page reads again while it is shown: as often as portal-api
@@ -56,24 +59,32 @@ function Alerts() {
   // Where the focus goes once a button that had it is over.
   const landing = useRef<'save' | 'watched' | 'invalid' | 'retry' | null>(null);
 
-  // quiet: a read nobody asked for. One that fails changes nothing.
-  const load = useCallback(async (quiet = false) => {
+  // How many reads wait for their answer: the page asks no more by itself
+  // meanwhile.
+  const waiting = useRef(0);
+
+  const load = useCallback(async () => {
     const nth = ++reads.current;
+    waiting.current++;
     try {
-      const next = await latest.current<AlertsDoc>('/alerts');
+      const next = await latest.current<AlertsDoc>('/alerts', { signal: AbortSignal.timeout(READ_LIMIT_MS) });
       if (nth !== reads.current) return;
       setLoadProblem(null);
       setDoc(next);
+      setTyped((cur) => typedOver(next, cur));
       setShown((cur) => cur ?? opensOn(next));
     } catch (e) {
-      if (nth === reads.current && !quiet) setLoadProblem(problemOf(e));
+      if (nth === reads.current) setLoadProblem(problemOf(e));
+    } finally {
+      waiting.current--;
     }
   }, []);
 
   useEffect(() => {
     void load();
-    const visible = () => document.visibilityState === 'visible';
-    const timer = window.setInterval(() => visible() && void load(true), POLL_MS);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && waiting.current === 0) void load();
+    }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [load]);
 
@@ -122,7 +133,7 @@ function Alerts() {
     setTyped({});
     landing.current = 'watched';
     setSaving(false);
-    await load(true);
+    await load();
   }
 
   // The focus is not left on the page's body once a button is over: after a
@@ -141,7 +152,7 @@ function Alerts() {
   });
 
   const type = (kind: string, value: string) => {
-    setTyped((cur) => ({ ...cur, [kind]: value }));
+    if (doc) setTyped((cur) => typedOver(doc, { ...cur, [kind]: value }));
     setRefused(({ [kind]: _, ...rest }) => rest);
   };
 
@@ -168,6 +179,12 @@ function Alerts() {
         )
       ) : (
         <>
+          {/* What is shown is from before, until a read is answered again. */}
+          {loadProblem && (
+            <Banner state="warning" details={[loadProblem.message, loadProblem.detail].filter(Boolean).join('\n')}>
+              {words.couldntLoad}
+            </Banner>
+          )}
           {!doc.available && <Banner state="warning">{words.notRun}</Banner>}
           <WatchedPart
             rows={watchedRows(doc, typed)}
@@ -336,7 +353,12 @@ function AlertsPart({ doc, shown, onShow }: { doc: AlertsDoc; shown: Shown; onSh
         />
       )}
       {doc.available && rows.length === 0 ? (
-        <EmptyState illustration="empty" title={words.nothing} description={words.noneActive} headingLevel={3} />
+        <EmptyState
+          illustration="empty"
+          title={allRead(doc) ? words.nothing : words.noneActive}
+          description={allRead(doc) ? words.noneActive : undefined}
+          headingLevel={3}
+        />
       ) : (
         <Table className="alerts__table" columns={columns} rows={rows} rowKey={(a) => a.id} />
       )}

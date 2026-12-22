@@ -124,6 +124,19 @@ export function watchedRows(doc: AlertsDoc, typed: Typed): WatchedRow[] {
   });
 }
 
+// typedOver is what was typed, less what is set: a value typed back, or saved
+// by another admin meanwhile, is no change. Where the settings can't be read
+// it all stays.
+export function typedOver(doc: AlertsDoc, typed: Typed): Typed {
+  const set = settingsOf(doc);
+  return Object.fromEntries(Object.entries(typed).filter(([kind, value]) => !(kind in set) || value.trim() !== String(set[kind])));
+}
+
+// settingsOf are the thresholds that could be read, by the alert's kind.
+export function settingsOf(doc: AlertsDoc): Record<string, number> {
+  return Object.fromEntries((doc.watched ?? []).flatMap(({ kind, setting }) => (setting ? [[kind, setting.value]] : [])));
+}
+
 // changedOf is what was typed and is not what is set.
 export function changedOf(doc: AlertsDoc, typed: Typed): Typed {
   const out: Typed = {};
@@ -166,6 +179,10 @@ export type Shown = 'active' | 'last90';
 
 // opensOn is what the filter opens on: active where an alert is.
 export const opensOn = (doc: AlertsDoc): Shown => (doc.alerts?.some((a) => a.endedAt === null) ? 'active' : 'last90');
+
+// allRead says whether the status could be read for all five: only then does no
+// alert mean that nothing is wrong.
+export const allRead = (doc: AlertsDoc) => !doc.watched?.some((w) => w.now.state === 'status-unreadable');
 
 // alertsShown are the alerts the filter keeps, in the order they are
 // answered: the active ones first, then the newest.

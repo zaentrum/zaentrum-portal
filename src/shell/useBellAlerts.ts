@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bellAlertsOf, seeAlert, seeAllAlerts, type Alert, type AlertsDoc, type BellAlerts } from '../lib/alerts';
 import { ApiError, usePortalApi } from '../lib/api';
-import { NOTICE_POLL_MS } from '../lib/notices';
+import { NOTICE_POLL_MS, READ_LIMIT_MS } from '../lib/notices';
 
 // usePolled asks now, every minute while the page is shown, and when it is
-// shown again.
+// shown again. While one it asked is open it asks no other.
 export function usePolled(load: () => Promise<void>) {
   useEffect(() => {
-    void load();
-    const shown = () => document.visibilityState === 'visible';
-    const t = window.setInterval(() => shown() && void load(), NOTICE_POLL_MS);
-    const onShow = () => shown() && void load();
+    let open = false;
+    const ask = () => {
+      if (open) return;
+      open = true;
+      void load().finally(() => (open = false));
+    };
+    ask();
+    const onShow = () => document.visibilityState === 'visible' && ask();
+    const t = window.setInterval(onShow, NOTICE_POLL_MS);
     document.addEventListener('visibilitychange', onShow);
     return () => {
       window.clearInterval(t);
@@ -40,7 +45,7 @@ export function useBellAlerts(isAdmin: boolean) {
       return;
     }
     try {
-      const doc = await api<AlertsDoc>('/alerts');
+      const doc = await api<AlertsDoc>('/alerts', { signal: AbortSignal.timeout(READ_LIMIT_MS) });
       if (nth !== asked.current) return;
       setBell(bellAlertsOf(doc, Date.now()));
       setFailed(false);

@@ -191,6 +191,165 @@ test('R.C9 a renewed sign-in keeps what was typed, and another user starts from 
   await expect(button(page, 'save')).toBeDisabled();
 });
 
+// portal-api's answer as a test wants it, minute by minute.
+const answer = (over: object = {}, volume = 90) => ({
+  available: true,
+  alerts: [],
+  more: false,
+  unseen: 0,
+  watched: [
+    { kind: 'part-not-ready', setting: { value: 10, least: 1, most: 1440 }, now: { state: 'ready', message: 'all 17 parts are ready' } },
+    { kind: 'volume-full', setting: { value: volume, least: 50, most: 99 }, now: { state: 'ok', message: 'the fullest is at 62 %' } },
+  ],
+  ...over,
+});
+const unread = answer({
+  watched: ['part-not-ready', 'volume-full', 'certificate-ends', 'no-good-backup', 'update-failed'].map((kind) => ({
+    kind,
+    setting: null,
+    now: { state: 'status-unreadable', message: "couldn't load" },
+  })),
+});
+const ALERTS = '**/api/portal/alerts';
+const failure = { status: 502, json: { error: 'cluster_unreachable', message: 'The call to the cluster failed.' } };
+const couldntLoad = (page: Page) => banners(page).filter({ hasText: "couldn't load the alerts" });
+
+// settled waits until the page has taken every answer that came before.
+const settled = (page: Page) => page.evaluate(() => fetch('/?settled').then((r) => r.text()).then(() => undefined));
+
+test('R.C9 while the status can’t be read, no alert says no more than that none is active', async ({ page }) => {
+  let doc = unread;
+  await page.route(ALERTS, (r) => r.fulfill({ json: doc }));
+  await open(page);
+  await expect(part(page, 'alerts')).toContainText('No alert is active.');
+  await expect(main(page)).not.toContainText('nothing is wrong');
+  doc = answer();
+  await page.reload();
+  await expect(part(page, 'alerts')).toContainText('nothing is wrong');
+});
+
+test('R.C9 later reads that fail: the banner above what was read last, until one is answered again', async ({ page }) => {
+  await page.clock.install();
+  let down = false;
+  await page.route(ALERTS, (r) => r.fulfill(down ? failure : { json: answer() }));
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  await expect(couldntLoad(page)).toHaveCount(0);
+  down = true;
+  for (let minute = 0; minute < 60; minute++) await page.clock.runFor(60_000);
+  await expect(couldntLoad(page)).toHaveCount(1);
+  await expect(couldntLoad(page).getByText('The call to the cluster failed.')).toBeHidden();
+  await couldntLoad(page).getByText('details').click();
+  await expect(couldntLoad(page).getByText('The call to the cluster failed.')).toBeVisible();
+  await expect(main(page)).toContainText('all 17 parts are ready');
+  await expect(field(page, 'A volume is almost full')).toHaveValue('80');
+  await settled(page);
+  down = false;
+  await page.clock.runFor(60_000);
+  await expect(couldntLoad(page)).toHaveCount(0);
+  await expect(field(page, 'A volume is almost full')).toHaveValue('80');
+});
+
+test('R.C9 a first read that fails after more than a minute says so, with try again', async ({ page }) => {
+  await page.clock.install();
+  const held: (() => Promise<void>)[] = [];
+  await page.route(ALERTS, (r) => {
+    held.push(() => r.fulfill({ status: 504, body: 'gateway timeout' }).catch(() => {}));
+  });
+  await open(page);
+  // The page, twice in React's strict mode, and the bell.
+  await expect.poll(() => held.length).toBe(3);
+  await page.clock.runFor(61_000);
+  await expect.poll(() => held.length).toBe(5);
+  for (const say of held.splice(0)) await say();
+  await expect(main(page)).toContainText("couldn't load the alerts");
+  await expect(button(page, 'try again')).toBeVisible();
+  await expect(main(page).locator('.alerts__block')).toHaveCount(0);
+});
+
+test('R.C9 a threshold typed and typed back leaves what another admin saves meanwhile', async ({ page }) => {
+  await page.clock.install();
+  let volume = 90;
+  const sent: string[] = [];
+  await page.route(ALERTS, (r) => r.fulfill({ json: answer({}, volume) }));
+  await page.route('**/api/portal/alerts/settings', (r) => {
+    sent.push(r.request().postData() ?? '');
+    return r.fulfill({ json: { generation: 2 } });
+  });
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  await field(page, 'A volume is almost full').fill('90');
+  await expect(button(page, 'save')).toBeDisabled();
+  await settled(page);
+  volume = 75;
+  await page.clock.runFor(60_000);
+  await expect(field(page, 'A volume is almost full')).toHaveValue('75');
+  await expect(button(page, 'save')).toBeDisabled();
+
+  // What another admin saved as it is typed here is no change either.
+  await field(page, 'A volume is almost full').fill('60');
+  await settled(page);
+  for (volume of [60, 70]) {
+    await page.clock.runFor(60_000);
+    await expect(button(page, 'save')).toBeDisabled();
+    await settled(page);
+  }
+  await expect(field(page, 'A volume is almost full')).toHaveValue('70');
+  await field(page, 'A part is not ready').fill('20');
+  await button(page, 'save').click();
+  await expect.poll(() => sent).toEqual(['{"partNotReadyMinutes":20}']);
+});
+
+test('R.C9 a read without an answer ends after 30 seconds, and the page asks no other while one is open', async ({ page }) => {
+  await page.clock.install();
+  let n = 0;
+  await page.route(ALERTS, () => void n++);
+  await open(page);
+  // The page, twice in React's strict mode, and the bell.
+  await expect.poll(() => n).toBe(3);
+  await page.clock.runFor(20_000);
+  await expect(button(page, 'try again')).toHaveCount(0);
+  await page.clock.runFor(10_000);
+  await expect(button(page, 'try again')).toBeVisible();
+  await page.clock.runFor(8_000);
+  await button(page, 'try again').click();
+  await expect.poll(() => n).toBe(4);
+  // The minute comes while that one is open: the bell alone asks.
+  await page.clock.runFor(23_000);
+  await expect.poll(() => n).toBe(5);
+  await settled(page);
+  expect(n).toBe(5);
+  // Both have ended by the next.
+  await page.clock.runFor(30_000);
+  await settled(page);
+  await page.clock.runFor(30_000);
+  await expect.poll(() => n).toBe(7);
+});
+
+// How often each is read as the bell comes: the notices twice, in React's
+// strict mode, and the alerts once it is known that this is an admin.
+for (const [route, first] of [
+  ['alerts', 1],
+  ['me/notices', 2],
+] as const) {
+  test(`R.C9 the bell asks for no other /${route} while one is open, and ends it after 30 seconds`, async ({ page }) => {
+    await page.clock.install();
+    let n = 0;
+    await page.route(`**/api/portal/${route}`, () => void n++);
+    await open(page, '', '/');
+    await expect.poll(() => n).toBe(first);
+    const shownAgain = () => page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await page.clock.runFor(20_000);
+    await shownAgain();
+    await settled(page);
+    expect(n).toBe(first);
+    await page.clock.runFor(10_000);
+    await settled(page);
+    await shownAgain();
+    await expect.poll(() => n).toBe(first + 1);
+  });
+}
+
 test('R.C9 loading: nothing for 0.4 seconds, then grey blocks', async ({ page }) => {
   await page.clock.install();
   // An answer that does not come.
@@ -286,6 +445,90 @@ test('R.C9 anyone else has no alerts in the bell, and none are asked for', async
   await expect(inBell(page, 'alerts')).toHaveCount(0);
   await expect(panel(page).locator('.nb__title')).toHaveText(['Notices']);
   expect(sent).toEqual([]);
+});
+
+test('R.C9 a hidden tab asks nothing, and one shown again asks once for the bell', async ({ page }) => {
+  await page.clock.install();
+  let n = 0;
+  await page.route(ALERTS, (r) => {
+    n++;
+    return r.fulfill({ json: answer() });
+  });
+  await open(page, '', '/');
+  await expect.poll(() => n).toBe(1);
+  await settled(page);
+  const show = (state: string) =>
+    page.evaluate((now) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await show('hidden');
+  for (let minute = 0; minute < 10; minute++) await page.clock.runFor(60_000);
+  await settled(page);
+  expect(n).toBe(1);
+  await show('visible');
+  await expect.poll(() => n).toBe(2);
+  await settled(page);
+  expect(n).toBe(2);
+});
+
+test('R.C9 an admin who becomes a viewer: the alerts go from the bell and its count', async ({ page }) => {
+  await open(page, 'some', '/');
+  await expect(bell(page)).toHaveAccessibleName('Notices, 4 unread');
+  await page.evaluate(() => (document.cookie = 'mock-me=viewer; path=/; SameSite=Lax'));
+  await signInAs(page, 'another');
+  await expect(bell(page)).toHaveAccessibleName('Notices, 2 unread');
+  await bell(page).click();
+  await expect(inBell(page, 'notices').first()).toBeVisible();
+  await expect(inBell(page, 'alerts')).toHaveCount(0);
+});
+
+test('R.C9 an alert’s text is text, and its link stays in the portal', async ({ page }) => {
+  const alert = {
+    id: 'x',
+    kind: 'volume-full',
+    about: 'a',
+    title: '<img src=x onerror="window.hit=1">',
+    text: '<script>window.hit=1</script>',
+    link: 'javascript:window.hit=1',
+    startedAt: new Date().toISOString(),
+    endedAt: null,
+    state: 'active',
+    mail: { state: 'sent', message: '<b>sent</b>' },
+    seen: false,
+  };
+  await page.route(ALERTS, (r) => r.fulfill({ json: answer({ alerts: [alert], unseen: 1 }) }));
+  await page.route('**/api/portal/alerts/x/read', (r) => r.fulfill({ json: { unseen: 0 } }));
+  await open(page);
+  for (const text of [alert.title, alert.text, alert.mail.message]) await expect(listed(page).first()).toContainText(text);
+  await bell(page).click();
+  await expect(inBell(page, 'alerts').first()).toContainText(alert.title);
+  await inBell(page, 'alerts').first().getByRole('button').click();
+  await expect(bell(page)).toHaveAccessibleName('Notices, 2 unread');
+  await expect(h1(page)).toHaveAccessibleName('alerts');
+  await settled(page);
+  expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined();
+});
+
+test('R.C9 a sign-in that ran out: the bell asks once a minute, and does not renew it', async ({ page }) => {
+  await page.clock.install();
+  let out = false;
+  await page.route(ALERTS, (r) => r.fulfill(out ? { status: 401, body: 'unauthorized' } : { json: answer() }));
+  await open(page, '', '/');
+  await expect(bell(page)).toBeVisible();
+  await settled(page);
+  out = true;
+  const sent: string[] = [];
+  page.on('request', (req) => {
+    const { pathname } = new URL(req.url());
+    if (/^\/api\/portal\/alerts|\/token|\/realms\//.test(pathname)) sent.push(pathname);
+  });
+  for (let minute = 1; minute <= 5; minute++) {
+    await page.clock.runFor(60_000);
+    await expect.poll(() => sent.length).toBe(minute);
+    await settled(page);
+  }
+  expect(sent).toEqual(Array(5).fill('/api/portal/alerts'));
 });
 
 test('R.C9 the bell says that it couldn’t load the alerts, and a portal-api without them says nothing', async ({ page }) => {

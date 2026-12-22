@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { alertsWords, bellTitle, changedAt, type Alert } from '../lib/alerts';
 import { ApiError, usePortalApi } from '../lib/api';
 import {
+  READ_LIMIT_MS,
   ageText,
   fromText,
   markAllRead,
@@ -60,7 +61,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
 
   const load = useCallback(async () => {
     try {
-      setList(noticeListOf(await api<unknown>('/me/notices')));
+      setList(noticeListOf(await api<unknown>('/me/notices', { signal: AbortSignal.timeout(READ_LIMIT_MS) })));
       setFailed(false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setAbsent(true);

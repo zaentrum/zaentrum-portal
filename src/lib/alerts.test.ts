@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   alertsShown,
+  allRead,
   bellAlertsOf,
   bellTitle,
   changedAt,
@@ -14,6 +15,7 @@ import {
   savedDoc,
   seeAlert,
   seeAllAlerts,
+  typedOver,
   watchedRows,
   type Alert,
   type AlertsDoc,
@@ -87,6 +89,16 @@ test('R.C9 a save sends what was changed alone, under the operator’s names', (
   assert.deepEqual(patchOf(changed), { partNotReadyMinutes: 30, certificateDays: 21, backupAgeDays: 3 });
   assert.deepEqual(patchOf({ 'volume-full': '85' }), { volumeFullPercent: 85 });
   assert.deepEqual(savedDoc(doc(), changed).watched?.map((w) => w.setting?.value), [30, 90, 21, 3, undefined]);
+});
+
+test('R.C9 a threshold typed as it is set is no change, and one that can’t be read now keeps what was typed', () => {
+  assert.deepEqual(typedOver(doc(), { 'part-not-ready': '30', 'volume-full': ' 90 ', 'no-good-backup': '' }), {
+    'part-not-ready': '30',
+    'no-good-backup': '',
+  });
+  const unread = doc({ watched: doc().watched!.map((w) => ({ ...w, setting: null, now: { state: 'status-unreadable' } })) } as Partial<AlertsDoc>);
+  assert.deepEqual(typedOver(unread, { 'volume-full': '90' }), { 'volume-full': '90' });
+  assert.deepEqual([allRead(doc()), allRead(unread)], [true, false]);
 });
 
 test('R.C9 a threshold outside its range, or no whole number, is refused with the range', () => {
