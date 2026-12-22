@@ -331,7 +331,7 @@ func TestPC14AnAdminClearsACode(t *testing.T) {
 	if h.Get(chino.DeletionHeader) != "" {
 		t.Error("clearing a code carried the account deletion token")
 	}
-	if !strings.Contains(logged.String(), "admin (user-admin) cleared the code of the account "+e.mia) {
+	if !strings.Contains(logged.String(), "people: user-admin cleared the code of the account "+e.mia) {
 		t.Errorf("log: %s", logged)
 	}
 	if _, doc := e.person(e.mia); doc == nil {
@@ -396,7 +396,7 @@ func TestPC14AnAdminRemovesASecondFactor(t *testing.T) {
 	if n := len(e.kc.CallsMatching("DELETE /users/" + e.mia + "/credentials/")); n != 4 {
 		t.Errorf("%d deletions of a credential, want 4", n)
 	}
-	if !strings.Contains(logged.String(), "admin (user-admin) removed the second factor of the account "+e.mia+" (otp, webauthn, webauthn-passwordless, recovery-authn-codes)") {
+	if !strings.Contains(logged.String(), "people: user-admin removed the second factor of the account "+e.mia+" (otp, webauthn, webauthn-passwordless, recovery-authn-codes)") {
 		t.Errorf("log: %s", logged)
 	}
 	_, doc := e.person(e.mia)
@@ -426,6 +426,50 @@ func TestPC14ASecondFactorTheProviderKeeps(t *testing.T) {
 	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusBadGateway ||
 		strings.Contains(rec.Body.String(), "java") {
 		t.Errorf("the provider failing: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// P.C14: the log names the account and the admin by their ids, never by a
+// username, whether chino-api and the identity provider do as asked or not.
+func TestPC14TheLogNamesAccountsByID(t *testing.T) {
+	e := newLockEnv(t)
+	id := e.kc.Add(kctest.Seed{ID: "account-17", Username: "leopold", FirstName: "Leopold", Roles: []string{kctest.UserRole}})
+	e.kc.AddCredential(id, "otp")
+	logged := captureLog(t)
+	ask := func(method, path string, status int) {
+		t.Helper()
+		if rec := e.do(adminPortal, method, "/api/portal/people/"+id+path, nil); rec.Code != status {
+			t.Fatalf("%s %s: %d %s, want %d", method, path, rec.Code, rec.Body, status)
+		}
+	}
+	e.lock.answer(http.StatusServiceUnavailable, "")
+	ask(http.MethodGet, "", http.StatusOK)
+	ask(http.MethodDelete, "/lock", http.StatusBadGateway)
+	e.lock.answer(http.StatusNotFound, "")
+	ask(http.MethodDelete, "/lock", http.StatusBadGateway)
+	e.lock.answer(0, "")
+	ask(http.MethodDelete, "/lock", http.StatusNoContent)
+	e.kc.KeepCredentials = true
+	ask(http.MethodDelete, "/second-factor", http.StatusBadGateway)
+	e.kc.KeepCredentials = false
+	ask(http.MethodDelete, "/second-factor", http.StatusNoContent)
+	e.api.codeRuns.Wait()
+
+	said := logged.String()
+	for _, want := range []string{
+		"people: chino-api did not say whether the account account-17 has a code",
+		"people: chino-api did not clear the code of the account account-17 for user-admin:",
+		"people: user-admin asked to clear the code of the account account-17: chino-api has no lock route",
+		"people: user-admin cleared the code of the account account-17",
+		"people: the identity provider kept a second factor: otp, of the account account-17, for user-admin",
+		"people: user-admin removed the second factor of the account account-17 (otp)",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in the log: %s", want, said)
+		}
+	}
+	if strings.Contains(strings.ToLower(said), "leopold") || strings.Contains(said, "admin (") || strings.Contains(said, "people: admin ") {
+		t.Errorf("a username in the log: %s", said)
 	}
 }
 

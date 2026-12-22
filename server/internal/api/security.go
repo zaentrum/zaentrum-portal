@@ -88,7 +88,7 @@ func (a *API) readLock(r *http.Request, p people.Person) *chino.Lock {
 	defer cancel()
 	l, err := a.lock.GetLock(ctx, r.Header.Get("Authorization"), p.ID)
 	if err != nil {
-		log.Printf("people: chino-api did not say whether %s has a code: %v", p.Username, err)
+		log.Printf("people: chino-api did not say whether the account %s has a code: %v", p.ID, err)
 		return nil
 	}
 	return &l
@@ -140,15 +140,15 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 	err := a.lock.ClearLock(r.Context(), r.Header.Get("Authorization"), id)
 	switch {
 	case errors.Is(err, chino.ErrNoLock):
-		log.Printf("people: %s (%s) asked to clear the code of %s: chino-api has no lock route", requester(r), caller(r), id)
+		log.Printf("people: %s asked to clear the code of the account %s: chino-api has no lock route", caller(r), id)
 		http.Error(w, chinoOlder, http.StatusBadGateway)
 		return
 	case err != nil:
-		log.Printf("people: chino-api did not clear the code of %s for %s (%s): %v", id, requester(r), caller(r), err)
+		log.Printf("people: chino-api did not clear the code of the account %s for %s: %v", id, caller(r), err)
 		http.Error(w, fmt.Sprintf("chino-api did not clear %s code. Try again.", whose), http.StatusBadGateway)
 		return
 	}
-	log.Printf("people: %s (%s) cleared the code of the account %s", requester(r), caller(r), id)
+	log.Printf("people: %s cleared the code of the account %s", caller(r), id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -163,14 +163,14 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 	p, removed, err := a.people.RemoveSecondFactor(r.Context(), caller(r), id)
 	switch {
 	case errors.Is(err, people.ErrSecondFactorStays):
-		log.Printf("people: %v, of %s, for %s (%s)", err, p.ID, requester(r), caller(r))
+		log.Printf("people: %v, of the account %s, for %s", err, p.ID, caller(r))
 		http.Error(w, fmt.Sprintf("The identity provider did not remove %s's second factor. Try again.", p.DisplayName), http.StatusBadGateway)
 		return
 	case err != nil:
 		peopleFailure(w, err)
 		return
 	}
-	log.Printf("people: %s (%s) removed the second factor of the account %s (%s)", requester(r), caller(r), p.ID, kindsNote(removed))
+	log.Printf("people: %s removed the second factor of the account %s (%s)", caller(r), p.ID, kindsNote(removed))
 	w.WriteHeader(http.StatusNoContent)
 }
 
