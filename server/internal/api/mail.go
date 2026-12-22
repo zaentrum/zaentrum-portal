@@ -94,7 +94,7 @@ var (
 	refuseAddressLetters = refusal{Error: "address_unsupported", Message: "Addresses with accented or non-Latin letters are not supported."}
 
 	// The refusals of send test mail. The first two are also the people
-	// page's.
+	// page's, and the second is save's too.
 	refuseNotAnAddress = refusal{Error: "address_invalid", Message: "This is not an e-mail address."}
 	refusePlaceholder  = refusal{Error: "address_placeholder", Message: "This address is a placeholder: nothing is sent to it. Type another."}
 	refuseNotSetUp     = refusal{Error: "mail_not_set_up", Message: "Mail is not set up."}
@@ -578,6 +578,9 @@ func (b mailBody) clean() (mailInput, refusal) {
 	if in.from, err = mail.ReadAddress(from); err != nil {
 		return in, addressRefusal(err, refuseSender)
 	}
+	if placeholder(in.from) {
+		return in, refusePlaceholder
+	}
 	if in.fromName = fromName; utf8.RuneCountInString(in.fromName) > mail.MaxFromName {
 		return in, refuseSenderName
 	}
@@ -585,6 +588,9 @@ func (b mailBody) clean() (mailInput, refusal) {
 		addr, err := mail.ReadAddress(raw)
 		if err != nil {
 			return in, addressRefusal(err, refuseFurther)
+		}
+		if placeholder(addr) {
+			return in, refusePlaceholder
 		}
 		if !slices.ContainsFunc(in.alertsTo, func(s string) bool { return strings.EqualFold(s, addr) }) {
 			in.alertsTo = append(in.alertsTo, addr)

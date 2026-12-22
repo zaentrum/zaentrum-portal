@@ -347,7 +347,7 @@ descriptor (`server/internal/api/mailcommands.go`).
 | `mail_write_refused` | 422 | `PUT`, `DELETE` | the cluster refuses the settings, a field of `spec.mail` its schema does not know among them |
 | `cluster_unexpected_answer` | 502 | all four | any other answer of the cluster |
 | `address_invalid` | 400 | test | `to` is no address |
-| `address_placeholder` | 400 | test | `to` is a placeholder, at `zaentrum.local` |
+| `address_placeholder` | 400 | `PUT`, test | the sender, a further address or `to` is a placeholder, at `zaentrum.local` |
 | `mail_not_set_up` | 409 | test | mail is not set up |
 | `mail_not_ready` | 409 | test | set up, and not ready yet: the settings are being applied, or portal-api has no full public address |
 | `mail_password_missing` | 409 | test | the operator says the password's Secret is missing, or portal-api runs with a user and no password |
