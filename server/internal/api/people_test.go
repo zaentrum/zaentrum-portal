@@ -202,6 +202,8 @@ func newPeopleEnv(t *testing.T) *peopleEnv {
 	ch := newFakeChino(t)
 	inv := &fakeInvites{}
 	e.api.cfg.PeopleClientID = kc.ClientID
+	e.api.cfg.PeopleRealm = kc.Realm
+	e.api.cfg.OIDCIssuer = "http://zaentrum.localhost/auth/realms/" + kc.Realm
 	e.api.cfg.PasswordPolicy = "length(8) and notUsername and notEmail"
 	e.api.cfg.InviteTTL = 7 * 24 * time.Hour
 	e.api.cfg.AccountDeletionToken = deletionToken

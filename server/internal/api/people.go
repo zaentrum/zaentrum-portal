@@ -164,11 +164,8 @@ func manageURL(configured, issuer string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	if i := strings.LastIndex(u.Path, "/realms/"); i >= 0 {
-		realm := strings.Trim(u.Path[i+len("/realms/"):], "/")
-		if realm != "" && !strings.Contains(realm, "/") {
-			return u.Scheme + "://" + u.Host + u.Path[:i] + "/admin/" + realm + "/console/"
-		}
+	if base, realm := issuerRealm(issuer); realm != "" {
+		return base + "/admin/" + realm + "/console/"
 	}
 	return u.Scheme + "://" + u.Host + "/"
 }
@@ -437,7 +434,8 @@ func (a *API) revokeInvites(r *http.Request, id string) {
 // deletePerson handles DELETE /people/{id}: chino's data of the person first
 // (with the admin's bearer), then their account, then their invites and the
 // notices addons left them. A refusal of chino-api's deletes nothing. Where
-// the account's deletion fails after chino-api deleted the data, the admin is
+// the account's deletion fails after chino-api deleted the data, or the
+// account is not gone for certain after it (goneAfterDeletion), the admin is
 // answered that failure, and chino-api is asked to undo its deletion
 // (undoDataDeletion), so that the person, who keeps their account, writes
 // again at once; their data stays deleted.
@@ -463,7 +461,11 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		data = "deleted"
 	}
 	a.openCode(r, id)
-	if err := a.people.Delete(r.Context(), id); err != nil {
+	err = a.people.Delete(r.Context(), id)
+	if err == nil {
+		err = a.goneAfterDeletion(r, id)
+	}
+	if err != nil {
 		if data == "deleted" {
 			a.undoDataDeletion(r, id, deletion)
 		}
@@ -776,7 +778,8 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 
 // fromChino reports whether r shows the account deletion token
 // (chino.DeletionHeader); else it has answered r: 503 where none is set up,
-// 403 with refused where it is missing or wrong.
+// 403 with refused where it is missing or wrong. Anybody can call without a
+// sign-in: of those calls one a minute is logged.
 func (a *API) fromChino(w http.ResponseWriter, r *http.Request, refused string) bool {
 	want := a.cfg.AccountDeletionToken
 	if want == "" {
@@ -785,7 +788,10 @@ func (a *API) fromChino(w http.ResponseWriter, r *http.Request, refused string) 
 	}
 	got := r.Header.Get(chino.DeletionHeader)
 	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		log.Printf("people: %s without the deletion token was refused (%s)", r.Method, caller(r))
+		who, now, last := caller(r), a.clock().UnixNano(), a.tokenless.Load()
+		if who != "" || now-last >= int64(time.Minute) && a.tokenless.CompareAndSwap(last, now) {
+			log.Printf("people: %s without the deletion token was refused (%q)", r.Method, who)
+		}
 		http.Error(w, refused, http.StatusForbidden)
 		return false
 	}
@@ -797,8 +803,9 @@ func (a *API) fromChino(w http.ResponseWriter, r *http.Request, refused string) 
 // deletion token (chino.DeletionHeader) and the person's own bearer. The
 // account deleted is the token's subject, never one the request names; the
 // last admin and a Keycloak administrator are refused. Their invites and
-// notices go with it. 204, and 404 {"account":"gone"}, are answered only for
-// an account that is gone for certain (ownAccountGone).
+// notices go with it, also where it was gone already. 204, and 404
+// {"account":"gone"}, are answered only for an account that is gone for
+// certain, whatever the identity provider answered its deletion.
 func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	if !a.fromChino(w, r, "forbidden: an account is deleted through chino-api's DELETE /api/v1/me, which deletes its data too") {
 		return
@@ -808,27 +815,26 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden: a person deletes their own account", http.StatusForbidden)
 		return
 	}
-	if !a.peopleReady(w) {
+	if !a.peopleReady(w) || !a.managesSignIns(w) {
 		return
 	}
 	_, err := a.people.CanDeleteOwn(r.Context(), p.Subject)
-	if errors.Is(err, people.ErrNotFound) {
-		if a.ownAccountGone(w, r, p.Subject, false) {
-			writeJSON(w, http.StatusNotFound, map[string]any{"account": accountGone})
+	already := errors.Is(err, people.ErrNotFound)
+	if already {
+		if !a.ownAccountGone(w, r, p.Subject) {
+			return
 		}
-		return
-	}
-	if err != nil {
-		peopleFailure(w, err)
-		return
-	}
-	found, err := a.people.DeleteFound(r.Context(), p.Subject)
-	if err != nil {
-		peopleFailure(w, err)
-		return
-	}
-	if !found && !a.ownAccountGone(w, r, p.Subject, true) {
-		return
+	} else {
+		if err == nil {
+			err = a.people.Delete(r.Context(), p.Subject)
+		}
+		if err == nil {
+			err = a.goneAfterDeletion(r, p.Subject)
+		}
+		if err != nil {
+			peopleFailure(w, err)
+			return
+		}
 	}
 	ctx, cancel := afterChange(r)
 	defer cancel()
@@ -836,6 +842,10 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 		log.Printf("people: the invites of the account %s stay: %v", p.Subject, err)
 	}
 	a.dropNotices(ctx, p.Subject, "the account "+p.Subject)
+	if already {
+		writeJSON(w, http.StatusNotFound, map[string]any{"account": accountGone})
+		return
+	}
 	log.Printf("people: %s deleted their own account", p.Subject)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -853,6 +863,8 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	// First: its cause is one of the errors below, its answer is not theirs.
 	case errors.As(err, &unfinished):
 		http.Error(w, unfinishedWords(unfinished), http.StatusBadGateway)
+	case errors.Is(err, errNotGone):
+		http.Error(w, "Accounts cannot be deleted right now. Try again in a few minutes.", http.StatusServiceUnavailable)
 	case errors.Is(err, people.ErrBusy):
 		w.Header().Set("Retry-After", "10")
 		http.Error(w, "Another change of an account is still running. Try again in a moment.", http.StatusServiceUnavailable)

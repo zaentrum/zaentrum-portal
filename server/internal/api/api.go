@@ -94,6 +94,9 @@ type API struct {
 	// issuer is the request's origin, without PORTAL_PUBLIC_URL.
 	pass           *pass.Keeper
 	issuerFallback sync.Once
+	// tokenless is when a call without the account deletion token and without
+	// a sign-in was last logged, in Unix nanoseconds (fromChino).
+	tokenless atomic.Int64
 	// calls are the bounds of the calls for the apps, and the reads kept
 	// (appscall.go); catalog the katalog-api a section's title is read at,
 	// nil when none is configured.

@@ -105,9 +105,14 @@ person's bearer and the account deletion token (`X-Account-Deletion-Token`,
 `PORTAL_ACCOUNT_DELETION_TOKEN`), and deletes their data once the account is gone. the account
 deleted is the bearer's own; a service account, the last admin, a Keycloak
 administrator and an account the People page hides are refused. `204`, and `404`
-`{"account":"gone"}`, say that the account is gone for certain: where the identity
-provider answers that it has no such account, it is asked whether it answers at all, and
-`503` is the answer where that can't be told.
+`{"account":"gone"}`, say that the account is gone for certain: whatever the identity
+provider answered the deletion, it is asked for the account after it, and where it answers
+that it has no such account, whether it answers at all. `503` is the answer where the
+account is still there or that can't be told, and an admin's delete on the People page fails
+then too. both routes also answer `503`, with a line in the log, unless the issuer people
+sign in with (`OIDC_ISSUER`) ends in `/realms/` and the realm managed here
+(`PORTAL_PEOPLE_REALM`): an account of another realm is unknown to this one, not gone. the
+operator sets both to the bundled realm.
 
 where chino-api could not delete the data then, it does later, by itself. it asks
 `GET /api/portal/accounts/{sub}` first, `{sub}` the account's subject, with the account
