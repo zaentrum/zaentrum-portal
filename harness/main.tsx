@@ -118,8 +118,9 @@ document.cookie = `mock-verification=${params.get('verification') ?? ''}; path=/
 document.cookie = `mock-setup=${params.get('setup') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-gpu=${params.get('gpu') ?? ''}; path=/; SameSite=Lax`;
 // ?people=external|unavailable: people in an identity provider, or a People
-// page without its client's secret. ?libraries=one|none: a catalog with one
-// library, or one that does not say. ?change=stops: a promotion stops part way.
+// page without its client's secret. ?libraries=one|empty|more|none: a catalog
+// with one library, none yet, a fourth, or one that does not say.
+// ?change=stops: a promotion stops part way.
 document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-libraries=${params.get('libraries') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-change=${params.get('change') ?? ''}; path=/; SameSite=Lax`;

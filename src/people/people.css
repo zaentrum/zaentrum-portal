@@ -259,6 +259,19 @@
   align-items: flex-start;
   gap: var(--s-1);
 }
+/* A catalog that did not answer: the status, with try again beside it. */
+.ppl-silent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 0.75rem;
+}
+/* An id is one word, up to 32 characters: it wraps inside a narrow screen. */
+.ppl-unknown {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 /* The form's footer stays in view while a long form scrolls. */
 .ppl-footer {
   position: sticky;

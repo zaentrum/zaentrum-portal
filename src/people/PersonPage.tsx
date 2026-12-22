@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Banner, Button, EmptyState, Facts, Field, Heading, Input, MultiSelect, Select, Switch, Tabs, toast } from '@nalet/design-system';
+import { Banner, Button, EmptyState, Facts, Field, Heading, Input, MultiSelect, Select, Status, Switch, Tabs, toast } from '@nalet/design-system';
 import { flushSync } from 'react-dom';
 import { useAuth } from 'react-oidc-context';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -11,16 +11,20 @@ import {
   accountTrim,
   accountUnsaved,
   addressRefusal,
+  carriedRights,
   deleteQuestion,
   emailProblem,
   errorText,
   inviteQuestion,
   lastAdmin,
+  librariesOf,
+  librariesShown,
   nameProblem,
   NO_LIMITS,
   offReason,
   ratingOf,
   rightsOf,
+  rightsPatch,
   rightsSave,
   rightsTrim,
   rightsUnsaved,
@@ -252,7 +256,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         {/* Each form is told of a save of the other that is under way. */}
         {tab === 'account' && <AccountForm p={p} form={account} busy={!!rights.sent} onAdmin={rights.clear} />}
         {tab === 'rights' && (
-          <RightsForm p={p} libraries={doc.libraries} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
+          <RightsForm p={p} libraries={doc.libraries} askAgain={data.reload} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
         )}
         {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} invite={invite} />}
       </div>
@@ -305,14 +309,16 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
       const next = beside(p, draft, cur.sent);
       set({ ...next, ...(back && Object.keys(next.draft).length === 0 ? { error: null, tried: false, refused: null } : {}) }, p);
     },
-    async run(body: Patch) {
+    // carried: what of the draft body was made from, where not all of it was;
+    // the rest stays typed.
+    async run(body: Patch, carried?: Partial<D>) {
       if (now().sent) return;
       set({ error: null, refused: null });
       if (Object.keys(body).length === 0) {
         toast(toastWords.nothing, { id: 'people' });
         return;
       }
-      const sent = now().draft;
+      const sent = carried ?? now().draft;
       set({ sent });
       try {
         const saved = await save(body);
@@ -445,7 +451,21 @@ function AccountForm({ p, form, busy, onAdmin }: { p: Person; form: Form<'accoun
 const HEIGHTS = [2160, 1080, 720, 480];
 const STREAMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-function RightsForm({ p, libraries, form, busy, choosingAdmin }: { p: Person; libraries: Library[] | null; form: Form<'rights'>; busy: boolean; choosingAdmin: boolean }) {
+function RightsForm({
+  p,
+  libraries,
+  askAgain,
+  form,
+  busy,
+  choosingAdmin,
+}: {
+  p: Person;
+  libraries: Library[] | null;
+  askAgain: PeopleData['reload'];
+  form: Form<'rights'>;
+  busy: boolean;
+  choosingAdmin: boolean;
+}) {
   const ids = useId();
   const auth = useAuth();
   // A limit nothing holds a person to has no field, so it is never drafted and
@@ -457,19 +477,37 @@ function RightsForm({ p, libraries, form, busy, choosingAdmin }: { p: Person; li
   // Fields that are off show what is kept, not what was typed before: for an
   // admin, what the account still holds. An admin being made has none of it.
   const values = choosingAdmin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
-  const body = () => rightsSave(p, form.draft, off, busy, leftOut);
+  // A catalog that did not say its libraries: the field is off, what was typed
+  // into it stays, and a save carries the rest.
+  const listed = libraries !== null;
+  const carried = () => carriedRights(p, form.draft, listed);
+  const body = () => rightsSave(p, carried(), off, busy, leftOut);
   // Nothing to send until the other tab's save is answered: the button waits.
   const held = body() === null;
   const problem = form.tried && !off ? ratingOf(values.maxRating).problem : null;
   const rating = useRef<HTMLInputElement>(null);
 
-  // A library the account names and the catalog no longer does can still be
-  // taken out.
-  const known = libraries ?? [];
-  const options = [
-    ...known.map((l) => ({ value: l.id, label: l.name })),
-    ...values.libraries.filter((id) => !known.some((l) => l.id === id)).map((id) => ({ value: id, label: id })),
-  ];
+  const { options, unknown } = librariesOf(libraries, p.libraries, values.libraries);
+  const unsavedLibraries = !off && 'libraries' in rightsPatch(p, form.draft);
+  // try again, and the focus to the field once the catalog answered.
+  const librariesGroup = useRef<HTMLDivElement>(null);
+  const [asking, setAsking] = useState(false);
+  const askButton = useRef<HTMLButtonElement>(null);
+  useFocusBack(asking, askButton);
+  // Set by an answer with a list. The field is on only once the page has that
+  // list, so the focus moves after it is drawn.
+  const [answered, setAnswered] = useState(false);
+  useEffect(() => {
+    if (!answered) return;
+    setAnswered(false);
+    if (document.activeElement === document.body) librariesGroup.current?.querySelector('button')?.focus();
+  }, [answered]);
+  async function onAskAgain() {
+    setAsking(true);
+    const doc = await askAgain();
+    setAsking(false);
+    if (doc?.libraries) setAnswered(true);
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -479,7 +517,7 @@ function RightsForm({ p, libraries, form, busy, choosingAdmin }: { p: Person; li
       return;
     }
     const sends = body();
-    if (sends) void form.run(sends);
+    if (sends) void form.run(sends, carried());
   }
   // A cap typed another way, "06" for 6, is no change.
   function leftRating() {
@@ -491,16 +529,27 @@ function RightsForm({ p, libraries, form, busy, choosingAdmin }: { p: Person; li
     <form className="ppl-form" onSubmit={submit} noValidate>
       {form.error && <Banner state="error">{form.error}</Banner>}
       {admin && <Banner state="information">{stateWords.adminNoLimits}</Banner>}
-      {offered('libraries') && known.length > 1 && (
-        <div className="ppl-libraries" role="group" aria-label={rightsWords.libraries} aria-describedby={`${ids}-libraries`}>
+      {offered('libraries') && librariesShown(p, form.draft.libraries, libraries) && (
+        <div ref={librariesGroup} className="ppl-libraries" role="group" aria-label={rightsWords.libraries} aria-describedby={`${ids}-libraries`}>
           <MultiSelect
             label={rightsWords.libraries}
             emptyText={rightsWords.everyLibrary}
             options={options}
             value={values.libraries}
-            disabled={off}
+            disabled={off || !listed}
             onChange={(next) => form.type({ libraries: next })}
           />
+          {!listed && (
+            <div className="ppl-silent">
+              <span role="status">
+                <Status state="warning" text={unsavedLibraries ? rightsWords.librariesNotSaved : rightsWords.catalogSilent} />
+              </span>
+              <Button ref={askButton} type="button" variant="ghost" loading={asking} onClick={() => void onAskAgain()}>
+                {stateWords.tryAgain}
+              </Button>
+            </div>
+          )}
+          {unknown.length > 0 && <Facts className="ppl-unknown" items={[{ id: 'unknown', name: rightsWords.notInCatalog, value: <span className="ppl-mono">{unknown.join(', ')}</span> }]} />}
           <p className="ppl-hinttext" id={`${ids}-libraries`}>
             {rightsWords.librariesHint}
           </p>

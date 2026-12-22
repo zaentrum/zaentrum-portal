@@ -39,6 +39,9 @@ import {
   adminClears,
   accountSave,
   rightsSave,
+  carriedRights,
+  librariesOf,
+  librariesShown,
   nameProblem,
   offReason,
   passwordProblem,
@@ -136,6 +139,52 @@ test('P.C3 while another save of the person runs, nothing is taken off that was 
 
 test('P.C6 the highest quality is offered', () => {
   assert.ok(!NOT_HELD_YET.includes('maxHeight'));
+});
+
+test('P.C5 the libraries are offered', () => {
+  assert.ok(!NOT_HELD_YET.includes('libraries'));
+  assert.equal(limitsOf(person({ libraries: ['kids'] })), '1 library');
+});
+
+const catalog = [{ id: 'kids', name: 'Kids' }, { id: 'movies', name: 'Movies' }];
+
+test('P.C5 the field Libraries is there where there is a choice, or a list to take off', () => {
+  assert.ok(librariesShown(person(), undefined, catalog));
+  // One library, or none yet, and no list: everyone sees all there is.
+  assert.ok(!librariesShown(person(), undefined, catalog.slice(0, 1)));
+  assert.ok(!librariesShown(person(), undefined, []));
+  // A list holds its person, however many libraries there are.
+  assert.ok(librariesShown(person({ libraries: ['kids'] }), undefined, catalog.slice(0, 1)));
+  assert.ok(librariesShown(person({ libraries: ['gone'] }), undefined, []));
+  // One typed stays in view while the catalog changes under it.
+  assert.ok(librariesShown(person(), ['kids'], catalog.slice(0, 1)));
+  // A catalog that did not say: what the account holds is shown.
+  assert.ok(librariesShown(person(), undefined, null));
+});
+
+test('P.C5 an id the catalog does not name is offered under itself, and said', () => {
+  const { options, unknown } = librariesOf(catalog, ['attic', 'kids'], ['attic', 'kids']);
+  assert.deepEqual(options, [{ value: 'kids', label: 'Kids' }, { value: 'movies', label: 'Movies' }, { value: 'attic', label: 'attic' }]);
+  assert.deepEqual(unknown, ['attic']);
+  // Taken out, it can still be put back; it is then not chosen.
+  const out = librariesOf(catalog, ['attic'], []);
+  assert.deepEqual(out.options.map((o) => o.value), ['kids', 'movies', 'attic']);
+  assert.deepEqual(out.unknown, []);
+  // Typed and gone from the catalog meanwhile.
+  assert.deepEqual(librariesOf(catalog, null, ['cellar']).unknown, ['cellar']);
+  // A catalog that did not say proves nothing about an id.
+  assert.deepEqual(librariesOf(null, ['attic'], ['attic']), { options: [{ value: 'attic', label: 'attic' }], unknown: [] });
+});
+
+test('P.C5 while the catalog does not say its libraries, a save carries the rest and leaves them typed', () => {
+  const mia = person({ libraries: ['kids'], maxRating: 12 });
+  const draft = { libraries: ['kids', 'movies'], maxRating: '6' };
+  assert.deepEqual(carriedRights(mia, draft, false), { maxRating: '6' });
+  assert.deepEqual(rightsSave(mia, carriedRights(mia, draft, false), false, false), { maxRating: 6 });
+  assert.deepEqual(carriedRights(mia, draft, true), draft);
+  // Alone it goes, so that portal-api says why it was not kept.
+  assert.deepEqual(carriedRights(mia, { libraries: [] }, false), { libraries: [] });
+  assert.deepEqual(carriedRights(mia, { libraries: [], maxRating: '12' }, false), { libraries: [], maxRating: '12' }, 'a cap typed as it is kept is nothing else to save');
 });
 
 test('P.C3 a limit nothing holds a person to yet is not said', () => {

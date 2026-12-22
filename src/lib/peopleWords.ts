@@ -101,6 +101,12 @@ export const rightsWords = {
   libraries: 'Libraries',
   everyLibrary: 'every library',
   librariesHint: 'None chosen: every library, and each one added later.',
+  // The catalog did not say which libraries it has, and what a change of them
+  // then is.
+  catalogSilent: 'the catalog did not answer',
+  librariesNotSaved: 'not saved: the catalog did not answer',
+  // The name of the ids an account holds that the catalog has no library for.
+  notInCatalog: 'not in the catalog',
   rating: 'Rating cap',
   downloads: 'Downloads',
   downloadsHint: 'Off: no app offers this account a download.',

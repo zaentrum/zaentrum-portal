@@ -868,7 +868,8 @@ async function serveSetup(req, res, pathname) {
 // user, an invite works once and a new one revokes the old. ?people= picks
 // the mode: '' the platform's own realm, external an identity provider,
 // unavailable the people client without its secret. ?libraries= picks what the
-// catalog answers: '' three libraries, one, or none (it does not say).
+// catalog answers: '' three libraries, one, empty (none yet), more (a fourth),
+// or none (it does not say).
 // ?security= picks what the security tab meets: '' answers and clearings that
 // work, nolock a chino-api that does not answer about codes, stays an identity
 // provider that keeps a second factor, down a person that can't be read.
@@ -881,7 +882,13 @@ const librariesMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-
 const changeMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-change=([a-z]*)/)?.[1] ?? '';
 const securityMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-security=([a-z]*)/)?.[1] ?? '';
 const LIBRARIES = [{ id: 'movies', name: 'Movies' }, { id: 'shows', name: 'Shows' }, { id: 'kids', name: 'Kids' }];
-const librariesFor = (req) => (librariesMode(req) === 'none' ? null : librariesMode(req) === 'one' ? LIBRARIES.slice(0, 1) : LIBRARIES);
+// What the catalog names by ?libraries=: none is a catalog that does not say;
+// more has a library the other modes have not, as one deleted since.
+const CATALOGS = { none: null, empty: [], one: LIBRARIES.slice(0, 1), more: [...LIBRARIES, { id: 'attic', name: 'Attic' }] };
+const librariesFor = (req) => {
+  const mode = librariesMode(req);
+  return Object.hasOwn(CATALOGS, mode) ? CATALOGS[mode] : LIBRARIES;
+};
 const stopped = new Set();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
@@ -1047,8 +1054,14 @@ async function servePeople(req, res, pathname) {
     const limited = (l) => l.maxRating != null || l.libraries != null || l.downloads === false || l.maxHeight != null || l.maxStreams != null;
     const sets = limited({ maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null, ...b });
     if (role === 'admin' && (sets || (p.role !== 'admin' && limited(next)))) return text(res, 400, 'An admin has no limits: a limit is for a user.'), true;
-    if (Array.isArray(b.libraries) && b.libraries.some((l) => !(librariesFor(req) ?? []).some((known) => known.id === l))) {
-      return text(res, 400, 'The catalog has no library with that id.'), true;
+    // As portal-api: ids are held to what the catalog names; one the account
+    // holds already stays.
+    if (Array.isArray(b.libraries) && b.libraries.length > 0) {
+      const known = librariesFor(req);
+      if (known === null) return text(res, 502, 'The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.'), true;
+      if (b.libraries.some((l) => !known.some((k) => k.id === l) && !p.libraries?.includes(l))) {
+        return text(res, 400, 'The catalog has no library with that id.'), true;
+      }
     }
     if (self && (role !== p.role || enabled !== p.enabled)) return text(res, 409, 'You cannot change your own role or switch yourself off: another admin can.'), true;
     if (p.role === 'admin' && p.enabled && (role !== 'admin' || !enabled) && enabledAdmins(p.id) === 0) {

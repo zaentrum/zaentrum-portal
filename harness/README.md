@@ -177,6 +177,8 @@ it, and a link made in the console works there too — once:
     http://localhost:8792/?view=people&people=external     # people in an identity provider
     http://localhost:8792/?view=people&people=unavailable  # no secret for the people client
     http://localhost:8792/?view=people&libraries=one       # a catalog with one library
+    http://localhost:8792/?view=people&libraries=empty     # a catalog with none yet
+    http://localhost:8792/?view=people&libraries=more      # a catalog with a fourth library
     http://localhost:8792/?view=people&libraries=none      # a catalog that did not say
     http://localhost:8792/?view=shell&at=/people/p-4       # Mia's page
     http://localhost:8792/?view=shell&at=/people&change=stops  # a promotion stops part way

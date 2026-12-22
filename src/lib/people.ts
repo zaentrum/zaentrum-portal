@@ -137,7 +137,6 @@ export type LimitName = 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 
 // one stays as it is. The change that makes the platform hold people to one
 // takes its line out here.
 export const NOT_HELD_YET: readonly LimitName[] = [
-  'libraries', // P.C5
   'downloads', // P.C8 and P.C9: a download without a play session goes through
   'maxStreams', // P.C8
 ];
@@ -597,6 +596,42 @@ export function rightsPatch(p: Person, d: Partial<RightsDraft>): Patch {
   if (d.maxHeight !== undefined && numberOrNone(d.maxHeight) !== p.maxHeight) out.maxHeight = numberOrNone(d.maxHeight);
   if (d.maxStreams !== undefined && numberOrNone(d.maxStreams) !== p.maxStreams) out.maxStreams = numberOrNone(d.maxStreams);
   return out;
+}
+
+// ─── the libraries ───────────────────────────────────────────────────────────
+
+// librariesShown: the field Libraries is there where there is something to
+// choose between. With one library, or none yet, everyone sees all there is;
+// but a list an account holds, or one typed, holds its person to it, so it is
+// shown and can be taken off. Where the catalog did not say which libraries it
+// has (null), what the account holds is shown.
+export function librariesShown(p: Pick<Person, 'libraries'>, typed: string[] | undefined, catalog: Library[] | null): boolean {
+  return catalog === null || catalog.length > 1 || p.libraries !== null || typed !== undefined;
+}
+
+// librariesOf are what the field offers: the catalog's libraries, then each id
+// the account holds or the field names that the catalog does not, under the id
+// itself: it is seen, kept by a save, and can be taken out and put back.
+// unknown are the chosen ids the catalog does not name, as far as it said.
+export function librariesOf(catalog: Library[] | null, kept: string[] | null, chosen: string[]): { options: { value: string; label: string }[]; unknown: string[] } {
+  const known = (catalog ?? []).map((l) => ({ value: l.id, label: l.name }));
+  const others = [...new Set([...(kept ?? []), ...chosen])].filter((id) => !known.some((o) => o.value === id));
+  return {
+    options: [...known, ...others.map((id) => ({ value: id, label: id }))],
+    unknown: catalog === null ? [] : others.filter((id) => chosen.includes(id)),
+  };
+}
+
+// carriedRights is what of a rights draft a save carries. While the catalog
+// does not say which libraries it has, a change of them can't be kept: it
+// stays typed, and the rest is saved without it. Where it is all there is to
+// save, it is sent, and portal-api says why it was not.
+export function carriedRights(p: Person, d: Partial<RightsDraft>, listed: boolean): Partial<RightsDraft> {
+  const patch = rightsPatch(p, d);
+  if (listed || !('libraries' in patch) || Object.keys(patch).length === 1) return d;
+  const rest = { ...d };
+  delete rest.libraries;
+  return rest;
 }
 
 // ─── typed, and not yet kept ─────────────────────────────────────────────────
