@@ -752,7 +752,7 @@ func (a *API) deleteApp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, coreRefusal("app", key, "disable it instead"), http.StatusConflict)
 		return
 	}
-	a.handleDelete(w, a.reg.DeleteApp(r.Context(), key), "app", key)
+	a.handleDelete(w, a.reg.DeleteApp(r.Context(), key), rowApp, key)
 }
 
 // appKeyOfPath is the app's key a route names, decoded. The router matches
@@ -1014,7 +1014,7 @@ func (a *API) deleteExtension(w http.ResponseWriter, r *http.Request) {
 		existing, err := a.reg.GetExtension(r.Context(), key)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			http.Error(w, "not found", http.StatusNotFound)
+			http.Error(w, thereIsNo(rowSlot, key), http.StatusNotFound)
 			return
 		case err != nil:
 			serverError(w, err)
@@ -1024,7 +1024,7 @@ func (a *API) deleteExtension(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.handleDelete(w, a.reg.DeleteExtension(r.Context(), key), "extension", key)
+	a.handleDelete(w, a.reg.DeleteExtension(r.Context(), key), rowSlot, key)
 }
 
 // ─── spaces ──────────────────────────────────────────────────────────────────
@@ -1115,7 +1115,7 @@ func (a *API) deleteSpace(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, coreRefusal("space", key, "the seed and every addon place their tiles there; rename or reorder it instead"), http.StatusConflict)
 		return
 	}
-	a.handleDelete(w, a.reg.DeleteSpace(r.Context(), key), "space", key)
+	a.handleDelete(w, a.reg.DeleteSpace(r.Context(), key), rowSpace, key)
 }
 
 // ─── tiles ───────────────────────────────────────────────────────────────────
@@ -1233,7 +1233,7 @@ func cleanAudience(in []string) ([]string, error) {
 
 func (a *API) deleteTile(w http.ResponseWriter, r *http.Request) {
 	key := chi.URLParam(r, "key")
-	a.handleDelete(w, a.reg.DeleteTile(r.Context(), key), "tile", key)
+	a.handleDelete(w, a.reg.DeleteTile(r.Context(), key), rowTile, key)
 }
 
 // checkTile holds a tile to the rules of a row as it will be stored: "" where
@@ -1250,11 +1250,14 @@ func checkTile(t model.Tile) string {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-func (a *API) handleDelete(w http.ResponseWriter, err error, kind, key string) {
+// handleDelete answers a removal of the registry's row of key; row is one of
+// rowApp, rowSpace, rowTile and rowSlot.
+func (a *API) handleDelete(w http.ResponseWriter, err error, row, key string) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		http.Error(w, "not found", http.StatusNotFound)
+		http.Error(w, thereIsNo(row, key), http.StatusNotFound)
 	case errors.Is(err, store.ErrCore):
+		_, kind, _ := strings.Cut(row, " ")
 		http.Error(w, coreRefusal(kind, key, "the platform stands on it"), http.StatusConflict)
 	case err != nil:
 		serverError(w, err)
