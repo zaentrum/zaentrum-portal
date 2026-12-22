@@ -459,7 +459,7 @@ test('P.C3 new invite link asks first and shows the link, from the actions and f
   const id = await add(request, mock, 'fina', 'Fina');
   await page.goto(at(id, '%3Ftab%3Dsecurity'));
   await expect(page.getByRole('heading', { level: 2, name: 'password' })).toBeVisible();
-  await expect(page.getByText('A new invite link lets Fina choose a new password. The old one works until then.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'password', exact: true })).toContainText('not set');
   for (const from of [page.locator('.ppl-head__actions'), page.getByRole('tabpanel')]) {
     await from.getByRole('button', { name: 'new invite link' }).click();
     await expect(dialog(page).getByRole('heading')).toHaveText('new invite link for Fina?');
@@ -1160,6 +1160,81 @@ const reloadAsks = (page: Page) =>
     window.dispatchEvent(e);
     return e.defaultPrevented;
   });
+
+// A link of someone who is deleted opens nothing: no reload is asked about for
+// it. It waits, for the console was left before it came.
+test('P.C3 a link that waited for a person who is deleted waits no more', async ({ page, request, mock }) => {
+  await add(request, mock, 'gus', 'Gus');
+  await page.goto(console_);
+  await openRow(page, 'Gus');
+  await home(page).click();
+  await go(page, -1);
+  const linkIn = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
+  const deleted = await holdAt(page, 'DELETE', '**/api/portal/people/*');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('apps');
+  await go(page, -1);
+  await button(page, 'delete').click();
+  await dialog(page).getByRole('button', { name: 'delete' }).click();
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('apps');
+  // The page is idle only once the deletion is answered too.
+  const link = linkIn();
+  await expect.poll(() => reloadAsks(page), 'waiting').toBe(true);
+  await deleted();
+  await link;
+  await expect.poll(() => reloadAsks(page), 'deleted').toBe(false);
+});
+
+test('P.C3 a link that waited for a person another admin deleted waits no more', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'gus', 'Gus');
+  await page.goto(console_);
+  await openRow(page, 'Gus');
+  const linkIn = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await go(page, -1);
+  await linkIn();
+  await expect.poll(() => reloadAsks(page), 'waiting').toBe(true);
+  expect((await request.delete(`${mock}/api/portal/people/${id}`)).ok()).toBe(true);
+  await openRow(page, 'Mia');
+  await views(page).click();
+  await expect(row(page, 'Gus')).toHaveCount(0);
+  await expect.poll(() => reloadAsks(page), 'deleted').toBe(false);
+});
+
+// Added by a console that was left: the list that is open now has them only
+// once it is read again, and may change before that.
+test('P.C3 a link that waits for a person just added stays, though the list has them not yet', async ({ page }) => {
+  await page.goto(console_);
+  await home(page).click();
+  await go(page, -1);
+  const added = await holdAt(page, 'POST', '**/api/portal/people');
+  await sendNewPerson(page, 'Nora', 'nora');
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('apps');
+  await go(page, -1);
+  await expect(row(page, 'Leo')).toBeVisible();
+  const list = await holdAt(page, 'GET', '**/api/portal/people');
+  // The page is idle only once the list is answered too.
+  const link = added();
+  await expect.poll(() => reloadAsks(page), 'waiting').toBe(true);
+
+  await openRow(page, 'Leo');
+  await button(page, 'switch off').click();
+  await dialog(page).getByRole('button', { name: 'switch off' }).click();
+  await expect(toast(page, 'Leo switched off')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await reloadAsks(page), 'the list has changed').toBe(true);
+  await list();
+  await link;
+  await views(page).click();
+  await openRow(page, 'Nora');
+  await expect(dialog(page).getByRole('textbox', { name: 'invite link for Nora' })).toBeVisible();
+});
+
 const signInAs = (page: Page, sub: string) =>
   page.evaluate((who) => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs(who), sub);
 

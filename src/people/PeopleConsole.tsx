@@ -52,11 +52,11 @@ export function PeopleConsole() {
     setShown((cur) => (cur?.id === id ? cur : null));
   }, [id]);
 
-  // What was typed for someone who is gone, or by someone else, is let go.
+  // What was typed for someone who is gone, or by someone else, is let go, and
+  // so is a link that waited for them.
   const who = useAuth().user?.profile.sub ?? '';
   useEffect(() => {
-    const doc = data.doc;
-    if (doc) forget(who, (of) => doc.people.some((p) => p.id === of));
+    if (data.doc) forget(who, data.doc.people.map((p) => p.id));
   }, [who, data.doc]);
 
   // Another user signed in without a reload: the console's dialogs were the

@@ -104,9 +104,15 @@ export function linkAsked(who: string) {
   };
 }
 
-// forget drops the forms of anyone else's, and of people who are no more, and
-// the links that waited for anyone else.
-export function forget(who: string, still: (id: string) => boolean) {
+// The people a list has had: one it has no more is gone, while one it never had
+// may be added just now, by an answer newer than the list.
+const listed = new Set<string>();
+
+// forget drops the forms and the waiting links of anyone else's, and of people
+// who are no more: people is who is listed now, nothing where that isn't known.
+export function forget(who: string, people?: string[]) {
+  for (const id of people ?? []) listed.add(id);
+  const still = (id: string) => !people || people.includes(id);
   let gone = false;
   for (const key of [...held.keys()]) {
     const [by, id] = key.split('\n');
@@ -115,14 +121,17 @@ export function forget(who: string, still: (id: string) => boolean) {
     gone = true;
   }
   for (const key of [...links.keys()]) {
-    if (key.split('\n')[0] !== who) gone = links.delete(key) || gone;
+    const [by, id] = key.split('\n');
+    if (by === who && (still(id) || !listed.has(id))) continue;
+    links.delete(key);
+    gone = true;
   }
   if (gone) told();
 }
 
 // forgetOthersPeople drops what another user than who typed, or was given.
 export function forgetOthersPeople(who: string | undefined) {
-  if (who !== undefined) forget(who, () => true);
+  if (who !== undefined) forget(who);
 }
 
 function subscribe(listener: () => void) {
