@@ -178,16 +178,21 @@ func TestRC4AnAddressOnCreateAndOnChange(t *testing.T) {
 			t.Errorf("the same in other letters: %+v, %d writes", p, n-puts)
 		}
 	})
-	// A change of the role names no address, and one of the address no role.
-	t.Run("R.C4 the role and the address change apart", func(t *testing.T) {
+	// A change of the role or a limit names no address, and one of the address
+	// neither.
+	t.Run("R.C4 the role, the limits and the address change apart", func(t *testing.T) {
 		tom := e.add(map[string]any{"username": "tom", "displayName": "Tom", "role": "user", "email": "tom@example.org"}).Person.ID
-		p := decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"role": "admin"}))
-		if p.Role != "admin" || p.Email != "tom@example.org" || e.kc.User(tom)["email"] != "tom@example.org" {
-			t.Errorf("promoted: %+v, in Keycloak %v", p, e.kc.User(tom))
+		p := decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"maxRating": 12}))
+		if p.MaxRating == nil || *p.MaxRating != 12 || p.Email != "tom@example.org" || e.kc.User(tom)["email"] != "tom@example.org" {
+			t.Errorf("limited: %+v, in Keycloak %v", p, e.kc.User(tom))
 		}
 		p = decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"email": "tom.k@example.org"}))
-		if p.Role != "admin" || p.Email != "tom.k@example.org" {
+		if p.Role != "user" || p.MaxRating == nil || *p.MaxRating != 12 || p.Email != "tom.k@example.org" {
 			t.Errorf("readdressed: %+v", p)
+		}
+		p = decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"role": "admin", "maxRating": nil}))
+		if p.Role != "admin" || p.Email != "tom.k@example.org" || e.kc.User(tom)["email"] != "tom.k@example.org" {
+			t.Errorf("promoted: %+v, in Keycloak %v", p, e.kc.User(tom))
 		}
 	})
 	t.Run("R.C4 an empty one removes it", func(t *testing.T) {
