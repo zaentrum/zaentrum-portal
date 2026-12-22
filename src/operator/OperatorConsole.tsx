@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Card,
-  Table,
+  DataTable,
+  Facts,
   Badge,
   Button,
   IconButton,
@@ -10,7 +11,7 @@ import {
   Text,
   Heading,
 } from '@nalet/design-system';
-import type { TableColumn } from '@nalet/design-system';
+import type { DataTableColumn, Fact } from '@nalet/design-system';
 import { Minus, Plus, RotateCw, RefreshCw, Lock, ArrowUpCircle, ShieldCheck } from 'lucide-react';
 import {
   usePortalApi,
@@ -22,7 +23,8 @@ import {
   type OperatorVerification,
   type VerifyRequest,
 } from '../lib/api';
-import { containersSummary, hasComponentGroups, phaseTone } from '../lib/addons';
+import { containersState, hasComponentGroups, phaseTone } from '../lib/addons';
+import { operatorWords as words } from '../lib/operatorWords';
 import {
   applyUpdateBody,
   canScaleTo,
@@ -35,14 +37,11 @@ import {
 } from '../lib/confirm';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
-  controllerNote,
   controllerPath,
-  controllerUpdate,
   controllerUpdateLabel,
   controllerVersion,
+  controllerWords,
   hasController,
-  isVersionLike,
-  notReportedNote,
 } from '../lib/controller';
 import {
   RESULT_RUNNING,
@@ -50,14 +49,12 @@ import {
   since,
   verificationAttention,
   verificationBusy,
-  verificationCondition,
   verificationCounts,
+  verificationDetails,
   verificationFinished,
   verificationLabel,
-  verificationNote,
-  verificationOtherCounts,
+  verificationOrigin,
   verificationTone,
-  verificationTrigger,
 } from '../lib/verification';
 import './operator.css';
 
@@ -120,6 +117,33 @@ function groupInstances(instances: Instance[], addons: InstalledAddon[] | null):
     undeclared: unclaimedBy('addon'),
     unclaimed: unclaimedBy('other'),
   };
+}
+
+// addonGroupFacts is what an addon's section says of it above its workloads.
+function addonGroupFacts(addon: InstalledAddon): Fact[] {
+  const fact = (name: string, value: string) => ({ id: name, name, value });
+  const state = containersState(addon.components);
+  const runs = addon.chart?.lastApplied?.version;
+  return [
+    fact(words.addon, addon.key),
+    ...(addon.version ? [fact(words.version, addon.version)] : []),
+    ...(state.status ? [fact(words.status, state.status)] : []),
+    ...(addon.chart
+      ? [fact(words.chart, addon.chart.ref), ...(runs ? [fact(words.chartVersion, runs)] : [])]
+      : [fact(words.runsFrom, words.ownChannel)]),
+  ];
+}
+
+// Details holds what the server said, in its own words, until it is opened.
+function Details({ text }: { text: string }) {
+  return (
+    <details className="op__details">
+      <summary>{words.details}</summary>
+      <Text variant="muted" className="op__wrap">
+        {text}
+      </Text>
+    </details>
+  );
 }
 
 // shorten ghcr.io/zaentrum/chino-api:latest -> chino-api:latest
@@ -276,42 +300,40 @@ export function OperatorConsole() {
   // labels for addons); installed addons claim the workloads they declare.
   const grouped = groupInstances(state?.instances ?? [], addons);
 
-  const columns: TableColumn<Row>[] = [
+  const service: DataTableColumn<Row> = {
+    id: 'name',
+    header: words.service,
+    cell: (i) => (
+      <span className="op__svc">
+        <b>{i.name}</b>
+        {i.protected && !i.placeholder && (
+          <span className="op__lock" role="img" aria-label="protected" title="protected">
+            <Lock size={12} />
+          </span>
+        )}
+      </span>
+    ),
+  };
+  // What an addon calls a workload, in the addons' tables alone: the
+  // platform's workloads have no component.
+  const component: DataTableColumn<Row>[] = [
+    { id: 'component', header: words.component, cell: (i) => i.componentName, importance: 'medium' },
+    { id: 'role', header: words.role, cell: (i) => i.role, importance: 'medium' },
+  ];
+  const columns: DataTableColumn<Row>[] = [
+    service,
     {
-      key: 'name',
-      header: 'service',
-      width: 260,
-      render: (i) => (
-        <span className="op__svc">
-          <b>{i.name}</b>
-          {i.componentName && (
-            <Text variant="dim">
-              {i.componentName !== i.name ? `${i.componentName} · ` : ''}
-              {i.role}
-            </Text>
-          )}
-          {i.protected && !i.placeholder && (
-            <span className="op__lock" title="protected — not scalable here">
-              <Lock size={12} />
-            </span>
-          )}
-        </span>
-      ),
+      id: 'image',
+      header: words.image,
+      importance: 'low',
+      cell: (i) => (i.placeholder ? null : <span className="op__mono op__wrap">{shortImage(i.image)}</span>),
     },
     {
-      key: 'image',
-      header: 'image',
-      width: 260,
-      render: (i) => (i.placeholder ? '—' : <span className="op__mono">{shortImage(i.image)}</span>),
-    },
-    {
-      key: 'readyReplicas',
-      header: 'replicas',
-      width: 130,
-      render: (i) =>
-        i.placeholder ? (
-          '—'
-        ) : (
+      id: 'replicas',
+      header: words.replicas,
+      importance: 'medium',
+      cell: (i) =>
+        i.placeholder ? null : (
           <span className="op__scale">
             {!i.protected && (
               <IconButton
@@ -321,7 +343,7 @@ export function OperatorConsole() {
                 disabled={busy === i.name || !canScaleTo(i, i.desiredReplicas - 1)}
                 title={
                   i.adminStack && i.desiredReplicas <= 1
-                    ? `the console runs on ${i.name}: it keeps one replica`
+                    ? 'the console runs on it: at least one replica'
                     : undefined
                 }
                 onClick={() => scale(i, i.desiredReplicas - 1)}
@@ -347,12 +369,12 @@ export function OperatorConsole() {
         ),
     },
     {
-      key: 'phase',
-      header: 'status',
-      width: 260,
+      id: 'status',
+      header: words.status,
+      importance: 'medium',
       // The reason sits next to the phase, not in its own column: "degraded"
       // on its own is not actionable, and the two are one fact.
-      render: (i) =>
+      cell: (i) =>
         i.placeholder ? (
           <Badge tone="neutral">{i.placeholder}</Badge>
         ) : (
@@ -365,18 +387,19 @@ export function OperatorConsole() {
         ),
     },
     {
-      key: 'restarts',
-      header: 'restarts',
+      id: 'restarts',
+      header: words.restarts,
       align: 'right',
-      width: 90,
-      render: (i) => (i.restarts > 0 ? i.restarts : '—'),
+      importance: 'low',
+      cell: (i) => (i.placeholder ? null : i.restarts),
     },
     {
-      key: 'updatedReplicas',
+      id: 'action',
       header: '',
       align: 'right',
-      width: 120,
-      render: (i) =>
+      importance: 'medium',
+      popinLabel: '',
+      cell: (i) =>
         i.placeholder ? null : i.protected ? (
           <Badge tone="neutral">protected</Badge>
         ) : (
@@ -386,7 +409,7 @@ export function OperatorConsole() {
             leading={<RotateCw size={13} />}
             loading={busy === i.name}
             onClick={() => restart(i)}
-            title={i.alwaysPull ? 'restart — re-pulls the latest image' : 'restart'}
+            title={i.alwaysPull ? 'pulls the image again' : undefined}
           >
             restart
           </Button>
@@ -400,7 +423,6 @@ export function OperatorConsole() {
         <Heading level={1} chevron>
           operator
         </Heading>
-        <span className="op__sub">running instances — monitor, scale &amp; update</span>
       </div>
 
       <div className="op__toolbar">
@@ -428,7 +450,7 @@ export function OperatorConsole() {
           instances section below shows the single "unavailable" note) */}
       {op && state?.available && (
         <Card
-          header={<span className="op__card-title">platform{op.present ? '' : ' · direct mode'}</span>}
+          header={<span className="op__card-title">{words.platform}</span>}
           headerAside={
             op.present && op.availableUpdate ? (
               <Button size="sm" leading={<ArrowUpCircle size={14} />} loading={busy === 'operator'} onClick={() => applyUpdate(op, managed)}>
@@ -437,8 +459,12 @@ export function OperatorConsole() {
             ) : undefined
           }
         >
-          {op.present ? (
-            <div className="op__grid">
+          <div className="op__grid">
+            <Field label={words.mode}>
+              <span className="op__mono">{op.present ? words.modeOperator : words.modeDirect}</span>
+            </Field>
+            {op.present && (
+              <>
               <Field label="version">
                 <span className="op__mono">{op.currentVersion || op.version || 'latest'}</span>
               </Field>
@@ -469,10 +495,10 @@ export function OperatorConsole() {
                   options={[{ label: 'manual', value: 'manual' }, { label: 'auto', value: 'auto' }]}
                 />
               </Field>
-            </div>
-          ) : (
-            <Text variant="muted">{op.note || 'no operator detected — changes act on Deployments directly.'}</Text>
-          )}
+              </>
+            )}
+          </div>
+          {!op.present && op.note && <Details text={op.note} />}
         </Card>
       )}
 
@@ -502,8 +528,7 @@ export function OperatorConsole() {
         state && (
           <>
             <InstanceGroup
-              title="platform services"
-              hint="rendered by the operator from the platform chart — these upgrade with it"
+              title={words.services}
               rows={grouped.platform}
               columns={columns}
             />
@@ -511,30 +536,20 @@ export function OperatorConsole() {
               <InstanceGroup
                 key={addon.key}
                 title={addon.title || addon.key}
-                hint={`addon ${addon.key}${addon.version ? ` ${addon.version}` : ''} — ${containersSummary(addon.components).text}; ${
-                  addon.chart
-                    ? `the operator runs its containers from the chart ${addon.chart.ref}${addon.chart.lastApplied?.version ? ` ${addon.chart.lastApplied.version}` : ''}`
-                    : "its containers run through the addon's own deployment channel"
-                }`}
+                facts={addonGroupFacts(addon)}
                 rows={rows}
-                columns={columns}
-                emptyText="the addon declares no containers."
+                columns={[service, ...component, ...columns.slice(1)]}
+                emptyText={words.noContainers}
               />
             ))}
             <InstanceGroup
-              title={grouped.addons === null ? 'addons' : 'undeclared addon workloads'}
-              hint={
-                grouped.addons === null
-                  ? 'installed alongside the platform, each with its own lifecycle and version'
-                  : 'labelled as addon workloads, but no installed addon declares them'
-              }
+              title={grouped.addons === null ? words.addons : words.undeclared}
               rows={grouped.undeclared}
               columns={columns}
-              emptyText={grouped.addons === null || grouped.addons.length === 0 ? 'no addons are running.' : ''}
+              emptyText={grouped.addons === null || grouped.addons.length === 0 ? words.noAddons : ''}
             />
             <InstanceGroup
-              title="unclaimed"
-              hint="running in this namespace but claimed by neither the platform chart nor an addon"
+              title={words.unclaimed}
               rows={grouped.unclaimed}
               columns={columns}
               emptyText=""
@@ -567,9 +582,8 @@ function VerificationCard({
   const running = v.result === RESULT_RUNNING;
   const busy = requesting || verificationBusy(v);
   const when = running || !v.finishedAt ? v.startedAt : v.finishedAt;
-  const otherCounts = verificationOtherCounts(v);
   const attention = verificationAttention(v);
-  const note = verificationNote(v);
+  const details = verificationDetails(v);
   return (
     <Card
       header={<span className="op__card-title">verification</span>}
@@ -585,16 +599,14 @@ function VerificationCard({
             verify now
           </Button>
         ) : (
-          <Badge tone="neutral" title="spec.verification.enabled is false">
-            off
-          </Badge>
+          <Badge tone="neutral">off</Badge>
         )
       }
     >
       <div className="op__grid">
         <Field label="result">
           <span className="op__status">
-            <Badge tone={verificationTone(v.result)} dot title={verificationCondition(v) || undefined}>
+            <Badge tone={verificationTone(v.result)} dot>
               {verificationLabel(v)}
             </Badge>
             {v.pendingRequest && <Text variant="dim">requested</Text>}
@@ -602,18 +614,21 @@ function VerificationCard({
         </Field>
         {v.result && (
           <>
-            <Field label="checks">
-              <span className="op__mono">{verificationCounts(v) || '—'}</span>
-              {otherCounts && <span className="op__counts-more">{otherCounts}</span>}
-            </Field>
+            {verificationCounts(v).map((count) => (
+              <Field key={count.id} label={count.name}>
+                <span className="op__mono">{count.value}</span>
+              </Field>
+            ))}
             <Field label={running || !v.finishedAt ? 'started' : 'finished'}>
               <Text variant="dim" title={when}>
                 {since(when, now) || '—'}
               </Text>
             </Field>
-            <Field label="after">
-              <span className="op__mono">{verificationTrigger(v) || '—'}</span>
-            </Field>
+            {verificationOrigin(v).map((fact) => (
+              <Field key={fact.id} label={fact.name}>
+                <span className="op__mono">{fact.value}</span>
+              </Field>
+            ))}
             {v.job && (
               <Field label="job">
                 <span className="op__mono op__wrap">{v.job}</span>
@@ -635,11 +650,7 @@ function VerificationCard({
           ))}
         </ul>
       )}
-      {note && (
-        <Text variant="muted" className="op__card-note">
-          {note}
-        </Text>
-      )}
+      {details && <Details text={details} />}
     </Card>
   );
 }
@@ -651,66 +662,36 @@ function VerificationCard({
 // namespace, outside the portal's permissions, and is installed and upgraded
 // outside the product — by OLM, by applying its install manifest, or with the
 // appliance. A button here could only ever fail, or worse, look like it
-// worked; naming the path is the honest thing the console can do. Every
-// operator older than the field reports nothing, and that says so too rather
-// than rendering a row of dashes.
+// worked. Every operator older than the field reports nothing, and the card
+// says so rather than rendering a row of dashes.
 function ControllerCard({ controller }: { controller?: OperatorController }) {
-  const update = controllerUpdate(controller);
   const label = controllerUpdateLabel(controller);
-  const moving = !!update && !isVersionLike(update);
-  const { installed } = controllerPath(controller?.source);
+  const { installed, path } = controllerPath(controller?.source);
+  const w = controllerWords;
+  const fact = (name: string, value: ReactNode) => ({ id: name, name, value });
+  const mono = (value: string) => <span className="op__mono op__wrap">{value}</span>;
+  const facts = hasController(controller)
+    ? [
+        fact(w.version, mono(controllerVersion(controller))),
+        fact(w.installedBy, installed),
+        fact(w.updatedName, w.updated),
+        ...(path ? [fact(w.updateIn, path)] : []),
+        ...(controller?.image ? [fact(w.image, mono(controller.image))] : []),
+        ...(controller?.observedAt ? [fact(w.observed, controller.observedAt)] : []),
+      ]
+    : [fact(w.controller, w.notReported), fact(w.updatedName, w.updated)];
   return (
     <Card
-      header={<span className="op__card-title">operator controller</span>}
-      headerAside={
-        label ? (
-          <Badge
-            tone="blue"
-            title={
-              moving
-                ? // A moving tag is not a version you can be on: the channel this
-                  // install follows points somewhere else now, which is a fact
-                  // about the channel and not a fault.
-                  `the ${update} tag this install follows now points at a different image — the controller is updated outside the platform`
-                : 'the controller is updated outside the platform'
-            }
-          >
-            {label}
-          </Badge>
-        ) : undefined
-      }
+      header={<span className="op__card-title">{w.title}</span>}
+      headerAside={label ? <Badge tone="blue">{label}</Badge> : undefined}
     >
-      {hasController(controller) ? (
-        <>
-          <div className="op__grid">
-            <Field label="version">
-              <span className="op__mono">{controllerVersion(controller)}</span>
-            </Field>
-            <Field label="installed by">
-              <Text>{installed}</Text>
-            </Field>
-            <Field label="image">
-              <span className="op__mono op__wrap">{controller?.image || '—'}</span>
-            </Field>
-            {controller?.observedAt && (
-              <Field label="observed">
-                <Text variant="dim">{controller.observedAt}</Text>
-              </Field>
-            )}
-          </div>
-          <Text variant="muted" className="op__ctl-note">
-            {controllerNote(controller?.source)}
-          </Text>
-        </>
-      ) : (
-        <Text variant="muted">{notReportedNote}</Text>
-      )}
+      <Facts items={facts} />
     </Card>
   );
 }
 
 // tiny inline field (label + control) reused in the operator panel grid.
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="op__field">
       <span className="op__field-label">{label}</span>
@@ -725,24 +706,24 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 // whereas an empty unclaimed list is just tidy.
 function InstanceGroup({
   title,
-  hint,
+  facts,
   rows,
   columns,
   emptyText,
 }: {
   title: string;
-  hint: string;
+  facts?: Fact[];
   rows: Row[];
-  columns: TableColumn<Row>[];
+  columns: DataTableColumn<Row>[];
   emptyText?: string;
 }) {
   if (rows.length === 0 && !emptyText) return null;
   return (
     <section className="op__group">
       <Heading level={2}>{title}</Heading>
-      <Text variant="dim">{hint}</Text>
+      {facts && <Facts items={facts} />}
       {rows.length > 0 ? (
-        <Table columns={columns} rows={rows} rowKey={(i) => i.name} dense />
+        <DataTable aria-label={title} columns={columns} rows={rows} rowKey={(i) => i.name} dense stickyHeader={false} />
       ) : (
         <Text variant="muted">{emptyText}</Text>
       )}

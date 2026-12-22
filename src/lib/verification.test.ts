@@ -12,14 +12,12 @@ import {
   since,
   verificationAttention,
   verificationBusy,
-  verificationCondition,
   verificationCounts,
   verificationFinished,
   verificationLabel,
-  verificationNote,
-  verificationOtherCounts,
+  verificationDetails,
+  verificationOrigin,
   verificationTone,
-  verificationTrigger,
 } from './verification.ts';
 import type { OperatorVerification } from './api.ts';
 
@@ -89,31 +87,20 @@ test('a request is answered by its own run, once that run has ended', () => {
   assert.equal(isAnswered(undefined, 'tok-2'), false);
 });
 
-test('counts say what ran, and nothing when nothing has been counted', () => {
-  // Passed and failed are the pair every run has, zero included.
-  assert.equal(verificationCounts(failed), '11 passed · 2 failed');
-  assert.equal(verificationCounts({ ...failed, passed: 14, failed: 0 }), '14 passed · 0 failed');
-  // The rest only when there is some.
-  assert.equal(verificationOtherCounts(failed), '1 warned');
-  assert.equal(verificationOtherCounts({ ...failed, skipped: 3 }), '1 warned · 3 skipped');
-  assert.equal(verificationOtherCounts({ ...failed, warned: 0, skipped: 2 }), '2 skipped');
-  assert.equal(verificationOtherCounts({ ...failed, warned: 0 }), '');
+const named = (facts: { name: string; value: string }[]) => facts.map((f) => [f.name, f.value]);
+
+test('each count stands by its name, zero as 0, and none when nothing has been counted', () => {
+  assert.deepEqual(named(verificationCounts(failed)), [['passed', '11'], ['failed', '2'], ['warned', '1'], ['skipped', '0']]);
   // A row of zeros would claim that checks ran.
   const inProgress = { ...failed, result: RESULT_RUNNING, passed: 0, failed: 0, warned: 0 };
-  for (const v of [never, inProgress, undefined]) {
-    assert.equal(verificationCounts(v), '');
-    assert.equal(verificationOtherCounts(v), '');
-  }
+  for (const v of [never, inProgress, undefined]) assert.deepEqual(verificationCounts(v), []);
 });
 
-test('the trigger says what the run came after, and the version it checked', () => {
-  assert.equal(verificationTrigger(failed), 'update to v0.5.0');
-  assert.equal(verificationTrigger({ ...failed, trigger: 'request' }), 'request on v0.5.0');
-  assert.equal(verificationTrigger({ ...failed, version: '' }), 'update');
-  assert.equal(verificationTrigger({ ...failed, trigger: '' }), 'v0.5.0');
-  assert.equal(verificationTrigger({ ...failed, trigger: 'schedule' }), 'schedule · v0.5.0');
-  assert.equal(verificationTrigger({ ...failed, trigger: 'schedule', version: '' }), 'schedule');
-  assert.equal(verificationTrigger(never), '');
+test('the trigger and the version it checked are two facts', () => {
+  assert.deepEqual(named(verificationOrigin(failed)), [['trigger', 'update'], ['version', 'v0.5.0']]);
+  assert.deepEqual(named(verificationOrigin({ ...failed, trigger: 'request', version: '' })), [['trigger', 'request']]);
+  assert.deepEqual(named(verificationOrigin({ ...failed, trigger: '' })), [['version', 'v0.5.0']]);
+  assert.deepEqual(verificationOrigin(never), []);
 });
 
 test('failures are listed first, then warnings; ok and skip are only counted', () => {
@@ -123,13 +110,6 @@ test('failures are listed first, then warnings; ok and skip are only counted', (
   );
   assert.deepEqual(verificationAttention(never), []);
   assert.deepEqual(verificationAttention(undefined), []);
-});
-
-test('the Verified condition reads as one line', () => {
-  const v = { ...failed, condition: { status: 'False', reason: 'ChecksFailed', lastTransitionTime: '2026-10-03T08:01:30Z' } };
-  assert.equal(verificationCondition(v), 'Verified False (ChecksFailed) since 2026-10-03T08:01:30Z');
-  assert.equal(verificationCondition({ ...failed, condition: { status: 'True', reason: '', lastTransitionTime: '' } }), 'Verified True');
-  assert.equal(verificationCondition(failed), '');
 });
 
 test('since says how long ago, in short words', () => {
@@ -147,21 +127,20 @@ test('since says how long ago, in short words', () => {
   assert.equal(since('yesterday', now), '');
 });
 
-test('the note says what the card cannot', () => {
-  // Off wins: whatever the record says, nothing will run.
-  assert.match(verificationNote({ ...failed, enabled: false, pendingRequest: 'tok-2' }), /off.*spec\.verification\.enabled is false/);
-  assert.match(verificationNote({ ...never, note: 'the record cannot be read' }), /cannot be read/);
-  assert.match(verificationNote({ ...failed, result: RESULT_RUNNING, pendingRequest: 'tok-2' }), /starts when the one in progress ends/);
-  assert.match(verificationNote({ ...never, pendingRequest: 'tok-2' }), /older than verification never starts it/);
-  assert.match(verificationNote({ ...failed, pendingRequest: 'tok-2' }), /waits for the operator to start it/);
-  // Never is said, never left blank: silence would read as "nothing to check".
-  assert.match(verificationNote(never), /No run has been reported/);
-  // A run that ended is the operator's own line, or nothing.
-  assert.equal(verificationNote(failed), '2 of 14 checks failed');
-  assert.equal(verificationNote({ ...failed, message: '' }), '');
+test("the details are the server's own words and the condition, and no sentence of the portal's", () => {
+  assert.equal(verificationDetails(failed), '2 of 14 checks failed');
+  assert.equal(verificationDetails({ ...never, note: 'the record cannot be read' }), 'the record cannot be read');
+  assert.equal(verificationDetails({ ...failed, message: '' }), '');
+  assert.equal(verificationDetails(never), '');
+  assert.equal(verificationDetails({ ...never, pendingRequest: 'tok-2' }), '');
+  const condition = { status: 'False', reason: 'ChecksFailed', lastTransitionTime: '2026-10-03T08:01:30Z' };
+  assert.equal(
+    verificationDetails({ ...failed, condition }),
+    '2 of 14 checks failed\nVerified False (ChecksFailed) since 2026-10-03T08:01:30Z',
+  );
 });
 
-test('the toolbar says how a requested run ended', () => {
-  assert.equal(verificationFinished(failed), 'verification failed: 2 of 14 checks failed');
+test('the toolbar says how a requested run ended, without the server’s words', () => {
+  assert.equal(verificationFinished(failed), 'verification failed');
   assert.equal(verificationFinished({ ...failed, result: RESULT_PASSED, message: '' }), 'verification passed');
 });

@@ -61,39 +61,35 @@ export function isAnswered(v: OperatorVerification | undefined, request: string)
 const counted = (v: OperatorVerification | undefined): v is OperatorVerification =>
   !!v?.result && v.result !== RESULT_RUNNING;
 
-// verificationCounts is the pair every run has: "13 passed · 1 failed". ''
+// The names of a run's facts.
+export const verificationWords = {
+  passed: 'passed',
+  failed: 'failed',
+  warned: 'warned',
+  skipped: 'skipped',
+  trigger: 'trigger',
+  version: 'version',
+} as const;
+
+const fact = (name: string, value: string | number) => ({ id: name, name, value: String(value) });
+
+// verificationCounts is what a run counted, each count by its name. None
 // when nothing has been counted.
-export function verificationCounts(v: OperatorVerification | undefined): string {
-  if (!counted(v)) return '';
-  return `${v.passed ?? 0} passed · ${v.failed ?? 0} failed`;
+export function verificationCounts(v: OperatorVerification | undefined) {
+  if (!counted(v)) return [];
+  const w = verificationWords;
+  return [fact(w.passed, v.passed ?? 0), fact(w.failed, v.failed ?? 0), fact(w.warned, v.warned ?? 0), fact(w.skipped, v.skipped ?? 0)];
 }
 
-// verificationOtherCounts is what else the run counted, only when there is
-// some: "1 warned · 2 skipped". '' otherwise.
-export function verificationOtherCounts(v: OperatorVerification | undefined): string {
-  if (!counted(v)) return '';
-  const parts: string[] = [];
-  if (v.warned) parts.push(`${v.warned} warned`);
-  if (v.skipped) parts.push(`${v.skipped} skipped`);
-  return parts.join(' · ');
-}
-
-// verificationTrigger is what the run came after, and the version it checked:
-// "update to v0.5.0", "request on v0.5.0".
-export function verificationTrigger(v: OperatorVerification | undefined): string {
-  if (!v?.result) return '';
-  const version = (v.version ?? '').trim();
+// verificationOrigin is what the run came after, and the version it checked.
+export function verificationOrigin(v: OperatorVerification | undefined) {
+  if (!v?.result) return [];
   const trigger = (v.trigger ?? '').trim();
-  switch (trigger) {
-    case 'update':
-      return version ? `update to ${version}` : 'update';
-    case 'request':
-      return version ? `request on ${version}` : 'request';
-    case '':
-      return version;
-    default:
-      return version ? `${trigger} · ${version}` : trigger;
-  }
+  const version = (v.version ?? '').trim();
+  return [
+    ...(trigger ? [fact(verificationWords.trigger, trigger)] : []),
+    ...(version ? [fact(verificationWords.version, version)] : []),
+  ];
 }
 
 // verificationAttention is what needs a reader: the failed checks first, then
@@ -101,17 +97,6 @@ export function verificationTrigger(v: OperatorVerification | undefined): string
 export function verificationAttention(v: OperatorVerification | undefined): VerificationCheck[] {
   const checks = v?.checks ?? [];
   return [...checks.filter((c) => c.status === 'fail'), ...checks.filter((c) => c.status === 'warn')];
-}
-
-// verificationCondition is the Verified condition in one line, for a tooltip:
-// "Verified True (ChecksPassed) since 2026-10-03T08:01:30Z". '' when the
-// resource has none.
-export function verificationCondition(v: OperatorVerification | undefined): string {
-  const c = v?.condition;
-  if (!c?.status) return '';
-  const reason = c.reason ? ` (${c.reason})` : '';
-  const at = c.lastTransitionTime ? ` since ${c.lastTransitionTime}` : '';
-  return `Verified ${c.status}${reason}${at}`;
 }
 
 // since says how long ago an RFC 3339 time was, in short words: "just now",
@@ -131,30 +116,21 @@ export function since(iso: string | undefined, now: number): string {
   return `${Math.floor(h / 24)} d ago`;
 }
 
-// verificationNote is the one sentence under the card, '' when the card has
-// said it all. Switched off comes first: whatever the record says, nothing
-// will run.
-export function verificationNote(v: OperatorVerification): string {
-  if (!v.enabled) {
-    return 'Verification is off: the operator runs no checks after an update and answers no request (spec.verification.enabled is false).';
-  }
-  if (v.note) return v.note;
-  if (v.pendingRequest) {
-    if (v.result === RESULT_RUNNING) return 'A run is requested — it starts when the one in progress ends.';
-    if (!v.result) return 'A run is requested and waits for the operator. An operator older than verification never starts it.';
-    return 'A run is requested and waits for the operator to start it.';
-  }
-  if (!v.result) {
-    return 'No run has been reported. The operator verifies the platform after every update; one older than verification reports nothing.';
-  }
-  return (v.message ?? '').trim();
+// verificationDetails is what the operator said of the record, which stands
+// under details: why it could not be read, else the run's message, and the
+// Verified condition. '' when it said neither. A run that waits has none: its
+// message is of the run before.
+export function verificationDetails(v: OperatorVerification): string {
+  const said = v.note || (v.pendingRequest ? '' : (v.message ?? '').trim());
+  const c = v.condition;
+  const condition = c?.status
+    ? `Verified ${c.status}${c.reason ? ` (${c.reason})` : ''}${c.lastTransitionTime ? ` since ${c.lastTransitionTime}` : ''}`
+    : '';
+  return [said, condition].filter(Boolean).join('\n');
 }
 
 // verificationFinished is the toolbar's line once a run this console asked
-// for has ended: "verification passed", "verification failed: 2 of 14 checks
-// failed".
+// for has ended. What the run said is in the card's details.
 export function verificationFinished(v: OperatorVerification): string {
-  const said = `verification ${verificationLabel(v)}`;
-  const message = (v.message ?? '').trim();
-  return message ? `${said}: ${message}` : said;
+  return `verification ${verificationLabel(v)}`;
 }

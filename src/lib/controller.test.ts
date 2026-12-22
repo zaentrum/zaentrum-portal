@@ -3,52 +3,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  controllerNote,
   controllerPath,
   controllerUpdate,
   controllerUpdateLabel,
   controllerVersion,
   hasController,
   isVersionLike,
-  notReportedNote,
+  controllerWords,
 } from './controller.ts';
 import type { OperatorController } from './api.ts';
 
-// Each source names a DIFFERENT thing to go and do. Getting this wrong is
+// Each source names a DIFFERENT place to update it. Getting this wrong is
 // worse than saying nothing: it sends an administrator to a subscription that
 // does not exist, or to a manifest that is not what installed this cluster.
-test('every install source names its own upgrade path', () => {
-  assert.match(controllerPath('olm').path, /subscription/);
-  assert.match(controllerPath('olm').installed, /OLM/);
-
-  assert.match(controllerPath('manifest').path, /install manifest/);
-  assert.match(controllerPath('manifest').installed, /install manifest/);
-
-  assert.match(controllerPath('appliance').path, /appliance/);
-  assert.match(controllerPath('appliance').installed, /appliance/);
-
-  // Unknown, and not reported at all, are the same advice: all three paths.
+test('every install source names where the controller came from and where it is updated', () => {
+  assert.deepEqual(controllerPath('olm'), { installed: 'OLM subscription', path: 'the OLM subscription' });
+  assert.deepEqual(controllerPath('manifest'), { installed: 'install manifest', path: 'the install manifest' });
+  assert.deepEqual(controllerPath('appliance'), { installed: 'appliance', path: 'the appliance' });
   for (const source of ['unknown', '', undefined]) {
-    const p = controllerPath(source);
-    assert.equal(p.installed, 'not reported');
-    assert.match(p.path, /OLM subscription/);
-    assert.match(p.path, /install manifest/);
-    assert.match(p.path, /appliance/);
+    assert.deepEqual(controllerPath(source), { installed: 'not reported', path: '' });
   }
-
-  // A source this build has not heard of is still the truth about the install,
-  // so it is shown rather than erased.
-  assert.equal(controllerPath('helm').installed, 'helm');
-  assert.match(controllerPath('helm').path, /helm/);
+  // A source this build has not heard of is still the truth about the install.
+  assert.deepEqual(controllerPath('helm'), { installed: 'helm', path: 'helm' });
 });
 
-// The note is a statement, never an instruction the portal could carry out.
-test('the note says the platform does not do it', () => {
-  for (const source of ['olm', 'manifest', 'appliance', 'unknown']) {
-    assert.match(controllerNote(source), /updated outside the platform/);
-  }
-  assert.match(notReportedNote, /does not report its controller/);
-  assert.match(notReportedNote, /outside the platform/);
+test('the card says the platform does not update it, as a value', () => {
+  assert.equal(controllerWords.updated, 'outside the platform');
 });
 
 test('the version is what was reported, else what the image says', () => {

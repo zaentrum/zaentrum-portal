@@ -17,59 +17,45 @@ export const SOURCE_APPLIANCE = 'appliance';
 export const SOURCE_UNKNOWN = 'unknown';
 
 export interface ControllerPath {
-  // installed: how it got here, for the "installed" field.
+  // installed: how it got here, for the "installed by" fact.
   installed: string;
-  // path: what updates it, in one plain clause. Never an instruction the
-  // portal could carry out — that is the whole point of naming it.
+  // path: where it is updated, '' where the operator did not say how it got
+  // here. Never something the portal could carry out.
   path: string;
 }
 
-// controllerPath maps an install source onto the one thing an administrator
-// has to go and do. The sources differ in exactly that, which is why the
-// operator reports the source at all.
+// The card's names and values.
+export const controllerWords = {
+  title: 'operator controller',
+  version: 'version',
+  installedBy: 'installed by',
+  updated: 'outside the platform',
+  updatedName: 'updated',
+  updateIn: 'update in',
+  image: 'image',
+  observed: 'observed',
+  controller: 'controller',
+  notReported: 'not reported',
+} as const;
+
+// controllerPath maps an install source onto the place an administrator has
+// to go. The sources differ in exactly that, which is why the operator
+// reports the source at all.
 export function controllerPath(source: string | undefined): ControllerPath {
   switch ((source ?? '').trim()) {
     case SOURCE_OLM:
-      return {
-        installed: 'OLM — a subscription the cluster manages',
-        path: 'approve the update in its OLM subscription',
-      };
+      return { installed: 'OLM subscription', path: 'the OLM subscription' };
     case SOURCE_MANIFEST:
-      return {
-        installed: 'its install manifest',
-        path: 'apply the pinned install manifest, usually through the deployment repository that holds it',
-      };
+      return { installed: 'install manifest', path: 'the install manifest' };
     case SOURCE_APPLIANCE:
-      return {
-        installed: 'the appliance',
-        path: 'update the appliance — its own update carries the controller',
-      };
+      return { installed: 'appliance', path: 'the appliance' };
     case '':
     case SOURCE_UNKNOWN:
-      return {
-        installed: 'not reported',
-        path: 'update it where it was installed from — an OLM subscription, the install manifest, or the appliance',
-      };
+      return { installed: controllerWords.notReported, path: '' };
     default:
-      return {
-        installed: source as string,
-        path: `update it where it was installed from (${source})`,
-      };
+      return { installed: source as string, path: source as string };
   }
 }
-
-// controllerNote is the whole sentence the console prints under the controller:
-// that this is not the platform's to do, and which path it is.
-export function controllerNote(source: string | undefined): string {
-  return `The controller is updated outside the platform — ${controllerPath(source).path}.`;
-}
-
-// notReportedNote is what an operator older than the field leaves the console
-// able to say. It is still worth saying: silence would read as "there is no
-// controller", and the reason to update is the same either way.
-export const notReportedNote =
-  'This operator does not report its controller, so the platform cannot show what version is in charge. ' +
-  'It is updated outside the platform either way — through an OLM subscription, its install manifest, or the appliance.';
 
 // controllerVersion names the build in one word: what the operator reported,
 // else the tag or digest head of the image it runs, else that nobody can tell.
