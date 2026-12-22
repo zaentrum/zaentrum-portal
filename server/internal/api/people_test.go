@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,8 @@ import (
 type fakeInvites struct {
 	mu   sync.Mutex
 	rows []model.Invite
+	// revokeErr fails every revocation.
+	revokeErr error
 }
 
 func (f *fakeInvites) CreateInvite(_ context.Context, userID, createdBy string, hash []byte, expires time.Time) (model.Invite, error) {
@@ -95,9 +98,13 @@ func (f *fakeInvites) UseInvite(_ context.Context, hash []byte, now time.Time, u
 	return nil
 }
 
-func (f *fakeInvites) RevokeInvites(_ context.Context, userID string) error {
+func (f *fakeInvites) RevokeInvites(ctx context.Context, userID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// As the database does, a request that ended writes nothing.
+	if err := errors.Join(ctx.Err(), f.revokeErr); err != nil {
+		return err
+	}
 	now := time.Now()
 	for i := range f.rows {
 		if f.rows[i].UserID == userID && f.rows[i].UsedAt == nil && f.rows[i].RevokedAt == nil {

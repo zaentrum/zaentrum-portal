@@ -129,8 +129,9 @@ func (b rightsBody) change() (people.RightsChange, error) {
 
 // ─── the log ─────────────────────────────────────────────────────────────────
 //
-// Every change and every refusal of one says who asked, the account by its id,
-// and which fields or which rule: never a name, an address or a value.
+// Every change a signed-in caller asks of a person, made, refused or stopped
+// part way, is a line with who asked and the account, each by its id, and the
+// fields or the reason: no name, no address and no value of the change.
 
 // changedFields names what a change was asked to set.
 func changedFields(ch people.Change) string {
@@ -159,7 +160,30 @@ func logRefusal(r *http.Request, id, reason string) {
 	if len(id) > 64 {
 		id = id[:64]
 	}
-	log.Printf("people: %s (%s) did not change the account %q: %s", requester(r), caller(r), id, reason)
+	log.Printf("people: %s did not change the account %q: %s", caller(r), id, reason)
+}
+
+// logUnfinished logs a change that stopped part way, what the account is now,
+// and why.
+func logUnfinished(r *http.Request, u *people.Unfinished) {
+	log.Printf("people: %s changed the account %s in part only, it is %s: %v", caller(r), u.ID, u.Now(), u.Err)
+}
+
+// unfinishedWords answers a change that stopped part way: what the person is
+// now, and what Keycloak did not keep, where that is why.
+func unfinishedWords(u *people.Unfinished) string {
+	why := ""
+	var notKept *people.NotKept
+	switch {
+	case errors.As(u.Err, &notKept):
+		why = "Keycloak did not keep " + strings.Join(notKept.Attributes, ", ") + ". "
+	case errors.Is(u.Err, people.ErrRatingNotKept):
+		why = "Keycloak did not keep the rating cap. "
+	}
+	if u.Role == "" {
+		return why + "The change did not finish, and what " + u.Name + " is now could not be read. Look at the account, then send the change again."
+	}
+	return why + "The change did not finish: " + u.Name + " is " + u.Now() + " now. Send the change again."
 }
 
 // refusalReason is why a change did not happen, for the log.
@@ -182,6 +206,8 @@ func refusalReason(err error) string {
 		return "another account's address"
 	case errors.Is(err, errLibrariesUnknown):
 		return errLibrariesUnknown.Error()
+	case errors.Is(err, people.ErrBusy):
+		return people.ErrBusy.Error()
 	case errors.Is(err, people.ErrRatingNotKept), errors.As(err, &notKept):
 		return "the identity provider did not keep a value"
 	}

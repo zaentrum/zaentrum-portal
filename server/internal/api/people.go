@@ -335,10 +335,11 @@ func ratingNote(n *int) string {
 // patchPerson handles PATCH /people/{id} {displayName, email, role,
 // maxRating, libraries, downloads, maxHeight, maxStreams, enabled}: what is
 // sent changes, an empty email removes the address, null removes the cap or
-// another limit. Nothing else of the account can be named. Who asked is
-// logged with every change and every refusal, the account by its id.
+// another limit. Nothing else of the account can be named. Each change, made,
+// refused or stopped part way, is logged (rights.go).
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
+		logRefusal(r, chi.URLParam(r, "id"), "people are not changed here: "+a.peopleMode())
 		return
 	}
 	var body struct {
@@ -385,19 +386,28 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		p, err = a.people.Update(r.Context(), caller(r), id, ch)
 	}
+	off := ch.Enabled != nil && !*ch.Enabled
+	var unfinished *people.Unfinished
+	if errors.As(err, &unfinished) {
+		// What is written before the role stays: a switch off with it.
+		if off {
+			a.revokeInvites(r, unfinished.ID)
+		}
+		logUnfinished(r, unfinished)
+		peopleFailure(w, err)
+		return
+	}
 	if err != nil {
 		logRefusal(r, id, refusalReason(err))
 		peopleFailure(w, err)
 		return
 	}
-	id = p.ID // as the identity provider answered it, not as the path spells it
-	if ch.Enabled != nil && !*ch.Enabled {
-		// Switched off, the person's open invite leads nowhere.
-		if err := a.invites.RevokeInvites(r.Context(), id); err != nil {
-			log.Printf("people: the invites of %s stay open: %v", p.Username, err)
-		}
+	// Switched off, the person's open invite leads nowhere: by the id the
+	// identity provider answered, not as the path spells it.
+	if off {
+		a.revokeInvites(r, p.ID)
 	}
-	log.Printf("people: %s (%s) changed the account %s: %s", requester(r), caller(r), p.ID, changedFields(ch))
+	log.Printf("people: %s changed the account %s: %s", caller(r), p.ID, changedFields(ch))
 	v := personView{Person: shown(p), Self: p.ID == caller(r)}
 	if invites, err := a.invites.LatestInvites(r.Context()); err == nil {
 		if inv, ok := invites[p.ID]; ok {
@@ -405,6 +415,23 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// cleanupTimeout bounds what follows a change of an account that is made: it
+// does not end with the request, as the change does not.
+const cleanupTimeout = 5 * time.Second
+
+func afterChange(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), cleanupTimeout)
+}
+
+// revokeInvites closes the open invites of an account switched off.
+func (a *API) revokeInvites(r *http.Request, id string) {
+	ctx, cancel := afterChange(r)
+	defer cancel()
+	if err := a.invites.RevokeInvites(ctx, id); err != nil {
+		log.Printf("people: the invites of the account %s stay open: %v", id, err)
+	}
 }
 
 // deletePerson handles DELETE /people/{id}: chino's data of the person first
@@ -442,10 +469,12 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	if err := a.invites.DeleteInvites(r.Context(), id); err != nil {
-		log.Printf("people: the invites of %s stay: %v", p.Username, err)
+	ctx, cancel := afterChange(r)
+	defer cancel()
+	if err := a.invites.DeleteInvites(ctx, id); err != nil {
+		log.Printf("people: the invites of the account %s stay: %v", id, err)
 	}
-	a.dropNotices(r.Context(), id, p.Username)
+	a.dropNotices(ctx, id, p.Username)
 	log.Printf("people: %s deleted %s (chino's data: %s)", requester(r), p.Username, data)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "data": data})
 }
@@ -781,10 +810,12 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	if err := a.invites.DeleteInvites(r.Context(), p.Subject); err != nil {
-		log.Printf("people: the invites of %s stay: %v", who.Username, err)
+	ctx, cancel := afterChange(r)
+	defer cancel()
+	if err := a.invites.DeleteInvites(ctx, p.Subject); err != nil {
+		log.Printf("people: the invites of the account %s stay: %v", p.Subject, err)
 	}
-	a.dropNotices(r.Context(), p.Subject, who.Username)
+	a.dropNotices(ctx, p.Subject, who.Username)
 	log.Printf("people: %s deleted their own account", who.Username)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -797,7 +828,14 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	var kcInvalid *keycloak.Invalid
 	var kcFailed *keycloak.Failed
 	var notKept *people.NotKept
+	var unfinished *people.Unfinished
 	switch {
+	// First: its cause is one of the errors below, its answer is not theirs.
+	case errors.As(err, &unfinished):
+		http.Error(w, unfinishedWords(unfinished), http.StatusBadGateway)
+	case errors.Is(err, people.ErrBusy):
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "Another change of an account is still running. Try again in a moment.", http.StatusServiceUnavailable)
 	case errors.Is(err, errLibrariesUnknown):
 		http.Error(w, "The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.", http.StatusBadGateway)
 	case errors.As(err, &notKept):

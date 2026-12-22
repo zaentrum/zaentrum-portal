@@ -17,6 +17,10 @@
 //     accounts of clients are not people and are neither listed nor changed.
 //   - One change of an account runs at a time (alone, in rights.go), so that
 //     none is lost and two admins cannot take the role from each other at once.
+//   - Who becomes an admin is granted the role before their limits are lifted,
+//     and a role is taken only once the limits sent with it are kept: a change
+//     that stops part way leaves no user without the limits they had
+//     (Unfinished).
 //   - One address belongs to one account: an address another account of the
 //     realm has — the platform's own too — is refused. The look before a
 //     write finds one already there; the realm's own refusal at the write
@@ -92,7 +96,59 @@ var (
 	ErrUsernameUsed = errors.New("that username is taken")
 	// ErrEmailUsed: another account has the address.
 	ErrEmailUsed = errors.New("another account has that address")
+	// ErrBusy: the change before did not end within LockWait; this one did
+	// nothing.
+	ErrBusy = errors.New("another change of an account is still running")
 )
+
+// Unfinished is a change of a role that failed after writing had begun, with
+// what the account is as read after the failure.
+type Unfinished struct {
+	ID string
+	// Name is the person's, for the answer to the admin; never for the log.
+	Name string
+	// Role is admin or user, "" where the account could not be read.
+	Role string
+	// Limited: the account holds a rating cap or another limit.
+	Limited bool
+	Err     error
+}
+
+// Now says what the account is: its role, and whether it holds limits.
+func (e *Unfinished) Now() string {
+	role := ""
+	switch e.Role {
+	case RoleAdmin:
+		role = "an admin"
+	case RoleUser:
+		role = "a user"
+	default:
+		return "not known"
+	}
+	if e.Limited {
+		return role + " with limits"
+	}
+	return role + " without limits"
+}
+
+func (e *Unfinished) Error() string {
+	return "the change stopped part way, the account is " + e.Now() + ": " + e.Err.Error()
+}
+
+func (e *Unfinished) Unwrap() error { return e.Err }
+
+// unfinished reads what the account id is after a change that failed, on a
+// deadline of its own: the change's may be what ran out.
+func (s *Service) unfinished(ctx context.Context, id, name string, cause error) error {
+	ctx, cancel := writing(ctx)
+	defer cancel()
+	out := &Unfinished{ID: id, Name: name, Err: cause}
+	if a, err := s.one(ctx, id); err == nil {
+		_, capped := a.user.Attribute(RatingAttribute)
+		out.Role, out.Limited = s.person(a).Role, capped || len(rightsHeld(a.user)) > 0
+	}
+	return out
+}
 
 // Refused is a change the rules do not allow, in words for the admin. Rule
 // names the rule for the log, without naming the person; "" for one that has
@@ -656,42 +712,83 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	if emailChanged {
 		u.SetEmail(email)
 	}
-	if !sameRating(rating, p.MaxRating) {
-		v := ""
-		if rating != nil {
-			v = strconv.Itoa(*rating)
+	profileChanged := name != p.DisplayName || enabled != p.Enabled || emailChanged
+	limitsWritten := limitsChanged || !sameRating(rating, p.MaxRating)
+	setLimits := func() {
+		if !sameRating(rating, p.MaxRating) {
+			v := ""
+			if rating != nil {
+				v = strconv.Itoa(*rating)
+			}
+			u.SetAttribute(RatingAttribute, v)
 		}
-		u.SetAttribute(RatingAttribute, v)
-	}
-	if limitsChanged {
-		for name := range changed {
-			u.SetValues(name, limits[name])
+		if limitsChanged {
+			for name := range changed {
+				u.SetValues(name, limits[name])
+			}
 		}
 	}
-	if name != p.DisplayName || enabled != p.Enabled || emailChanged || limitsChanged || !sameRating(rating, p.MaxRating) {
+
+	// From here on the request's end no longer ends what is written (alone).
+	ctx, cancel := writing(ctx)
+	defer cancel()
+	write := func() error {
 		err := s.kc.Update(ctx, u)
 		// An update never changes the username: a conflict is the address.
 		if emailChanged && (errors.Is(err, keycloak.ErrEmailConflict) || errors.Is(err, keycloak.ErrConflict)) {
-			return Person{}, ErrEmailUsed
+			return ErrEmailUsed
 		}
-		if err != nil {
+		return err
+	}
+	// failed is a failure once writing has begun: with a change of the role,
+	// the answer says what the account is now.
+	failed := func(err error) (Person, error) {
+		if role != p.Role {
+			return Person{}, s.unfinished(ctx, id, name, err)
+		}
+		return Person{}, err
+	}
+
+	// Who becomes an admin keeps their limits until the role is theirs: the
+	// other way round, a role that is then not granted leaves a user with
+	// none. Everyone else's limits are written first, so that who stops being
+	// an admin has them before the role goes.
+	promoted := role == RoleAdmin && p.Role != RoleAdmin
+	if !promoted {
+		setLimits()
+	}
+	if profileChanged || limitsWritten && !promoted {
+		if err := write(); err != nil {
+			// Nothing but this write was asked of the identity provider.
 			return Person{}, err
 		}
 	}
 	if role != p.Role {
+		if !promoted && limitsWritten {
+			back, err := s.kc.User(ctx, id)
+			if err == nil {
+				err = kept(back, rating, limits)
+			}
+			if err != nil {
+				return failed(err)
+			}
+		}
 		if err := s.setRole(ctx, a, role); err != nil {
-			return Person{}, err
+			return failed(err)
+		}
+		if promoted && limitsWritten {
+			setLimits()
+			if err := write(); err != nil {
+				return failed(err)
+			}
 		}
 	}
 	after, err := s.one(ctx, id)
 	if err != nil {
-		return Person{}, err
+		return failed(err)
 	}
-	if err := keptRating(after.user, rating); err != nil {
-		return Person{}, err
-	}
-	if err := keptRights(after.user, limits); err != nil {
-		return Person{}, err
+	if err := kept(after.user, rating, limits); err != nil {
+		return failed(err)
 	}
 	np := s.person(after)
 	if np.Role != role {
@@ -700,6 +797,14 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		return np, refused("%s holds the admin role through a group or a composite role in Keycloak: change it in Keycloak's admin console.", np.DisplayName)
 	}
 	return np, nil
+}
+
+// kept is whether the account holds the cap and the rights as written.
+func kept(u *keycloak.User, rating *int, limits map[string][]string) error {
+	if err := keptRating(u, rating); err != nil {
+		return err
+	}
+	return keptRights(u, limits)
 }
 
 func sameRating(a, b *int) bool {
@@ -787,6 +892,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			return err
 		}
 	}
+	ctx, cancel := writing(ctx)
+	defer cancel()
 	err = s.kc.Delete(ctx, id)
 	if errors.Is(err, keycloak.ErrNotFound) {
 		return nil
@@ -939,16 +1046,19 @@ func (s *Service) Invitee(ctx context.Context, id string) (Person, error) {
 
 // Accept sets the password an invited person chose, and clears whatever
 // Keycloak would ask them at their first sign-in (and a lockout of failed
-// attempts before it).
+// attempts before it). It waits for its turn before it sets anything: where
+// that takes too long (ErrBusy) nothing is set, and the invite stays open.
 func (s *Service) Accept(ctx context.Context, id, password string) error {
-	if err := s.kc.SetPassword(ctx, id, password); err != nil {
-		return err
-	}
 	done, err := s.alone(ctx)
 	if err != nil {
 		return err
 	}
 	defer done()
+	ctx, cancel := writing(ctx)
+	defer cancel()
+	if err := s.kc.SetPassword(ctx, id, password); err != nil {
+		return err
+	}
 	u, err := s.kc.User(ctx, id)
 	if err != nil {
 		return err

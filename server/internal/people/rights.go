@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
 )
@@ -186,19 +187,43 @@ func keptRights(u *keycloak.User, want map[string][]string) error {
 
 // ─── one change at a time ────────────────────────────────────────────────────
 
-// alone waits until no other change of an account runs here, and answers what
-// ends the wait of the next. Keycloak replaces a user whole on an update, so
-// of two changes that both read before either wrote, the first would be lost;
-// and two admins who each make the other a user would each find the other
-// still an admin. It holds within one portal-api, of which the platform runs
-// one.
+// LockWait bounds the wait for the change before, WriteTimeout all that one
+// change writes and reads back. Variables, so that a test can shorten them.
+var (
+	LockWait     = 10 * time.Second
+	WriteTimeout = 30 * time.Second
+)
+
+// alone waits until no other change of an account runs here, LockWait at
+// most (ErrBusy), and answers what ends the wait of the next. Keycloak
+// replaces a user whole on an update, so of two changes that both read before
+// either wrote, the first would be lost; and two admins who each make the
+// other a user would each find the other still an admin. It holds within one
+// portal-api, of which the platform runs one.
+//
+// What is written under it does not end with the request (writing), so a
+// caller who gives up does not let the next change in while a write of theirs
+// is on its way. What remains: a call that portal-api itself gives up on —
+// after the client's own limit for one call, or WriteTimeout — or one in
+// flight when portal-api stops, may still be carried out by the identity
+// provider after the next change has written, and replace what that wrote.
 func (s *Service) alone(ctx context.Context) (func(), error) {
+	wait := time.NewTimer(LockWait)
+	defer wait.Stop()
 	select {
 	case s.changing <- struct{}{}:
 		return func() { <-s.changing }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-wait.C:
+		return nil, ErrBusy
 	}
+}
+
+// writing is the context of a change's writes and their read-back: the
+// request's values, not its end, and WriteTimeout for all of them.
+func writing(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), WriteTimeout)
 }
 
 // serviceAccountPrefix starts the username of a client's service account.

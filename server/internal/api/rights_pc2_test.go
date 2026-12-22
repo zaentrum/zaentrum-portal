@@ -390,13 +390,13 @@ func TestPC2TheLog(t *testing.T) {
 		body   map[string]any
 		want   string
 	}{
-		{adminPortal, id, map[string]any{"libraries": []string{"kids"}, "maxStreams": 7}, "admin (user-admin) changed the account user-mia: libraries, streams at once"},
-		{adminPortal, id, map[string]any{"maxStreams": 11}, `admin (user-admin) did not change the account "user-mia": a value that is not taken`},
-		{adminPortal, id, map[string]any{"groups": "x"}, `admin (user-admin) did not change the account "user-mia": a body that is not taken`},
-		{adminPortal, e.admin, map[string]any{"role": "user"}, `admin (user-admin) did not change the account "user-admin": their own role or switch`},
+		{adminPortal, id, map[string]any{"libraries": []string{"kids"}, "maxStreams": 7}, "people: user-admin changed the account user-mia: libraries, streams at once"},
+		{adminPortal, id, map[string]any{"maxStreams": 11}, `people: user-admin did not change the account "user-mia": a value that is not taken`},
+		{adminPortal, id, map[string]any{"groups": "x"}, `people: user-admin did not change the account "user-mia": a body that is not taken`},
+		{adminPortal, e.admin, map[string]any{"role": "user"}, `people: user-admin did not change the account "user-admin": their own role or switch`},
 		{adminPortal, e.owner, map[string]any{"role": "user"}, `did not change the account "user-owner": an administrator of the identity provider`},
-		{adminPortal, "nobody%0Apeople:", map[string]any{"role": "user"}, "admin (user-admin) did not change the account"},
-		{viewerPortal, id, map[string]any{"role": "admin"}, `viewer (user-viewer) did not change the account "user-mia": not an admin`},
+		{adminPortal, "nobody%0Apeople:", map[string]any{"role": "user"}, "people: user-admin did not change the account"},
+		{viewerPortal, id, map[string]any{"role": "admin"}, `people: user-viewer did not change the account "user-mia": not an admin`},
 	} {
 		logged.Reset()
 		e.patch(c.claims, c.id, c.body)
