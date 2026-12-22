@@ -77,7 +77,6 @@
   overflow-wrap: break-word;
 }
 /* the filter goes under its label where both don't fit */
-.alerts .nc-filterbar__facets,
 .alerts .nc-filterbar__facet {
   flex-wrap: wrap;
   max-width: 100%;
