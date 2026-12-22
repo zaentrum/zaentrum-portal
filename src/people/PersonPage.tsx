@@ -10,6 +10,7 @@ import {
   accountPatch,
   accountTrim,
   accountUnsaved,
+  adminClears,
   deleteQuestion,
   errorText,
   inviteQuestion,
@@ -339,6 +340,7 @@ function Footer({ unsaved, saving, onCancel }: { unsaved: boolean; saving: boole
 
 function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; onAdmin: () => void }) {
   const off = p.managed === 'keycloak';
+  const leftOut = useLeftOut();
   const values = { ...accountOf(p), ...form.draft };
   const problem = form.tried ? nameProblem(values.displayName) : null;
   const name = useRef<HTMLInputElement>(null);
@@ -351,7 +353,9 @@ function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; o
       name.current?.focus();
       return;
     }
-    void form.run(off ? {} : accountPatch(p, form.draft));
+    // An admin who stays one loses what the account still holds of limits.
+    const clears = values.role === 'admin' ? adminClears(p, leftOut) : {};
+    void form.run(off ? {} : { ...clears, ...accountPatch(p, form.draft) });
   }
 
   return (
@@ -402,9 +406,9 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
   const offered = (limit: LimitName) => !leftOut.includes(limit);
   const admin = p.role === 'admin' || choosingAdmin;
   const off = admin || p.managed === 'keycloak';
-  // An admin, and one being made, has no limits to show. Fields that are off
-  // show what is kept, not what was typed before.
-  const values = admin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
+  // Fields that are off show what is kept, not what was typed before: for an
+  // admin, what the account still holds. An admin being made has none of it.
+  const values = choosingAdmin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
   const problem = form.tried && !off ? ratingOf(values.maxRating).problem : null;
   const rating = useRef<HTMLInputElement>(null);
 
@@ -423,7 +427,7 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
       rating.current?.focus();
       return;
     }
-    void form.run(off ? {} : rightsPatch(p, form.draft));
+    void form.run(off ? adminClears(p, leftOut) : rightsPatch(p, form.draft));
   }
   // A cap typed another way, "06" for 6, is no change.
   function leftRating() {

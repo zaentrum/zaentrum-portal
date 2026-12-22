@@ -369,18 +369,62 @@ test('P.C3 a change that stopped part way shows what stands now and is sent agai
   expect(sent).toEqual([{ role: 'admin', maxRating: null }, { maxRating: null }]);
 });
 
-test('P.C3 an admin who still holds a cap is said to have no limits, in the list and on the rights tab', async ({ page, request, mock }) => {
-  const id = await add(request, mock, 'dora', 'Dora', { maxRating: 12 });
-  // A promotion that stopped part way leaves such an account.
-  await page.goto(`${at(id)}&change=stops`);
-  await field(page, 'Role').selectOption('admin');
-  await save(page).click();
-  await expect(panelAlert(page)).toBeVisible();
+// An admin who still holds what limited them: a promotion that stopped part
+// way, which grants the role and takes none of the limits.
+async function stoppedPromotion(request: APIRequestContext, mock: string, username: string, displayName: string, rights: Record<string, unknown>) {
+  const id = await add(request, mock, username, displayName, rights);
+  const none = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
+  const res = await request.patch(`${mock}/api/portal/people/${id}`, { data: { role: 'admin', ...none }, headers: { cookie: 'mock-change=stops' } });
+  expect(res.status()).toBe(502);
+  return id;
+}
+
+test('P.C3 an admin who still holds a limit: the list and the rights tab say what the account holds, and save clears it', async ({ page, request, mock }) => {
+  await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12, maxHeight: 720 });
+  await page.goto(console_);
+  await expect(row(page, 'Dora').getByRole('gridcell').nth(2)).toHaveText('up to 12 · Medium (720p)');
+  await openRow(page, 'Dora');
   await tab(page, 'rights').click();
-  await expect(field(page, 'Rating cap')).toHaveValue('');
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
   await expect(field(page, 'Rating cap')).toBeDisabled();
+  await expect(field(page, 'Highest quality')).toHaveValue('720');
+  await expect(unsaved(page)).toHaveCount(0);
+  const sent = patches(page);
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(field(page, 'Rating cap')).toHaveValue('');
+  await expect(field(page, 'Highest quality')).toHaveValue('');
+  expect(sent).toEqual([{ maxRating: null, maxHeight: null }]);
   await views(page).click();
   await expect(row(page, 'Dora').getByRole('gridcell').nth(2)).toHaveText('none');
+});
+
+test('P.C3 save on the account tab clears an admin’s limit too; a demotion keeps it, and a limit that is not offered is left alone', async ({ page, request, mock }) => {
+  const dora = await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12, downloads: false });
+  const eli = await stoppedPromotion(request, mock, 'eli', 'Eli', { maxRating: 6 });
+  const fay = await stoppedPromotion(request, mock, 'fay', 'Fay', { downloads: false });
+  const sent = patches(page);
+
+  await page.goto(at(dora));
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ maxRating: null, downloads: true }]);
+
+  sent.length = 0;
+  await page.goto(at(eli));
+  await field(page, 'Role').selectOption('user');
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ role: 'user' }]);
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('6');
+
+  // Nothing of Fay's is shown, so there is nothing to clear.
+  sent.length = 0;
+  await page.goto(at(fay));
+  await save(page).click();
+  await expect(toast(page, 'No changes to save')).toBeVisible();
+  expect(sent).toEqual([]);
 });
 
 test('P.C3 switch off asks first, switch on runs at once', async ({ page, request, mock }) => {

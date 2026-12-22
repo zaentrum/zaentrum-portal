@@ -23,6 +23,7 @@ import {
   lastAdmin,
   limitsOf,
   NOT_HELD_YET,
+  adminClears,
   nameProblem,
   offReason,
   passwordProblem,
@@ -66,8 +67,21 @@ test('P.C3 the limits column says what the rights tab limits, in its order', () 
   );
 });
 
-test('P.C3 an admin has no limits: none is said, whatever the account still holds', () => {
-  assert.equal(limitsOf(limited({ role: 'admin' }), []), 'none');
+test('P.C3 the limits column says what an admin’s account still holds', () => {
+  assert.equal(limitsOf(limited({ role: 'admin', libraries: null, downloads: true, maxStreams: null }), []), 'up to 12 · High (1080p)');
+});
+
+test('P.C3 a save takes an admin’s limits off where one is shown', () => {
+  const none = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
+  assert.deepEqual(adminClears(limited({ role: 'admin' }), []), none);
+  assert.deepEqual(adminClears(limited(), []), {}, 'a user keeps theirs');
+  assert.deepEqual(adminClears(person({ role: 'admin' }), []), {});
+  assert.deepEqual(adminClears(limited({ role: 'admin', managed: 'keycloak' }), []), {});
+  assert.deepEqual(adminClears(person({ role: 'admin', downloads: false }), ['downloads']), {}, 'what is not shown is left as it is');
+});
+
+test('P.C6 the highest quality is offered', () => {
+  assert.ok(!NOT_HELD_YET.includes('maxHeight'));
 });
 
 test('P.C3 a limit nothing holds a person to yet is not said', () => {
@@ -298,4 +312,3 @@ test('the setup step says where people get their accounts', () => {
   assert.equal(peopleStepText({ state: 'info', mode: 'unavailable', note: 'It needs Secret x.' }), 'It needs Secret x.');
   assert.match(peopleStepText({ state: 'info' }), /Keycloak's admin console/, 'an older portal-api names no mode');
 });
-

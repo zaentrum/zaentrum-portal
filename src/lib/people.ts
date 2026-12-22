@@ -121,13 +121,11 @@ export const NOT_HELD_YET: readonly LimitName[] = [
   'maxStreams', // P.C8
 ];
 
-// limitsOf is the limits column: what the rights tab limits, in its order. An
-// admin has none, whatever the account still holds.
+// limitsOf is the limits column: what the rights tab limits, in its order.
 export function limitsOf(
-  p: Pick<Person, 'role' | 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>,
+  p: Pick<Person, 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>,
   leftOut: readonly LimitName[] = NOT_HELD_YET,
 ): string {
-  if (p.role === 'admin') return cellWords.none;
   const said: Record<LimitName, string | null> = {
     libraries: p.libraries === null ? null : cellWords.libraries(p.libraries.length),
     maxRating: p.maxRating === null ? null : cellWords.upTo(p.maxRating),
@@ -362,6 +360,14 @@ export interface Patch {
   downloads?: boolean;
   maxHeight?: number | null;
   maxStreams?: number | null;
+}
+
+// adminClears is what a save takes off an admin's account. An admin has no
+// limits, yet a change that stopped part way can leave some, which the
+// services enforce: where one is shown, a save takes them off. A person who
+// is the identity provider's is not changed here.
+export function adminClears(p: Person, leftOut: readonly LimitName[] = NOT_HELD_YET): Patch {
+  return p.role === 'admin' && p.managed !== 'keycloak' && limitsOf(p, leftOut) !== cellWords.none ? noLimits(p) : {};
 }
 
 // noLimits takes away each limit the person holds.
