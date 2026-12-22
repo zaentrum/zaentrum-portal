@@ -19,4 +19,8 @@ test('every other failure stays the app’s screen', () => {
     assert.equal(saidByThePage({ isAuthenticated: true, error: { ...asked, source } }), false, source);
   }
   assert.equal(saidByThePage({ isAuthenticated: true }), false);
+  // The app's own sign-in, though it names where to come back to: its screen
+  // says it, and offers to sign in.
+  const own = { ...asked, args: { state: { returnTo: '/portal/', from: 'app' } } };
+  assert.equal(saidByThePage({ isAuthenticated: true, error: own }), false);
 });

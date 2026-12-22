@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { Spinner, Text } from '@nalet/design-system';
+import { Button, Spinner, Text } from '@nalet/design-system';
 import { Shell } from './shell/Shell';
 import { Launchpad } from './Launchpad';
 import { AppHost } from './apps/AppHost';
@@ -21,7 +21,8 @@ import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
 import { following, keptWhileRestoring, onFollowing, stopFollowing } from './lib/restoring';
-import { saidByThePage } from './lib/signIn';
+import { backupsWords } from './lib/backups';
+import { FROM_APP, saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
 // You sign into zaentrum (the portal) once; products + apps ride the same SSO
@@ -33,23 +34,31 @@ export function App() {
   const inviting = isInvitePath(pathname);
   const restore = useSyncExternalStore(onFollowing, following);
 
+  // Signs in, and comes back to where the user is; onSigninCallback restores
+  // it.
+  const signIn = () => {
+    const { pathname, search, hash } = window.location;
+    const returnTo = pathname.startsWith('/portal/auth/') ? '/portal/' : pathname + search + hash;
+    void auth.signinRedirect({ state: { returnTo, from: FROM_APP } });
+  };
+
   // A restore is followed on the backups page alone (R.C15). Left for another
   // page it is let go, and the backups page finds it in the status again. The
   // sign-in's own callback is on the way to a page, not one.
+  // A sign-in that failed meanwhile went unsaid: let go, it is signed in anew.
+  // Read as the page is drawn, as the restoring page, leaving, lets go first.
+  const unsaid = !!auth.error && keptWhileRestoring(auth);
   useEffect(() => {
-    if (!pathname.startsWith('/backups') && !pathname.startsWith('/auth/')) stopFollowing();
+    if (pathname.startsWith('/backups') || pathname.startsWith('/auth/')) return;
+    stopFollowing();
+    if (unsaid) signIn();
   }, [pathname]);
 
   useEffect(() => {
     // While a restore is followed nobody is sent to sign in: the restoring
     // page says when (R.C15).
     if (inviting || (following() && pathname.startsWith('/backups'))) return;
-    if (!auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error) {
-      // Remember where the user was going; onSigninCallback restores it.
-      const { pathname, search, hash } = window.location;
-      const returnTo = pathname.startsWith('/portal/auth/') ? '/portal/' : pathname + search + hash;
-      void auth.signinRedirect({ state: { returnTo } });
-    }
+    if (!auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error) signIn();
   }, [inviting, pathname, restore !== null, auth.isLoading, auth.isAuthenticated, auth.activeNavigator, auth.error]);
 
   if (inviting) return <InvitePage />;
@@ -57,7 +66,15 @@ export function App() {
   // stays: the home page says so itself, with try again (H.C15). So it does
   // while a restore is followed: the sign-in service is down with the platform
   // (R.C15).
-  if (auth.error && !saidByThePage(auth) && !keptWhileRestoring(auth)) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
+  if (auth.error && !saidByThePage(auth) && !keptWhileRestoring(auth)) {
+    return (
+      <Splash message={`sign-in failed: ${auth.error.message}`}>
+        <Button variant="primary" loading={auth.activeNavigator === 'signinRedirect'} onClick={signIn}>
+          {backupsWords.buttons.signIn}
+        </Button>
+      </Splash>
+    );
+  }
   if (!auth.isAuthenticated) {
     // A page loaded again while it restores may hold no sign-in it can use,
     // and the sign-in service is down with the platform: the restoring page

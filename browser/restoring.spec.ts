@@ -30,10 +30,14 @@ test('R.C15 a sign-in that fails while it restores leaves the restoring page', a
   await expect(page.getByText(/sign-in failed/)).toHaveCount(0);
 });
 
-test('R.C15 without a restore the same failure is said, as before', async ({ page }) => {
+test('R.C15 without a restore the same failure is said, as before, with sign in', async ({ page }) => {
   await open(page);
   await renewalFails(page);
   await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+  await page.evaluate(() => (window.harnessSignIn = 'away'));
+  const asked = page.waitForEvent('console', (m) => m.text().startsWith('harness: signinRedirect /'));
+  await page.getByRole('button', { name: 'sign in' }).click();
+  await asked;
 });
 
 const ME = '**/api/portal/me';
@@ -328,6 +332,13 @@ test('R.C15 a page loaded elsewhere than the backups page follows no restore', a
   await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
 });
 
+// The sign-ins the page asks for, as the harness says them.
+function signIns(page: Page) {
+  const asked: string[] = [];
+  page.on('console', (m) => m.text().startsWith('harness: signinRedirect') && asked.push(m.text()));
+  return asked;
+}
+
 test('R.C15 once the restore has ended and the page is left, nothing of it stays', async ({ page, mock }) => {
   await page.clock.install();
   const { state } = await platform(page, mock);
@@ -336,9 +347,42 @@ test('R.C15 once the restore has ended and the page is left, nothing of it stays
   state.stands = unsigned;
   await tick(page, state);
   await expect(page.getByRole('button', { name: 'sign in' })).toBeVisible();
-  await page.getByRole('link', { name: /zaentrum/ }).first().click();
-  await expect(title(page).filter({ hasText: 'backups' })).toHaveCount(0);
+  // The renewal that was tried has failed: leaving signs in.
+  const asked = signIns(page);
+  await page.evaluate(() => (window.harnessSignIn = 'away'));
+  await leave(page);
+  await expect.poll(() => asked.length).toBe(1);
+  expect(await kept(page)).toEqual({});
   // A renewal that fails now is said as at any other time.
   await renewalFails(page);
   await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+});
+
+test('R.C15 left while it restores after a renewal failed, the sign-in starts', async ({ page }) => {
+  await open(page);
+  await restore(page);
+  await renewalFails(page);
+  const asked = signIns(page);
+  await page.evaluate(() => (window.harnessSignIn = 'away'));
+  await leave(page);
+  await expect.poll(() => asked.length).toBe(1);
+});
+
+test('R.C15 where that sign-in fails, the screen that says so has sign in', async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await restore(page);
+  await renewalFails(page);
+  const asked = signIns(page);
+  await page.evaluate(() => (window.harnessSignIn = 'unreachable'));
+  await leave(page);
+  await page.clock.runFor(1_000);
+  await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+  // Pressed while the service is still away, it stays; then it signs in.
+  await signIn(page).click();
+  await page.clock.runFor(1_000);
+  await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+  await page.evaluate(() => (window.harnessSignIn = 'away'));
+  await signIn(page).click();
+  await expect.poll(() => asked.length).toBe(3);
 });
