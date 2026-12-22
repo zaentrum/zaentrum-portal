@@ -452,6 +452,33 @@ func TestPC2AWriteHasADeadline(t *testing.T) {
 	}
 }
 
+// A change that stops part way goes by the id the identity provider answered,
+// however the path spells it: the invite of who was switched off closes, and
+// the log names the account so.
+func TestPC2AStoppedChangeByAnotherSpelling(t *testing.T) {
+	e := newPeopleEnv(t)
+	made := e.add(map[string]any{"username": "leo", "displayName": "Leo", "role": "user"})
+	e.kc.CaseInsensitiveIDs = true
+	e.interceptAll(func(w http.ResponseWriter, r *http.Request) bool {
+		if !isRoleChange(r) {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	logged := captureLog(t)
+	rec := e.patch(adminPortal, strings.ToUpper(made.Person.ID), map[string]any{"role": "admin", "enabled": false})
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if e.invites.rows[0].RevokedAt == nil {
+		t.Error("the invite of a person switched off stays open")
+	}
+	if !strings.Contains(logged.String(), "changed the account "+made.Person.ID+" in part only") {
+		t.Errorf("the log: %s", logged)
+	}
+}
+
 // Where people are not changed here, a change asked is in the log too; an
 // invite that stays open is named by its account.
 func TestPC2TheLogOfWhatDidNotHappen(t *testing.T) {
