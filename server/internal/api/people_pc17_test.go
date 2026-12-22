@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak/kctest"
+	"github.com/zaentrum/zaentrum-portal/server/internal/mail/mailtest"
+	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
 )
 
 const byMia = "/api/portal/people/username:mia"
@@ -160,17 +162,14 @@ func TestPC17PortalDeclaresThePeopleCommands(t *testing.T) {
 			"Send " + who + " this link. With it they choose their own password, then sign in on any app with their username.",
 			"Works once, until {invite",
 			"It is shown only now; a new one replaces it.",
-			"It is also here, and shown only now.",
-			"could not be sent. {mailError.message} Hand the link over yourself.",
+			"The link was sent to {person.email}. It is also here, and shown only now.",
+			"The mail to {person.email} could not be sent. {mailError.message} Hand the link over yourself.",
 			"Mail is not set up, so the link is not sent. Hand it over yourself.",
 			who + " has no address, so the link is not sent. Hand it over yourself.",
 		} {
 			if name == "people invite" {
 				want = strings.Replace(want, "{invite", "{expiresAt", 1)
-				// The two that name the address: the answer holds none.
-				if strings.Contains(want, "also here") || strings.Contains(want, "could not be sent") {
-					continue
-				}
+				want = strings.Replace(want, "{person.email}", "{email}", 1)
 			}
 			if !strings.Contains(out, want) {
 				t.Errorf("%q prints %q: %s", name, want, out)
@@ -204,5 +203,71 @@ func TestPC17AFailedMailSaysWhy(t *testing.T) {
 		if said != 1 {
 			t.Errorf("%q prints why a mail failed, once: %d", c.Name, said)
 		}
+	}
+}
+
+// P.C17: a new link that is to be sent answers the person's address, which
+// the dialog's sentences of a mail sent or failed name; one that is not to be
+// sent, and a person with none, answer no address.
+func TestPC17TheInviteAnswersTheAddressWhereItSends(t *testing.T) {
+	refused := mailtest.Options{Replies: map[string]string{"RCPT": "550 5.1.1 no such user"}}
+	for name, c := range map[string]struct {
+		o      mailtest.Options
+		email  string
+		send   bool
+		notSet bool
+		mail   string
+		want   string
+	}{
+		"sent":            {email: "mia@example.org", send: true, mail: "sent", want: "mia@example.org"},
+		"refused":         {o: refused, email: "mia@example.org", send: true, mail: "failed", want: "mia@example.org"},
+		"not set up":      {email: "mia@example.org", send: true, notSet: true, mail: "not-set-up", want: "mia@example.org"},
+		"no address":      {send: true, mail: "no-address"},
+		"the placeholder": {email: "mia@zaentrum.local", send: true, mail: "no-address"},
+		"not to be sent":  {email: "mia@example.org"},
+	} {
+		e := newInviteEnv(t, c.o)
+		e.kc.Add(kctest.Seed{Username: "mia", FirstName: "Mia", Email: c.email, Roles: []string{kctest.UserRole}})
+		if c.notSet {
+			e.putPlatform(nil, operator.MailNotSetUp)
+		}
+		rec := e.do(adminPortal, http.MethodPost, byMia+"/invite", map[string]any{"send": c.send})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+		raw := fieldsOf(t, rec)
+		var mail, email string
+		_ = json.Unmarshal(raw["mail"], &mail)
+		_ = json.Unmarshal(raw["email"], &email)
+		if _, there := raw["email"]; mail != c.mail || email != c.want || there != (c.want != "") {
+			t.Errorf("%s: mail %q, email %s, want %q, %q", name, mail, raw["email"], c.mail, c.want)
+		}
+	}
+}
+
+// P.C17: what is logged of a change refused to a person named by username
+// names the account by its id, as for one named by id (P.C2), and never by
+// the username.
+func TestPC17ARefusedChangeByUsernameIsLoggedByTheId(t *testing.T) {
+	e := newPeopleEnv(t)
+	id := e.kc.Add(kctest.Seed{Username: "mia", FirstName: "Mia", Roles: []string{kctest.UserRole}})
+	said := captureLog(t)
+	for _, body := range []map[string]any{{"maxStreams": 11}, {"groups": "x"}} {
+		if rec := e.do(adminCLI, http.MethodPatch, byMia, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH %v = %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := e.do(viewerPortal, http.MethodPatch, byMia, map[string]any{"role": "admin"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("a viewer: %d", rec.Code)
+	}
+	if rec := e.do(adminCLI, http.MethodPatch, "/api/portal/people/username:alex", map[string]any{"enabled": false}); rec.Code != http.StatusNotFound {
+		t.Fatalf("nobody: %d", rec.Code)
+	}
+	got := said.String()
+	if n := strings.Count(got, `did not change the account "`+id+`"`); n != 2 {
+		t.Errorf("the two refused of mia name her id: %d\n%s", n, got)
+	}
+	if strings.Contains(got, "username:mia") || strings.Contains(got, "alex") {
+		t.Errorf("a username is logged:\n%s", got)
 	}
 }

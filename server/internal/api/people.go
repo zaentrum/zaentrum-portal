@@ -181,21 +181,37 @@ func manageURL(configured, issuer string) string {
 // is never taken for one.
 const usernamePrefix = "username:"
 
-// personID is the account a people route names in {id}: an id, or username:
+// accountID is the account a people route names in {id}: an id, or username:
 // and a username, looked up here, so that every rule holds for the account's
-// id. false once it answered.
-func (a *API) personID(w http.ResponseWriter, r *http.Request) (string, bool) {
+// id. With an error it answers {id} as it came.
+func (a *API) accountID(r *http.Request) (string, error) {
 	id := chi.URLParam(r, "id")
+	name, byName := usernameIn(id)
+	if !byName {
+		return id, nil
+	}
+	found, err := a.people.IDOf(r.Context(), name)
+	if err != nil {
+		return id, err
+	}
+	return found, nil
+}
+
+// usernameIn is the username a path's {id} names, if it names one.
+func usernameIn(id string) (string, bool) {
 	// The router hands an escaped path's segment on as it was sent.
 	unescaped, err := url.PathUnescape(id)
 	if err != nil {
-		return id, true
+		return "", false
 	}
-	name, byName := strings.CutPrefix(unescaped, usernamePrefix)
-	if !byName {
-		return id, true
-	}
-	if id, err = a.people.IDOf(r.Context(), name); err != nil {
+	return strings.CutPrefix(unescaped, usernamePrefix)
+}
+
+// personID is accountID for a route that answers a failure and no more: false
+// once it answered.
+func (a *API) personID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id, err := a.accountID(r)
+	if err != nil {
 		peopleFailure(w, err)
 		return "", false
 	}
@@ -394,7 +410,14 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		Enabled     *bool           `json:"enabled"`
 		rightsBody
 	}
-	id := chi.URLParam(r, "id")
+	// Who is named is looked up first, so that what is logged of a change
+	// that is refused names the account by its id.
+	id, err := a.accountID(r)
+	if err != nil {
+		logRefusal(r, id, refusalReason(err))
+		peopleFailure(w, err)
+		return
+	}
 	if !decode(w, r, &body) {
 		logRefusal(r, id, "a body that is not taken")
 		return
@@ -422,16 +445,11 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		}
 		ch.MaxRating = &n
 	}
-	var err error
 	if ch.RightsChange, err = body.change(); err == nil {
 		err = a.knownLibraries(r, ch.Libraries)
 	}
 	var p people.Person
 	if err == nil {
-		var ok bool
-		if id, ok = a.personID(w, r); !ok {
-			return
-		}
 		p, err = a.people.Update(r.Context(), caller(r), id, ch)
 	}
 	off := ch.Enabled != nil && !*ch.Enabled
@@ -612,7 +630,7 @@ func (a *API) goneAfterAll(r *http.Request, id string, dataGone bool, deletion s
 // invitePerson handles POST /people/{id}/invite {send}, the body optional: a
 // new invite link; every older one of the person's stops working. With send,
 // the link is mailed to the person's address while the admin waits, and mail
-// says what became of it (invitemail.go).
+// says what became of it (invitemail.go), email where to (P.C17).
 func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
@@ -642,15 +660,17 @@ func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 	out := invited{inviteLink: link}
 	if body.Send {
 		out.mailedInvite = a.mailInvite(r, p, link, true)
+		out.Email = shown(p).Email
 	}
 	writeJSON(w, http.StatusCreated, out)
 }
 
 // invited is POST /people/{id}/invite: the link, and with send what became of
-// its mail.
+// its mail and the person's address, where they have one.
 type invited struct {
 	inviteLink
 	mailedInvite
+	Email string `json:"email,omitempty"`
 }
 
 // issueInvite makes an invite for the account id: 32 random bytes as the

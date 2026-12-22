@@ -443,7 +443,7 @@ func TestRC4SendNewLink(t *testing.T) {
 		if outcome, why := mailOutcome(t, raw); outcome != "sent" || why.Error != "" {
 			t.Errorf("mail %q, mailError %+v", outcome, why)
 		}
-		if got := keys(raw); !slices.Equal(got, []string{"expiresAt", "mail", "path", "token", "url"}) {
+		if got := keys(raw); !slices.Equal(got, []string{"email", "expiresAt", "mail", "path", "token", "url"}) {
 			t.Errorf("the answer's fields = %v", got)
 		}
 		link := decodeAs[inviteLink](t, rec)

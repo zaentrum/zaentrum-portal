@@ -157,6 +157,10 @@ func changedFields(ch people.Change) string {
 // logRefusal logs a change that did not happen. id is as the request has it,
 // so it is quoted, and cut.
 func logRefusal(r *http.Request, id, reason string) {
+	// An account nobody looked up, named by username: the log names none.
+	if _, byName := usernameIn(id); byName {
+		id = "named by its username"
+	}
 	if len(id) > 64 {
 		id = id[:64]
 	}
