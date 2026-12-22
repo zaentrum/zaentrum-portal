@@ -10,13 +10,14 @@ import {
   BACKUPS_DOCS,
   backupOutcome,
   backupsWords as words,
+  firstRunText,
   followed,
   lastRestoreOf,
   madeText,
   mayRestore,
   problemOf,
   restoreDialogOf,
-  restoreRuns,
+  restoreToFollow,
   setsOf,
   settingsFormOf,
   settingsPatch,
@@ -84,12 +85,13 @@ export function BackupsPage() {
   const apiRef = useRef(api);
   apiRef.current = api;
 
-  // show takes an answer. A restore that runs, asked for here or elsewhere,
-  // turns the page into the restoring page.
+  // show takes an answer. A restore that runs or waits, asked for here or
+  // elsewhere, turns the page into the restoring page.
   const show = useCallback((next: BackupsAnswer) => {
     setAnswer(next);
     setLoadProblem(null);
-    if (next.available && restoreRuns(next.restore)) setRestoring(follow(next.restore!.request));
+    const request = next.available ? restoreToFollow(next) : '';
+    if (request) setRestoring(follow(request));
   }, []);
 
   const load = useCallback(async () => {
@@ -304,7 +306,7 @@ export function BackupsPage() {
         }
       >
         {sets.length === 0 && !d.last ? (
-          <EmptyState title={words.empty.title} description={words.empty.moving} />
+          <EmptyState title={words.empty.title} description={[firstRunText(d), words.empty.moving].filter(Boolean).join(' ')} />
         ) : (
           <Sets sets={sets} onRestore={setRestore} />
         )}

@@ -8,6 +8,7 @@ import {
   backupOutcome,
   dateText,
   everyOf,
+  firstRunText,
   followed,
   lastRestoreOf,
   madeText,
@@ -15,6 +16,7 @@ import {
   problemOf,
   restoreDialogOf,
   restoreRuns,
+  restoreToFollow,
   scheduleText,
   sentence,
   setDateText,
@@ -49,6 +51,8 @@ const doc = (over: Partial<BackupsDoc> = {}): BackupsDoc => ({
   platform: 'media.example.org',
   version: 'v0.6.0',
   enabled: true,
+  noVolume: false,
+  restoreAsked: '',
   schedule: '@daily',
   retention: 7,
   claim: { name: 'backups', sizeBytes: 20_000_000_000, freeBytes: 15_500_000_000, withDatabases: false, request: '' },
@@ -83,8 +87,10 @@ test('a size is written as the storage page writes it', () => {
   assert.equal(sizeText(1_500_000_000_000), '1.5 TB');
 });
 
-test('the schedule in the chapter’s words, and a cron schedule with the cluster’s time', () => {
-  for (const s of ['@daily', '@midnight', '0 0 * * *']) assert.equal(scheduleText(s), 'every day at 00:00', s);
+test('the schedule in the chapter’s words, a time of day and a cron schedule with the cluster’s time', () => {
+  // The dates are in the browser's zone and nothing says the cluster's: its
+  // midnight is named as the cluster's.
+  for (const s of ['@daily', '@midnight', '0 0 * * *']) assert.equal(scheduleText(s), "every day at 00:00, the cluster's time", s);
   assert.equal(scheduleText(CRON.twelve), 'every 12 hours');
   assert.equal(scheduleText(CRON.six), 'every 6 hours');
   assert.equal(scheduleText(CRON.weekly), 'every week');
@@ -97,7 +103,7 @@ test('the summary: last backup, where, schedule and kept', () => {
   assert.deepEqual(summaryOf(doc()), [
     { label: 'last backup', value: `${at('2026-11-15T00:00:40Z')} · 1.2 GB` },
     { label: 'where', value: 'claim backups · 20 GB, 15.5 GB free' },
-    { label: 'schedule', value: 'every day at 00:00' },
+    { label: 'schedule', value: "every day at 00:00, the cluster's time" },
     { label: 'kept', value: 'the newest 7' },
   ]);
   const value = (d: BackupsDoc, i = 0) => summaryOf(d)[i].value;
@@ -131,6 +137,36 @@ test('the warnings, in the chapter’s words', () => {
   ]);
   // Off while a backup still runs: the state says running, the banner stays.
   assert.equal(warningsOf(doc({ enabled: false, state: 'running' }), now)[0].action, 'turnOn');
+  // Waiting for the databases' volume is not being switched off.
+  assert.deepEqual(warningsOf(doc({ enabled: false, noVolume: true, state: 'off' }), now), [
+    { state: 'information', text: 'The databases are not on a volume of their own yet. Backups start once they are.' },
+  ]);
+});
+
+test('when the first backup runs, where the schedule names a time of day', () => {
+  const none = (schedule: string) => firstRunText(doc({ state: 'none-yet', last: null, backups: [], schedule }));
+  for (const s of ['@daily', '@midnight', '0 0 * * *']) assert.equal(none(s), "The first backup runs at 00:00, the cluster's time.", s);
+  assert.equal(none('5 3 * * *'), "The first backup runs at 03:05, the cluster's time.");
+  assert.equal(none('45 23 * * *'), "The first backup runs at 23:45, the cluster's time.");
+  // Every few hours, every week and every other schedule name no one time: it
+  // depends on what time it is in the cluster, which nothing says.
+  for (const s of [CRON.twelve, CRON.six, CRON.weekly, '0 3 * * 1', '*/15 * * * *', '0 3 1 * *', '60 3 * * *', '0 24 * * *', 'toString']) {
+    assert.equal(none(s), '', s);
+  }
+  // Only while none has run yet.
+  for (const state of ['ok', 'failed', 'old', 'off', 'running'] as const) assert.equal(firstRunText(doc({ state, last: null })), '', state);
+});
+
+test('a restore to follow: one that runs, else one asked for and not yet taken up', () => {
+  assert.equal(restoreToFollow(doc()), '');
+  assert.equal(restoreToFollow(doc({ restoreAsked: `${OLD}#new` })), `${OLD}#new`);
+  assert.equal(restoreToFollow(doc({ restore: restore({ request: `${OLD}#1`, result: 'Succeeded' }), restoreAsked: `${OLD}#2` })), `${OLD}#2`);
+  for (const result of ['Stopping', 'Running']) assert.equal(restoreToFollow(doc({ restore: restore({ request: `${OLD}#1`, result }) })), `${OLD}#1`, result);
+  assert.equal(restoreToFollow(doc({ restore: restore({ request: `${OLD}#1`, result: 'Failed' }) })), '');
+  // An older server's answer has neither field.
+  const older = doc();
+  delete (older as Partial<BackupsDoc>).restoreAsked;
+  assert.equal(restoreToFollow(older), '');
 });
 
 test('the table: newest first, and under a date what the set says of itself', () => {

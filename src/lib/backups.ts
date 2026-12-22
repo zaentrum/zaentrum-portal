@@ -38,6 +38,8 @@ export interface BackupsDoc {
   platform: string;
   version: string;
   enabled: boolean;
+  // noVolume: no backup is made, and not because it was switched off.
+  noVolume: boolean;
   schedule: string;
   retention: number;
   claim: {
@@ -53,6 +55,8 @@ export interface BackupsDoc {
   failure: { at: string; reason: string } | null;
   backups: BackupSet[];
   restore: Restore | null;
+  // restoreAsked: a restore asked for that the operator has not taken up, "" for none.
+  restoreAsked: string;
   // request: the backup asked for that was answered last.
   request: string;
 }
@@ -88,12 +92,17 @@ export const backupsWords = {
   madeBy: (version: string) => `made by ${version}`,
   oneDisk: 'The backups are on the same disk as the databases: a dead disk takes both. Keep them on other storage.',
   off: 'Backups are off. No new backup is made.',
+  noVolume: 'The databases are not on a volume of their own yet. Backups start once they are.',
+  // What stands behind a time of day of the schedule's: the dates on the page
+  // are in the browser's time zone, and nothing says which the cluster's is.
+  clustersTime: "the cluster's time",
   external: {
     title: "not the platform's to back up",
     text: 'The databases run outside the platform. Back them up where they run.',
   },
   empty: {
     title: 'no backups yet',
+    first: (time: string) => `The first backup runs at ${time}.`,
     moving: 'Moving from another machine? Copy its backups into this claim, then look again.',
   },
   settingsDialog: {
@@ -206,10 +215,13 @@ const SAME: Record<string, Exclude<Every, 'other'>> = {
 
 export const everyOf = (schedule: string): Every => (Object.hasOwn(SAME, schedule) ? SAME[schedule] : 'other');
 
+// A time of day of the schedule's, which is the cluster's.
+const clusterTime = (time: string) => `${time}, ${backupsWords.clustersTime}`;
+
 export function scheduleText(schedule: string): string {
   switch (everyOf(schedule)) {
     case 'daily':
-      return 'every day at 00:00';
+      return clusterTime('every day at 00:00');
     case 'twelve':
       return 'every 12 hours';
     case 'six':
@@ -217,8 +229,24 @@ export function scheduleText(schedule: string): string {
     case 'weekly':
       return 'every week';
     default:
-      return `${schedule}, the cluster's time`;
+      return clusterTime(schedule);
   }
+}
+
+// timeOfDay is the one time of day a schedule runs at, "" where it names none
+// or several.
+function timeOfDay(schedule: string): string {
+  if (everyOf(schedule) === 'daily') return '00:00';
+  const m = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule);
+  return m && Number(m[1]) < 60 && Number(m[2]) < 24 ? `${two(Number(m[2]))}:${two(Number(m[1]))}` : '';
+}
+
+// firstRunText says when the first backup runs, while none has: at the
+// schedule's time of day, as the cluster's. "" for a schedule without one, as
+// when it next runs would depend on the time it is in the cluster.
+export function firstRunText(doc: BackupsDoc): string {
+  const time = doc.state === 'none-yet' ? timeOfDay(doc.schedule) : '';
+  return time ? backupsWords.empty.first(clusterTime(time)) : '';
 }
 
 // ─── the summary and the warnings ───────────────────────────────────────────
@@ -261,7 +289,8 @@ export function warningsOf(doc: BackupsDoc, now: number): Warning[] {
     out.push({ state: 'error', text: `No backup for ${days} ${days === 1 ? 'day' : 'days'}. The newest is from ${dateText(doc.last.at)}.` });
   }
   if (doc.claim.withDatabases) out.push({ state: 'warning', text: backupsWords.oneDisk, action: 'how' });
-  if (!doc.enabled) out.push({ state: 'information', text: backupsWords.off, action: 'turnOn' });
+  if (doc.noVolume) out.push({ state: 'information', text: backupsWords.noVolume });
+  else if (!doc.enabled) out.push({ state: 'information', text: backupsWords.off, action: 'turnOn' });
   return out;
 }
 
@@ -312,6 +341,12 @@ export function mayRestore(dialog: RestoreDialogText, platform: string, typed: s
 // ─── the last restore ───────────────────────────────────────────────────────
 
 export const restoreRuns = (restore: Restore | null): boolean => restore?.result === 'Stopping' || restore?.result === 'Running';
+
+// restoreToFollow is the request of the restore the page is the restoring page
+// for: one that runs, else one asked for that the operator has not taken up,
+// which a page opened in that moment would else not know of. "" for none.
+export const restoreToFollow = (doc: BackupsDoc): string =>
+  restoreRuns(doc.restore) ? doc.restore!.request : (doc.restoreAsked ?? '');
 
 export interface LastRestore {
   text: string;

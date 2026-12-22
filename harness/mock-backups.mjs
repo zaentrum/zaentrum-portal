@@ -1,11 +1,12 @@
 // The backups routes of portal-api as the backups page reads them (R.C15). The
 // harness page's ?backups= picks where the platform stands: none (no backup
-// yet), failed, old, disk (backups and databases on one disk), off, running,
-// restore-failed, restore-refused, external, unmanaged, forbidden (the
-// platform's resource can't be read); else backups as they should be. A backup
-// asked for is made, a reading is answered and settings are written after a
-// moment; a restore is taken, then nothing answers for a while, then it has
-// ended.
+// yet), failed, old, disk (backups and databases on one disk), off, no-volume
+// (the databases are not on a volume of their own), running, restore-asked (a
+// restore nothing has taken up), restore-failed, restore-refused, external,
+// unmanaged, forbidden (the platform's resource can't be read); else backups as
+// they should be. The cluster's time is UTC. A backup asked for is made, a
+// reading is answered and settings are written after a moment; a restore is
+// taken, then nothing answers for a while, then it has ended.
 const ANSWER_MS = 1000;
 const TAKE_MS = 3000;
 const DOWN_MS = 12_000;
@@ -47,6 +48,8 @@ const seed = (mode) => {
     platform: PLATFORM,
     version: 'v0.6.0',
     enabled: true,
+    noVolume: false,
+    restoreAsked: '',
     schedule: '@daily',
     retention: 7,
     claim: { name: 'backups', sizeBytes: 50_000_000_000, freeBytes: 41_600_000_000, withDatabases: false, measuredAt: lastAt(sets[0]), request: '' },
@@ -69,8 +72,12 @@ const seed = (mode) => {
       return { ...doc, claim: { ...doc.claim, withDatabases: true } };
     case 'off':
       return { ...doc, enabled: false, state: 'off' };
+    case 'no-volume':
+      return { ...doc, enabled: false, noVolume: true, state: 'off', last: null, backups: [] };
     case 'running':
       return { ...doc, state: 'running' };
+    case 'restore-asked':
+      return { ...doc, restoreAsked: `${sets[1].name}#harness` };
     case 'restore-failed':
       return { ...doc, restore: { ...restored, result: 'Failed', message: LONG_MESSAGE } };
     case 'restore-refused':
@@ -128,6 +135,7 @@ const settle = (s) => {
   }
   if (s.restore && now - s.restore.at >= TAKE_MS + DOWN_MS) {
     s.doc.restore = { request: s.restore.request, result: 'Succeeded', finishedAt: new Date().toISOString(), message: `restored ${s.restore.request.split('#')[0]}` };
+    s.doc.restoreAsked = '';
     s.restore = null;
   }
 };
@@ -161,6 +169,7 @@ export async function serveBackups(req, res, pathname) {
     }
     if (body.enabled !== undefined) {
       s.doc.enabled = body.enabled;
+      s.doc.noVolume = false;
       s.doc.state = body.enabled ? (s.doc.last ? 'ok' : 'none-yet') : 'off';
     }
     if (body.schedule !== undefined) s.doc.schedule = body.schedule || '@daily';
@@ -183,6 +192,7 @@ export async function serveBackups(req, res, pathname) {
     if (body.confirm !== PLATFORM) return send(res, 400, { error: 'restore_name_mismatch', message: "The name typed is not the platform's." }), true;
     if (s.restore) return send(res, 409, { error: 'restore_waiting', message: 'A restore asked for has not started yet.' }), true;
     s.restore = { request: `${decodeURIComponent(restore[1])}#${token()}`, at: Date.now() };
+    s.doc.restoreAsked = s.restore.request;
     return send(res, 202, { request: s.restore.request }), true;
   }
   return false;

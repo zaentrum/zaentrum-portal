@@ -67,7 +67,7 @@ test.describe('R.C15 the page', () => {
     await expect(title(page)).toHaveText('backups');
     await expect(page.locator('.nc-topbar__app-name')).toHaveText('backups');
     await expect(page.locator('.bkp__summary dt')).toHaveText(['last backup', 'where', 'schedule', 'kept']);
-    await expect(summary(page)).toHaveText([/ · 1\.2 GB$/, 'claim backups · 50 GB, 41.6 GB free', 'every day at 00:00', 'the newest 7']);
+    await expect(summary(page)).toHaveText([/ · 1\.2 GB$/, 'claim backups · 50 GB, 41.6 GB free', "every day at 00:00, the cluster's time", 'the newest 7']);
     await expect(page.getByRole('table').locator('thead th')).toHaveText(['made', 'size', 'version', 'state', 'restore']);
     await expect(rows(page)).toHaveCount(6);
     await expect(rows(page).nth(0).locator('td')).toHaveText([/^\d{1,2} \w+ \d{4}, \d{2}:\d{2}$/, '1.2 GB', 'v0.6.0', 'whole', 'restore']);
@@ -83,12 +83,28 @@ test.describe('R.C15 the page', () => {
     await expect(banner(page)).toHaveCount(0);
   });
 
-  test('R.C15 no backup yet: an empty state that says how to move in', async ({ page }) => {
+  test('R.C15 no backup yet: an empty state that says when the first one runs, and how to move in', async ({ page }) => {
     await open(page, '&backups=none');
     await expect(page.getByText('no backups yet', { exact: true })).toBeVisible();
-    await expect(page.getByText('Moving from another machine? Copy its backups into this claim, then look again.', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        "The first backup runs at 00:00, the cluster's time. Moving from another machine? Copy its backups into this claim, then look again.",
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(summary(page).first()).toHaveText('none yet');
     await expect(page.getByRole('table')).toHaveCount(0);
+  });
+
+  test('R.C15 databases without a volume of their own are not said to be switched off', async ({ page }) => {
+    await open(page, '&backups=no-volume');
+    await expect(banner(page)).toHaveCount(1);
+    await expect(banner(page)).toContainText('The databases are not on a volume of their own yet. Backups start once they are.');
+    await expect(page.getByRole('button', { name: 'turn on' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'back up now' })).toBeDisabled();
+    // Nothing says a first backup is coming at some time.
+    await expect(page.getByText('Moving from another machine? Copy its backups into this claim, then look again.', { exact: true })).toBeVisible();
+    await expect(main(page)).not.toContainText('The first backup runs');
   });
 
   test('R.C15 a failed backup, an old one, one disk and backups off are said above the table', async ({ page }) => {
@@ -390,7 +406,49 @@ test.describe('R.C15 the restore dialog', () => {
   });
 });
 
+// The dates are the browser's; the schedule's time of day is the cluster's,
+// which the mock's is UTC, and is named so.
+test.describe('R.C15 in a time zone that is not the cluster’s', () => {
+  test.use({ timezoneId: 'Asia/Kolkata' });
+
+  test('R.C15 a backup made at the cluster’s midnight reads 05:30, and the schedule says whose midnight it is', async ({ page }) => {
+    await open(page);
+    await expect(rows(page).nth(0).locator('td').first()).toHaveText(/, 05:30$/);
+    await expect(summary(page).first()).toHaveText(/, 05:30 · 1\.2 GB$/);
+    await expect(summary(page).nth(2)).toHaveText("every day at 00:00, the cluster's time");
+
+    await open(page, '&backups=none');
+    await expect(main(page)).toContainText("The first backup runs at 00:00, the cluster's time.");
+  });
+
+  test('R.C15 a schedule typed in the settings is written as it was typed', async ({ page }) => {
+    await open(page);
+    await page.getByRole('button', { name: 'settings' }).click();
+    await dialog(page).getByLabel('how often').selectOption('other');
+    await dialog(page).getByLabel('schedule', { exact: true }).fill('30 2 * * *');
+    const written = page.waitForRequest((req) => req.method() === 'PATCH');
+    await dialog(page).getByRole('button', { name: 'save' }).click();
+    expect((await written).postDataJSON()).toEqual({ schedule: '30 2 * * *' });
+    await expect(summary(page).nth(2)).toHaveText("30 2 * * *, the cluster's time");
+  });
+});
+
 test.describe('R.C15 the restoring page', () => {
+  test('R.C15 a reload before the restore is taken up shows the restoring page', async ({ page, request, mock }) => {
+    await page.clock.install();
+    const doc = await documentOf(request, mock);
+    const state = await platform(page);
+    await open(page);
+    const asked = await restore(page);
+    state.stands = says({ ...doc, restoreAsked: asked });
+    await page.reload();
+    await expect(title(page)).toHaveText('restoring');
+    // Refused once it is taken up: the page comes back.
+    state.stands = says({ ...doc, restore: { request: asked, result: 'Refused', reason: 'NotOnClaim', message: 'refused: nothing was changed' } });
+    await tick(page, state);
+    await expect(title(page)).toHaveText('backups');
+  });
+
   test('R.C15 it stays while nothing answers, and offers sign in once portal-api and the sign-in service answer', async ({ page, request, mock }) => {
     await page.clock.install();
     const doc = await documentOf(request, mock);
