@@ -817,7 +817,9 @@ function Restoring({ following: restore, onEnded, onBack }: { following: Followi
         // A renewal that failed meanwhile is still the sign-in's error, which
         // the app would show in the page's place: sign in again instead.
         if (!done.current.signInError) return done.current.onBack(answer.doc);
-        done.current.onEnded();
+        // A request that was withdrawn restored nothing: no restore is said to
+        // have ended.
+        done.current.onEnded(where === 'left');
         return done.current.signIn();
       }
       // A token that has run out is not taken either, while the restore only

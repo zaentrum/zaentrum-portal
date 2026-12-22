@@ -386,3 +386,19 @@ test('R.C15 where that sign-in fails, the screen that says so has sign in', asyn
   await signIn(page).click();
   await expect.poll(() => asked.length).toBe(3);
 });
+
+test('R.C15 a request withdrawn after a renewal failed offers sign in, and says no restore has ended', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  await restore(page);
+  await renewalFails(page);
+  await page.evaluate(() => (window.harnessSignIn = 'unreachable'));
+  state.stands = says({ ...doc, restore: null, restoreAsked: '' });
+  await tick(page, state);
+  await page.clock.runFor(1_000);
+  await expect(page.getByText("Can't reach the server.")).toBeVisible();
+  await expect(signIn(page)).toBeVisible();
+  await expect(shown(page, ENDED_TEXT)).toHaveCount(0);
+  await expect(page.locator('.bkp__said')).toHaveText('');
+});
