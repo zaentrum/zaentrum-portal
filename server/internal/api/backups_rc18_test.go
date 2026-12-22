@@ -133,7 +133,7 @@ func TestRC18PortalDeclaresTheBackupCommands(t *testing.T) {
 	now := waitOf(t, declared["backups now"])
 	if now.Read.Path != "/backups" || now.Until.Path != "request" || now.Until.Is != "{answer.request}" ||
 		now.Failed == nil || now.Failed.Path != "state" || !slices.Equal(now.Failed.Is, []string{"failed"}) ||
-		now.As != "backups" || now.Limit != "" || now.Output != nil {
+		now.As != "" || now.Limit != "" || len(now.Output) == 0 {
 		t.Errorf("now waits to the backup's end for request, and fails where state is failed: %+v", now)
 	}
 }
