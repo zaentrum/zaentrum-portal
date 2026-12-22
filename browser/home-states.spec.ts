@@ -207,7 +207,13 @@ test('H.C15 the next good answer ends it in the same document too: a later 401 s
 test('H.C15 a good answer while a sign-in is open ends it: a later 401 signs in again', async ({ page, context }) => {
   const said = lines(context);
   let status = 200;
-  await page.route(LAUNCHPAD, (route) => (status === 200 ? route.fallback() : route.fulfill({ status })));
+  // The space the notice leads to is left out of the mock's answer: another
+  // file adds it to the same mock while its own tests run, beside these.
+  await page.route(LAUNCHPAD, async (route) => {
+    if (status !== 200) return route.fulfill({ status });
+    const { spaces } = await (await route.fetch()).json();
+    return route.fulfill({ json: { spaces: spaces.filter((s: { key: string }) => s.key !== 'extra') } });
+  });
   await page.goto('/?view=shell&me=ops&notices=space&signin=away');
   await expect(h1(page)).toHaveText('apps');
   // A notice's link to a space the held answer doesn't have: the page asks
