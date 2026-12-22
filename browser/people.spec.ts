@@ -587,23 +587,29 @@ test('P.C5 every library, chosen before the catalog went silent, is saved and ne
 test('P.C5 the field Libraries has its label above it like its neighbours, and takes their width', async ({ page, request, mock }) => {
   const id = await holding(request, mock, 'lea', 'Lea', ['kids', 'shows']);
   await page.goto(at(id, '%3Ftab%3Drights'));
-  for (const [width, height] of [
-    [1280, 900],
-    [390, 844],
-  ]) {
+  for (const [width, height, layout] of [
+    [1280, 900, 'wide'],
+    [390, 844, 'narrow'],
+  ] as const) {
     await page.setViewportSize({ width, height });
+    // The console's layout follows the window a render later: until then the
+    // views still stand beside the content, as in the wider window.
+    await expect(page.locator('.nc-applayout')).toHaveClass(new RegExp(`\\bnc-applayout--${layout}\\b`));
     const label = librariesField(page).locator('.nc-field__label');
     await expect(label).toHaveText('Libraries');
-    const above = (await label.boundingBox())!;
-    const trigger = (await librariesTrigger(page).boundingBox())!;
-    // The box around the input, not the input inside its padding.
-    const neighbour = (await field(page, 'Rating cap').locator('xpath=..').boundingBox())!;
+    // All of them in one step of the page, so that they are of one layout. The
+    // neighbour is the box around the input, not the input inside its padding.
+    const parts = [label, librariesTrigger(page), field(page, 'Rating cap').locator('xpath=..'), librariesTrigger(page).locator('.nc-multiselect__label')];
+    const [above, trigger, neighbour, within] = await page.evaluate(
+      (elements) => elements.map((element) => element!.getBoundingClientRect().toJSON() as DOMRect),
+      await Promise.all(parts.map((part) => part.elementHandle())),
+    );
     expect(above.y + above.height).toBeLessThanOrEqual(trigger.y);
     expect(Math.abs(trigger.x - neighbour.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(trigger.width - neighbour.width)).toBeLessThanOrEqual(1);
     // The trigger keeps the label for a screen reader, and shows it once only.
     await expect(librariesTrigger(page)).toHaveAccessibleName(/libraries.*2 chosen/i);
-    expect((await librariesTrigger(page).locator('.nc-multiselect__label').boundingBox())!.width).toBeLessThanOrEqual(1);
+    expect(within.width).toBeLessThanOrEqual(1);
     await noSidewaysScroll(page);
   }
 });
