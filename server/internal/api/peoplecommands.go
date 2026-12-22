@@ -76,7 +76,7 @@ func peopleCommands() []Command {
 			Name: "people invite", Summary: "makes a new invite link, which stops the older ones, and prints it once",
 			Method: http.MethodPost, Path: one + "/invite", Role: "admin",
 			Params: []Param{username, send}, Body: raw(`{"send": "{send}"}`), Confirm: raw(`{}`),
-			Output: linkOutput("{input.username}", "", "", "url", ""),
+			Output: linkOutput("{input.username}", "{email}", "", "url", ""),
 		},
 		{
 			Name: "people set", Summary: "changes what it is given of a person",
@@ -116,17 +116,9 @@ func linkOutput(who, address, link, held, first string) []byte {
 		mailed(inviteMailNotSetUp, "Mail is not set up, so the link is not sent. Hand it over yourself."),
 		mailed(inviteMailNoAddress, who+" has no address, so the link is not sent. Hand it over yourself."),
 	}
-	// The sentences of a mail sent or failed name the address. POST
-	// /people/{id}/invite answers none (R.C4), so `people invite` has none to
-	// name: it prints why a mail failed, and no more. Open, see the pull
-	// request.
-	if address != "" {
-		lines = append(lines,
-			mailed(inviteMailSent, "The link was sent to "+address+". It is also here, and shown only now."),
-			mailed(inviteMailFailed, "The mail to "+address+" could not be sent. {mailError.message} Hand the link over yourself."))
-	} else {
-		lines = append(lines, mailed(inviteMailFailed, "{mailError.message}"))
-	}
+	lines = append(lines,
+		mailed(inviteMailSent, "The link was sent to "+address+". It is also here, and shown only now."),
+		mailed(inviteMailFailed, "The mail to "+address+" could not be sent. {mailError.message} Hand the link over yourself."))
 	if first != "" {
 		lines = append([]string{first}, lines...)
 	}
