@@ -1044,10 +1044,13 @@ func (s *Service) Invitee(ctx context.Context, id string) (Person, error) {
 	return p, nil
 }
 
-// Accept sets the password an invited person chose, and clears whatever
-// Keycloak would ask them at their first sign-in (and a lockout of failed
-// attempts before it). It waits for its turn before it sets anything: where
-// that takes too long (ErrBusy) nothing is set, and the invite stays open.
+// Accept clears whatever Keycloak would ask an invited person at their first
+// sign-in (and a lockout of failed attempts before it), and sets the password
+// they chose. The password comes last: an error of a step before it means that
+// none was set, and no step after it can fail and leave the invite open for a
+// second one. Where the password is refused, the rest stays cleared. It waits
+// for its turn before it changes anything: where that takes too long
+// (ErrBusy) nothing is set, and the invite stays open.
 func (s *Service) Accept(ctx context.Context, id, password string) error {
 	done, err := s.alone(ctx)
 	if err != nil {
@@ -1056,9 +1059,6 @@ func (s *Service) Accept(ctx context.Context, id, password string) error {
 	defer done()
 	ctx, cancel := writing(ctx)
 	defer cancel()
-	if err := s.kc.SetPassword(ctx, id, password); err != nil {
-		return err
-	}
 	u, err := s.kc.User(ctx, id)
 	if err != nil {
 		return err
@@ -1068,5 +1068,5 @@ func (s *Service) Accept(ctx context.Context, id, password string) error {
 		return err
 	}
 	_ = s.kc.ClearLockout(ctx, id)
-	return nil
+	return s.kc.SetPassword(ctx, id, password)
 }

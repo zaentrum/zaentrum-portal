@@ -84,9 +84,15 @@ func (f *fakeInvites) OpenInvite(_ context.Context, hash []byte, now time.Time) 
 	return f.rows[i], nil
 }
 
-func (f *fakeInvites) UseInvite(_ context.Context, hash []byte, now time.Time, use func(model.Invite) error) error {
+// UseInvite takes no request that ended before the use; one that ends during
+// it still has its invite marked, as in the store
+// (TestAnInviteIsUsedThoughTheRequestEnds there).
+func (f *fakeInvites) UseInvite(ctx context.Context, hash []byte, now time.Time, use func(model.Invite) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	i := f.find(hash)
 	if i < 0 || !f.rows[i].Opens(hash, now) {
 		return store.ErrInviteClosed

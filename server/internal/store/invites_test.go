@@ -121,6 +121,46 @@ func TestAnInviteIsUsedOnce(t *testing.T) {
 	}
 }
 
+// A request given up while the password is set still has its invite used; one
+// given up while the password is refused leaves it open, and free.
+func TestAnInviteIsUsedThoughTheRequestEnds(t *testing.T) {
+	st := inviteStore(t)
+	now := time.Now()
+	if _, err := st.CreateInvite(context.Background(), "user-mia", "admin", hashOf("t"), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("the realm's policy refused the password")
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := st.UseInvite(ctx, hashOf("t"), now, func(model.Invite) error { cancel(); return refused }); !errors.Is(err, refused) {
+		t.Fatalf("a refused password: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := st.UseInvite(ctx, hashOf("t"), now, func(model.Invite) error { cancel(); return nil }); err != nil {
+		t.Errorf("a password set: %v", err)
+	}
+	if _, err := st.OpenInvite(context.Background(), hashOf("t"), now); !errors.Is(err, ErrInviteClosed) {
+		t.Errorf("the invite after its password was set: %v, want ErrInviteClosed", err)
+	}
+}
+
+// A database that does not take the mark stops the use before the password.
+func TestAnInviteThatCannotBeMarkedIsNotUsed(t *testing.T) {
+	st := inviteStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	if _, err := st.CreateInvite(ctx, "user-mia", "admin", hashOf("t"), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `ALTER TABLE invites ADD CONSTRAINT no_mark CHECK (used_at IS NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := st.UseInvite(ctx, hashOf("t"), now, func(model.Invite) error { called = true; return nil }); err == nil || called {
+		t.Errorf("use: %v, called %v", err, called)
+	}
+}
+
 // Two requests with the same token at once: one uses it, the other waits for
 // it and finds it used.
 func TestAnInviteUsedTwiceAtOnceIsUsedOnce(t *testing.T) {

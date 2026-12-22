@@ -40,6 +40,9 @@ func (e *peopleEnv) interceptAll(answer func(w http.ResponseWriter, r *http.Requ
 func isWrite(r *http.Request) bool {
 	return r.Method == http.MethodPut && !strings.Contains(r.URL.Path, "/reset-password")
 }
+func isPassword(r *http.Request) bool {
+	return strings.HasSuffix(r.URL.Path, "/reset-password")
+}
 func isRoleChange(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, "/role-mappings/realm") && (r.Method == http.MethodPost || r.Method == http.MethodDelete)
 }
@@ -320,18 +323,92 @@ func TestPC2ARequestGivenUpBetweenTheCalls(t *testing.T) {
 			t.Error("the invite of a person switched off stays open")
 		}
 	})
-	t.Run("after an invited person's password", func(t *testing.T) {
-		e := newPeopleEnv(t)
+	for name, match := range map[string]func(r *http.Request) bool{
+		"after an invited person's actions are cleared": isWrite,
+		"after an invited person's password":            isPassword,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPeopleEnv(t)
+			made := e.add(map[string]any{"username": "leo", "displayName": "Leo", "role": "user"})
+			e.kc.SetRequiredActions(made.Person.ID, "UPDATE_PASSWORD")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			after(e, match, cancel)
+			path := "/api/portal/invites/" + made.Invite.Token
+			rec := e.send(ctx, nil, http.MethodPost, path, map[string]any{"password": "a-long-enough-one"})
+			if actions, _ := json.Marshal(e.kc.User(made.Person.ID)["requiredActions"]); rec.Code != http.StatusOK || string(actions) != `[]` {
+				t.Errorf("%d %s: still asked %s", rec.Code, rec.Body, actions)
+			}
+			if rec := e.public("192.0.2.11", http.MethodPost, path, map[string]any{"password": "another-long-one"}); rec.Code != http.StatusNotFound {
+				t.Errorf("the link again: %d %s", rec.Code, rec.Body)
+			}
+			if e.kc.Password(made.Person.ID) != "a-long-enough-one" {
+				t.Error("the first password is not the one kept")
+			}
+		})
+	}
+}
+
+// Accepting an invite, with each of its calls failing in turn, never leaves a
+// password set and the invite open: either nothing is set and the link works
+// again, or the password is set and the link is used.
+func TestAnInviteWhoseAcceptanceStops(t *testing.T) {
+	// accept fails the call number fail of an acceptance; -1 fails none.
+	accept := func(fail int) (e *peopleEnv, id, path string, calls []string, rec *httptest.ResponseRecorder) {
+		e = newPeopleEnv(t)
 		made := e.add(map[string]any{"username": "leo", "displayName": "Leo", "role": "user"})
-		e.kc.SetRequiredActions(made.Person.ID, "UPDATE_PASSWORD")
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		after(e, func(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/reset-password") }, cancel)
-		rec := e.send(ctx, nil, http.MethodPost, "/api/portal/invites/"+made.Invite.Token, map[string]any{"password": "a-long-enough-one"})
-		if actions, _ := json.Marshal(e.kc.User(made.Person.ID)["requiredActions"]); rec.Code != http.StatusOK || string(actions) != `[]` {
-			t.Errorf("%d %s: still asked %s", rec.Code, rec.Body, actions)
+		id, path = made.Person.ID, "/api/portal/invites/"+made.Invite.Token
+		var mu sync.Mutex
+		counting := false
+		e.interceptAll(func(w http.ResponseWriter, r *http.Request) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if !counting {
+				return false
+			}
+			calls = append(calls, r.Method+" "+r.URL.Path)
+			if len(calls)-1 != fail {
+				return false
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		})
+		// The page's own read comes first: it learns what the client keeps,
+		// a failure to learn it too, which would fail the next try as well.
+		if rec := e.public("192.0.2.10", http.MethodGet, path, nil); rec.Code != http.StatusOK {
+			t.Fatalf("the invite's page: %d %s", rec.Code, rec.Body)
 		}
-	})
+		mu.Lock()
+		counting = true
+		mu.Unlock()
+		rec = e.public("192.0.2.10", http.MethodPost, path, map[string]any{"password": "a-long-enough-one"})
+		mu.Lock()
+		defer mu.Unlock()
+		return e, id, path, slices.Clone(calls), rec
+	}
+	// The calls of an acceptance that nothing stops.
+	_, _, _, all, rec := accept(-1)
+	if rec.Code != http.StatusOK || !strings.HasSuffix(all[len(all)-1], "/reset-password") {
+		t.Fatalf("%d %s: the password is not the last call of %q", rec.Code, rec.Body, all)
+	}
+	for i := range all {
+		e, id, path, calls, rec := accept(i)
+		call := calls[i] // reads side by side come in any order
+		set, used := e.kc.Password(id) != "", e.invites.rows[0].UsedAt != nil
+		if set != used || set != (rec.Code == http.StatusOK) {
+			t.Errorf("call %d, %s, fails: %d %s, a password %v, the invite used %v", i, call, rec.Code, rec.Body, set, used)
+		}
+		if !strings.Contains(call, "/attack-detection/") && set {
+			t.Errorf("call %d, %s, fails, and the password is set", i, call)
+		}
+		want := http.StatusOK
+		if used {
+			want = http.StatusNotFound
+		}
+		if rec := e.public("192.0.2.10", http.MethodPost, path, map[string]any{"password": "another-long-one"}); rec.Code != want {
+			t.Errorf("the link again after call %d, %s: %d, want %d", i, call, rec.Code, want)
+		}
+	}
 }
 
 // A write still on its way when its request is given up holds the turn: the
