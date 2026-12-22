@@ -493,7 +493,7 @@ function LastRestoreSection({ doc }: { doc: BackupsDoc }) {
           <p>{last.text}</p>
           {last.detail && (
             <details>
-              <summary>details</summary>
+              <summary>{words.details}</summary>
               <p className="bkp__detail">{last.detail}</p>
             </details>
           )}
@@ -661,6 +661,8 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
       open
       width={480}
       onClose={() => !busy && onClose()}
+      // A click beside it must not throw changes away.
+      closeOnBackdrop={!dirty}
       title={w.title}
       footer={
         <>

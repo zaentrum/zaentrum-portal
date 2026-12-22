@@ -74,6 +74,8 @@ export const backupsWords = {
   noneYet: 'none yet',
   // Where no last restore is.
   none: 'none',
+  // What opens the operator's message.
+  details: 'details',
   buttons: {
     backUpNow: 'back up now',
     settings: 'settings',
