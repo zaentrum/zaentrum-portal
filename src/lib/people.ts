@@ -272,7 +272,8 @@ export function offReason(p: Person, action: Action): string | null {
     case 'switch':
       return offWords.switchSelf;
     case 'delete':
-      return offWords.deleteSelf;  }
+      return offWords.deleteSelf;
+  }
 }
 
 // lastAdmin: p is the only enabled admin.

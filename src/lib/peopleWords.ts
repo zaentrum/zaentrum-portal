@@ -195,7 +195,8 @@ export const offWords = {
   switchSelf: 'You cannot switch yourself off: another admin can.',
   deleteSelf: 'You cannot delete yourself here: another admin can, or you delete your account from the apps.',
   switchedOff: 'Switched off: switch them on first.',
-  roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',} as const;
+  roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',
+} as const;
 
 export const linkWords = {
   title: (name: string) => `invite link for ${name}`,
