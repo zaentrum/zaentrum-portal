@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { failureOf } from './couldntLoad';
 import { following } from './restoring';
@@ -567,6 +567,8 @@ export function useMe(): (Me & { askAgain?: () => void }) | null {
   const api = usePortalApi();
   const [me, setMe] = useState<(Me & { askAgain?: () => void }) | null>(null);
   const [round, setRound] = useState(0);
+  const known = useRef(me);
+  known.current = me;
   useEffect(() => {
     let live = true;
     let again = 0;
@@ -583,8 +585,10 @@ export function useMe(): (Me & { askAgain?: () => void }) | null {
       .catch((e: unknown) => {
         if (!live) return;
         if (!following() || failureOf(e).status === 403) return setMe(nobody);
-        // What is known stays; where nothing is, as after a reload, ask on.
-        again = window.setTimeout(() => setRound((n) => n + 1), ME_AGAIN_MS);
+        // What is known stays, and is not asked for again: a failure once the
+        // restore is over would drop it after all. Where nothing is known, as
+        // after a reload, ask on.
+        if (!known.current) again = window.setTimeout(() => setRound((n) => n + 1), ME_AGAIN_MS);
       });
     return () => {
       live = false;

@@ -1,6 +1,7 @@
 // R.C15: the sign-in service is down with the platform while it restores. The
 // app as it is built (view=app), against the mock portal-api: what the shell
 // does when a sign-in fails must leave the restoring page where it is.
+import { platform as asking, tick } from './asked';
 import { expect, test, type Page, type Route } from './test';
 
 const title = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -35,7 +36,6 @@ test('R.C15 without a restore the same failure is said, as before', async ({ pag
   await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
 });
 
-const DOC = '**/api/portal/backups';
 const ME = '**/api/portal/me';
 const DISCOVERY = '**/auth/realms/zaentrum/.well-known/openid-configuration';
 const KEPT = 'zaentrum.restore';
@@ -44,22 +44,9 @@ const KEPT = 'zaentrum.restore';
 // asking with the answers the test gives.
 async function platform(page: Page, mock: string) {
   const doc = await (await page.request.get(`${mock}/api/portal/backups`)).json();
-  const state = { asked: 0, stands: (route: Route): Promise<unknown> => route.fallback() };
-  await page.route(DOC, (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    state.asked++;
-    return state.stands(route);
-  });
+  const state = await asking(page);
   await page.route(DISCOVERY, (route) => route.fulfill({ json: {} }));
   return { doc, state };
-}
-
-async function tick(page: Page, state: { asked: number }) {
-  const before = state.asked;
-  await expect(async () => {
-    await page.clock.runFor(10_000);
-    expect(state.asked).toBeGreaterThan(before);
-  }).toPass({ timeout: 10_000, intervals: [100] });
 }
 
 // restore asks for a restore of the second set, and answers the request's value.
@@ -117,6 +104,22 @@ test('R.C15 a reload while the platform is down comes back to the restoring page
   expect(await kept(page)).toEqual({});
 });
 
+test('R.C15 after a reload who asked is asked for until portal-api says, and a refused restore comes back to the page', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  const down = (route: Route) => route.fulfill({ status: 503, body: 'Service Unavailable' });
+  await page.route('**/api/portal/**', down);
+  await page.reload();
+  await expect(title(page)).toHaveText('restoring');
+  await page.unroute('**/api/portal/**', down);
+  state.stands = says(refusedOf(doc, request));
+  await tick(page, state);
+  await page.clock.runFor(10_000);
+  await expect(rows(page)).toHaveCount(6);
+});
+
 // The identity as the portal-api says it from now on, asked for again by a
 // sign-in that was renewed.
 async function renewedAs(page: Page, status: number) {
@@ -137,6 +140,16 @@ for (const [status, still] of [
     await open(page);
     const request = await restore(page);
     await renewedAs(page, status);
+    let again = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/portal/me')) again++;
+    });
+    // What is known is not asked for again: a later failure, once the restore
+    // is over, would take the page from them.
+    state.stands = says({ ...doc, restore: { request, result: 'Running' } });
+    await tick(page, state);
+    await tick(page, state);
+    expect(again).toBe(0);
     // Refused, so the page comes back to whoever may have it.
     state.stands = says(refusedOf(doc, request));
     await tick(page, state);
