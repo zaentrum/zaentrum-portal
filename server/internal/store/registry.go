@@ -19,6 +19,9 @@ var ErrNotFound = errors.New("not found")
 // on (migration 011).
 var ErrCore = errors.New("a core entry of the platform")
 
+// ErrExists refuses to add a row under a key that is there already (H.C20).
+var ErrExists = errors.New("already exists")
+
 // execer is what both the pool and a transaction offer, so an upsert is the
 // same statement whether it runs alone or inside an addon install.
 type execer interface {
@@ -70,13 +73,38 @@ func (s *Store) UpsertSpace(ctx context.Context, sp model.Space) error {
 	return upsertSpace(ctx, s.pool, sp)
 }
 
+// InsertSpace adds a space, and writes nothing where its key is there
+// (ErrExists).
+func (s *Store) InsertSpace(ctx context.Context, sp model.Space) error {
+	return added(writeSpace(ctx, s.pool, sp, `DO NOTHING`))
+}
+
+// PatchSpace changes the stored space of key as change does, with the row
+// held against other writes meanwhile; ErrNotFound where there is none.
+// change is handed the space without its audience, which nil keeps.
+func (s *Store) PatchSpace(ctx context.Context, key string, change func(*model.Space) error) error {
+	return patchRow(ctx, s, `SELECT `+spaceCols+` FROM spaces`, key, scanSpace, func(tx pgx.Tx, sp model.Space) error {
+		sp.Audience = nil
+		if err := change(&sp); err != nil {
+			return err
+		}
+		return upsertSpace(ctx, tx, sp)
+	})
+}
+
 func upsertSpace(ctx context.Context, ex execer, sp model.Space) error {
-	_, err := ex.Exec(ctx, `
-		INSERT INTO spaces (key, title, ord, audience) VALUES ($1,$2,$3, COALESCE($4::text[], '{}'))
-		ON CONFLICT (key) DO UPDATE SET title=EXCLUDED.title, ord=EXCLUDED.ord,
-			audience = CASE WHEN $4::text[] IS NULL THEN spaces.audience ELSE EXCLUDED.audience END`,
-		sp.Key, sp.Title, sp.Order, sp.Audience)
+	_, err := writeSpace(ctx, ex, sp, `DO UPDATE SET title=EXCLUDED.title, ord=EXCLUDED.ord,
+			audience = CASE WHEN $4::text[] IS NULL THEN spaces.audience ELSE EXCLUDED.audience END`)
 	return err
+}
+
+// writeSpace inserts a space, and does with a key that is there what
+// onConflict says.
+func writeSpace(ctx context.Context, ex execer, sp model.Space, onConflict string) (pgconn.CommandTag, error) {
+	return ex.Exec(ctx, `
+		INSERT INTO spaces (key, title, ord, audience) VALUES ($1,$2,$3, COALESCE($4::text[], '{}'))
+		ON CONFLICT (key) `+onConflict,
+		sp.Key, sp.Title, sp.Order, sp.Audience)
 }
 
 // DeleteSpace deletes a space and, by the foreign key, its tiles — never a
@@ -123,16 +151,39 @@ func (s *Store) UpsertApp(ctx context.Context, a model.App) error {
 	return upsertApp(ctx, s.pool, a)
 }
 
+// InsertApp adds an app, and writes nothing where its key is there
+// (ErrExists).
+func (s *Store) InsertApp(ctx context.Context, a model.App) error {
+	return added(writeApp(ctx, s.pool, a, `DO NOTHING`))
+}
+
+// PatchApp changes the stored app of key as change does, with the row held
+// against other writes meanwhile; ErrNotFound where there is none.
+func (s *Store) PatchApp(ctx context.Context, key string, change func(*model.App) error) error {
+	return patchRow(ctx, s, `SELECT `+appCols+` FROM apps`, key, scanApp, func(tx pgx.Tx, a model.App) error {
+		if err := change(&a); err != nil {
+			return err
+		}
+		return upsertApp(ctx, tx, a)
+	})
+}
+
 func upsertApp(ctx context.Context, ex execer, a model.App) error {
-	_, err := ex.Exec(ctx, `
-		INSERT INTO apps (key, title, description, base_url, kind, health_url, icon, enabled, proxy_url)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		ON CONFLICT (key) DO UPDATE SET
+	_, err := writeApp(ctx, ex, a, `DO UPDATE SET
 			title=EXCLUDED.title, description=EXCLUDED.description, base_url=EXCLUDED.base_url,
 			kind=EXCLUDED.kind, health_url=EXCLUDED.health_url, icon=EXCLUDED.icon,
-			enabled=EXCLUDED.enabled, proxy_url=EXCLUDED.proxy_url`,
-		a.Key, a.Title, a.Description, a.BaseURL, a.Kind, a.HealthURL, a.Icon, a.Enabled, a.ProxyURL)
+			enabled=EXCLUDED.enabled, proxy_url=EXCLUDED.proxy_url`)
 	return err
+}
+
+// writeApp inserts an app, and does with a key that is there what onConflict
+// says.
+func writeApp(ctx context.Context, ex execer, a model.App, onConflict string) (pgconn.CommandTag, error) {
+	return ex.Exec(ctx, `
+		INSERT INTO apps (key, title, description, base_url, kind, health_url, icon, enabled, proxy_url)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (key) `+onConflict,
+		a.Key, a.Title, a.Description, a.BaseURL, a.Kind, a.HealthURL, a.Icon, a.Enabled, a.ProxyURL)
 }
 
 // DeleteApp deletes an app and, by the foreign key, its tiles — never a core
@@ -207,24 +258,50 @@ func (s *Store) UpsertTile(ctx context.Context, t model.Tile) error {
 	return upsertTile(ctx, s.pool, t)
 }
 
+// InsertTile adds a tile, and writes nothing where its key is there
+// (ErrExists).
+func (s *Store) InsertTile(ctx context.Context, t model.Tile) error {
+	return added(writeTile(ctx, s.pool, t, `DO NOTHING`))
+}
+
+// PatchTile changes the stored tile of key as change does, with the row held
+// against other writes meanwhile; ErrNotFound where there is none. change is
+// handed the tile without its audience, which nil keeps.
+func (s *Store) PatchTile(ctx context.Context, key string, change func(*model.Tile) error) error {
+	return patchRow(ctx, s, `SELECT `+tileCols+` FROM tiles`, key, scanTile, func(tx pgx.Tx, t model.Tile) error {
+		t.Audience = nil
+		if err := change(&t); err != nil {
+			return err
+		}
+		return upsertTile(ctx, tx, t)
+	})
+}
+
 func upsertTile(ctx context.Context, ex execer, t model.Tile) error {
-	_, err := ex.Exec(ctx, `
-		INSERT INTO tiles (key, app_key, space_key, title, description, icon, target, ord,
-		                   badge, badge_tone, status, external, open_mode, enabled, audience)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, COALESCE($15::text[], '{}'))
-		ON CONFLICT (key) DO UPDATE SET
+	_, err := writeTile(ctx, ex, t, `DO UPDATE SET
 			app_key=EXCLUDED.app_key, space_key=EXCLUDED.space_key, title=EXCLUDED.title,
 			description=EXCLUDED.description, icon=EXCLUDED.icon, target=EXCLUDED.target,
 			ord=EXCLUDED.ord, badge=EXCLUDED.badge, badge_tone=EXCLUDED.badge_tone,
 			status=EXCLUDED.status, external=EXCLUDED.external, open_mode=EXCLUDED.open_mode,
 			enabled=EXCLUDED.enabled,
-			audience = CASE WHEN $15::text[] IS NULL THEN tiles.audience ELSE EXCLUDED.audience END`,
+			audience = CASE WHEN $15::text[] IS NULL THEN tiles.audience ELSE EXCLUDED.audience END`)
+	return err
+}
+
+// writeTile inserts a tile, and does with a key that is there what onConflict
+// says.
+func writeTile(ctx context.Context, ex execer, t model.Tile, onConflict string) (pgconn.CommandTag, error) {
+	tag, err := ex.Exec(ctx, `
+		INSERT INTO tiles (key, app_key, space_key, title, description, icon, target, ord,
+		                   badge, badge_tone, status, external, open_mode, enabled, audience)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, COALESCE($15::text[], '{}'))
+		ON CONFLICT (key) `+onConflict,
 		t.Key, t.AppKey, t.SpaceKey, t.Title, t.Description, t.Icon, t.Target, t.Order,
 		t.Badge, t.BadgeTone, t.Status, t.External, t.Open, t.Enabled, t.Audience)
 	if err != nil && strings.Contains(err.Error(), "violates foreign key") {
-		return fmt.Errorf("%w: app_key or space_key does not exist", err)
+		return tag, fmt.Errorf("%w: app_key or space_key does not exist", err)
 	}
-	return err
+	return tag, err
 }
 
 func (s *Store) DeleteTile(ctx context.Context, key string) error {
@@ -342,6 +419,32 @@ func computeHref(baseURL, target string, external bool) string {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
+// added reads what an insert that does nothing on a key that is there came
+// to: ErrExists where it wrote no row.
+func added(tag pgconn.CommandTag, err error) error {
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrExists
+	}
+	return err
+}
+
+// patchRow reads the row of key that query selects, locked for the length of
+// one transaction, and writes it as write does: two changes of one row take
+// turns, so neither undoes what the other changed, and a row deleted
+// meanwhile is not made again.
+func patchRow[T any](ctx context.Context, s *Store, query, key string, scan func(rowScanner) (T, error), write func(pgx.Tx, T) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row, err := scan(tx.QueryRow(ctx, query+` WHERE key=$1 FOR UPDATE`, key))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return write(tx, row)
+	})
+}
+
 // rowScanner is satisfied by both pgx.Row and pgx.Rows.
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -444,16 +547,39 @@ func (s *Store) UpsertExtension(ctx context.Context, e model.Extension) error {
 	return upsertExtension(ctx, s.pool, e)
 }
 
+// InsertExtension adds a slot row, and writes nothing where its key is there
+// (ErrExists).
+func (s *Store) InsertExtension(ctx context.Context, e model.Extension) error {
+	return added(writeExtension(ctx, s.pool, e, `DO NOTHING`))
+}
+
+// PatchExtension changes the stored slot row of key as change does, with the
+// row held against other writes meanwhile; ErrNotFound where there is none.
+func (s *Store) PatchExtension(ctx context.Context, key string, change func(*model.Extension) error) error {
+	return patchRow(ctx, s, `SELECT `+extCols+` FROM ui_extensions`, key, scanExtension, func(tx pgx.Tx, e model.Extension) error {
+		if err := change(&e); err != nil {
+			return err
+		}
+		return upsertExtension(ctx, tx, e)
+	})
+}
+
 func upsertExtension(ctx context.Context, ex execer, e model.Extension) error {
-	_, err := ex.Exec(ctx, `
-		INSERT INTO ui_extensions (key, addon, slot, kind, label, icon, url, method, status_url, ord, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		ON CONFLICT (key) DO UPDATE SET
+	_, err := writeExtension(ctx, ex, e, `DO UPDATE SET
 			addon=EXCLUDED.addon, slot=EXCLUDED.slot, kind=EXCLUDED.kind, label=EXCLUDED.label,
 			icon=EXCLUDED.icon, url=EXCLUDED.url, method=EXCLUDED.method, status_url=EXCLUDED.status_url,
-			ord=EXCLUDED.ord, enabled=EXCLUDED.enabled`,
-		e.Key, e.Addon, e.Slot, e.Kind, e.Label, e.Icon, e.URL, e.Method, e.StatusURL, e.Order, e.Enabled)
+			ord=EXCLUDED.ord, enabled=EXCLUDED.enabled`)
 	return err
+}
+
+// writeExtension inserts a slot row, and does with a key that is there what
+// onConflict says.
+func writeExtension(ctx context.Context, ex execer, e model.Extension, onConflict string) (pgconn.CommandTag, error) {
+	return ex.Exec(ctx, `
+		INSERT INTO ui_extensions (key, addon, slot, kind, label, icon, url, method, status_url, ord, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (key) `+onConflict,
+		e.Key, e.Addon, e.Slot, e.Kind, e.Label, e.Icon, e.URL, e.Method, e.StatusURL, e.Order, e.Enabled)
 }
 
 func (s *Store) DeleteExtension(ctx context.Context, key string) error {

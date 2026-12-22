@@ -25,6 +25,26 @@ authenticating against any OIDC issuer it discovers at runtime.
   the web server sends a request for another host to the same path there (302), every
   path but `/healthz` (`docker-entrypoint.d/40-portal-origin.sh`).
 
+## the registry
+
+the apps, the spaces, the tiles and the slot rows, kept in settings → registry and, from
+a terminal, with `zae portal apps`, `spaces`, `tiles`, `slots` and `notices`, which
+portal-api declares to `zae` (`server/internal/api/registrycommands.go`). both call these
+routes:
+
+| route | who | what |
+|---|---|---|
+| `GET /api/portal/apps`, `/spaces`, `/tiles` | admin | every row; `/tiles?space=<key>` that space's tiles alone |
+| `GET /api/portal/extensions` | admin, addon | every slot row; an addon its own |
+| `POST /api/portal/apps`, `/spaces`, `/tiles` | admin | adds a row; a key that is there is refused with 409 |
+| `POST /api/portal/extensions` | admin, addon | an admin adds a row, 409 for a key that is there; an addon writes its own row by its key, whole |
+| `PATCH /api/portal/apps/{key}`, `/spaces/{key}`, `/tiles/{key}`, `/extensions/{key}` | admin; an addon its own slot rows | changes only the fields the body holds; a field left out or `null` is kept, one given empty is emptied; 404 for a key that isn't there |
+| `DELETE` of the same | as `PATCH` | removes the row |
+| `GET /api/portal/notices` | admin | each addon's notices, counted; `?addon=` one addon's |
+
+`zae` has no `slots add`, and `slots set` takes no address: the specification names the
+flag `--url` for it, which `zae` takes the instance's address with.
+
 ## people
 
 one account per person. an admin adds the people who use the server in the **people**

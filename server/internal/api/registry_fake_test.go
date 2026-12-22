@@ -163,6 +163,82 @@ func (f *fakeAddonStore) UpsertExtension(_ context.Context, e model.Extension) e
 	return nil
 }
 
+// The inserts and the changes of one row, as the store makes them (H.C20).
+
+func (f *fakeAddonStore) InsertApp(ctx context.Context, app model.App) error {
+	if _, ok := f.apps[app.Key]; ok {
+		return store.ErrExists
+	}
+	return f.UpsertApp(ctx, app)
+}
+
+func (f *fakeAddonStore) PatchApp(ctx context.Context, key string, change func(*model.App) error) error {
+	app, ok := f.apps[key]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if err := change(&app); err != nil {
+		return err
+	}
+	return f.UpsertApp(ctx, app)
+}
+
+func (f *fakeAddonStore) InsertSpace(ctx context.Context, sp model.Space) error {
+	if _, ok := f.spaces[sp.Key]; ok {
+		return store.ErrExists
+	}
+	return f.UpsertSpace(ctx, sp)
+}
+
+func (f *fakeAddonStore) PatchSpace(ctx context.Context, key string, change func(*model.Space) error) error {
+	sp, ok := f.spaces[key]
+	if !ok {
+		return store.ErrNotFound
+	}
+	sp.Audience = nil
+	if err := change(&sp); err != nil {
+		return err
+	}
+	return f.UpsertSpace(ctx, sp)
+}
+
+func (f *fakeAddonStore) InsertTile(ctx context.Context, t model.Tile) error {
+	if _, ok := f.tiles[t.Key]; ok {
+		return store.ErrExists
+	}
+	return f.UpsertTile(ctx, t)
+}
+
+func (f *fakeAddonStore) PatchTile(ctx context.Context, key string, change func(*model.Tile) error) error {
+	t, ok := f.tiles[key]
+	if !ok {
+		return store.ErrNotFound
+	}
+	t.Audience = nil
+	if err := change(&t); err != nil {
+		return err
+	}
+	return f.UpsertTile(ctx, t)
+}
+
+func (f *fakeAddonStore) InsertExtension(ctx context.Context, e model.Extension) error {
+	if _, ok := f.extensions[e.Key]; ok {
+		return store.ErrExists
+	}
+	return f.UpsertExtension(ctx, e)
+}
+
+func (f *fakeAddonStore) PatchExtension(ctx context.Context, key string, change func(*model.Extension) error) error {
+	e, ok := f.extensions[key]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if err := change(&e); err != nil {
+		return err
+	}
+	return f.UpsertExtension(ctx, e)
+}
+
 func (f *fakeAddonStore) DeleteExtension(_ context.Context, key string) error {
 	if _, ok := f.extensions[key]; !ok {
 		return store.ErrNotFound
