@@ -2,14 +2,16 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/people"
 )
 
-// The words of a person's limits where portal-api writes them for zae
-// (P.C17): a declared command can't count a list or join values into one. They
-// are the people page's (src/lib/peopleWords.ts).
+// The words of a person's limits (P.C17) and of their second factor (P.C18)
+// where portal-api writes them for zae: a declared command can't count a list,
+// join values into one or name each of a list. They are the people page's
+// (src/lib/peopleWords.ts).
 
 // qualityWords name the highest qualities.
 var qualityWords = map[int]string{2160: "Ultra (2160p)", 1080: "High (1080p)", 720: "Medium (720p)", 480: "Low (480p)"}
@@ -19,6 +21,32 @@ func countWords(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// factorWords name the kinds of a second factor. A security key is one of the
+// kinds a passkey is kept as.
+var factorWords = map[string]string{
+	"otp": "authenticator app", "webauthn": "passkey", "webauthn-passwordless": "passkey",
+	"recovery-authn-codes": "recovery codes",
+}
+
+// secondFactorText is the second factor's value on the security tab: which
+// kinds are set, each named once; "on" for a kind without a word, "off" for
+// none.
+func secondFactorText(f people.SecondFactor) string {
+	if !f.Set {
+		return "off"
+	}
+	var out []string
+	for _, kind := range f.Kinds {
+		if w := factorWords[kind]; w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	if len(out) == 0 {
+		return "on"
+	}
+	return strings.Join(out, ", ")
 }
 
 // librariesText is a person's libraries as the question of `people set`
