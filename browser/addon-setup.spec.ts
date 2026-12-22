@@ -8,6 +8,8 @@ const SETTINGS = '/?view=shell&at=%2Fspaces%2Fsettings';
 const main = (page: Page) => page.getByRole('main');
 const addons = (page: Page) => main(page).getByRole('region', { name: 'addons', exact: true });
 const tile = (page: Page) => addons(page).locator('.nc-tile');
+// The toggle of an addon's row, named by the addon.
+const toggle = (page: Page, addon: string) => page.getByRole('button', { name: `details: ${addon}`, exact: true });
 const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));
 
 const reports = (...states: string[]) => ({
@@ -61,8 +63,8 @@ test('H.C17 the search finds the tile by what it says', async ({ page }) => {
 test('H.C17 the tile opens the addon\'s setup checklist at its own address, where configure leads into the addon', async ({ page }) => {
   await page.goto(SETTINGS);
   await tile(page).click();
-  await expect(page.getByRole('button', { name: 'collapse example' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'expand legacy' })).toBeVisible();
+  await expect(toggle(page, 'Example')).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle(page, 'legacy')).toHaveAttribute('aria-expanded', 'false');
   // The checklist itself is in view, not only the row it is in.
   await expect(main(page).getByText('what processes the queue')).toBeInViewport();
   await expect(main(page).getByRole('button', { name: 'configure' }).first()).toBeInViewport();
@@ -73,7 +75,7 @@ test('H.C17 the tile opens the addon\'s setup checklist at its own address, wher
 test('H.C17 the address alone opens the checklist, and the row can be closed', async ({ page }) => {
   await page.goto('/?view=shell&at=%2Fsettings%2Faddons%2Fexample');
   await expect(main(page).getByText('no worker is configured <b>yet</b>')).toBeVisible();
-  await page.getByRole('button', { name: 'collapse example' }).click();
+  await toggle(page, 'Example').click();
   await expect(main(page).getByText('no worker is configured <b>yet</b>')).toHaveCount(0);
 });
 
@@ -92,11 +94,11 @@ for (const [who, query] of [
   });
 }
 
-test('H.C17 on a phone the address shows the checklist with configure in view, the table at its start', async ({ page }) => {
+test('H.C17 on a phone the address shows the checklist with configure in view, nothing to scroll sideways', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto('/?view=shell&at=%2Fsettings%2Faddons%2Fexample');
   await expect(main(page).getByRole('button', { name: 'configure' }).first()).toBeInViewport({ ratio: 1 });
-  expect(await main(page).locator('.set__addons').evaluate((el) => el.scrollLeft)).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
 test('H.C17 someone who is no admin is taken home from a checklist\'s address, and no addon is asked', async ({ page }) => {
@@ -104,13 +106,13 @@ test('H.C17 someone who is no admin is taken home from a checklist\'s address, a
   page.on('request', (r) => r.url().includes('/api/setup') && asked.push(r.url()));
   await page.goto('/?view=app&at=%2Fsettings%2Faddons%2Fexample&me=viewer');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('apps');
-  await expect(page.getByRole('button', { name: /(expand|collapse) example/ })).toHaveCount(0);
+  await expect(toggle(page, 'Example')).toHaveCount(0);
   expect(asked).toEqual([]);
 });
 
 test('H.C17 the address of an addon that isn\'t installed shows the list, every row closed', async ({ page }) => {
   await page.goto('/?view=shell&at=%2Fsettings%2Faddons%2Fnothing');
-  await expect(page.getByRole('button', { name: 'expand example' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'expand legacy' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^collapse / })).toHaveCount(0);
+  await expect(toggle(page, 'Example')).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle(page, 'legacy')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: /^details: /, expanded: true })).toHaveCount(0);
 });

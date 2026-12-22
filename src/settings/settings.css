@@ -247,17 +247,6 @@
 .set__detail-body {
   container-type: inline-size;
 }
-@container (max-width: 34rem) {
-  .set__adds {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .set__adds--switched {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .set__adds--switched > :first-child {
-    grid-column: 1 / -1;
-  }
-}
 /* Narrow, the words of a line stand under what heads it and its button or
    switch. */
 @container (max-width: 34rem) {
