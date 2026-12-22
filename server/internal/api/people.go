@@ -462,7 +462,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		ch.MaxRating = &n
 	}
 	if ch.RightsChange, err = body.change(); err == nil {
-		err = a.knownLibraries(r, ch.Libraries)
+		ch.Unlisted, err = a.unlistedLibraries(r, ch.Libraries)
 	}
 	// A body that names no value changes nothing, and is not answered as a
 	// change made: `zae portal people set` with none given sends ifRole alone.

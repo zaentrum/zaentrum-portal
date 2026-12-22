@@ -21,8 +21,9 @@ import (
 // GET /people carries each person's libraries, downloads, maxHeight and
 // maxStreams beside their cap, and the catalog's libraries; PATCH /people/{id}
 // takes the four. package people has the rules and writes them; here a
-// request is read, and a library's id is held to the ones the catalog names,
-// asked with the admin's own sign-in.
+// request is read, and the catalog is asked, with the admin's own sign-in,
+// which libraries it names: an id it does not is taken only where the account
+// holds it already.
 
 // librariesAPI is katalog-manager as the people routes ask it.
 type librariesAPI interface {
@@ -65,22 +66,25 @@ func (a *API) listedLibraries(r *http.Request) []katalog.Library {
 	return nonNil(list)
 }
 
-// knownLibraries refuses an id the catalog does not name. Nothing is asked
-// where no id is given.
-func (a *API) knownLibraries(r *http.Request, ids *[]string) error {
+// unlistedLibraries are the ids of a change that the catalog does not name,
+// which package people takes only where the account holds them already.
+// Nothing is asked where no id is given; an error where the catalog does not
+// say.
+func (a *API) unlistedLibraries(r *http.Request, ids *[]string) ([]string, error) {
 	if ids == nil || len(*ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	list, err := a.catalogLibraries(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var unlisted []string
 	for _, id := range *ids {
 		if !slices.ContainsFunc(list, func(l katalog.Library) bool { return l.ID == id }) {
-			return people.NoSuchLibrary()
+			unlisted = append(unlisted, id)
 		}
 	}
-	return nil
+	return unlisted, nil
 }
 
 // rightsBody is the rights as PATCH /people/{id} takes them. Each is kept raw,

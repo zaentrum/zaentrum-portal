@@ -51,7 +51,12 @@ type Limit struct{ N *int }
 // RightsChange is what a PATCH changes of the rights; nil leaves one as it is.
 type RightsChange struct {
 	// Libraries points at the ids, or at a nil list for every library.
-	Libraries  *[]string
+	Libraries *[]string
+	// Unlisted are the ids among Libraries that the catalog does not name. The
+	// change is refused unless the account holds each of them already: a
+	// library that was deleted stays on an account through a change of the
+	// others, and is never newly given.
+	Unlisted   []string
 	Downloads  *bool
 	MaxHeight  *Limit
 	MaxStreams *Limit

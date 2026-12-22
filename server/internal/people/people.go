@@ -681,6 +681,13 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	if a.keycloakAdmin() {
 		return Person{}, keycloakManaged(p)
 	}
+	// An id the catalog does not name is kept, not given: on the account as it
+	// was read just now.
+	for _, id := range ch.Unlisted {
+		if !slices.Contains(a.user.Values(LibrariesAttribute), id) {
+			return Person{}, NoSuchLibrary()
+		}
+	}
 	name := p.DisplayName
 	if ch.DisplayName != nil {
 		if name, err = CleanName(*ch.DisplayName); err != nil {
