@@ -987,6 +987,9 @@ async function servePeople(req, res, pathname) {
   }
   if (req.method === 'PATCH') {
     const b = (await readBody(req)) ?? {};
+    if (b.ifRole && b.ifRole !== p.role) {
+      return json(res, 409, { error: 'role_changed', values: { name: p.displayName }, message: `The role of ${p.displayName} has changed. Nothing was saved.` }), true;
+    }
     const role = b.role ?? p.role;
     const enabled = b.enabled ?? p.enabled;
     const next = {};

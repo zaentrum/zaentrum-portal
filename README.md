@@ -61,7 +61,7 @@ identity provider people live there: the page says so and links to it.
 |---|---|---|
 | `GET /api/portal/people` | admin | everyone (the platform's own accounts aside): `email` (none for an address at the placeholder domain `zaentrum.local`), role, rating cap, enabled, created, their newest invite's state — never its token; `limits` and `librariesText`, what limits them in words, as `zae` prints it; `mode` bundled, external (`manageUrl`) or unavailable (`note`). `?role=admin\|user` and `?status=enabled\|disabled` narrow the list (400 for another value) |
 | `POST /api/portal/people` | admin | `{username, displayName, email, role, maxRating, sendInvite}`: an enabled account with no password and the address, if one is given, `zaentrum-user` (+ `zaentrum-admin`); answers the person and their invite link, once, and with `sendInvite` true `mail`: `sent`, `not-set-up`, `no-address` or `failed`, with `mailError` when it failed |
-| `PATCH /api/portal/people/{id}` | admin | `displayName`, `email` (empty: the address removed), `role`, `maxRating` (`null`: no cap), `enabled`; switched off, the open invite is revoked; `onlyLibraries` is `libraries` as `zae` sends it, an empty list for every library |
+| `PATCH /api/portal/people/{id}` | admin | `displayName`, `email` (empty: the address removed), `role`, `maxRating` (`null`: no cap), `enabled`; switched off, the open invite is revoked; `onlyLibraries` is `libraries` as `zae` sends it, an empty list for every library. with `ifRole` (`admin` or `user`, the role the caller acted on), nothing is written where the person has another by now: `409` `role_changed` |
 | `DELETE /api/portal/people/{id}` | admin | chino-api deletes the person's data first, then the account goes, then their invites; where the account's deletion fails, chino-api's deletion is undone (see below) |
 | `POST /api/portal/people/{id}/invite` | admin | `{send}`, the body optional: a new link, and older ones stop working; with `send` true, `mail` and `mailError` as for `POST /api/portal/people`, and `email`, the person's address, where they have one |
 | `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has |
@@ -114,6 +114,7 @@ or `cluster_unexpected_answer` with the cluster's words in `detail`.
 | `address_unsupported` | 400 | `POST`, `PATCH` | `email` has accented or non-Latin letters |
 | `address_placeholder` | 400 | `POST`, `PATCH` | `email` is at the placeholder domain `zaentrum.local` |
 | `address_taken` | 409 | `POST`, `PATCH` | another account has the address |
+| `role_changed` | 409 | `PATCH` | the person has another role than `ifRole`; nothing is written |
 
 a refusal with a code is as the mail routes' are; the people routes' other refusals are
 their sentence as plain text.

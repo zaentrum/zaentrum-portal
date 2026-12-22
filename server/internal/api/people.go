@@ -407,7 +407,9 @@ func ratingNote(n *int) string {
 // patchPerson handles PATCH /people/{id} {displayName, email, role,
 // maxRating, libraries (or onlyLibraries), downloads, maxHeight, maxStreams, enabled}: what is
 // sent changes, an empty email removes the address, null removes the cap or
-// another limit. Nothing else of the account can be named. Each change, made,
+// another limit. With ifRole, admin or user, the change holds only while the
+// person has that role: else nothing is written and the answer is 409
+// role_changed. Nothing else of the account can be named. Each change, made,
 // refused or stopped part way, is logged (rights.go).
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
@@ -420,6 +422,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		Role        *string         `json:"role"`
 		MaxRating   json.RawMessage `json:"maxRating"`
 		Enabled     *bool           `json:"enabled"`
+		IfRole      *string         `json:"ifRole"`
 		rightsBody
 	}
 	// Who is named is looked up first, so that what is logged of a change
@@ -434,7 +437,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		logRefusal(r, id, "a body that is not taken")
 		return
 	}
-	ch := people.Change{DisplayName: body.DisplayName, Role: body.Role, Enabled: body.Enabled}
+	ch := people.Change{DisplayName: body.DisplayName, Role: body.Role, Enabled: body.Enabled, IfRole: body.IfRole}
 	if body.Email != nil {
 		email, refused := personAddress(*body.Email)
 		if refused.Error != "" {
@@ -966,10 +969,14 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	var kcFailed *keycloak.Failed
 	var notKept *people.NotKept
 	var unfinished *people.Unfinished
+	var roleChanged *people.RoleChanged
 	switch {
 	// First: its cause is one of the errors below, its answer is not theirs.
 	case errors.As(err, &unfinished):
 		http.Error(w, unfinishedWords(unfinished), http.StatusBadGateway)
+	case errors.As(err, &roleChanged):
+		refuse(w, http.StatusConflict, refusal{Error: "role_changed", Values: map[string]any{"name": roleChanged.Name},
+			Message: "The role of " + roleChanged.Name + " has changed. Nothing was saved."})
 	case errors.Is(err, errNotGone):
 		http.Error(w, "Accounts cannot be deleted right now. Try again in a few minutes.", http.StatusServiceUnavailable)
 	case errors.Is(err, people.ErrBusy):

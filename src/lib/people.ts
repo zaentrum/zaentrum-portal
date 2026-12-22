@@ -360,6 +360,35 @@ export interface Patch {
   downloads?: boolean;
   maxHeight?: number | null;
   maxStreams?: number | null;
+  // The role the page acted on: where the person has another by now,
+  // portal-api writes nothing.
+  ifRole?: Role;
+}
+
+// accountSave is what saving the account tab sends: what was typed, and for an
+// admin who stays one the removal of what the account still holds of limits.
+// busy says that another save of this person is under way, which may make them
+// a user, who keeps their limits: then nothing is taken off that was not typed,
+// and null says that there is nothing to send until that save is answered.
+export function accountSave(p: Person, d: Partial<AccountDraft>, busy: boolean, leftOut: readonly LimitName[] = NOT_HELD_YET): Patch | null {
+  const typed = accountPatch(p, d);
+  const clears = (typed.role ?? p.role) === 'admin' ? adminClears(p, leftOut) : {};
+  return saveOf(p, typed, clears, busy);
+}
+
+// rightsSave is the same for the rights tab, whose fields are off for an admin
+// and for an account of the identity provider's.
+export function rightsSave(p: Person, d: Partial<RightsDraft>, off: boolean, busy: boolean, leftOut: readonly LimitName[] = NOT_HELD_YET): Patch | null {
+  return off ? saveOf(p, {}, adminClears(p, leftOut), busy) : saveOf(p, rightsPatch(p, d), {}, busy);
+}
+
+// saveOf joins what was typed with the removals nobody typed. With such a
+// removal, or a change of the role, goes the role it was decided for.
+function saveOf(p: Person, typed: Patch, clears: Patch, busy: boolean): Patch | null {
+  const taken = busy ? {} : clears;
+  if (busy && Object.keys(typed).length === 0 && Object.keys(clears).length > 0) return null;
+  const conditional = typed.role !== undefined || Object.keys(taken).length > 0;
+  return { ...taken, ...typed, ...(conditional ? { ifRole: p.role } : {}) };
 }
 
 // adminClears is what a save takes off an admin's account. An admin has no

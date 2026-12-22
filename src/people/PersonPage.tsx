@@ -7,10 +7,9 @@ import { usePortalApi } from '../lib/api';
 import type { Confirmation } from '../lib/confirm';
 import {
   accountOf,
-  accountPatch,
+  accountSave,
   accountTrim,
   accountUnsaved,
-  adminClears,
   deleteQuestion,
   errorText,
   inviteQuestion,
@@ -20,7 +19,7 @@ import {
   offReason,
   ratingOf,
   rightsOf,
-  rightsPatch,
+  rightsSave,
   rightsTrim,
   rightsUnsaved,
   stillOver,
@@ -238,8 +237,11 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
       />
       <div role="tabpanel" aria-label={personWords[tab]} className="ppl-panel">
         {/* Choosing admin empties the rights at once. */}
-        {tab === 'account' && <AccountForm p={p} form={account} onAdmin={rights.clear} />}
-        {tab === 'rights' && <RightsForm p={p} libraries={doc.libraries} form={rights} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />}
+        {/* Each form is told of a save of the other that is under way. */}
+        {tab === 'account' && <AccountForm p={p} form={account} busy={!!rights.sent} onAdmin={rights.clear} />}
+        {tab === 'rights' && (
+          <RightsForm p={p} libraries={doc.libraries} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
+        )}
         {tab === 'security' && (
           <section aria-labelledby={`${ids}-password`} className="ppl-section">
             <h2 id={`${ids}-password`} className="ppl-section__title">
@@ -350,9 +352,12 @@ function Footer({ unsaved, saving, onCancel }: { unsaved: boolean; saving: boole
   );
 }
 
-function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; onAdmin: () => void }) {
+function AccountForm({ p, form, busy, onAdmin }: { p: Person; form: Form<'account'>; busy: boolean; onAdmin: () => void }) {
   const off = p.managed === 'keycloak';
   const leftOut = useLeftOut();
+  const body = () => (off ? {} : accountSave(p, form.draft, busy, leftOut));
+  // Nothing to send until the other tab's save is answered: the button waits.
+  const held = body() === null;
   const values = { ...accountOf(p), ...form.draft };
   const problem = form.tried ? nameProblem(values.displayName) : null;
   const name = useRef<HTMLInputElement>(null);
@@ -365,9 +370,8 @@ function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; o
       name.current?.focus();
       return;
     }
-    // An admin who stays one loses what the account still holds of limits.
-    const clears = values.role === 'admin' ? adminClears(p, leftOut) : {};
-    void form.run(off ? {} : { ...clears, ...accountPatch(p, form.draft) });
+    const sends = body();
+    if (sends) void form.run(sends);
   }
 
   return (
@@ -401,7 +405,7 @@ function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; o
           ]}
         />
       </Field>
-      <Footer unsaved={accountUnsaved(p, form.draft)} saving={!!form.sent} onCancel={form.clear} />
+      <Footer unsaved={accountUnsaved(p, form.draft)} saving={!!form.sent || held} onCancel={form.clear} />
     </form>
   );
 }
@@ -409,7 +413,7 @@ function AccountForm({ p, form, onAdmin }: { p: Person; form: Form<'account'>; o
 const HEIGHTS = [2160, 1080, 720, 480];
 const STREAMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; libraries: Library[] | null; form: Form<'rights'>; choosingAdmin: boolean }) {
+function RightsForm({ p, libraries, form, busy, choosingAdmin }: { p: Person; libraries: Library[] | null; form: Form<'rights'>; busy: boolean; choosingAdmin: boolean }) {
   const ids = useId();
   const auth = useAuth();
   // A limit nothing holds a person to has no field, so it is never drafted and
@@ -421,6 +425,9 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
   // Fields that are off show what is kept, not what was typed before: for an
   // admin, what the account still holds. An admin being made has none of it.
   const values = choosingAdmin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
+  const body = () => rightsSave(p, form.draft, off, busy, leftOut);
+  // Nothing to send until the other tab's save is answered: the button waits.
+  const held = body() === null;
   const problem = form.tried && !off ? ratingOf(values.maxRating).problem : null;
   const rating = useRef<HTMLInputElement>(null);
 
@@ -439,7 +446,8 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
       rating.current?.focus();
       return;
     }
-    void form.run(off ? adminClears(p, leftOut) : rightsPatch(p, form.draft));
+    const sends = body();
+    if (sends) void form.run(sends);
   }
   // A cap typed another way, "06" for 6, is no change.
   function leftRating() {
@@ -497,7 +505,7 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
         </Field>
       )}
       <p className="ppl-hinttext">{rightsWords.change(tokenMinutes(auth.user?.access_token))}</p>
-      <Footer unsaved={!off && rightsUnsaved(p, form.draft)} saving={!!form.sent} onCancel={form.clear} />
+      <Footer unsaved={!off && rightsUnsaved(p, form.draft)} saving={!!form.sent || held} onCancel={form.clear} />
     </form>
   );
 }

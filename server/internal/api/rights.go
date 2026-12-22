@@ -210,7 +210,10 @@ func refusalReason(err error) string {
 	var inv *people.Invalid
 	var kcInvalid *keycloak.Invalid
 	var notKept *people.NotKept
+	var roleChanged *people.RoleChanged
 	switch {
+	case errors.As(err, &roleChanged):
+		return "their role has changed"
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, keycloak.ErrNotFound):
 		return "no such person"
 	case errors.As(err, &refused):

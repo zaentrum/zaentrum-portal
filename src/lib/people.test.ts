@@ -24,6 +24,8 @@ import {
   limitsOf,
   NOT_HELD_YET,
   adminClears,
+  accountSave,
+  rightsSave,
   nameProblem,
   offReason,
   passwordProblem,
@@ -78,6 +80,32 @@ test('P.C3 a save takes an admin’s limits off where one is shown', () => {
   assert.deepEqual(adminClears(person({ role: 'admin' }), []), {});
   assert.deepEqual(adminClears(limited({ role: 'admin', managed: 'keycloak' }), []), {});
   assert.deepEqual(adminClears(person({ role: 'admin', downloads: false }), ['downloads']), {}, 'what is not shown is left as it is');
+});
+
+test('P.C3 a save says which role it acted on wherever it takes something off untyped or changes the role', () => {
+  const admin = limited({ role: 'admin' });
+  const off = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
+  assert.deepEqual(accountSave(admin, {}, false, []), { ...off, ifRole: 'admin' });
+  assert.deepEqual(rightsSave(admin, {}, true, false, []), { ...off, ifRole: 'admin' });
+  assert.deepEqual(accountSave(admin, { role: 'user' }, false, []), { role: 'user', ifRole: 'admin' });
+  assert.deepEqual(accountSave(limited(), { role: 'admin' }, false, []), { role: 'admin', ...off, ifRole: 'user' });
+  // Nothing taken off that was not typed, and the same role: no condition.
+  assert.deepEqual(accountSave(limited(), { displayName: 'Ada K' }, false, []), { displayName: 'Ada K' });
+  assert.deepEqual(accountSave(person({ role: 'admin' }), { displayName: 'Ada K' }, false, []), { displayName: 'Ada K' });
+  assert.deepEqual(rightsSave(limited(), { maxRating: '' }, false, false, []), { maxRating: null });
+});
+
+test('P.C3 while another save of the person runs, nothing is taken off that was not typed', () => {
+  const admin = limited({ role: 'admin' });
+  // Nothing is left to send: the save waits.
+  assert.equal(accountSave(admin, {}, true, []), null);
+  assert.equal(rightsSave(admin, {}, true, true, []), null);
+  // What was typed goes, without the removals.
+  assert.deepEqual(accountSave(admin, { displayName: 'Ada K' }, true, []), { displayName: 'Ada K' });
+  assert.deepEqual(accountSave(admin, { role: 'user' }, true, []), { role: 'user', ifRole: 'admin' });
+  // And where there is nothing to take off, a save is as at any other time.
+  assert.deepEqual(accountSave(limited(), {}, true, []), {});
+  assert.deepEqual(rightsSave(limited(), { maxRating: '6' }, false, true, []), { maxRating: 6 });
 });
 
 test('P.C6 the highest quality is offered', () => {

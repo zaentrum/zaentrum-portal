@@ -627,8 +627,16 @@ type Change struct {
 	MaxRating   *int
 	ClearRating bool
 	Enabled     *bool
+	// IfRole, where it is set, is the role the change was made for: of a
+	// person who has another by now, nothing is written.
+	IfRole *string
 	RightsChange
 }
+
+// RoleChanged is a change that was made for a role the person no longer has.
+type RoleChanged struct{ Name string }
+
+func (e *RoleChanged) Error() string { return "the role of " + e.Name + " has changed" }
 
 // Update changes a person, as caller (the subject of the admin's token).
 func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Person, error) {
@@ -649,6 +657,16 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	// From here on the account is named by the id the identity provider
 	// answered, not as the request spelled it: the rules compare it.
 	id = p.ID
+	// Before anything else, and on the account as it was read just now, alone:
+	// what was decided for another role is not written in part either.
+	if ch.IfRole != nil {
+		if err := CheckRole(*ch.IfRole); err != nil {
+			return Person{}, err
+		}
+		if p.Role != *ch.IfRole {
+			return Person{}, &RoleChanged{Name: p.DisplayName}
+		}
+	}
 	if a.keycloakAdmin() {
 		return Person{}, keycloakManaged(p)
 	}

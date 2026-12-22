@@ -366,7 +366,7 @@ test('P.C3 a change that stopped part way shows what stands now and is sent agai
   await expect(toast(page, 'Changes saved')).toBeVisible();
   await expect(page.getByRole('tabpanel').getByRole('alert')).toHaveCount(0);
   await expect(unsaved(page)).toHaveCount(0);
-  expect(sent).toEqual([{ role: 'admin', maxRating: null }, { maxRating: null }]);
+  expect(sent).toEqual([{ role: 'admin', maxRating: null, ifRole: 'user' }, { maxRating: null, ifRole: 'admin' }]);
 });
 
 // An admin who still holds what limited them: a promotion that stopped part
@@ -394,7 +394,7 @@ test('P.C3 an admin who still holds a limit: the list and the rights tab say wha
   await expect(toast(page, 'Changes saved')).toBeVisible();
   await expect(field(page, 'Rating cap')).toHaveValue('');
   await expect(field(page, 'Highest quality')).toHaveValue('');
-  expect(sent).toEqual([{ maxRating: null, maxHeight: null }]);
+  expect(sent).toEqual([{ maxRating: null, maxHeight: null, ifRole: 'admin' }]);
   await views(page).click();
   await expect(row(page, 'Dora').getByRole('gridcell').nth(2)).toHaveText('none');
 });
@@ -408,14 +408,14 @@ test('P.C3 save on the account tab clears an admin’s limit too; a demotion kee
   await page.goto(at(dora));
   await save(page).click();
   await expect(toast(page, 'Changes saved')).toBeVisible();
-  expect(sent).toEqual([{ maxRating: null, downloads: true }]);
+  expect(sent).toEqual([{ maxRating: null, downloads: true, ifRole: 'admin' }]);
 
   sent.length = 0;
   await page.goto(at(eli));
   await field(page, 'Role').selectOption('user');
   await save(page).click();
   await expect(toast(page, 'Changes saved')).toBeVisible();
-  expect(sent).toEqual([{ role: 'user' }]);
+  expect(sent).toEqual([{ role: 'user', ifRole: 'admin' }]);
   await tab(page, 'rights').click();
   await expect(field(page, 'Rating cap')).toHaveValue('6');
 
@@ -1241,4 +1241,65 @@ test('P.C6 highest quality is offered: the field in the chapter’s words, the l
   await expect(row(page, 'Ada').getByRole('gridcell').nth(2)).toHaveText('Medium (720p)');
   await page.goto(`${console_}&people=external`);
   await expect(page.locator('.ppl-claims li')).toHaveText(['max_rating, an age', 'max_height, 480, 720, 1080 or 2160']);
+});
+
+// ─── a page read before the person's role changed ───────────────────────────
+
+const personNow = async (request: APIRequestContext, mock: string, id: string) =>
+  (await (await request.get(`${mock}/api/portal/people`)).json()).people.find((p: { id: string }) => p.id === id);
+// The save of the tab shown, whatever it is called while it waits.
+const saveOfTab = (page: Page) => page.getByRole('tabpanel').locator('button[type="submit"]');
+
+test('P.C3 a save from a page read before the person stopped being an admin takes no limit off', async ({ page, request, mock }) => {
+  const changed = (name: string) => `The role of ${name} has changed. Nothing was saved.`;
+  const dora = await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12 });
+  const eli = await stoppedPromotion(request, mock, 'eli', 'Eli', { maxRating: 6 });
+  const demote = (id: string) => request.patch(`${mock}/api/portal/people/${id}`, { data: { role: 'user' } });
+  const sent = patches(page);
+
+  // Nothing typed, from the rights tab.
+  await page.goto(at(dora, '%3Ftab%3Drights'));
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+  await demote(dora);
+  await save(page).click();
+  await expect(panelAlert(page)).toContainText(changed('Dora'));
+  await expect(field(page, 'Rating cap')).toBeEnabled();
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+  expect(sent).toEqual([{ maxRating: null, ifRole: 'admin' }]);
+  expect(await personNow(request, mock, dora)).toMatchObject({ role: 'user', maxRating: 12 });
+
+  // A new name typed: it stays, and goes without the removal once the page is
+  // read anew.
+  sent.length = 0;
+  await page.goto(at(eli));
+  await expect(nameOf(page)).toHaveValue('Eli');
+  await demote(eli);
+  await nameOf(page).fill('Eli King');
+  await save(page).click();
+  await expect(panelAlert(page)).toContainText(changed('Eli'));
+  await expect(nameOf(page)).toHaveValue('Eli King');
+  await expect(unsaved(page)).toBeVisible();
+  await expect(page.locator('.ppl-head__facts')).toContainText('user');
+  expect(sent).toEqual([{ maxRating: null, displayName: 'Eli King', ifRole: 'admin' }]);
+  expect(await personNow(request, mock, eli)).toMatchObject({ role: 'user', maxRating: 6, displayName: 'Eli' });
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent[1]).toEqual({ displayName: 'Eli King' });
+  expect(await personNow(request, mock, eli)).toMatchObject({ role: 'user', maxRating: 6, displayName: 'Eli King' });
+});
+
+test('P.C3 while a demotion is being saved, the rights tab takes nothing off', async ({ page, request, mock }) => {
+  const id = await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12 });
+  const sent = patches(page);
+  await page.goto(at(id));
+  const release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  await field(page, 'Role').selectOption('user');
+  await save(page).click();
+  await tab(page, 'rights').click();
+  await expect(saveOfTab(page)).toBeDisabled();
+  await release();
+  await expect(field(page, 'Rating cap')).toBeEnabled();
+  await expect(saveOfTab(page)).toBeEnabled();
+  expect(sent).toEqual([{ role: 'user', ifRole: 'admin' }]);
+  expect(await personNow(request, mock, id)).toMatchObject({ role: 'user', maxRating: 12 });
 });
