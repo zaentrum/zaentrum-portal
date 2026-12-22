@@ -87,17 +87,23 @@ test('H.C15 a 401 with the sign-in service out of reach: the state for no connec
   await expect(page.getByRole('banner')).toBeVisible();
   expect(signedIn(said)).toHaveLength(1);
 
+  // A sign-in that failed leaves no mark behind: a reload signs in again,
+  // rather than read the 401 as a request the server doesn't accept.
+  await page.reload();
+  await expect.poll(() => signedIn(said)).toHaveLength(2);
+  await expect(page.getByText("Can't reach the server.", { exact: true })).toBeVisible();
+
   // Still out of reach: the sign-in is tried once more, and the state comes
   // back with the focus on try again.
   await tryAgain(page).click();
-  await expect.poll(() => signedIn(said)).toHaveLength(2);
+  await expect.poll(() => signedIn(said)).toHaveLength(3);
   await expect(title(page)).toBeVisible();
   await expect(tryAgain(page)).toBeFocused();
 
   // In reach again: try again signs in, and the page comes back.
   await page.evaluate(() => void (window.harnessSignIn = 'reachable'));
   await tryAgain(page).click();
-  await expect.poll(() => signedIn(said)).toHaveLength(3);
+  await expect.poll(() => signedIn(said)).toHaveLength(4);
 });
 
 test('H.C15 a 401 above a held answer with the sign-in service out of reach: the answer stays, with the banner for no connection', async ({ page, context }) => {
@@ -173,6 +179,34 @@ test('H.C15 the next good answer ends it in the same document too: a later 401 s
   status = 401;
   await toConsole(page);
   await home(page);
+  await expect.poll(() => signedIn(said)).toHaveLength(2);
+});
+
+// A good answer can come while a sign-in is still open, with no press of try
+// again before it: the next 401 starts a sign-in of its own.
+test('H.C15 a good answer while a sign-in is open ends it: a later 401 signs in again', async ({ page, context }) => {
+  const said = lines(context);
+  let status = 200;
+  await page.route(LAUNCHPAD, (route) => (status === 200 ? route.fallback() : route.fulfill({ status })));
+  await page.goto('/?view=shell&me=ops&notices=space&signin=away');
+  await expect(h1(page)).toHaveText('apps');
+  // A notice's link to a space the held answer doesn't have: the page asks
+  // again without being opened anew.
+  const askAgain = async () => {
+    const answered = page.waitForResponse((r) => r.url().endsWith('/api/portal/launchpad'));
+    await page.getByRole('button', { name: /^Notices/ }).click();
+    await page.getByText('A space of its own', { exact: true }).click();
+    await answered;
+    await expect(h1(page)).toHaveText('apps');
+  };
+
+  status = 401;
+  await askAgain();
+  await expect.poll(() => signedIn(said)).toHaveLength(1);
+  status = 200;
+  await askAgain();
+  status = 401;
+  await askAgain();
   await expect.poll(() => signedIn(said)).toHaveLength(2);
 });
 
