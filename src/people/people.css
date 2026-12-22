@@ -34,10 +34,20 @@
    room. */
 .ppl-badges .nc-badge,
 .ppl-who .nc-badge,
+.ppl-hint .nc-badge,
 .ppl .nc-btn {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* The same of the invite's badge, which stands in the hint it explains. */
+.ppl-hint,
+.ppl-hint .nc-tooltip__trigger {
+  max-width: 100%;
+  min-width: 0;
+}
+.ppl-hint .nc-badge__label {
+  min-width: 0;
 }
 .ppl-libraries .nc-multiselect {
   max-width: 100%;
@@ -86,6 +96,22 @@
 .ppl-table .ppl-name {
   min-width: min(11rem, 22vw);
 }
+/* The filter bar's search and selects are no wider than the console, where a
+   large text makes their least widths more than a small phone has. */
+.ppl .nc-filterbar__search {
+  min-width: min(11.25rem, 100%);
+}
+.ppl .nc-filterbar__facets,
+.ppl .nc-filterbar__facet {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.ppl .nc-filterbar__facet .nc-select {
+  min-width: min(8rem, 100%);
+  max-width: 100%;
+}
+
 /* A hint wraps, and takes no room while it is hidden. */
 .ppl .nc-tooltip__bubble {
   display: none;
@@ -178,6 +204,8 @@
 .ppl-head__name {
   margin: 0;
   overflow-wrap: anywhere;
+  /* Room for the letters, so that the focus ring is one rectangle. */
+  line-height: 1.3;
 }
 .ppl-head__facts,
 .ppl-head__actions {

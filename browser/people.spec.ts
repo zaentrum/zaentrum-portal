@@ -490,7 +490,10 @@ test('P.C3 loading: nothing for 0.4 seconds, then grey blocks; couldn’t load: 
     if (!fails) return route.fallback();
     return route.fulfill({ status: 500, body: 'something' });
   });
-  await page.clock.install();
+  // The clock stands still, and goes on only as far as it is told to: on a busy
+  // machine the page takes longer than the quiet time to be looked at.
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
   await page.goto(console_);
   await expect(h1(page)).toHaveText('people');
   await page.clock.runFor(300);
@@ -904,5 +907,27 @@ test('P.C3 at the largest text and right to left nothing runs sideways', async (
     await noSidewaysScroll(page);
     await page.evaluate(() => (document.documentElement.dir = 'rtl'));
     await noSidewaysScroll(page);
+  }
+  // The smallest phone: the console's own content. The design system's top bar
+  // is the shell's and is a few pixels wide of it here.
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const url of pages) {
+    await page.goto(`${url}${all}`);
+    await expect(h1(page).or(page.getByRole('main').first()).first()).toBeVisible();
+    await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+    const content = page.locator('.nc-applayout__content');
+    await expect(content).toBeVisible();
+    // By where each thing ends: a part that scrolls inside itself hides what it
+    // holds from the page's own width.
+    const out = await content.evaluate((c) =>
+      [...c.querySelectorAll<HTMLElement>('*')]
+        .filter((e) => {
+          const box = e.getBoundingClientRect();
+          return box.width > 0 && !e.closest('.nc-sr-only') && (box.right > window.innerWidth + 1 || box.left < -1);
+        })
+        .slice(0, 6)
+        .map((e) => `${e.tagName}.${e.getAttribute('class')} ${Math.round(e.getBoundingClientRect().right)}`),
+    );
+    expect.soft(out, url).toEqual([]);
   }
 });
