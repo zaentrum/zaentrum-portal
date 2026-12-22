@@ -14,8 +14,8 @@ import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
 import { resolveIcon } from './lib/icons';
 import { searchWords, wordsIn } from './lib/search';
-import { SETTINGS_TILES } from './lib/settingsTiles';
-import { HOME, barOf, hrefUnder, namesNoSpace, routeOf, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './lib/spaces';
+import { SETTINGS_TILES, type OwnTile } from './lib/settingsTiles';
+import { HOME, barOf, hrefUnder, namesNoSpace, partsOf, routeOf, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './lib/spaces';
 import { PRODUCT } from './lib/topBar';
 import { SetupCard } from './setup/SetupCard';
 import { useShellSearch } from './shell/search';
@@ -200,24 +200,33 @@ export function Launchpad({
 
       {/* One space: the design system's home page, with the space's name as
           its title, the page's main heading, and no search box of its own:
-          the search is the top bar's. While it holds words, every space's
-          tiles, each space a tile group under its name, in the bar's order;
-          the home page narrows them, says how many match and when none does.
-          It stays the same home page either way, so that what it says to a
-          screen reader is heard as the words change. */}
+          the search is the top bar's. A space whose tiles are of several
+          kinds, settings alone, has a tile group for each (H.C6). While it
+          holds words, every space's tiles, each space a tile group under its
+          name, in the bar's order; the home page narrows them, says how many
+          match and when none does. It stays the same home page either way, so
+          that what it says to a screen reader is heard as the words change. */}
       {spaces && space && (
         <Language words={searchWords}>
           <Portal ref={page} title={looking ? undefined : space.name} searchable={false} query={looking ? words : undefined}>
             {looking ? (
               spaces.map((s) => (
                 <TileGroup key={s.key} legend={s.name}>
-                  <SpaceTiles space={s} />
+                  <SpaceTiles own={s.own ? SETTINGS_TILES : []} tiles={s.tiles} />
                 </TileGroup>
               ))
             ) : (
-              <div className="lp__tiles">
-                <SpaceTiles space={space} />
-              </div>
+              partsOf(space).map((part) =>
+                part.name ? (
+                  <TileGroup key={part.name} legend={part.name}>
+                    <SpaceTiles own={part.own} tiles={part.tiles} />
+                  </TileGroup>
+                ) : (
+                  <div key="" className="lp__tiles">
+                    <SpaceTiles own={part.own} tiles={part.tiles} />
+                  </div>
+                ),
+              )
             )}
           </Portal>
         </Language>
@@ -278,10 +287,10 @@ function Spaces({ spaces, current, clearSearch }: { spaces: HomeSpace[]; current
   );
 }
 
-// A space's tiles. They are all of one kind, so they stand under the space's
-// title without a group's name. A badge or a status the registry answers for
-// a tile is drawn as it is: an admin wrote it there (H.C9).
-function SpaceTiles({ space }: { space: HomeSpace }) {
+// Tiles of a space: the portal's own, then the ones answered. A badge or a
+// status the registry answers for a tile is drawn as it is: an admin wrote it
+// there (H.C9).
+function SpaceTiles({ own, tiles }: { own: readonly OwnTile[]; tiles: HomeSpace['tiles'] }) {
   const navigate = useNavigate();
   // A tile that leads to a page inside the shell, as the settings space's
   // that the server answers do (H.C4), opens there as a route, without a
@@ -297,8 +306,8 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
   };
   return (
     <>
-      {space.own && <SettingsTiles />}
-      {space.tiles.map((t) => (
+      <SettingsTiles tiles={own} />
+      {tiles.map((t) => (
         <Tile
           key={t.key}
           variant="app"
@@ -322,11 +331,11 @@ function SpaceTiles({ space }: { space: HomeSpace }) {
 
 // The settings space's own tiles (lib/settingsTiles.ts), which open the
 // consoles inside the shell.
-function SettingsTiles() {
+function SettingsTiles({ tiles }: { tiles: readonly OwnTile[] }) {
   const nav = useNavigate();
   return (
     <>
-      {SETTINGS_TILES.map((t) => (
+      {tiles.map((t) => (
         <Tile key={t.key} variant="app" title={t.title} description={t.description} icon={t.icon} onClick={() => nav(t.route)} />
       ))}
     </>

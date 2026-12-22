@@ -66,7 +66,7 @@ test('H.C9 the settings space’s tiles, which the portal draws itself, have no 
     // No “admin”: only the people a tile is for see it. No square: the
     // portal checks no console's state. The tile is drawn with its name,
     // its description and its icon alone.
-    assert.deepEqual(Object.keys(tile).sort(), ['description', 'icon', 'key', 'route', 'title'], tile.title);
+    assert.deepEqual(Object.keys(tile).sort(), ['description', 'group', 'icon', 'key', 'route', 'title'], tile.title);
     const html = renderToStaticMarkup(createElement(Tile, { variant: 'app', title: tile.title, description: tile.description, icon: tile.icon, onClick: () => {} }));
     assert.doesNotMatch(html, /nc-tile__badge|nc-tile__status/, tile.title);
   }

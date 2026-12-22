@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -133,5 +134,48 @@ func TestHC4TheRegistryRefusesTheKeySettings(t *testing.T) {
 	}
 	if rec := e.do(adminPortal, http.MethodPost, "/api/portal/spaces", map[string]any{"key": "setting", "title": "setting"}); rec.Code != http.StatusOK {
 		t.Errorf("another key = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// H.C6: each console is answered in its group, platform or, the four that
+// look into the platform, diagnostics; a tile of the registry is in none.
+func TestHC6TheConsolesAreAnsweredInTheirGroups(t *testing.T) {
+	e := audienceEnv(t)
+	e.store.spaces["settings"] = model.Space{Key: "settings", Title: "my settings", Order: 5, Audience: []string{}}
+	e.store.tiles["chino.settings"] = model.Tile{Key: "chino.settings", AppKey: "chino", SpaceKey: "settings", Title: "mine", Enabled: true, Audience: []string{}}
+	rec := e.do(adminPortal, http.MethodGet, "/api/portal/launchpad", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("launchpad = %d %s", rec.Code, rec.Body)
+	}
+	// Read as the web reads it: the field's name on the wire is group.
+	var lp struct {
+		Spaces []struct {
+			Key   string
+			Tiles []map[string]any
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &lp); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, sp := range lp.Spaces {
+		for _, tl := range sp.Tiles {
+			group, has := tl["group"]
+			if sp.Key != "settings" {
+				if has {
+					t.Errorf("%s/%v is in the group %v", sp.Key, tl["title"], group)
+				}
+				continue
+			}
+			got = append(got, fmt.Sprintf("%v/%v", group, tl["title"]))
+		}
+	}
+	want := []string{
+		"platform/registry", "platform/people", "platform/operator", "platform/mail", "platform/alerts", "platform/backups", "platform/storage",
+		"diagnostics/logs", "diagnostics/events", "diagnostics/database", "diagnostics/export",
+		"<nil>/mine",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("settings' tiles by group are %v, want %v", got, want)
 	}
 }

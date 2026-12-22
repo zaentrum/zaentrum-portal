@@ -1252,7 +1252,7 @@ const registrySpaces = (roles) => ({
 });
 
 // The settings space as portal-api answers it to an admin of the portal's own
-// clients since H.C4: last, with the consoles, then the tiles of a
+// clients since H.C4: last, with the consoles in their groups (H.C6), then the tiles of a
 // registry space keyed settings. ?settings=old plays a portal-api from
 // before, which answers the registry's spaces alone.
 const SETTINGS_TILES = [
@@ -1270,6 +1270,7 @@ const SETTINGS_TILES = [
 ].map(([title, description, icon, href], i) => ({
   key: `settings.${title}`, title, description, icon, href, order: (i + 1) * 10,
   badge: '', badgeTone: '', status: '', external: false, open: 'inline', disabled: false,
+  group: ['logs', 'events', 'database', 'export'].includes(title) ? 'diagnostics' : 'platform',
 }));
 const settingsMode = (req) => /(?:^|;\s*)mock-settings=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
 const launchpad = (req) => {

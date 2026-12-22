@@ -29,7 +29,7 @@
   padding: 56px 24px 40px;
 }
 
-/* A space's tiles are of one kind, and stand under its title without a
+/* Tiles of one kind stand under the space's title without a
    group's name. The design system's tile group always has a name, so the
    home page lays them out itself, in the group's own grid: as many columns
    as fit at 14rem, 16px apart. */
