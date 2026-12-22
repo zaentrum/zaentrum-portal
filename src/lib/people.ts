@@ -382,13 +382,22 @@ export function rightsSave(p: Person, d: Partial<RightsDraft>, off: boolean, bus
   return off ? saveOf(p, {}, adminClears(p, leftOut), busy) : saveOf(p, rightsPatch(p, d), {}, busy);
 }
 
-// saveOf joins what was typed with the removals nobody typed. With such a
-// removal, or a change of the role, goes the role it was decided for.
+// The limits a change can name.
+const LIMIT_KEYS = ['maxRating', 'libraries', 'downloads', 'maxHeight', 'maxStreams'] as const;
+
+// saveOf joins what was typed with the removals nobody typed. An admin's limit
+// fields are off, so every limit in a change to an admin is such a removal:
+// while another save runs it waits, and it goes with the role it was decided
+// for, as a change of the role does.
 function saveOf(p: Person, typed: Patch, clears: Patch, busy: boolean): Patch | null {
-  const taken = busy ? {} : clears;
-  if (busy && Object.keys(typed).length === 0 && Object.keys(clears).length > 0) return null;
-  const conditional = typed.role !== undefined || Object.keys(taken).length > 0;
-  return { ...taken, ...typed, ...(conditional ? { ifRole: p.role } : {}) };
+  const body: Patch = { ...clears, ...typed };
+  const untyped = p.role === 'admin' ? LIMIT_KEYS.filter((key) => key in body) : [];
+  if (busy && untyped.length > 0) {
+    for (const key of untyped) delete body[key];
+    if (Object.keys(body).length === 0) return null;
+  }
+  const conditional = body.role !== undefined || (!busy && untyped.length > 0);
+  return { ...body, ...(conditional ? { ifRole: p.role } : {}) };
 }
 
 // adminClears is what a save takes off an admin's account. An admin has no

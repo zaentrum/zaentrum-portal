@@ -1341,6 +1341,22 @@ test('P.C3 that role is let go too where a later read of the list overtakes the 
   await expect(unsaved(page)).toHaveCount(0);
 });
 
+test('P.C3 while the rights tab takes a limit off, the account tab takes none off without its condition', async ({ page, request, mock }) => {
+  const id = await promotionStops(page, request, mock);
+  const sent = patches(page);
+  const release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  await tab(page, 'rights').click();
+  await save(page).click();
+  await tab(page, 'account').click();
+  await expect(saveOfTab(page)).toBeDisabled();
+  // A name typed meanwhile goes, alone.
+  await nameOf(page).fill('Dora King');
+  await saveOfTab(page).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent).toEqual([{ maxRating: null, ifRole: 'admin' }, { displayName: 'Dora King' }]);
+  await release();
+});
+
 test('P.C3 while a demotion is being saved, the rights tab takes nothing off', async ({ page, request, mock }) => {
   const id = await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12 });
   const sent = patches(page);

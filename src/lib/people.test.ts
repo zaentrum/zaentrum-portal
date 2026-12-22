@@ -95,6 +95,12 @@ test('P.C3 a save says which role it acted on wherever it takes something off un
   assert.deepEqual(rightsSave(limited(), { maxRating: '' }, false, false, []), { maxRating: null });
 });
 
+test('P.C3 on an admin’s page any limit a save takes off goes with the role the page acted on', () => {
+  // Only a limit that isn't shown is held: it goes with the role left to send.
+  const admin = limited({ role: 'admin', maxRating: null, downloads: true, maxHeight: null, maxStreams: null });
+  assert.deepEqual(accountSave(admin, { role: 'admin' }, false, ['libraries']), { libraries: null, ifRole: 'admin' });
+});
+
 test('P.C3 while another save of the person runs, nothing is taken off that was not typed', () => {
   const admin = limited({ role: 'admin' });
   // Nothing is left to send: the save waits.
@@ -103,6 +109,13 @@ test('P.C3 while another save of the person runs, nothing is taken off that was 
   // What was typed goes, without the removals.
   assert.deepEqual(accountSave(admin, { displayName: 'Ada K' }, true, []), { displayName: 'Ada K' });
   assert.deepEqual(accountSave(admin, { role: 'user' }, true, []), { role: 'user', ifRole: 'admin' });
+  // A role left to send by a change that stopped part way takes limits with it:
+  // those were not typed either.
+  assert.equal(accountSave(admin, { role: 'admin' }, true, []), null);
+  assert.deepEqual(accountSave(admin, { role: 'admin', displayName: 'Ada K' }, true, []), { displayName: 'Ada K' });
+  // A promotion goes with its removals, on the condition of the role.
+  const off = { maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null };
+  assert.deepEqual(accountSave(limited(), { role: 'admin' }, true, []), { role: 'admin', ...off, ifRole: 'user' });
   // And where there is nothing to take off, a save is as at any other time.
   assert.deepEqual(accountSave(limited(), {}, true, []), {});
   assert.deepEqual(rightsSave(limited(), { maxRating: '6' }, false, true, []), { maxRating: 6 });
