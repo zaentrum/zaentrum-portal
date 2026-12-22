@@ -66,10 +66,18 @@ test('H.C4 someone who is not an admin has no settings space, whatever portal-ap
 test('H.C4 a press on a console’s tile with ctrl or cmd held opens it in a new tab and leaves the shell where it was', async ({ page, context }) => {
   await page.goto('/?view=shell&at=%2Fspaces%2Fsettings');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
-  const opened = context.waitForEvent('page');
+  // The browser is asked for its tabs, not the test's driver for a new page: a
+  // tab that a press with a key opens loads without waiting for the driver, and
+  // one that was quicker than it is never handed to the test.
+  const browser = await context.browser()!.newBrowserCDPSession();
+  const tabs = async () => {
+    const { targetInfos } = await browser.send('Target.getTargets');
+    // A tab that has not loaded anything yet has no address.
+    return targetInfos.filter((t) => t.type === 'page').map((t) => (t.url ? new URL(t.url).pathname : '')).sort();
+  };
   await tile(page, 'logs').click({ modifiers: ['ControlOrMeta'] });
-  const tab = await opened;
-  await isAt(tab, '/portal/logs');
+  // The shell's own tab, at the harness's root, and the console's beside it.
+  await expect.poll(tabs).toEqual(['/', '/portal/logs']);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
   await expect(page.locator('.nc-topbar__app-name')).toHaveCount(0);
 });
