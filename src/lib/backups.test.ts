@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import {
   CRON,
   backupOutcome,
+  backupsWords,
   dateText,
   everyOf,
   firstRunText,
   followed,
   lastRestoreOf,
   madeText,
+  mayHaveRestored,
   mayRestore,
   problemOf,
   restoreDialogOf,
@@ -292,6 +294,45 @@ test('a restore is followed while the platform is away', () => {
   assert.equal(followed(REQUEST, { error: { status: 403 } }), 'ended');
   // Refused before anything stopped: nothing changed, the sign-in stands.
   assert.equal(followed(REQUEST, answer('Refused')), 'refused');
+});
+
+test('an answer that is none is read as still restoring', () => {
+  for (const none of [undefined, null]) {
+    assert.equal(followed(REQUEST, { doc: none as unknown as BackupsDoc }), 'restoring', String(none));
+    assert.equal(followed(REQUEST, { doc: none as unknown as BackupsDoc }, true), 'restoring', String(none));
+  }
+});
+
+test('after the platform was away, another restore that has ended says the followed one has', () => {
+  const other = (result: string, over: Partial<BackupsDoc> = {}) => ({ doc: doc({ restore: restore({ request: `${OLD}#other`, result }), ...over }) });
+  for (const result of ['Succeeded', 'Failed', 'Refused']) {
+    assert.equal(followed(REQUEST, other(result), true), 'ended', result);
+    // While it has answered all along, that is the restore before this one.
+    assert.equal(followed(REQUEST, other(result)), 'restoring', result);
+    // And so it is while this one still waits to be taken up.
+    assert.equal(followed(REQUEST, other(result, { restoreAsked: REQUEST }), true), 'restoring', result);
+  }
+  // Another that runs, or none at all, ends nothing.
+  for (const result of ['Stopping', 'Running']) assert.equal(followed(REQUEST, other(result), true), 'restoring', result);
+  assert.equal(followed(REQUEST, { doc: doc() }, true), 'restoring');
+  // An answer that is not the platform's document ends nothing either.
+  assert.equal(followed(REQUEST, { doc: { available: false, reason: 'no-operator' } }, true), 'restoring');
+});
+
+test('only a refusal by name says that no restore was asked for', () => {
+  const refused = (error: string) => Object.assign(new Error(JSON.stringify({ error, message: 'A sentence.' })), { status: 409 });
+  for (const error of ['restore_running', 'restore_name_mismatch', 'backups_write_refused', 'platform_read_forbidden']) {
+    assert.equal(mayHaveRestored(refused(error)), false, error);
+  }
+  // The answer was lost, something between answered, or portal-api says the
+  // cluster may have taken it.
+  assert.equal(mayHaveRestored(new TypeError('Failed to fetch')), true);
+  assert.equal(mayHaveRestored(new DOMException('timed out', 'TimeoutError')), true);
+  assert.equal(mayHaveRestored(Object.assign(new Error('<html>bad gateway</html>'), { status: 502 })), true);
+  assert.equal(mayHaveRestored(Object.assign(new Error('portal-api 502'), { status: 502 })), true);
+  assert.equal(mayHaveRestored(new SyntaxError('Unexpected token')), true);
+  assert.equal(mayHaveRestored(refused('cluster_unexpected_answer')), true);
+  assert.equal(backupsWords.details, 'details');
 });
 
 test('a backup now is said to be made only when a new one is there', () => {

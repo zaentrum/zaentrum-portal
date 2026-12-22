@@ -24,6 +24,9 @@ declare global {
     // harnessRenewFails plays the library's own silent renewal failing, as it
     // does while the sign-in service is down.
     harnessRenewFails?: () => void;
+    // harnessRenews plays one that succeeds: the access token is another, and
+    // what reads with it reads again.
+    harnessRenews?: () => void;
   }
 }
 window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
@@ -57,6 +60,10 @@ declare global {
 }
 window.harnessSignInAs = (sub) => {
   user = { access_token: `harness-${sub}`, profile: { ...profile, sub } };
+  listeners.forEach((listener) => listener());
+};
+window.harnessRenews = () => {
+  user = { ...user, access_token: `${user.access_token}+` };
   listeners.forEach((listener) => listener());
 };
 

@@ -1,7 +1,7 @@
 // R.C15: the sign-in service is down with the platform while it restores. The
 // app as it is built (view=app), against the mock portal-api: what the shell
 // does when a sign-in fails must leave the restoring page where it is.
-import { expect, test, type Page } from './test';
+import { expect, test, type Page, type Route } from './test';
 
 const title = (page: Page) => page.getByRole('heading', { level: 1 });
 const rows = (page: Page) => page.getByRole('table').locator('tbody tr');
@@ -31,6 +31,134 @@ test('R.C15 a sign-in that fails while it restores leaves the restoring page', a
 
 test('R.C15 without a restore the same failure is said, as before', async ({ page }) => {
   await open(page);
+  await renewalFails(page);
+  await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+});
+
+const DOC = '**/api/portal/backups';
+const ME = '**/api/portal/me';
+const DISCOVERY = '**/auth/realms/zaentrum/.well-known/openid-configuration';
+const KEPT = 'zaentrum.restore';
+
+// The document the mock answers, for a test that changes it, and the page
+// asking with the answers the test gives.
+async function platform(page: Page, mock: string) {
+  const doc = await (await page.request.get(`${mock}/api/portal/backups`)).json();
+  const state = { asked: 0, stands: (route: Route): Promise<unknown> => route.fallback() };
+  await page.route(DOC, (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    state.asked++;
+    return state.stands(route);
+  });
+  await page.route(DISCOVERY, (route) => route.fulfill({ json: {} }));
+  return { doc, state };
+}
+
+async function tick(page: Page, state: { asked: number }) {
+  const before = state.asked;
+  await expect(async () => {
+    await page.clock.runFor(10_000);
+    expect(state.asked).toBeGreaterThan(before);
+  }).toPass({ timeout: 10_000, intervals: [100] });
+}
+
+// restore asks for a restore of the second set, and answers the request's value.
+async function restore(page: Page) {
+  await rows(page).nth(1).getByRole('button', { name: /^restore / }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('media.example.org');
+  const taken = page.waitForResponse((res) => res.url().endsWith('/restore') && res.request().method() === 'POST');
+  await dialog.getByRole('button', { name: 'restore', exact: true }).click();
+  const { request } = (await (await taken).json()) as { request: string };
+  await expect(title(page)).toHaveText('restoring');
+  return request;
+}
+
+const kept = (page: Page) => page.evaluate(() => ({ ...sessionStorage }));
+const refusedOf = (doc: object, request: string) => ({ ...doc, restore: { request, result: 'Refused', reason: 'Refused', message: 'refused: nothing was changed' } });
+const says = (doc: unknown) => (route: Route) => route.fulfill({ json: doc });
+const unsigned = (route: Route) => route.fulfill({ status: 401, body: '' });
+
+test('R.C15 a restore refused after a renewal failed signs in again, and no sign-in failure takes the page', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  await renewalFails(page);
+  // The person is on the sign-in page: the document is left standing.
+  await page.evaluate(() => (window.harnessSignIn = 'away'));
+  const said = page.waitForEvent('console', (m) => m.text() === 'harness: signinRedirect /portal/backups');
+  state.stands = says(refusedOf(doc, request));
+  await tick(page, state);
+  await said;
+  await expect(page.getByText(/sign-in failed/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'sign in' })).toBeVisible();
+});
+
+test('R.C15 a reload while the platform is down comes back to the restoring page', async ({ page, mock }) => {
+  await page.clock.install();
+  const { state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  // The request's value alone is kept: no name typed, no token.
+  expect(await kept(page)).toEqual({ [KEPT]: request });
+
+  const down = (route: Route) => route.fulfill({ status: 503, body: '<html>unavailable</html>' });
+  await page.route('**/api/portal/**', down);
+  await page.reload();
+  await expect(title(page)).toHaveText('restoring');
+  await expect(page.getByText(/sign-in failed/)).toHaveCount(0);
+
+  await page.unroute('**/api/portal/**', down);
+  state.stands = unsigned;
+  await tick(page, state);
+  await expect(page.getByRole('button', { name: 'sign in' })).toBeVisible();
+  // Over: a reload from here opens the page, not a restore.
+  expect(await kept(page)).toEqual({});
+});
+
+// The identity as the portal-api says it from now on, asked for again by a
+// sign-in that was renewed.
+async function renewedAs(page: Page, status: number) {
+  await page.route(ME, (route) => route.fulfill({ status, body: '' }));
+  const asked = page.waitForResponse(ME);
+  await page.evaluate(() => window.harnessRenews!());
+  await asked;
+}
+
+for (const [status, still] of [
+  [401, true],
+  [503, true],
+  [403, false],
+] as const) {
+  test(`R.C15 a ${status} from /me while it restores ${still ? 'keeps' : 'drops'} the admin who asked`, async ({ page, mock }) => {
+    await page.clock.install();
+    const { doc, state } = await platform(page, mock);
+    await open(page);
+    const request = await restore(page);
+    await renewedAs(page, status);
+    // Refused, so the page comes back to whoever may have it.
+    state.stands = says(refusedOf(doc, request));
+    await tick(page, state);
+    if (still) await expect(rows(page)).toHaveCount(6);
+    else {
+      await expect(title(page).filter({ hasText: 'backups' })).toHaveCount(0);
+      await expect(rows(page)).toHaveCount(0);
+    }
+  });
+}
+
+test('R.C15 once the restore has ended and the page is left, nothing of it stays', async ({ page, mock }) => {
+  await page.clock.install();
+  const { state } = await platform(page, mock);
+  await open(page);
+  await restore(page);
+  state.stands = unsigned;
+  await tick(page, state);
+  await expect(page.getByRole('button', { name: 'sign in' })).toBeVisible();
+  await page.getByRole('link', { name: /zaentrum/ }).first().click();
+  await expect(title(page).filter({ hasText: 'backups' })).toHaveCount(0);
+  // A renewal that fails now is said as at any other time.
   await renewalFails(page);
   await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
 });

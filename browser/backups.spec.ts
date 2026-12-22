@@ -434,14 +434,12 @@ test.describe('R.C15 in a time zone that is not the cluster’s', () => {
 });
 
 test.describe('R.C15 the restoring page', () => {
-  test('R.C15 a reload before the restore is taken up shows the restoring page', async ({ page, request, mock }) => {
+  test('R.C15 a page opened before the restore is taken up shows the restoring page', async ({ page, request, mock }) => {
     await page.clock.install();
     const doc = await documentOf(request, mock);
+    const asked = `${doc.backups[1].name}#harness`;
     const state = await platform(page);
-    await open(page);
-    const asked = await restore(page);
-    state.stands = says({ ...doc, restoreAsked: asked });
-    await page.reload();
+    await open(page, '&backups=restore-asked');
     await expect(title(page)).toHaveText('restoring');
     // Refused once it is taken up: the page comes back.
     state.stands = says({ ...doc, restore: { request: asked, result: 'Refused', reason: 'NotOnClaim', message: 'refused: nothing was changed' } });
@@ -466,7 +464,9 @@ test.describe('R.C15 the restoring page', () => {
     await page.clock.runFor(8_000);
     expect(state.asked).toBe(before);
 
-    for (const stands of [down, gone, says({ ...doc, restore: null }), says({ ...doc, restore: { request: 'another#1', result: 'Succeeded' } }), says({ available: false, reason: 'no-operator' })]) {
+    // First, while the platform has not been away yet: the restore before this
+    // one, which the status holds until the operator takes this one up.
+    for (const stands of [says({ ...doc, restore: { request: 'another#1', result: 'Succeeded' } }), down, gone, says({ ...doc, restore: null }), says({ available: false, reason: 'no-operator' })]) {
       state.stands = stands;
       await tick(page, state);
       await tick(page, state);
