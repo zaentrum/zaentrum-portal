@@ -57,6 +57,19 @@ export function PeopleConsole() {
     if (doc) forget(who, (of) => doc.people.some((p) => p.id === of));
   }, [who, data.doc]);
 
+  // Another user signed in without a reload: the console's dialogs were the
+  // one before's, and so is what they still wait for.
+  const signedIn = useRef(who);
+  useEffect(() => {
+    if (!who) return;
+    if (signedIn.current && signedIn.current !== who) {
+      setAdding(false);
+      setPending(null);
+      setShown(null);
+    }
+    signedIn.current = who;
+  }, [who]);
+
   // A link that waited for this person to be opened, or the word that none
   // could be made. It stays until done closes it.
   const waiting = useLink(who, person ? id : null);
@@ -127,7 +140,7 @@ export function PeopleConsole() {
 
   // A link that arrives after its page was left waits for it.
   const showLink: ShowLink = (link) => {
-    if (!here.current || open.current !== link.id) return keepLink(who, link.id, link.link);
+    if (!here.current || who !== signedIn.current || open.current !== link.id) return keepLink(who, link.id, link.link);
     dropLink(who, link.id);
     setShown(link);
   };

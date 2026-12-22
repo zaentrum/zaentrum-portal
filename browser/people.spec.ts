@@ -1303,3 +1303,49 @@ test('P.C3 while a demotion is being saved, the rights tab takes nothing off', a
   expect(sent).toEqual([{ role: 'user', ifRole: 'admin' }]);
   expect(await personNow(request, mock, id)).toMatchObject({ role: 'user', maxRating: 12 });
 });
+
+test('P.C3 another user signs in without a reload: the console’s dialogs close, and what was asked is not shown to them', async ({ page, request, mock }) => {
+  await add(request, mock, 'ada', 'Ada');
+  await page.goto('/?view=app&at=%2Fpeople');
+  const link = dialog(page).getByRole('textbox', { name: 'invite link for Ada' });
+  const makeLink = async () => {
+    await button(page, 'new invite link').first().click();
+    await dialog(page).getByRole('button', { name: 'make link' }).click();
+  };
+
+  // A link that is open.
+  await openRow(page, 'Ada');
+  await makeLink();
+  await expect(link).toBeVisible();
+  await signInAs(page, 'second-admin');
+  await expect(dialog(page)).toHaveCount(0);
+
+  // A question.
+  await button(page, 'delete').click();
+  await expect(dialog(page)).toBeVisible();
+  await signInAs(page, 'third-admin');
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The add dialog, with what was typed.
+  await views(page).click();
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Nora');
+  await signInAs(page, 'fourth-admin');
+  await expect(dialog(page)).toHaveCount(0);
+  await button(page, 'add person').click();
+  await expect(dialog(page).getByLabel('Name', { exact: true })).toHaveValue('');
+  await page.keyboard.press('Escape');
+
+  // A link asked for and not yet answered.
+  await openRow(page, 'Ada');
+  const release = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
+  await makeLink();
+  await signInAs(page, 'fifth-admin');
+  await expect(dialog(page)).toHaveCount(0);
+  await release();
+  await expect(dialog(page)).toHaveCount(0);
+  await views(page).click();
+  await openRow(page, 'Ada');
+  await expect(h1(page)).toHaveText('Ada');
+  await expect(dialog(page)).toHaveCount(0);
+});
