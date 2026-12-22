@@ -5,11 +5,6 @@
   flex-direction: column;
   gap: 2px;
 }
-.set__sub {
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 13px;
-  color: var(--fg-dim, #6E7787);
-}
 /* first-run setup: who marked it done, and "show setup again". */
 .set__setup {
   display: flex;
@@ -50,7 +45,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-width: 320px;
+  min-width: min(320px, 100%);
 }
 
 .set__mono {
@@ -67,13 +62,10 @@
 /* addons: an expandable table — each addon row opens its containers and its
    setup checklist. */
 .set__addon {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.set__detail > td {
-  background: var(--bg-2, #0d1117);
 }
 .set__detail-body {
   display: flex;
@@ -81,29 +73,16 @@
   gap: 12px;
   padding: 8px 4px 12px;
 }
-/* An open addon row is as wide as what is seen of the table, and stays there
-   while the table scrolls sideways, as on a phone (H.C17). */
-.set__addons {
-  container-type: inline-size;
+.set__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
-.set__addons .set__detail-body {
-  position: sticky;
-  left: 8px;
-  box-sizing: border-box;
-  width: calc(100cqw - 16px);
-  /* The table keeps its cells on one line; what is pinned here wraps. */
-  white-space: normal;
-}
-/* Narrow, the words of a line stand under what heads it and its button or
-   switch. */
-@container (max-width: 480px) {
-  .set__detail-body .set__check {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .set__detail-body .set__check .set__check-text {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
+/* several values of one fact, one a line. */
+.set__lines {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
 }
 .set__list {
   list-style: none;
@@ -128,7 +107,7 @@
 }
 .set__check {
   display: grid;
-  grid-template-columns: 120px 1fr auto;
+  grid-template-columns: minmax(120px, max-content) 1fr auto;
   align-items: start;
   gap: 12px;
   padding: 6px 0;
@@ -262,7 +241,50 @@
   align-items: center;
   gap: 6px;
 }
-.set__chart-version {
-  display: block;
-  font-size: 11px;
+
+/* an addon's row gives the table no width of its own: what is in it fits the
+   table, and its lists stack where there is no room beside. */
+.set__detail-body {
+  container-type: inline-size;
+}
+@container (max-width: 34rem) {
+  .set__adds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set__adds--switched {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .set__adds--switched > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+/* Narrow, the words of a line stand under what heads it and its button or
+   switch. */
+@container (max-width: 34rem) {
+  .set__detail-body .set__check {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .set__detail-body .set__check .set__check-text {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+/* the tabs take a second line where one has no room for them. */
+.set .nc-tabs__list {
+  flex-wrap: wrap;
+}
+/* a value moved under its row's name wraps rather than being cut. */
+.set .nc-dt__popin-value {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* the toolbar's buttons take a second line where one has no room. */
+.set__toolbar {
+  flex-wrap: wrap;
+}
+/* a badge's words wrap rather than widen the page. */
+.set__addon .nc-badge {
+  height: auto;
+  white-space: normal;
 }

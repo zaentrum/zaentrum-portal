@@ -11,6 +11,7 @@ import {
   valuesPatch,
   writeState,
   type ValuesBefore,
+  addonWords as words,
 } from '../lib/addons';
 import type { Values } from '../lib/valuesForm';
 import { ChartPlan, ChartProgress, ChartValues } from './ChartPlan';
@@ -404,7 +405,8 @@ export function RemoveChartDialog({
   addon: InstalledAddon;
   planOnly: boolean;
   onClose: () => void;
-  onRemoved: (message: string) => void;
+  // secretsKept: the operator keeps the addon's values Secrets.
+  onRemoved: (message: string, secretsKept: boolean) => void;
 }) {
   const api = usePortalApi();
   const [keep, setKeep] = useState(false);
@@ -418,7 +420,7 @@ export function RemoveChartDialog({
     setErr(null);
     try {
       await api(`${path(addon.key)}?keepValues=${keep && !planOnly}`, { method: 'DELETE' });
-      onRemoved(`${planOnly ? 'cancelled' : 'removed'} ${addon.key}${keep && !planOnly ? ' — the operator keeps its values Secrets' : ''}`);
+      onRemoved(`${planOnly ? words.cancelled : words.removed} ${addon.key}`, keep && !planOnly);
     } catch (e) {
       setErr(errText(e));
     } finally {

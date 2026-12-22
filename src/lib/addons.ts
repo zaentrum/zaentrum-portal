@@ -67,11 +67,11 @@ export function addsToTheApps(r: Pick<InstallResult, 'adds'> | null | undefined)
 // its title — a page for one thing has none — what the addon is handed, and
 // "admins only" for one only the admins are answered, so the role an admin
 // approves is one they were shown.
-export function contributionLine(c: AppContribution): { where: string; title: string; handed: string; only: string } {
+export function contributionLine(c: AppContribution): { where: string; title: string; handed: string[]; only: string } {
   return {
     where: c.where,
     title: c.title,
-    handed: (c.handed ?? []).join(' · '),
+    handed: c.handed ?? [],
     only: c.role === 'admin' ? ADMINS_ONLY : '',
   };
 }
@@ -356,17 +356,103 @@ export function componentPhase(c: AddonComponent): string {
   return c.phase ?? 'not deployed';
 }
 
-// containersSummary is the one-line state of an addon's workloads, e.g.
-// "2/2 running". A required component that is not running makes it amber; an
-// optional one that is not deployed does not.
-export function containersSummary(components: AddonComponent[] | undefined): { text: string; tone: BadgeTone } {
+// The names of an addon's facts, and its statuses, each written once.
+export const addonWords = {
+  addon: 'addon',
+  title: 'title',
+  version: 'version',
+  status: 'status',
+  installed: 'installed',
+  notInstalled: 'not installed',
+  registered: 'registered',
+  registering: 'registering',
+  chart: 'chart',
+  chartVersion: 'chart version',
+  archive: 'archive',
+  runs: 'runs',
+  runsFrom: 'runs from',
+  ownChannel: 'own channel',
+  servesAt: 'serves at',
+  installedFrom: 'installed from',
+  movesTo: 'moves to',
+  moves: 'requests and sign-in tokens then go to the new address',
+  setupPath: 'setup path',
+  space: 'space',
+  tiles: 'tiles',
+  slotRows: 'slot rows',
+  commands: 'CLI commands',
+  containers: 'containers',
+  running: 'running',
+  component: 'component',
+  workload: 'workload',
+  role: 'role',
+  creates: 'creates',
+  removed: 'removed',
+  cancelled: 'cancelled',
+  stillRunning: 'still running',
+  secretsKept: 'values Secrets',
+  kept: 'kept',
+} as const;
+
+export interface Fact {
+  id: string;
+  name: string;
+  value: string;
+}
+
+const fact = (name: string, value: string | number): Fact => ({ id: name, name, value: String(value) });
+
+// addonFacts is what an installed addon's row says of it: each fact by its
+// name. A chart addon has its chart and what runs of it; what the registry
+// holds only once it is registered.
+export function addonFacts(a: InstalledAddon): Fact[] {
+  const w = addonWords;
+  const out: Fact[] = [];
+  const runs = a.chart?.lastApplied;
+  out.push(fact(w.status, !a.chart || runs ? w.installed : w.notInstalled));
+  if (a.chart) {
+    out.push(fact(w.chart, a.chart.ref));
+    if (a.chart.version) out.push(fact(w.chartVersion, a.chart.version));
+    if (runs) out.push(fact(w.runs, runs.version || runs.ref));
+    if (!a.registered) return out;
+  }
+  if (a.proxyUrl) out.push(fact(a.chart ? w.servesAt : w.installedFrom, a.proxyUrl));
+  out.push(fact(w.tiles, a.tiles), fact(w.slotRows, a.slots));
+  return out;
+}
+
+// createsFacts is what an install created, or a check would, in the order it
+// matters to the admin.
+export function createsFacts(r: InstallResult): Fact[] {
+  const w = addonWords;
+  return [
+    ...(r.space ? [fact(w.space, r.space.title || r.space.key)] : []),
+    fact(w.tiles, r.tiles ?? 0),
+    fact(w.slotRows, r.slots ?? 0),
+    fact(w.commands, r.commands ?? 0),
+    fact(w.containers, r.components?.length ?? 0),
+  ];
+}
+
+// containersState is the state of an addon's workloads: one status, in a
+// component's own words, and the counts apart from it. A required component
+// that is not ready degrades the addon, or has it progressing while each such
+// one is; an optional one takes nothing from it. status is '' for an addon
+// that declares none, and running null where the portal can't see them.
+export function containersState(components: AddonComponent[] | undefined): {
+  status: '' | 'ready' | 'progressing' | 'degraded' | 'unknown';
+  tone: BadgeTone;
+  declared: number;
+  running: number | null;
+} {
   const cs = components ?? [];
-  if (cs.length === 0) return { text: '—', tone: 'neutral' };
-  if (cs.some((c) => c.phase === 'unknown')) return { text: `${cs.length} declared · unknown`, tone: 'neutral' };
+  const declared = cs.length;
+  if (declared === 0) return { status: '', tone: 'neutral', declared, running: null };
+  if (cs.some((c) => c.phase === 'unknown')) return { status: 'unknown', tone: 'neutral', declared, running: null };
   const running = cs.filter((c) => c.phase === 'ready').length;
-  if (running === cs.length) return { text: `${running}/${cs.length} running`, tone: 'green' };
-  const requiredDown = cs.some((c) => c.role !== 'optional' && c.phase !== 'ready');
-  return { text: `${running}/${cs.length} running`, tone: requiredDown ? 'amber' : 'blue' };
+  const down = cs.filter((c) => c.role !== 'optional' && c.phase !== 'ready');
+  const status = down.length === 0 ? 'ready' : down.every((c) => c.phase === 'progressing') ? 'progressing' : 'degraded';
+  return { status, tone: phaseTone(status), declared, running };
 }
 
 export function setupTone(state: SetupState): BadgeTone {

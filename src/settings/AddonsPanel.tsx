@@ -1,14 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Table,
-  Thead,
-  Tbody,
-  Tr,
-  Th,
-  Td,
+  DataTable,
+  Facts,
+  Banner,
   Button,
-  IconButton,
   Badge,
   Modal,
   Field,
@@ -18,8 +14,8 @@ import {
   Switch,
   Text,
 } from '@nalet/design-system';
-import type { TableColumn } from '@nalet/design-system';
-import { ArrowUpFromLine, ChevronDown, ChevronRight, ExternalLink, ListChecks, Plus, Puzzle, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import type { DataTableColumn } from '@nalet/design-system';
+import { ArrowUpFromLine, ExternalLink, ListChecks, Plus, Puzzle, RefreshCw, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   ApiError,
   usePortalApi,
@@ -38,6 +34,8 @@ import {
   ADDS_TO_THE_APPS,
   UNKNOWN_SETUP,
   WAITS_FOR_APPROVAL,
+  addonFacts,
+  addonWords as words,
   addsToTheApps,
   appRoute,
   approveCall,
@@ -48,7 +46,8 @@ import {
   chartPhaseTone,
   rowWaits,
   componentPhase,
-  containersSummary,
+  containersState,
+  createsFacts,
   isPlanOnly,
   parseSetupStatus,
   phaseLabel,
@@ -61,23 +60,6 @@ import {
 import { AddonChartWizard } from './AddonChartWizard';
 import { ChartValuesDialog, RemoveChartDialog, UpgradeChartDialog } from './ChartDialogs';
 import { useResource } from './useResource';
-
-// What an install created (or a check would create), in the order it matters
-// to the admin.
-function summarise(r: InstallResult) {
-  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  const parts = [];
-  if (r.space) parts.push(`space "${r.space.title || r.space.key}"`);
-  if (r.tiles) parts.push(n(r.tiles, 'tile', 'tiles'));
-  if (r.slots) parts.push(n(r.slots, 'slot row', 'slot rows'));
-  if (r.commands) parts.push(n(r.commands, 'CLI command', 'CLI commands'));
-  if (r.components?.length) parts.push(n(r.components.length, 'container', 'containers'));
-  return parts.length ? parts.join(', ') : 'nothing to show — the addon declares no UI';
-}
-
-// The design system's Table aligns its own headers; the primitives used for
-// the expandable table do not.
-const LEFT = { textAlign: 'left' } as const;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -111,6 +93,9 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // left: the workloads of a removed addon that still run.
+  const [left, setLeft] = useState<string[]>([]);
+  const [secretsKept, setSecretsKept] = useState(false);
   const [preview, setPreview] = useState<InstallResult | null>(null);
   // checkedWith: the address and space the check in the dialog was made
   // with, which confirming it installs from; previewErr: why confirming was
@@ -121,16 +106,13 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
   // apps and which of it waits for approval.
   const [done, setDone] = useState<InstallResult | null>(null);
   const [removing, setRemoving] = useState<InstalledAddon | null>(null);
-  const [open, setOpen] = useState<Record<string, boolean>>(() => (openKey ? { [openKey]: true } : {}));
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(openKey ? [openKey] : []));
   // The row the address names is drawn: its checklist is scrolled to, once.
   const shown = useRef<string | null>(null);
-  const show = (key: string) => (row: HTMLTableRowElement | null) => {
-    if (!row || key !== openKey || shown.current === key) return;
+  const show = (key: string) => (detail: HTMLDivElement | null) => {
+    if (!detail || key !== openKey || shown.current === key) return;
     shown.current = key;
-    (row.querySelector('.set__checklist') ?? row).scrollIntoView({ block: 'start' });
-    // Up and down only: the table, wider than a phone, stays at its start.
-    const table = row.closest('.nc-table__scroll');
-    if (table) table.scrollLeft = 0;
+    (detail.querySelector('.set__checklist') ?? detail).scrollIntoView({ block: 'start' });
   };
   const [setup, setSetup] = useState<Record<string, SetupStatus | undefined>>({});
   // charts: whether this portal-api and cluster can install chart addons.
@@ -202,12 +184,14 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     setBusy('check');
     setErr(null);
     setMsg(null);
+    setLeft([]);
+    setSecretsKept(false);
     setDone(null);
     try {
       const r = await post(proxyUrl, { dryRun: true });
       if (r.dryRun !== true) {
         // An older portal-api does not know dryRun and installed the addon.
-        setMsg(`this portal-api cannot check first — it ${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+        setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key} without a check: this portal-api cannot check first`);
         setDone(r);
         setUrl('');
         reload();
@@ -234,10 +218,12 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     setBusy('install');
     setErr(null);
     setMsg(null);
+    setLeft([]);
+    setSecretsKept(false);
     setDone(null);
     try {
       const r = await post(proxyUrl, {});
-      setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+      setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}`);
       setDone(r);
       setUrl('');
       reload();
@@ -258,13 +244,15 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     setPreviewErr(null);
     setErr(null);
     setMsg(null);
+    setLeft([]);
+    setSecretsKept(false);
     setDone(null);
     try {
       const r = await api<InstallResult>('/addons', {
         method: 'POST',
         body: JSON.stringify(checkedInstall(checkedWith, preview)),
       });
-      setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}: ${summarise(r)}`);
+      setMsg(`${r.refresh ? 'refreshed' : 'installed'} ${r.key}`);
       setDone(r);
       setUrl('');
       closePreview();
@@ -289,6 +277,8 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     // waits for approval.
     setBusy(row.key);
     setMsg(null);
+    setLeft([]);
+    setSecretsKept(false);
     setErr(null);
     setDone(null);
     try {
@@ -296,7 +286,7 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
         method: 'POST',
         body: JSON.stringify({ proxyUrl: row.proxyUrl }),
       });
-      setMsg(`refreshed ${r.key}: ${summarise(r)}`);
+      setMsg(`refreshed ${r.key}`);
       setDone(r);
       reload();
     } catch (e) {
@@ -309,17 +299,15 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
   async function remove(row: InstalledAddon) {
     setBusy(row.key);
     setMsg(null);
+    setLeft([]);
+    setSecretsKept(false);
     setErr(null);
     setDone(null);
     try {
       // 200 with what was removed; an older portal-api answers 204.
       const r = await api<RemoveResult | undefined>(`/addons/${encodeURIComponent(row.key)}`, { method: 'DELETE' });
-      const left = r?.remainingWorkloads ?? [];
-      setMsg(
-        left.length
-          ? `removed ${row.key} — still running, remove through your deployment channel: ${left.join(', ')}`
-          : `removed ${row.key}`,
-      );
+      setLeft(r?.remainingWorkloads ?? []);
+      setMsg(`${words.removed} ${row.key}`);
       setRemoving(null);
       reload();
     } catch (e) {
@@ -347,8 +335,64 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     }
   }
 
-  const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
-  const COLS = 7;
+  // The addons, a fact a column: on a narrow page the columns that matter
+  // less go under the addon's name.
+  const columns: DataTableColumn<InstalledAddon>[] = [
+    {
+      id: 'addon',
+      header: words.addon,
+      cell: (a) => (
+        <span className="set__addon">
+          <b>{a.title || a.key}</b>
+          {a.chart && <ChartBadges addon={a} />}
+          {rowWaits(a) && <Badge tone="amber">{rowWaits(a)}</Badge>}
+          {a.refreshAvailable && <Badge tone="blue">refresh available</Badge>}
+        </span>
+      ),
+    },
+    { id: 'key', header: 'key', importance: 'low', cell: (a) => <span className="set__mono">{a.key}</span> },
+    { id: 'version', header: words.version, importance: 'medium', cell: (a) => a.version && <span className="set__mono">{a.version}</span> },
+    {
+      id: 'status',
+      header: words.status,
+      importance: 'medium',
+      cell: (a) => {
+        const state = containersState(a.components);
+        return state.status && <Badge tone={state.tone} dot>{state.status}</Badge>;
+      },
+    },
+    {
+      id: 'containers',
+      header: words.containers,
+      align: 'right',
+      importance: 'medium',
+      cell: (a) => {
+        const { declared, running } = containersState(a.components);
+        return running === null ? declared : `${running}/${declared}`;
+      },
+    },
+    { id: 'setup', header: 'setup', importance: 'medium', cell: (a) => a.setup && <SetupBadge setup={a.setup} status={setup[a.key]} /> },
+    {
+      id: 'actions',
+      header: '',
+      align: 'right',
+      importance: 'medium',
+      popinLabel: '',
+      cell: (a) =>
+        a.chart ? (
+          <ChartActions addon={a} onReview={() => setWizard({ resume: a.key })} onAction={(kind) => setAction({ kind, addon: a })} />
+        ) : (
+          <span className="set__actions">
+            <Button variant="ghost" size="sm" leading={<RefreshCw size={13} />} loading={busy === a.key} onClick={() => refresh(a)}>
+              refresh
+            </Button>
+            <Button variant="ghost" size="sm" leading={<Trash2 size={13} />} onClick={() => setRemoving(a)}>
+              remove
+            </Button>
+          </span>
+        ),
+    },
+  ];
 
   return (
     <div>
@@ -394,6 +438,9 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
           {msg && <span className="set__ok">{msg}</span>}
         </div>
         {err && <span className="set__err">{err}</span>}
+        {done && <Facts aria-label={words.creates} items={createsFacts(done)} />}
+        {left.length > 0 && <Facts items={[{ name: words.stillRunning, value: <Lines of={left} /> }]} />}
+        {secretsKept && <Facts items={[{ name: words.secretsKept, value: words.kept }]} />}
         {done && <AddsToTheApps adds={addsToTheApps(done)} note={done.contributionsNote} showWaits />}
       </div>
 
@@ -403,123 +450,34 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
           <Spinner /> <Text variant="muted">loading…</Text>
         </div>
       ) : (
-        <div className="nc-table__scroll set__addons">
-          <table className="nc-table nc-table--dense">
-            <Thead>
-              <tr>
-                <Th style={{ width: 36 }} aria-label="expand" />
-                <Th style={LEFT}>addon</Th>
-                <Th style={LEFT}>key</Th>
-                <Th style={LEFT}>version</Th>
-                <Th style={LEFT}>containers</Th>
-                <Th style={LEFT}>setup</Th>
-                <Th />
-              </tr>
-            </Thead>
-            <Tbody>
-              {items.length === 0 && (
-                <tr>
-                  <td className="nc-table__empty" colSpan={COLS}>
-                    no addons installed. Add one from a chart, or deploy one next to the platform and add it by its address.
-                  </td>
-                </tr>
-              )}
-              {items.map((a) => {
-                const expanded = !!open[a.key];
-                const containers = containersSummary(a.components);
-                return (
-                  <Fragment key={a.key}>
-                    <Tr>
-                      <Td>
-                        <IconButton
-                          label={expanded ? `collapse ${a.key}` : `expand ${a.key}`}
-                          size="sm"
-                          variant="ghost"
-                          aria-expanded={expanded}
-                          onClick={() => toggle(a.key)}
-                        >
-                          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        </IconButton>
-                      </Td>
-                      <Td>
-                        <span className="set__addon">
-                          <b>{a.title || a.key}</b>
-                          {a.chart && <ChartBadges addon={a} />}
-                          {rowWaits(a) && <Badge tone="amber">{rowWaits(a)}</Badge>}
-                          {a.refreshAvailable && (
-                            <Badge tone="blue" title="the addon now serves a different manifest — refresh to apply it">
-                              refresh available
-                            </Badge>
-                          )}
-                        </span>
-                      </Td>
-                      <Td>
-                        <span className="set__mono">{a.key}</span>
-                      </Td>
-                      <Td>
-                        <span className="set__mono">{a.version || '—'}</span>
-                        {a.chart && (
-                          <Text variant="dim" className="set__chart-version">
-                            chart {a.chart.lastApplied?.version || a.chart.version || 'archive'}
-                          </Text>
-                        )}
-                      </Td>
-                      <Td>
-                        <Badge tone={containers.tone} dot>
-                          {containers.text}
-                        </Badge>
-                      </Td>
-                      <Td>
-                        <SetupBadge setup={a.setup} status={setup[a.key]} />
-                      </Td>
-                      <Td style={{ textAlign: 'right' }}>
-                        {a.chart ? (
-                          <ChartActions
-                            addon={a}
-                            onReview={() => setWizard({ resume: a.key })}
-                            onAction={(kind) => setAction({ kind, addon: a })}
-                          />
-                        ) : (
-                          <span style={{ display: 'inline-flex', gap: 4 }}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              leading={<RefreshCw size={13} />}
-                              loading={busy === a.key}
-                              onClick={() => refresh(a)}
-                            >
-                              refresh
-                            </Button>
-                            <Button variant="ghost" size="sm" leading={<Trash2 size={13} />} onClick={() => setRemoving(a)}>
-                              remove
-                            </Button>
-                          </span>
-                        )}
-                      </Td>
-                    </Tr>
-                    {expanded && (
-                      <tr className="set__detail" ref={show(a.key)}>
-                        <td className="nc-table__td" colSpan={COLS}>
-                          <AddonDetail
-                            addon={a}
-                            status={setup[a.key]}
-                            onConfigure={(target) => navigate(appRoute(a.key, target))}
-                            contributions={{
-                              busy,
-                              error: contributionErr?.addon === a.key ? contributionErr.text : null,
-                              onSwitch: (c, on) => changeContribution(a, c, switchCall(c, on)),
-                              onApprove: (c) => changeContribution(a, c, approveCall(a, c)),
-                            }}
-                          />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </Tbody>
-          </table>
-        </div>
+        <DataTable
+          aria-label="addons"
+          columns={columns}
+          rows={items}
+          rowKey={(a) => a.key}
+          rowLabel={(a) => a.title || a.key}
+          popinBelow={{ low: 1200 }}
+          dense
+          stickyHeader={false}
+          openRows={open}
+          onOpenRowsChange={setOpen}
+          rowDetails={(a) => (
+            <div ref={show(a.key)}>
+              <AddonDetail
+                addon={a}
+                status={setup[a.key]}
+                onConfigure={(target) => navigate(appRoute(a.key, target))}
+                contributions={{
+                  busy,
+                  error: contributionErr?.addon === a.key ? contributionErr.text : null,
+                  onSwitch: (c, on) => changeContribution(a, c, switchCall(c, on)),
+                  onApprove: (c) => changeContribution(a, c, approveCall(a, c)),
+                }}
+              />
+            </div>
+          )}
+          empty="no addons installed. Add one from a chart, or deploy one next to the platform and add it by its address."
+        />
       )}
 
       {preview && (
@@ -546,25 +504,24 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
         >
           <div className="set__form">
             {previewErr && <span className="set__err">{previewErr}</span>}
-            <Text as="p">
-              <b>{preview.app?.title || preview.key}</b>
-              {preview.version ? ` ${preview.version}` : ''} —{' '}
-              {preview.adopt
-                ? 'registered at this address before addons were recorded; installing records it as an addon.'
-                : preview.refresh
-                  ? 'already installed; installing again refreshes it.'
-                  : 'not installed yet.'}
-            </Text>
-            {preview.previousAddress && (
-              <span className="set__err">
-                installed from <span className="set__mono">{preview.previousAddress}</span>. Installing from{' '}
-                <span className="set__mono">{checkedWith?.proxyUrl || preview.app?.proxyUrl}</span> moves it: the portal proxy
-                then sends every request for {preview.key}, with the caller&apos;s token, to the new address.
-              </span>
-            )}
-            <Text variant="muted" as="p">
-              creates: {summarise(preview)}
-            </Text>
+            <Facts
+              items={[
+                { name: words.title, value: preview.app?.title || preview.key },
+                ...(preview.version ? [{ name: words.version, value: preview.version }] : []),
+                { name: words.status, value: preview.adopt ? words.registered : preview.refresh ? words.installed : words.notInstalled },
+                ...(preview.previousAddress
+                  ? [
+                      { name: words.installedFrom, value: <span className="set__mono">{preview.previousAddress}</span> },
+                      { name: words.movesTo, value: <span className="set__mono">{checkedWith?.proxyUrl || preview.app?.proxyUrl}</span> },
+                    ]
+                  : []),
+              ]}
+            />
+            {preview.previousAddress && <Banner state="warning">{words.moves}</Banner>}
+            <div className="set__checklist-head">
+              <b>{words.creates}</b>
+            </div>
+            <Facts aria-label={words.creates} items={createsFacts(preview)} />
             <AddsToTheApps adds={addsToTheApps(preview)} note={preview.contributionsNote} />
             <ComponentTable components={preview.components ?? []} />
             {preview.setup && <SetupChecklist setup={preview.setup} />}
@@ -612,9 +569,11 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
           addon={action.addon}
           planOnly={isPlanOnly(action.addon)}
           onClose={() => setAction(null)}
-          onRemoved={(message) => {
+          onRemoved={(message, kept) => {
             setAction(null);
             setMsg(message);
+            setLeft([]);
+            setSecretsKept(kept);
             reload();
           }}
         />
@@ -646,16 +605,28 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
                   The platform does not delete containers. Whatever of these is deployed keeps running until you
                   remove it through your deployment channel:
                 </Text>
-                <ul className="set__list">
-                  {removing.components.map((c) => (
-                    <li key={c.name}>
-                      <span className="set__mono">{c.workload}</span>{' '}
-                      <Text variant="dim">
-                        {c.name} · {c.role} · {componentPhase(c)}
-                      </Text>
-                    </li>
-                  ))}
-                </ul>
+                <DataTable
+                  aria-label={words.containers}
+                  columns={[
+                    { id: 'workload', header: words.workload, cell: (c: AddonComponent) => <span className="set__mono">{c.workload}</span> },
+                    { id: 'component', header: words.component, importance: 'medium', cell: (c: AddonComponent) => c.name },
+                    { id: 'role', header: words.role, importance: 'medium', cell: (c: AddonComponent) => c.role },
+                    {
+                      id: 'status',
+                      header: words.status,
+                      importance: 'medium',
+                      cell: (c: AddonComponent) => (
+                        <Badge tone={phaseTone(c.phase)} dot>
+                          {componentPhase(c)}
+                        </Badge>
+                      ),
+                    },
+                  ]}
+                  rows={removing.components}
+                  rowKey={(c) => c.name}
+                  dense
+                  stickyHeader={false}
+                />
               </>
             ) : (
               <Text variant="muted" as="p">
@@ -694,30 +665,7 @@ function AddonDetail({
 }) {
   return (
     <div className="set__detail-body">
-      {addon.chart ? (
-        <Text variant="dim" as="p">
-          chart <span className="set__mono">{addon.chart.ref}</span>
-          {addon.chart.version && <span className="set__mono"> {addon.chart.version}</span>}
-          {addon.chart.lastApplied ? (
-            <>
-              {' '}· runs <span className="set__mono">{addon.chart.lastApplied.version || addon.chart.lastApplied.ref}</span>
-            </>
-          ) : (
-            ' · not installed yet'
-          )}
-          {addon.registered && (
-            <>
-              {' '}· serves at <span className="set__mono">{addon.proxyUrl || '—'}</span> · {addon.tiles}{' '}
-              {addon.tiles === 1 ? 'tile' : 'tiles'} · {addon.slots} {addon.slots === 1 ? 'slot row' : 'slot rows'}
-            </>
-          )}
-        </Text>
-      ) : (
-        <Text variant="dim" as="p">
-          installed from <span className="set__mono">{addon.proxyUrl || '—'}</span> · {addon.tiles}{' '}
-          {addon.tiles === 1 ? 'tile' : 'tiles'} · {addon.slots} {addon.slots === 1 ? 'slot row' : 'slot rows'}
-        </Text>
-      )}
+      <Facts items={addonFacts(addon)} />
       {addon.registrationError && <span className="set__err">registration: {addon.registrationError}</span>}
       <ComponentTable components={addon.components} />
       <AddsToTheApps adds={addon.contributions} switches={contributions} />
@@ -727,22 +675,15 @@ function AddonDetail({
 }
 
 function ComponentTable({ components }: { components: AddonComponent[] }) {
-  const cols: TableColumn<AddonComponent>[] = [
+  const cols: DataTableColumn<AddonComponent>[] = [
+    { id: 'name', header: words.component, cell: (c) => <b>{c.name}</b> },
+    { id: 'role', header: words.role, importance: 'medium', cell: (c) => <Badge tone={c.role === 'primary' ? 'blue' : 'neutral'}>{c.role}</Badge> },
+    { id: 'workload', header: words.workload, importance: 'medium', cell: (c) => <span className="set__mono">{c.workload}</span> },
     {
-      key: 'name',
-      header: 'container',
-      render: (c) => (
-        <span className="set__addon">
-          <b>{c.name}</b>
-          <Badge tone={c.role === 'primary' ? 'blue' : 'neutral'}>{c.role}</Badge>
-        </span>
-      ),
-    },
-    { key: 'workload', header: 'workload', render: (c) => <span className="set__mono">{c.workload}</span> },
-    {
-      key: 'phase',
-      header: 'status',
-      render: (c) => (
+      id: 'status',
+      header: words.status,
+      importance: 'medium',
+      cell: (c) => (
         <span className="set__addon">
           <Badge tone={phaseTone(c.phase)} dot>
             {componentPhase(c)}
@@ -752,21 +693,36 @@ function ComponentTable({ components }: { components: AddonComponent[] }) {
       ),
     },
     {
-      key: 'ready',
+      id: 'ready',
       header: 'replicas',
       align: 'right',
-      render: (c) => (c.ready === null || c.desired === null ? '—' : `${c.ready}/${c.desired}`),
+      importance: 'low',
+      cell: (c) => (c.ready === null || c.desired === null ? null : `${c.ready}/${c.desired}`),
     },
-    {
-      key: 'restarts',
-      header: 'restarts',
-      align: 'right',
-      render: (c) => (c.restarts ? c.restarts : '—'),
-    },
-    { key: 'summary', header: 'does', render: (c) => <Text variant="dim">{c.summary || '—'}</Text> },
+    { id: 'restarts', header: 'restarts', align: 'right', importance: 'low', cell: (c) => c.restarts },
+    { id: 'summary', header: 'does', importance: 'low', cell: (c) => c.summary && <Text variant="dim">{c.summary}</Text> },
   ];
   return (
-    <Table columns={cols} rows={components} rowKey={(c) => c.name} dense empty={<Text variant="muted">no containers declared.</Text>} />
+    <DataTable
+      aria-label={words.containers}
+      columns={cols}
+      rows={components}
+      rowKey={(c) => c.name}
+      dense
+      stickyHeader={false}
+      empty="no containers declared."
+    />
+  );
+}
+
+// Lines is several values of one fact, one a line.
+function Lines({ of }: { of: string[] }) {
+  return (
+    <span className="set__lines">
+      {of.map((value) => (
+        <span key={value}>{value}</span>
+      ))}
+    </span>
   );
 }
 
@@ -829,7 +785,11 @@ function AddsToTheApps({
                     {line.only && <Badge tone="neutral">{line.only}</Badge>}
                   </span>
                 )}
-                <Text variant="dim">{line.handed}</Text>
+                <Text variant="dim" className="set__lines">
+                  {line.handed.map((value) => (
+                    <span key={value}>{value}</span>
+                  ))}
+                </Text>
                 {((showWaits && c.waits) || controls?.waits) && (
                   <span className="set__addon">
                     <Badge tone="amber">{WAITS_FOR_APPROVAL}</Badge>
@@ -967,7 +927,7 @@ function ChartActions({
 }) {
   if (isPlanOnly(addon)) {
     return (
-      <span style={{ display: 'inline-flex', gap: 4 }}>
+      <span className="set__actions">
         <Button variant="ghost" size="sm" leading={<ListChecks size={13} />} onClick={onReview}>
           review
         </Button>
@@ -978,7 +938,7 @@ function ChartActions({
     );
   }
   return (
-    <span style={{ display: 'inline-flex', gap: 4 }}>
+    <span className="set__actions">
       <Button variant="ghost" size="sm" leading={<ArrowUpFromLine size={13} />} onClick={() => onAction('upgrade')}>
         {upgradePlanned(addon) ? 'review upgrade' : 'upgrade'}
       </Button>

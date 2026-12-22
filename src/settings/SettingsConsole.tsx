@@ -72,7 +72,6 @@ export function SettingsConsole() {
         <Heading level={1} chevron>
           settings
         </Heading>
-        <span className="set__sub">app registry — install addons, register apps, spaces &amp; tiles</span>
         <SetupAgain />
       </div>
       <Tabs

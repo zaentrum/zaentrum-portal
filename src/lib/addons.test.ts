@@ -8,6 +8,7 @@ import {
   ADMINS_ONLY,
   APPROVE,
   WAITS_FOR_APPROVAL,
+  addonFacts,
   addsToTheApps,
   approval,
   approveCall,
@@ -15,6 +16,8 @@ import {
   checkedInstall,
   contributionControls,
   contributionLine,
+  createsFacts,
+  containersState,
   restorePatch,
   rowWaits,
   switchCall,
@@ -23,7 +26,7 @@ import {
   writeState,
   withAddonDefaults,
 } from './addons.ts';
-import type { AddonChart, AddonContribution, AppContribution } from './api.ts';
+import type { AddonChart, AddonComponent, AddonContribution, AppContribution, InstallResult } from './api.ts';
 
 // Saving suspends the addon, whatever the server's default: the operator
 // plans the new spec and applies nothing until the plan is installed.
@@ -106,9 +109,9 @@ test('19.C2: the check lists each contribution with where it goes, its title and
   assert.equal(WAITS_FOR_APPROVAL, 'waits for your approval');
   assert.equal(ADMINS_ONLY, 'admins only');
   assert.deepEqual(addsToTheApps({ adds: [find, asked, title] }).map(contributionLine), [
-    { where: 'a group in search', title: 'not in the library', handed: 'the words people type in search \u00b7 who the person is', only: '' },
-    { where: "a section on a title's page", title: 'who asked', handed: 'the title a person has open \u00b7 who the person is', only: 'admins only' },
-    { where: 'a page for one thing', title: '', handed: 'who the person is', only: '' },
+    { where: 'a group in search', title: 'not in the library', handed: ['the words people type in search', 'who the person is'], only: '' },
+    { where: "a section on a title's page", title: 'who asked', handed: ['the title a person has open', 'who the person is'], only: 'admins only' },
+    { where: 'a page for one thing', title: '', handed: ['who the person is'], only: '' },
   ]);
   // A portal-api older than approval lists nothing.
   assert.deepEqual(addsToTheApps({}), []);
@@ -181,4 +184,65 @@ test('19.C3: an addon\'s row, collapsed, says "waits for your approval" while an
   assert.equal(rowWaits({ contributions: [] }), '');
   // A portal-api older than the switches lists no contributions: nothing waits.
   assert.equal(rowWaits(withAddonDefaults({ key: 'example' })), '');
+});
+
+// ─── a name and a value (#72) ────────────────────────────────────────────────
+
+const part = (role: string, phase: string | null): AddonComponent => ({
+  name: role, workload: role, role, summary: '', phase, ready: null, desired: null, restarts: null, reason: null,
+});
+
+test('the containers of an addon: one status of a short list, and the counts apart from it', () => {
+  const state = (...parts: AddonComponent[]) => containersState(parts);
+  assert.deepEqual(state(part('primary', 'ready'), part('required', 'ready')), { status: 'ready', tone: 'green', declared: 2, running: 2 });
+  // An optional one that is not deployed takes nothing from the addon.
+  assert.deepEqual(state(part('primary', 'ready'), part('optional', null)), { status: 'ready', tone: 'green', declared: 2, running: 1 });
+  assert.deepEqual(state(part('primary', 'ready'), part('required', 'progressing')), { status: 'progressing', tone: 'blue', declared: 2, running: 1 });
+  assert.deepEqual(state(part('primary', 'degraded'), part('required', 'progressing')), { status: 'degraded', tone: 'amber', declared: 2, running: 0 });
+  assert.deepEqual(state(part('primary', 'ready'), part('required', null)), { status: 'degraded', tone: 'amber', declared: 2, running: 1 });
+  assert.deepEqual(state(part('primary', 'unknown')), { status: 'unknown', tone: 'neutral', declared: 1, running: null });
+  assert.deepEqual(state(), { status: '', tone: 'neutral', declared: 0, running: null });
+});
+
+const registered = withAddonDefaults({ key: 'example', proxyUrl: 'http://example', tiles: 3, slots: 0 });
+const named = (facts: { name: string; value: string }[]) => facts.map((f) => [f.name, f.value]);
+
+test('an addon added by its address: each fact by its name, zero as 0', () => {
+  assert.deepEqual(named(addonFacts(registered)), [
+    ['status', 'installed'],
+    ['installed from', 'http://example'],
+    ['tiles', '3'],
+    ['slot rows', '0'],
+  ]);
+});
+
+test('a chart addon: what is asked for, what runs, and what is registered', () => {
+  const chart = { ref: 'oci://charts.example/notes', version: '1.3.0', digest: '', lastApplied: null };
+  const planned = { ...registered, key: 'notes', registered: false, chart };
+  assert.deepEqual(named(addonFacts(planned)), [
+    ['status', 'not installed'],
+    ['chart', 'oci://charts.example/notes'],
+    ['chart version', '1.3.0'],
+  ]);
+  const runs = { ...registered, key: 'notes', chart: { ...chart, lastApplied: { ref: chart.ref, version: '1.2.0', digest: '' } } };
+  assert.deepEqual(named(addonFacts(runs)), [
+    ['status', 'installed'],
+    ['chart', 'oci://charts.example/notes'],
+    ['chart version', '1.3.0'],
+    ['runs', '1.2.0'],
+    ['serves at', 'http://example'],
+    ['tiles', '3'],
+    ['slot rows', '0'],
+  ]);
+});
+
+test('what an install creates, each with its count', () => {
+  const r = { space: { key: 'notes', title: 'Notes' }, tiles: 2, slots: 0, commands: 1, components: [part('primary', 'ready')] };
+  assert.deepEqual(named(createsFacts(r as unknown as InstallResult)), [
+    ['space', 'Notes'],
+    ['tiles', '2'],
+    ['slot rows', '0'],
+    ['CLI commands', '1'],
+    ['containers', '1'],
+  ]);
 });
