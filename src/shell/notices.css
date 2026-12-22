@@ -49,7 +49,14 @@
   list-style: none;
   margin: 0;
   padding: 0;
+}
+/* the alerts and the notices scroll as one, under the head */
+.nb__scroll {
   overflow-y: auto;
+}
+.nb__head--second {
+  padding-top: 14px;
+  border-top: 1px solid var(--border, #1f2633);
 }
 
 .nb__row {
@@ -105,6 +112,7 @@
 }
 
 .nb__ntitle {
+  font-family: var(--ff-sans, system-ui, sans-serif);
   font-size: 14px;
   font-weight: 600;
   color: var(--fg, #e6e6e6);

@@ -56,7 +56,7 @@ function Frame({ isAdmin }: { isAdmin: boolean }) {
   const { pathname } = useLocation();
   const home = useHref(HOME);
   const goHome = useLinkClickHandler<HTMLAnchorElement>(HOME);
-  const bell = useNoticesBell();
+  const bell = useNoticesBell(isAdmin);
   const person = personOf(auth.user?.profile);
   const [under, setUnder] = useState<HTMLDivElement | null>(null);
   const search = useSearch(isAdmin);

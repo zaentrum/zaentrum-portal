@@ -2,9 +2,9 @@ import { Button, IconButton, Spinner } from '@nalet/design-system';
 import { CheckCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { alertsWords, bellTitle, changedAt, type Alert } from '../lib/alerts';
 import { ApiError, usePortalApi } from '../lib/api';
 import {
-  NOTICE_POLL_MS,
   ageText,
   fromText,
   markAllRead,
@@ -16,6 +16,7 @@ import {
   type Notice,
   type NoticeList,
 } from '../lib/notices';
+import { useBellAlerts, usePolled } from './useBellAlerts';
 import './notices.css';
 
 // What the shell needs for the bell: the top bar draws the bell and its count
@@ -38,11 +39,13 @@ export interface NoticesBell {
 // an unread count, the list, read one or all, delete one. The portal is
 // where people land, so it is on every page of the shell. A notice is the
 // addon's plain text and is shown as text; its link is followed only while
-// it stays on this instance.
+// it stays on this instance. An admin's bell shows the platform's alerts above
+// the notices (R.C9), and counts those they have not seen since they last
+// changed.
 //
 // Best effort: a portal-api without notices (404) shows no bell at all, one
 // that does not answer keeps the last list and says so in the panel.
-export function useNoticesBell(): NoticesBell {
+export function useNoticesBell(isAdmin: boolean): NoticesBell {
   const api = usePortalApi();
   const navigate = useNavigate();
   const [list, setList] = useState<NoticeList | null>(null);
@@ -66,18 +69,8 @@ export function useNoticesBell(): NoticesBell {
     setNow(Date.now());
   }, [api]);
 
-  // Now, every minute while the page is shown, and when it is shown again.
-  useEffect(() => {
-    void load();
-    const shown = () => document.visibilityState === 'visible';
-    const t = window.setInterval(() => shown() && void load(), NOTICE_POLL_MS);
-    const onShow = () => shown() && void load();
-    document.addEventListener('visibilitychange', onShow);
-    return () => {
-      window.clearInterval(t);
-      document.removeEventListener('visibilitychange', onShow);
-    };
-  }, [load]);
+  usePolled(load);
+  const alerts = useBellAlerts(isAdmin);
 
   // The panel closes on a click outside it and on Escape. The avatar stands
   // between the bell and the panel, so the focus goes into the panel as it
@@ -107,7 +100,7 @@ export function useNoticesBell(): NoticesBell {
     };
   }, [open]);
 
-  const unread = list?.unread ?? 0;
+  const unread = (list?.unread ?? 0) + alerts.unseen;
   const stamp = () => new Date().toISOString();
 
   // Each change shows at once and is sent; one portal-api refuses reloads
@@ -120,18 +113,28 @@ export function useNoticesBell(): NoticesBell {
     void send(`/me/notices/${encodeURIComponent(n.id)}/read`, { method: 'POST' });
   };
   const readAll = () => {
-    setList((l) => (l ? markAllRead(l, stamp()) : l));
-    void send('/me/notices/read-all', { method: 'POST' });
+    if (list?.unread) {
+      setList((l) => (l ? markAllRead(l, stamp()) : l));
+      void send('/me/notices/read-all', { method: 'POST' });
+    }
+    if (alerts.unseen) alerts.seeAll();
   };
   const remove = (n: Notice) => {
     setList((l) => (l ? removeNotice(l, n.id) : l));
     void send(`/me/notices/${encodeURIComponent(n.id)}`, { method: 'DELETE' });
   };
-  // Opening a notice reads it, and follows its link — inside the shell as a
-  // route, elsewhere on this instance as a page.
+  // Opening a notice or an alert reads it, and follows its link — inside the
+  // shell as a route, elsewhere on this instance as a page.
   const follow = (n: Notice) => {
     read(n);
-    const href = noticeHref(n.link, window.location.href);
+    go(n.link);
+  };
+  const followAlert = (a: Alert) => {
+    alerts.see(a);
+    go(a.link);
+  };
+  const go = (link: string) => {
+    const href = noticeHref(link, window.location.href);
     if (!href) return;
     setOpen(false);
     const route = shellRoute(href, window.location.href);
@@ -142,6 +145,7 @@ export function useNoticesBell(): NoticesBell {
   const toggle = () => {
     if (!open) {
       void load();
+      void alerts.load();
       const at = document.activeElement;
       opener.current = at instanceof HTMLElement && at !== document.body ? at : null;
     }
@@ -158,45 +162,70 @@ export function useNoticesBell(): NoticesBell {
     panel: open && (
       <div className="nb__panel" role="dialog" aria-label="Notices" tabIndex={-1} ref={panel}>
         <div className="nb__head">
-          <span className="nb__title">Notices</span>
+          {/* The first list's name: the notices have their own once alerts stand above them. */}
+          <span className="nb__title">{alerts.list.length > 0 ? alertsWords.title : 'Notices'}</span>
           {unread > 0 && (
             <Button variant="ghost" size="sm" leading={<CheckCheck size={14} />} onClick={readAll}>
               Mark All Read
             </Button>
           )}
         </div>
-        {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
-        {list === null ? (
-          !failed && (
-            <div className="nb__note">
-              <Spinner />
-            </div>
-          )
-        ) : list.notices.length === 0 ? (
-          <p className="nb__note">No notices. An addon you use can tell you something here.</p>
-        ) : (
-          <ul className="nb__list">
-            {list.notices.map((n) => {
-              const href = noticeHref(n.link, window.location.href);
-              return (
-                <li key={n.id} className={n.readAt === null ? 'nb__row nb__row--unread' : 'nb__row'}>
-                  <button type="button" className="nb__item" onClick={() => follow(n)}>
+        <div className="nb__scroll">
+          {alerts.failed && <p className="nb__note">{alertsWords.couldntLoad}</p>}
+          {alerts.list.length > 0 && (
+            <ul className="nb__list" aria-label={alertsWords.title}>
+              {alerts.list.map((a) => (
+                <li key={a.id} className={a.seen ? 'nb__row' : 'nb__row nb__row--unread'}>
+                  <button type="button" className="nb__item" onClick={() => followAlert(a)}>
                     <span className="nb__meta">
-                      <span className="nb__from">{fromText(n)}</span>
-                      <span className="nb__age">{ageText(n.createdAt, now)}</span>
+                      <span className="nb__ntitle">{bellTitle(a)}</span>
+                      <span className="nb__age">{ageText(changedAt(a), now)}</span>
                     </span>
-                    <span className="nb__ntitle">{n.title}</span>
-                    <span className="nb__body">{n.body}</span>
-                    {href && <span className="nb__open">Open</span>}
+                    <span className="nb__body">{a.text}</span>
+                    <span className="nb__open">{alertsWords.bell.open}</span>
                   </button>
-                  <IconButton label={`Delete notice: ${n.title}`} variant="ghost" size="sm" onClick={() => remove(n)}>
-                    <X size={14} />
-                  </IconButton>
                 </li>
-              );
-            })}
-          </ul>
-        )}
+              ))}
+            </ul>
+          )}
+          {alerts.list.length > 0 && !!list?.notices.length && (
+            <div className="nb__head nb__head--second">
+              <span className="nb__title">{alertsWords.bell.notices}</span>
+            </div>
+          )}
+          {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
+          {list === null ? (
+            !failed && (
+              <div className="nb__note">
+                <Spinner />
+              </div>
+            )
+          ) : list.notices.length === 0 ? (
+            alerts.list.length === 0 && <p className="nb__note">No notices. An addon you use can tell you something here.</p>
+          ) : (
+            <ul className="nb__list" aria-label={alertsWords.bell.notices}>
+              {list.notices.map((n) => {
+                const href = noticeHref(n.link, window.location.href);
+                return (
+                  <li key={n.id} className={n.readAt === null ? 'nb__row nb__row--unread' : 'nb__row'}>
+                    <button type="button" className="nb__item" onClick={() => follow(n)}>
+                      <span className="nb__meta">
+                        <span className="nb__from">{fromText(n)}</span>
+                        <span className="nb__age">{ageText(n.createdAt, now)}</span>
+                      </span>
+                      <span className="nb__ntitle">{n.title}</span>
+                      <span className="nb__body">{n.body}</span>
+                      {href && <span className="nb__open">Open</span>}
+                    </button>
+                    <IconButton label={`Delete notice: ${n.title}`} variant="ghost" size="sm" onClick={() => remove(n)}>
+                      <X size={14} />
+                    </IconButton>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     ),
   };

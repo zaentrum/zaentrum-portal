@@ -492,6 +492,11 @@ under a lock of the alert's row, so an address gets each mail once; a start that
 sent as the alert ends is written when it is over, and gets its end mail where it went.
 once the end mail is done the addresses go, from the server's own words too.
 
+an admin finds the alerts in the bell, above the notices: the active ones and those that
+ended within 7 days, each opening the page that explains it. the alerts page
+(`/portal/alerts`) shows what is watched, with its thresholds, and the alerts of the last
+90 days.
+
 | route | who | what |
 |---|---|---|
 | `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, state, mail, seen}`, `state` `active` or `ended`; `watched`, the five with their `setting` (`value`, `least`, `most`), it as a sentence in `when`, and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform; where the cluster cannot be read, the alerts kept, and each of `watched` with `now.state` `status-unreadable` |
