@@ -1064,6 +1064,18 @@ func (a *API) addSpace(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "space "+err.Error())
 		return
 	}
+	spaces, err := a.reg.ListSpaces(r.Context())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	// A key that is there is answered as one, whatever else the body says.
+	if !slices.ContainsFunc(spaces, func(s model.Space) bool { return s.Key == sp.Key }) {
+		if why := spaceRefusal(spaces, sp); why != "" {
+			badRequest(w, why)
+			return
+		}
+	}
 	if err := a.reg.InsertSpace(r.Context(), sp); err != nil {
 		registryRefused(w, err, rowSpace, sp.Key)
 		return
@@ -1084,12 +1096,17 @@ func (a *API) patchSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.reg.PatchSpace(r.Context(), key, func(sp *model.Space) error {
+		name := sp.Title
 		if err := overlay(body, sp); err != nil {
 			return err
 		}
 		sp.Key = key
 		if strings.TrimSpace(sp.Title) == "" {
 			return ruleRefusal("space requires title")
+		}
+		// A name sent along unchanged is not held to the rule (H.C12).
+		if why := spaceNameRefusal(sp.Title); why != "" && sp.Title != name {
+			return ruleRefusal(why)
 		}
 		var err error
 		if sp.Audience, err = cleanAudience(sp.Audience); err != nil {

@@ -253,6 +253,12 @@ func (a *API) registerChartAddon(ctx context.Context, ca operator.ChartAddon) er
 	if err != nil {
 		return err
 	}
+	switch why, err := a.addonSpaceRefusal(ctx, plan.Space); {
+	case err != nil:
+		return err
+	case why != "":
+		return errors.New(why)
+	}
 	plan.Components = chartComponents(*current, plan.Components)
 	if reg.app, err = a.addons.GetApp(ctx, plan.App.Key); errors.Is(err, store.ErrNotFound) {
 		reg.app = nil

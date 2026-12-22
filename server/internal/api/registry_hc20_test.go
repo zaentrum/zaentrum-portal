@@ -419,6 +419,7 @@ func TestH_C20TheDeclaredBodiesAreTakenByTheirRoutes(t *testing.T) {
 		{"slots add", "new.all", all}, {"slots add", "new.least", required},
 	} {
 		e := registryEnv(t)
+		delete(e.store.spaces, "ops") // room for a space (H.C12)
 		cmd := declared[c.name]
 		v := with(c.key)
 		if c.name == "slots add" {
