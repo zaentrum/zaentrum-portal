@@ -120,8 +120,8 @@ func TestAudienceWrites(t *testing.T) {
 		t.Errorf("33 roles = %d", rec.Code)
 	}
 	// Spaces keep theirs the same way.
-	e.do(adminPortal, http.MethodPatch, "/api/portal/spaces/ops", map[string]any{"title": "operations"})
-	if got := e.store.spaces["ops"]; got.Title != "operations" || !slices.Equal(got.Audience, []string{"ops"}) {
+	e.do(adminPortal, http.MethodPatch, "/api/portal/spaces/ops", map[string]any{"title": "staff"})
+	if got := e.store.spaces["ops"]; got.Title != "staff" || !slices.Equal(got.Audience, []string{"ops"}) {
 		t.Errorf("space = %+v", got)
 	}
 	// Viewers write nothing, whatever the audience.

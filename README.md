@@ -45,6 +45,11 @@ routes:
 A slot row's address is `--link` to `zae portal slots add` and `slots set`, sent as the row's
 `url`: `--url` is the instance's address to `zae`.
 
+the registry takes four spaces at most, settings being the fifth on the home page, each
+named with one word of eight letters at most, also for a space an addon's manifest brings.
+spaces and names kept from before stay: an addon's update whose longer title would rename
+its space keeps the stored title.
+
 ## people
 
 one account per person. an admin adds the people who use the server in the **people**
