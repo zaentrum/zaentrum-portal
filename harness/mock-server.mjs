@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { serveBackups } from './mock-backups.mjs';
+import { serveStorage } from './mock-storage.mjs';
 
 const platform = [
   'analyzer','chino-api','chino-stream','chino-web','katalog-api','katalog-ingest',
@@ -1217,6 +1218,7 @@ createServer(async (req, res) => {
   if (await serveSetup(req, res, pathname)) return;
   if (await servePeople(req, res, pathname)) return;
   if (await serveMail(req, res, pathname)) return;
+  if (serveStorage(req, res, pathname, searchParams)) return;
   if (serveNotices(req, res, pathname)) return;
   if (await serveBackups(req, res, pathname)) return;
   if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(req));

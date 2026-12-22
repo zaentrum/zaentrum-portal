@@ -1,0 +1,194 @@
+/* the storage page (R.C21): four parts, each a table. Where the page is narrow,
+   or the text large, a row is a card and each fact in it a label and a value:
+   the query is on the page's own width in rem, so both bring the cards. reads
+   design-system tokens. */
+.storage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  width: 100%;
+  max-width: 64rem;
+  min-width: 0;
+  /* its own width decides between tables and cards */
+  container: storage / inline-size;
+}
+.storage h1 {
+  margin: 0;
+  /* the design system's size, less where the word would be cut: large text on
+     a narrow page */
+  font-size: min(2rem, 18cqi);
+}
+.storage__part {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+}
+.storage__part > .nc-table__scroll,
+.storage__part > .nc-strip,
+.storage__part > .nc-illu {
+  align-self: stretch;
+}
+.storage__head {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-3, 12px);
+}
+.storage__head h2 {
+  margin: 0;
+}
+/* a refusal or a reason may carry a long word with nowhere to break */
+.storage .nc-strip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* the tables stay tables on a phone, where the shell would let them scroll
+   sideways; words wrap, a size does not */
+.storage .storage__table {
+  display: table;
+  width: 100%;
+  white-space: normal;
+  overflow: visible;
+}
+.storage__table td {
+  overflow-wrap: anywhere;
+}
+.storage__table th,
+.storage__k {
+  overflow-wrap: normal;
+}
+.storage__k {
+  display: none;
+}
+.storage__used {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 10px;
+}
+.storage__v {
+  font-variant-numeric: tabular-nums;
+}
+.storage__about {
+  display: block;
+  max-width: 34rem;
+  margin: 4px 0 0;
+  font-family: var(--ff-sans, inherit);
+  overflow-wrap: break-word;
+}
+.storage__title {
+  color: var(--cloud-blue);
+  text-decoration: none;
+}
+.storage__title:hover,
+.storage__title:focus-visible {
+  text-decoration: underline;
+}
+
+/* under the four rows, where the sums are partial */
+.storage__partial {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+}
+.storage__partial div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.storage__partial dt {
+  color: var(--fg-muted);
+}
+.storage__partial dd {
+  margin: 0;
+}
+
+/* loading: the four tables' shape, holding still */
+.storage__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  min-height: 4rem;
+}
+.storage__block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.storage__block > div {
+  block-size: 2.5rem;
+  background: var(--surface-2);
+}
+.storage__block > div:first-child {
+  inline-size: 8rem;
+  block-size: 1.25rem;
+  margin-bottom: 10px;
+}
+
+@container storage (max-width: 40rem) {
+  .storage .storage__table,
+  .storage .storage__table tbody,
+  .storage .storage__table tr,
+  .storage .storage__table td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    height: auto;
+  }
+  /* the labels stand in the cells; the column heads stay for a screen reader */
+  .storage .storage__table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .storage .storage__table tr {
+    padding: var(--s-2, 8px) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .storage .storage__table tr:last-child {
+    border-bottom: 0;
+  }
+  .storage .storage__table td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 3px var(--s-3, 12px);
+    border: 0;
+  }
+  .storage .storage__table td:empty {
+    display: none;
+  }
+  .storage .storage__table .nc-table__empty {
+    padding: var(--s-4, 16px);
+  }
+  .storage__k {
+    display: block;
+    min-inline-size: 6.5rem;
+    color: var(--fg-muted);
+    /* a number column aligns right; its label does not */
+    text-align: left;
+  }
+  .storage__v {
+    min-inline-size: 0;
+  }
+  .storage__used {
+    justify-content: flex-start;
+  }
+  .storage__about {
+    flex-basis: 100%;
+  }
+}

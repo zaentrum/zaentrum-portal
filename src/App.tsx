@@ -16,6 +16,7 @@ import { PeopleConsole } from './people/PeopleConsole';
 import { forgetOthersPeople } from './people/drafts';
 import { MailPage, forgetOthersEdits } from './mail/MailPage';
 import { BackupsPage } from './backups/BackupsPage';
+import { StoragePage } from './storage/StoragePage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
@@ -158,6 +159,14 @@ function AuthedApp() {
           }
         />
         <Route path="backups/*" element={<Backups me={me} />} />
+        <Route
+          path="storage/*"
+          element={
+            <RequireAdmin me={me}>
+              <StoragePage />
+            </RequireAdmin>
+          }
+        />
         <Route
           path="export/*"
           element={

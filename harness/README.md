@@ -198,6 +198,16 @@ changes nothing:
     http://localhost:8792/?view=shell&at=/mail&mail=ready   # set up and ready
     http://localhost:8792/?view=shell&at=/mail&mail=testfail
 
+The storage page is at `at=/storage`. Without `storage=` it answers two disks,
+the library, the databases and 61 titles; `storage=` picks another state:
+`partial` (files without their size), `full`, `failed` (the last measuring),
+`unmeasured`, `nocatalog`, `empty`, `external` (databases), `unmanaged` (no
+operator), `down`, `refused` and `slow` (a measuring). The routes are in
+`mock-storage.mjs`:
+
+    http://localhost:8792/?view=shell&at=/storage
+    http://localhost:8792/?view=shell&at=/storage&storage=partial
+
 The shell view keeps its routes in memory: `window.harnessGo(-1)` and
 `harnessGo(1)` in the browser's console go back and forward.
 

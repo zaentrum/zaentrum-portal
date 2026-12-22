@@ -12,6 +12,7 @@ import { LeftOut } from '../src/people/limits';
 import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
 import { BackupsPage } from '../src/backups/BackupsPage';
+import { StoragePage } from '../src/storage/StoragePage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
 import { PORTAL_API, useMe } from '../src/lib/api';
@@ -73,6 +74,7 @@ const InShell = () => {
         <Route path="people/*" element={<People />} />
         <Route path="mail/*" element={<MailPage />} />
         <Route path="backups/*" element={<BackupsPage />} />
+        <Route path="storage/*" element={<StoragePage />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
@@ -138,6 +140,9 @@ document.cookie = `mock-mail=${params.get('mail') ?? ''}; path=/; SameSite=Lax`;
 // restore-failed|restore-refused|external|unmanaged|forbidden: where the
 // platform stands on the backups page (mock-backups.mjs).
 document.cookie = `mock-backups=${params.get('backups') ?? ''}; path=/; SameSite=Lax`;
+// ?storage=partial|full|failed|unmeasured|nocatalog|empty|external|unmanaged|
+// down|refused|slow: what the storage page is answered (mock-storage.mjs).
+document.cookie = `mock-storage=${params.get('storage') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
