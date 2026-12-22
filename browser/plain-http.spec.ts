@@ -63,6 +63,9 @@ async function serveAs(page: Page, origin: string) {
   return { asked, signIn };
 }
 
+// A request still being answered when a test ends is no failure of the test.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test('N.C4 at a home address on plain http the portal signs in, with its own SHA-256 for the check value', async ({ page }) => {
   const { signIn } = await serveAs(page, HOME);
   await page.goto(`${HOME}/portal/`);

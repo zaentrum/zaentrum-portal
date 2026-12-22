@@ -9,6 +9,10 @@ const mock = Number(process.env.MOCK_PORT) || 8791;
 
 export default defineConfig({
   root: resolve(__dirname),
+  // Its own cache of prepared dependencies: the browser tests also run the
+  // app's dev server, which prepares a different set, and in one folder the
+  // second would replace the first's and leave these pages blank.
+  cacheDir: resolve(__dirname, '../node_modules/.vite-harness'),
   plugins: [react()],
   resolve: {
     alias: {
