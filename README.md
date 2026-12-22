@@ -320,6 +320,11 @@ server's name (case and a last dot aside), the port in use or the user would cha
 encryption would become weaker (`tls`, then `starttls`, then `none`). a request whose
 result has no user needs none.
 
+the check holds for what is written over: `PUT` and `PATCH` read the request's body first and
+the resource after it, write on the `resourceVersion` they read, with `secretName` beside the
+server it belongs to, and where the cluster finds the resource changed they read it again and
+check again, four times in all, before they refuse with `mail_resource_busy`.
+
 from a terminal the routes are `zae portal mail`, `mail set` (which calls `PATCH`),
 `mail test <address>` and `mail remove`: portal-api declares them in its capability
 descriptor (`server/internal/api/mailcommands.go`).
@@ -343,6 +348,7 @@ descriptor (`server/internal/api/mailcommands.go`).
 | `mail_not_run_by_operator` | 409 | `PUT`, `DELETE` | the platform has no resource |
 | `mail_settings_unknown` | 503 | `PUT` | the cluster does not know `spec.mail`, as under an operator from before mail settings: nothing is written and no Secret made |
 | `platform_read_forbidden` | 503 | all four | the cluster does not let portal-api read the resource |
+| `mail_resource_busy` | 409 | `PUT` | the platform's settings changed under every try; nothing is written |
 | `mail_write_forbidden` | 503 | `PUT`, `DELETE` | the cluster does not let portal-api change it |
 | `mail_write_refused` | 422 | `PUT`, `DELETE` | the cluster refuses the settings, a field of `spec.mail` its schema does not know among them |
 | `cluster_unexpected_answer` | 502 | all four | any other answer of the cluster |
@@ -358,7 +364,7 @@ descriptor (`server/internal/api/mailcommands.go`).
 | `mail_sender_refused` | 502 | test | the server refused the sender's address |
 | `mail_recipient_refused` | 502 | test | the server refused the address, in `values.address` |
 | `mail_server_timeout` | 502 | test | the server did not answer in time |
-| `mail_server_answered` | 502 | test | the server refused the mail in its own words, in `values.words` |
+| `mail_server_answered` | 502 | test | the server refused the mail in its own words, in `values.words`, without the password it may have quoted, as it is or in base64 |
 
 the five with the cluster in them carry `detail`. "test" is `POST /api/portal/mail/test`. a
 field of the wrong kind is refused with its field's code, never in the decoder's words; a

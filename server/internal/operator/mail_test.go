@@ -78,10 +78,22 @@ func TestRC2SetMailValidatesStrictly(t *testing.T) {
 	}
 	seed()
 	spec := map[string]any{"host": "smtp.example.org", "from": "zaentrum@example.org", "user": "zaentrum@example.org"}
-	if gen, err := s.SetMail(ctx, "zaentrum", spec, true); err != nil || gen != 1 {
+	// SetMail writes on the version of the resource as it stands.
+	set := func(dry bool) (int64, error) {
+		m, err := s.Mail(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.SetMail(ctx, "zaentrum", m.ResourceVersion, spec, dry)
+	}
+	read, err := s.Mail(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gen, err := set(true); err != nil || gen != 1 {
 		t.Fatalf("a dry run = %d, %v", gen, err)
 	}
-	if gen, err := s.SetMail(ctx, "zaentrum", spec, false); err != nil || gen != 2 {
+	if gen, err := set(false); err != nil || gen != 2 {
 		t.Fatalf("the write = %d, %v", gen, err)
 	}
 	var queries []string
@@ -93,6 +105,16 @@ func TestRC2SetMailValidatesStrictly(t *testing.T) {
 	if !slices.Equal(queries, []string{"dryRun=All&fieldValidation=Strict", "fieldValidation=Strict"}) {
 		t.Errorf("queries = %v", queries)
 	}
+	// R.C3: a resource written since is not written over, nor is one whose
+	// version was not read.
+	for _, dry := range []bool{true, false} {
+		if _, err := s.SetMail(ctx, "zaentrum", read.ResourceVersion, spec, dry); !k8s.IsConflict(err) {
+			t.Errorf("dry run %v on a version that has passed: %v", dry, err)
+		}
+		if _, err := s.SetMail(ctx, "zaentrum", "", spec, dry); err == nil {
+			t.Errorf("dry run %v without a version was taken", dry)
+		}
+	}
 
 	seed()
 	fake.Unknown = func(_ string, obj map[string]any) []string {
@@ -102,13 +124,13 @@ func TestRC2SetMailValidatesStrictly(t *testing.T) {
 		return nil
 	}
 	for _, dry := range []bool{true, false} {
-		_, err := s.SetMail(ctx, "zaentrum", spec, dry)
+		_, err := set(dry)
 		if !errors.Is(err, ErrMailUnknown) || !strings.Contains(err.Error(), `strict decoding error: unknown field "spec.mail"`) {
 			t.Errorf("dry run %v, a schema without spec.mail: %v", dry, err)
 		}
 	}
 	fake.NoFieldValidation = true
-	if _, err := s.SetMail(ctx, "zaentrum", spec, false); !errors.Is(err, ErrMailUnknown) || !strings.Contains(err.Error(), "without spec.mail") {
+	if _, err := set(false); !errors.Is(err, ErrMailUnknown) || !strings.Contains(err.Error(), "without spec.mail") {
 		t.Errorf("an apiserver that does not validate strictly: %v", err)
 	}
 	if fake.Generation(zaentrums, "zaentrum") != 1 {
@@ -124,7 +146,7 @@ func TestRC2SetMailValidatesStrictly(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := s.SetMail(ctx, "zaentrum", spec, true)
+	_, err = set(true)
 	var ae *k8s.APIError
 	if errors.Is(err, ErrMailUnknown) || !errors.As(err, &ae) || ae.Code != 422 || !strings.Contains(ae.Message, `unknown field "spec.mail.user"`) {
 		t.Errorf("a field of spec.mail the schema does not know: %v", err)

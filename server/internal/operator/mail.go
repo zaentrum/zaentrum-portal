@@ -22,8 +22,9 @@ import (
 // in a Secret that spec.mail.secretName names. Like an addon's secret values,
 // that Secret is create-only for portal-api: each new password goes into a
 // new immutable Secret labelled MailSecretLabel, which the resource then
-// names; a write without a password leaves the name, and the password, as it
-// is (the mail routes say when they refuse one). portal-api never reads,
+// names; a write without a password writes the name it was checked with, on
+// the version it was read at (the mail routes say when they refuse one).
+// portal-api never reads,
 // changes or deletes a Secret; the operator removes one with the
 // label that the resource has not named for 10 minutes, and gives portal-api
 // the name of the one it runs with (PORTAL_MAIL_SECRET).
@@ -87,6 +88,9 @@ type Mail struct {
 	// generation.
 	Resource   string
 	Generation int64
+	// ResourceVersion is the version this was read at, which SetMail writes
+	// on.
+	ResourceVersion string
 	// Spec is spec.mail; empty when the resource has none, or one this
 	// portal cannot read.
 	Spec MailSpec
@@ -118,7 +122,7 @@ func (s *Service) Mail(ctx context.Context) (*Mail, error) {
 		return nil, ErrNoResource
 	}
 	cr := list.Items[0]
-	m := &Mail{Resource: cr.Metadata.Name, Generation: cr.Metadata.Generation}
+	m := &Mail{Resource: cr.Metadata.Name, Generation: cr.Metadata.Generation, ResourceVersion: cr.Metadata.ResourceVersion}
 	if !isNull(cr.Spec.Mail) {
 		var spec MailSpec
 		if json.Unmarshal(cr.Spec.Mail, &spec) == nil {
@@ -146,14 +150,24 @@ func (s *Service) Mail(ctx context.Context) (*Mail, error) {
 // It answers the generation the write made. A dry run checks the patch and
 // writes nothing.
 //
+// The patch names version, the resourceVersion the caller decided on
+// (Mail.ResourceVersion): a resource that changed since is not written and the
+// apiserver's conflict is answered (k8s.IsConflict).
+//
 // The write validates strictly, so that a schema without spec.mail refuses
 // it instead of dropping the field and answering 200. ErrMailUnknown, with
 // the apiserver's words, for that refusal — and for an answer that holds no
 // spec.mail, from an apiserver that does not validate strictly. Every other
 // refusal is the apiserver's as it came, a field inside spec.mail that the
 // schema does not know among them.
-func (s *Service) SetMail(ctx context.Context, resource string, spec map[string]any, dryRun bool) (int64, error) {
-	patch, err := json.Marshal(map[string]any{"spec": map[string]any{"mail": spec}})
+func (s *Service) SetMail(ctx context.Context, resource, version string, spec map[string]any, dryRun bool) (int64, error) {
+	if version == "" {
+		return 0, errors.New("the platform's resource has no resourceVersion to write on")
+	}
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"resourceVersion": version},
+		"spec":     map[string]any{"mail": spec},
+	})
 	if err != nil {
 		return 0, err
 	}
