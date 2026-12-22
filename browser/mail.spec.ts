@@ -615,7 +615,8 @@ test('R.C3 while the settings apply, asking again leaves a typed space and a typ
       await answered;
     }
   };
-  await field(page, 'name').press('End');
+  await field(page, 'name').press('ControlOrMeta+a');
+  await field(page, 'name').press('ArrowRight');
   await field(page, 'name').press('Space');
   await field(page, 'further addresses').press('ControlOrMeta+a');
   await field(page, 'further addresses').press('ArrowRight');
