@@ -130,10 +130,16 @@ func backupsRefusal(err error) (int, refusal) {
 }
 
 // refuseBackups answers a write that was refused, and logs who asked for
-// what.
+// what. A write without an answer is not one refused: the cluster may have
+// taken it.
 func (a *API) refuseBackups(w http.ResponseWriter, r *http.Request, what string, err error) {
 	status, f := backupsRefusal(err)
-	log.Printf("backups: %s (%s) asked for %s: refused, %s: %v", requester(r), caller(r), what, f.Error, err)
+	outcome := "refused"
+	var unread *operator.UnreadError
+	if f.Error == refuseClusterFailed.Error && !errors.As(err, &unread) {
+		outcome = "no answer, may have been written"
+	}
+	log.Printf("backups: %s (%s) asked for %s: %s, %s: %v", requester(r), caller(r), what, outcome, f.Error, err)
 	refuse(w, status, f)
 }
 

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/k8s/k8sfake"
 	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
 )
 
@@ -435,6 +437,133 @@ func TestRC14ARestoreRefused(t *testing.T) {
 				t.Errorf("the log says the refusal: %q", said)
 			}
 		})
+	}
+}
+
+// A claim changed under a restore would have the set read from a claim it was
+// not checked on: claimName is not written while one waits or runs.
+func TestRC14TheClaimStaysDuringARestore(t *testing.T) {
+	restore := func(result string) func(p *backupParts) {
+		return func(p *backupParts) {
+			p.backup["restore"] = map[string]any{"request": setOK + "#1", "result": result}
+			p.annotations[operator.AnnotationRestoreRequest] = setOK + "#1"
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(p *backupParts)
+		code   string
+	}{
+		"stopping": {restore("Stopping"), "restore_running"},
+		"running":  {restore("Running"), "restore_running"},
+		"waiting": {func(p *backupParts) {
+			p.status["conditions"] = condition("Restore", "Unknown", "Waiting", "waits for the claim")
+			p.annotations[operator.AnnotationRestoreRequest] = setOK + "#1"
+		}, "restore_waiting"},
+		"asked for, not answered": {func(p *backupParts) {
+			restore("Succeeded")(p)
+			p.annotations[operator.AnnotationRestoreRequest] = setOK + "#2"
+		}, "restore_waiting"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOpEnv(t)
+			e.putBackups(c.change)
+			for _, body := range []string{`{"claimName": "other"}`, `{"claimName": ""}`, `{"retention": 9, "claimName": "other"}`} {
+				e.refusedWith(e.do(http.MethodPatch, "/api/portal/backups", body), http.StatusConflict, c.code)
+			}
+			rec := e.do(http.MethodPatch, "/api/portal/backups", `{"enabled": true, "schedule": "@weekly", "retention": 9}`)
+			if rec.Code != http.StatusOK {
+				t.Errorf("the other settings: %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// claim is spec.backup.claimName as the cluster holds it.
+func (e *opEnv) claim() any {
+	spec, _ := e.kube.Object("zaentrums", "zaentrum")["spec"].(map[string]any)
+	backup, _ := spec["backup"].(map[string]any)
+	return backup["claimName"]
+}
+
+// A restore asked for between the reading and the write of the claim is seen;
+// a status written meanwhile only has the change decided again.
+func TestRC14TheClaimAsARestoreArrives(t *testing.T) {
+	const body = `{"claimName": "other"}`
+	e := newOpEnv(t)
+	e.putBackups(nil)
+	e.beforeAPatch(func() {
+		obj := e.kube.Object("zaentrums", "zaentrum")
+		obj["metadata"].(map[string]any)["annotations"].(map[string]any)["zaentrum.io/restore-request"] = setOK + "#theirs"
+		e.kube.Put("zaentrums", obj)
+	})
+	rec := e.do(http.MethodPatch, "/api/portal/backups", body)
+	if rec.Code != http.StatusConflict || e.decodeBody(rec)["error"] != "restore_waiting" || e.claim() != nil {
+		t.Errorf("PATCH = %d %s, claim %v", rec.Code, rec.Body, e.claim())
+	}
+
+	e = newOpEnv(t)
+	e.putBackups(nil)
+	e.beforeAPatch(func() { e.kube.Put("zaentrums", e.kube.Object("zaentrums", "zaentrum")) })
+	if rec := e.do(http.MethodPatch, "/api/portal/backups", body); rec.Code != http.StatusOK || e.claim() != "other" || len(e.patches()) != 2 {
+		t.Errorf("PATCH = %d %s after %d writes", rec.Code, rec.Body, len(e.patches()))
+	}
+
+	e = newOpEnv(t)
+	e.putBackups(nil)
+	e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+		return http.StatusConflict, "the object has been modified", c.Method == http.MethodPatch
+	}
+	rec = e.do(http.MethodPatch, "/api/portal/backups", body)
+	if rec.Code != http.StatusConflict || e.decodeBody(rec)["error"] != "backups_resource_busy" {
+		t.Errorf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A write that reached the cluster, its answer lost, is not logged as refused.
+func TestRC14AWriteWhoseAnswerIsLost(t *testing.T) {
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/portal/backups", `{"retention": 9}`},
+		{http.MethodPost, "/api/portal/backups/" + setOK + "/restore", confirmed},
+	} {
+		t.Run(c.method, func(t *testing.T) {
+			said := logged(t)
+			e := newOpEnv(t)
+			e.putBackups(nil)
+			next := e.kube.Config.Handler
+			e.kube.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPatch {
+					next.ServeHTTP(w, r)
+					return
+				}
+				next.ServeHTTP(httptest.NewRecorder(), r)
+				panic(http.ErrAbortHandler)
+			})
+			rec := e.do(c.method, c.path, c.body)
+			if rec.Code != http.StatusBadGateway || e.decodeBody(rec)["error"] != "cluster_unexpected_answer" {
+				t.Fatalf("answered %d %s", rec.Code, rec.Body)
+			}
+			if line := said.String(); !strings.Contains(line, "no answer, may have been written") || strings.Contains(line, "refused") {
+				t.Errorf("the log: %q", line)
+			}
+		})
+	}
+}
+
+// A report cut short holds ten sets at least: from there on an older name goes
+// to the operator, and below it the list is the whole of the claim.
+func TestRC14ARestoreWhereTheListMayBeCut(t *testing.T) {
+	for listed, status := range map[int]int{9: http.StatusNotFound, 10: http.StatusAccepted, 30: http.StatusAccepted} {
+		e := newOpEnv(t)
+		e.putBackups(func(p *backupParts) {
+			sets := p.backup["sets"].([]any)
+			for i := len(sets); i < listed; i++ {
+				sets = append(sets, map[string]any{"name": fmt.Sprintf("2026-11-%02dT00-00-05Z", i-3), "bytes": 1, "version": "v0.6.9", "whole": true, "versionRule": "ok"})
+			}
+			p.backup["sets"] = sets
+		})
+		if rec := e.restore(setGone, confirmed); rec.Code != status {
+			t.Errorf("%d sets listed: %d %s, want %d", listed, rec.Code, rec.Body, status)
+		}
 	}
 }
 

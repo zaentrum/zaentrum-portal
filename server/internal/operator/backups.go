@@ -502,22 +502,50 @@ func (s *Service) Backups(ctx context.Context, now time.Time) (*Backups, error) 
 // SetBackups writes the fields of spec.backup given, a nil one removed, and
 // answers the settings as they are then. It validates strictly, as SetMail
 // does: ErrBackupsUnknown where the schema has no spec.backup.
+//
+// claimName is refused while a restore waits or runs: the set was checked on
+// the claim named then, and would be read from the new one without the version
+// rule. It is therefore written, as annotate writes, only while the resource
+// is still as it was read.
 func (s *Service) SetBackups(ctx context.Context, spec map[string]any) (BackupSettings, error) {
-	cr, err := s.backupCR(ctx)
-	if err != nil {
-		return BackupSettings{}, err
+	_, claim := spec["claimName"]
+	for attempt := 1; attempt <= verifyAttempts; attempt++ {
+		cr, err := s.backupCR(ctx)
+		if err != nil {
+			return BackupSettings{}, err
+		}
+		if len(spec) == 0 {
+			return cr.settings(), nil
+		}
+		body := map[string]any{"spec": map[string]any{"backup": spec}}
+		if claim {
+			if err := cr.restoring(); err != nil {
+				return BackupSettings{}, err
+			}
+			if cr.Metadata.ResourceVersion == "" {
+				return BackupSettings{}, errors.New("the platform's resource has no resourceVersion to write on")
+			}
+			body["metadata"] = map[string]any{"resourceVersion": cr.Metadata.ResourceVersion}
+		}
+		if err := validName(cr.Metadata.Name); err != nil {
+			return BackupSettings{}, err
+		}
+		patch, err := json.Marshal(body)
+		if err != nil {
+			return BackupSettings{}, err
+		}
+		raw, err := s.k8s.PatchResourceStrict(ctx, s.cfg.OperatorGroup, s.cfg.OperatorVersion, s.cfg.OperatorPlural, cr.Metadata.Name, patch, false)
+		if claim && k8s.IsConflict(err) {
+			continue
+		}
+		return cr.written(raw, err)
 	}
-	if len(spec) == 0 {
-		return cr.settings(), nil
-	}
-	if err := validName(cr.Metadata.Name); err != nil {
-		return BackupSettings{}, err
-	}
-	patch, err := json.Marshal(map[string]any{"spec": map[string]any{"backup": spec}})
-	if err != nil {
-		return BackupSettings{}, err
-	}
-	raw, err := s.k8s.PatchResourceStrict(ctx, s.cfg.OperatorGroup, s.cfg.OperatorVersion, s.cfg.OperatorPlural, cr.Metadata.Name, patch, false)
+	return BackupSettings{}, ErrResourceBusy
+}
+
+// written are the settings as the apiserver's answer to a write of spec.backup
+// has them.
+func (cr *backupCR) written(raw json.RawMessage, err error) (BackupSettings, error) {
 	if fields, words := k8s.UnknownFields(err); slices.ContainsFunc(fields, func(f string) bool {
 		return f == "spec.backup" || strings.HasPrefix(f, "spec.backup.")
 	}) {
@@ -605,10 +633,15 @@ func (s *Service) RequestRestore(ctx context.Context, name, confirm string, anyV
 	})
 }
 
+// setsListedAtLeast is how many sets a list that was cut short holds at least.
+// The operator's report of a claim has the newest 30, fewer where they do not
+// fit its 4096 bytes, and ten fit even with the longest version it takes.
+const setsListedAtLeast = 10
+
 // restorable refuses a set the claim does not hold, one that is not whole and
-// one the version rule refuses. The status lists the newest 30 sets at most:
-// an older one the last backup counted among those kept goes to the operator,
-// which reads the claim for it and checks it before anything stops.
+// one the version rule refuses. Where the status may not list all sets, or the
+// last backup counted the name among those kept, a set not listed goes to the
+// operator, which reads the claim for it and checks it before anything stops.
 func (cr *backupCR) restorable(name string, anyVersion bool) error {
 	if !setName.MatchString(name) || !cr.listed() {
 		return ErrNoSuchSet
@@ -625,7 +658,7 @@ func (cr *backupCR) restorable(name string, anyVersion bool) error {
 		}
 		return nil
 	}
-	if slices.Contains(cr.Status.Backup.Dumps, name) {
+	if len(cr.Status.Backup.Sets) >= setsListedAtLeast || slices.Contains(cr.Status.Backup.Dumps, name) {
 		return nil
 	}
 	return ErrNoSuchSet
