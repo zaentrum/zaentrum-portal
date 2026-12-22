@@ -375,7 +375,9 @@ export function linkMail(link: InviteMail, name: string, kept: string | undefine
       return noAddress;
   }
   if (reach === 'off') return notSetUp;
-  return address ? null : noAddress;
+  // While it isn't known where mail stands, nothing is said of it: not set up
+  // comes before an address that is missing.
+  return address || reach === null ? null : noAddress;
 }
 
 // add person.

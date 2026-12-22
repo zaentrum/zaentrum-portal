@@ -39,7 +39,7 @@ import {
 } from '../lib/people';
 import { cellWords, emailWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
-import { formsOf, linkAsked, setForms, useForms, type FormState } from './drafts';
+import { dropLink, formsOf, linkAsked, setForms, useForms, type FormState } from './drafts';
 import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
 
@@ -157,6 +157,8 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
       }
       if (here.current) navigate('/people');
       data.drop(p.id);
+      // A link that waited for them opens nothing any more.
+      dropLink(who, p.id);
       toast(toastWords.deleted(p.displayName), { id: 'people' });
     });
   }

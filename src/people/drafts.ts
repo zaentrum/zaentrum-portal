@@ -4,8 +4,9 @@ import { accountUnsaved, rightsUnsaved, type AccountDraft, type InviteLink, type
 // The two forms of a person's page: what was typed and not yet kept, and how
 // saving it stands. Held beside the pages, as the mail page holds its form: a
 // look at another tab, person or page of the portal loses none of it, and
-// while something is not saved the browser asks before a reload or a close. A
-// reload or a sign-out forgets all of it.
+// while something is not saved, or an invite link waits or is shown, the
+// browser asks before a reload or a close. A reload or a sign-out forgets all
+// of it.
 
 export interface FormState<D> {
   draft: Partial<D>;
@@ -44,7 +45,10 @@ function ask(e: BeforeUnloadEvent) {
 
 function told() {
   const unsaved = [...held.values()].some((f) => !!f.person && (accountUnsaved(f.person, f.account.draft) || rightsUnsaved(f.person, f.rights.draft)));
-  if (unsaved) window.addEventListener('beforeunload', ask);
+  // An invite link is answered once: a reload would lose one that waits, or
+  // that is shown and may not be copied yet.
+  const link = showing > 0 || [...links.values()].some((l) => l !== null);
+  if (unsaved || link) window.addEventListener('beforeunload', ask);
   else window.removeEventListener('beforeunload', ask);
   for (const listener of listeners) listener();
 }
@@ -59,6 +63,19 @@ export function setForms(who: string, id: string, change: Partial<Forms>) {
 // An invite link that came once its page was left waits for the person to be
 // opened again; null where none could be made, which the page then says.
 const links = new Map<string, InviteLink | null>();
+// How many dialogs show a link.
+let showing = 0;
+
+// linkShown is called as a dialog shows a link, and what it answers as the
+// dialog closes.
+export function linkShown() {
+  showing++;
+  told();
+  return () => {
+    showing--;
+    told();
+  };
+}
 
 export function keepLink(who: string, id: string, link: InviteLink | null) {
   links.set(keyOf(who, id), link);

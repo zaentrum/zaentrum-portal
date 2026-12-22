@@ -159,6 +159,52 @@ test('R.C4 mail that is not set up: a sentence under the link with set up mail, 
   await expect(dialog(page)).toHaveCount(0);
 });
 
+// Whether the browser would ask before the page is loaded anew.
+const reloadAsks = (page: Page) =>
+  page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+
+test('R.C4 while an invite link is shown, or waits for the way back, the browser asks before a reload', async ({ page }) => {
+  await page.goto(console_);
+  await expect(button(page, 'add person')).toBeVisible();
+  expect(await reloadAsks(page)).toBe(false);
+  await addHere(page, '', 'gil', 'Gil', 'gil@example.org');
+  expect(await reloadAsks(page), 'shown').toBe(true);
+
+  await dialog(page).getByRole('link', { name: 'set up mail' }).click();
+  await expect(h1(page)).toHaveText(/mail$/);
+  await expect(link(page)).toHaveCount(0);
+  expect(await reloadAsks(page), 'waiting').toBe(true);
+
+  await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
+  await expect(link(page)).toBeVisible();
+  expect(await reloadAsks(page), 'shown again').toBe(true);
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await reloadAsks(page), 'done').toBe(false);
+});
+
+test('R.C4 the link’s dialog says nothing of mail before it is known where mail stands', async ({ page }) => {
+  let answer: () => void = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route('**/api/portal/mail', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto(console_);
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Hal');
+  await dialog(page).getByLabel('Username', { exact: true }).fill('hal');
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  await expect(link(page)).toBeVisible();
+  await expect(dialog(page).getByText(/has no address|not set up/)).toHaveCount(0);
+  answer();
+  await expect(dialog(page).getByText(NOT_SET_UP)).toBeVisible();
+});
+
 test('R.C4 a person without an address: a sentence under the link; a switch left off says nothing of mail', async ({ page }) => {
   await addHere(page, '&mail=ready', 'hal', 'Hal', '');
   await expect(dialog(page).getByText('Hal has no address, so the link is not sent. Hand it over yourself.', { exact: true })).toBeVisible();

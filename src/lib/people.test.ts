@@ -296,6 +296,7 @@ test('R.C4 the link’s dialog says what became of the mail, in the chapter’s 
   assert.equal(linkMail({}, 'Mia', to, 'ready'), null);
   assert.equal(linkMail({}, 'Mia', to, 'pending'), null);
   assert.equal(linkMail({}, 'Mia', to, null), null);
+  assert.equal(linkMail({}, 'Mia', undefined, null), null, 'not that there is no address, before it is known that mail is set up');
 });
 
 test('R.C4 portal-api’s refusal of an address is the field’s, in the chapter’s words, and no other refusal is', () => {

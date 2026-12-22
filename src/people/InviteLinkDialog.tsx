@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Banner, Button, Input, KeepCase, Modal } from '@nalet/design-system';
 import { Copy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { expiryText, inviteUrl, type InviteLink, type LinkMail } from '../lib/people';
 import { linkWords } from '../lib/peopleWords';
+import { linkShown } from './drafts';
 
 // A new invite link, shown once, with what became of its mail. onSetUp is
 // called as set up mail is followed, out of the dialog.
@@ -24,6 +25,8 @@ export function InviteLinkDialog({
 }) {
   const url = inviteUrl(link, window.location.origin);
   const [copied, setCopied] = useState(false);
+  // While it is shown, the browser asks before a reload.
+  useEffect(linkShown, []);
 
   async function copy() {
     try {
