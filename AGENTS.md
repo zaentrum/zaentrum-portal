@@ -32,12 +32,16 @@ As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser` and `
 
 ```sh
 npm ci --no-audit --no-fund && npm run build && npm test   # node --test src/lib/*.test.ts
+docker build -t zaentrum-portal . && bash scripts/check-image.sh zaentrum-portal
 npx playwright install chromium && npm run test:browser     # browser/*.spec.ts, against the harness
 cd server && go build ./... && go vet ./... && go test ./...
 ```
 
-`npm run test:browser` starts the harness's mock and page itself (see Run it), on ports
-8891 and 8892; `BROWSER_MOCK_PORT` and `BROWSER_PORT` move them.
+`npm run test:browser` starts the harness's mock and page itself (see Run it) and, for the
+start-up on plain http (`browser/plain-http.spec.ts`), the app's own dev server, on ports
+8891, 8892 and 8893; `BROWSER_MOCK_PORT`, `BROWSER_PORT` and `BROWSER_APP_PORT` move them.
+`scripts/check-image.sh <image>` starts the image and asks its web server: the page,
+`/healthz`, and the redirect to `PUBLIC_ORIGIN`. It needs docker and curl.
 
 The store's tests (`server/internal/store`) run the migrations and statements against a
 disposable Postgres named by `PORTAL_TEST_DATABASE_URL`, and drop the registry's tables
@@ -119,7 +123,8 @@ remote's bundle.
   kubelet mounts; the passes are checked as an addon checks them, with go-jose, and the
   sample addon's own check is tested in its repository, not against this portal-api.
 - A pull request builds the front end's image only; `image-api.yml` builds portal-api's on
-  main when `server/` changes, and on a release tag. Neither image is started.
+  main when `server/` changes, and on a release tag. A pull request starts the front end's
+  image for `scripts/check-image.sh`; portal-api's is never started.
 - `npm run lint` (oxlint) is not in the workflow; `preview.html` and `preview/` are in
   neither the build nor the type check.
 

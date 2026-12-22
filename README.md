@@ -17,6 +17,13 @@ authenticating against any OIDC issuer it discovers at runtime.
   nginx serves it there and 302s the bare host to the launchpad.
 - **tiles** — products are siblings on the same origin. launching a tile full-page-navigates
   to that app, which re-uses the shared session (SSO) — no second login.
+- **plain http** — at a home address (a private or link-local address, `localhost`, a
+  `.local` name) the portal brings the SHA-256 the sign-in needs, which a browser offers
+  only on https (`src/lib/plainHttp.ts`). on plain http at any other host it starts no
+  sign-in and shows no invite page, only "can't sign in here".
+- **one address** — where `PUBLIC_ORIGIN` names an origin whose host is an IPv4 address,
+  the web server sends a request for another host to the same path there (302), every
+  path but `/healthz` (`docker-entrypoint.d/40-portal-origin.sh`).
 
 ## people
 
