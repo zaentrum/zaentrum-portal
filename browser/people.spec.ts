@@ -945,3 +945,22 @@ test('P.C3 at the largest text and right to left nothing runs sideways', async (
     expect.soft(out, url).toEqual([]);
   }
 });
+
+test('P.C6 highest quality is offered: the field in the chapter’s words, the limits column, the claim, and save sends it', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  const quality = field(page, 'Highest quality');
+  await expect(quality.locator('option')).toHaveText(['no limit', 'Ultra (2160p)', 'High (1080p)', 'Medium (720p)', 'Low (480p)']);
+  await expect(page.getByRole('tabpanel').getByText('Nothing sharper plays for this account, on any device.')).toBeVisible();
+  const sent = patches(page);
+  await quality.selectOption({ label: 'Medium (720p)' });
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ maxHeight: 720 }]);
+  // The other three are still held back.
+  for (const limit of ['libraries', 'downloads', 'maxStreams'] as const) await expect(LIMIT_FIELDS[limit](page), limit).toHaveCount(0);
+  await views(page).click();
+  await expect(row(page, 'Ada').getByRole('gridcell').nth(2)).toHaveText('Medium (720p)');
+  await page.goto(`${console_}&people=external`);
+  await expect(page.locator('.ppl-claims li')).toHaveText(['max_rating, an age', 'max_height, 480, 720, 1080 or 2160']);
+});

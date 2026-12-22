@@ -298,3 +298,4 @@ test('the setup step says where people get their accounts', () => {
   assert.equal(peopleStepText({ state: 'info', mode: 'unavailable', note: 'It needs Secret x.' }), 'It needs Secret x.');
   assert.match(peopleStepText({ state: 'info' }), /Keycloak's admin console/, 'an older portal-api names no mode');
 });
+

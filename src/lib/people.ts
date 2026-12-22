@@ -118,7 +118,6 @@ export type LimitName = 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 
 export const NOT_HELD_YET: readonly LimitName[] = [
   'libraries', // P.C5
   'downloads', // P.C8 and P.C9: a download without a play session goes through
-  'maxHeight', // P.C6
   'maxStreams', // P.C8
 ];
 
