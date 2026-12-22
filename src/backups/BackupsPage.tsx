@@ -287,9 +287,10 @@ function Backups() {
       <Restoring
         following={restoring}
         onEnded={restoreEnded}
-        onRefused={(next) => {
-          setAnswer(next);
+        onBack={(next) => {
           stopFollowing();
+          // Another restore that waits is followed from here.
+          show(next);
         }}
       />
     );
@@ -704,7 +705,7 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
 
 // The page while the platform restores. portal-api is stopped with the other
 // parts, so the page asks every 10 seconds: nothing answering, it stays.
-function Restoring({ following: restore, onEnded, onRefused }: { following: Following; onEnded: () => void; onRefused: (doc: BackupsAnswer) => void }) {
+function Restoring({ following: restore, onEnded, onBack }: { following: Following; onEnded: () => void; onBack: (doc: BackupsAnswer) => void }) {
   const api = usePortalApi();
   const auth = useAuth();
   const apiRef = useRef(api);
@@ -721,8 +722,8 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
       if (failed === null) setSignInFailed(true);
     });
   };
-  const done = useRef({ onEnded, onRefused, signIn, signInError: auth.error });
-  done.current = { onEnded, onRefused, signIn, signInError: auth.error };
+  const done = useRef({ onEnded, onBack, signIn, signInError: auth.error });
+  done.current = { onEnded, onBack, signIn, signInError: auth.error };
 
   // The page that was there, with what had the focus, is gone: the heading
   // takes it, and sign in once the restore has ended.
@@ -751,10 +752,11 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
       if (!live) return;
       const where = followed(restore.request, answer, missed.current);
       if (unanswered(answer)) missed.current = true;
-      if (where === 'refused' && 'doc' in answer) {
+      // Refused, or gone without the platform having been away: the page comes back.
+      if ((where === 'refused' || where === 'left') && 'doc' in answer) {
         // A renewal that failed meanwhile is still the sign-in's error, which
         // the app would show in the page's place: sign in again instead.
-        if (!done.current.signInError) return done.current.onRefused(answer.doc);
+        if (!done.current.signInError) return done.current.onBack(answer.doc);
         done.current.onEnded();
         return done.current.signIn();
       }

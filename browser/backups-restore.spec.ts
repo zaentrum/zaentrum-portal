@@ -255,6 +255,38 @@ test.describe('R.C15 the restoring page', () => {
     await expect(signIn(page)).toBeVisible();
   });
 
+  for (const [what, restoreNow] of [
+    ['a later restore has ended meanwhile', { request: 'another#1', result: 'Succeeded' }],
+    ['the request is gone and there was none before', null],
+  ] as const) {
+    test(`R.C15 ${what}: the restoring page does not stay`, async ({ page, request, mock }) => {
+      await page.clock.install();
+      const doc = await documentOf(request, mock);
+      const state = await platform(page);
+      await open(page);
+      await restore(page);
+      // portal-api has answered all along: nothing was restored from here.
+      state.stands = says({ ...doc, restore: restoreNow, restoreAsked: '' });
+      await tick(page, state);
+      await expect(title(page)).toHaveText('backups');
+      await expect(rows(page)).toHaveCount(6);
+    });
+  }
+
+  test('R.C15 the request is gone after the platform was away: the restore has ended', async ({ page, request, mock }) => {
+    await page.clock.install();
+    const doc = await documentOf(request, mock);
+    const state = await platform(page);
+    await page.route(DISCOVERY, (route) => route.fulfill({ json: {} }));
+    await open(page);
+    await restore(page);
+    state.stands = down;
+    await tick(page, state);
+    state.stands = says({ ...doc, restore: null, restoreAsked: '' });
+    await tick(page, state);
+    await expect(signIn(page)).toBeVisible();
+  });
+
   test('R.C15 the keyboard and a screen reader are told of both its states', async ({ page }) => {
     await page.clock.install();
     const state = await platform(page);

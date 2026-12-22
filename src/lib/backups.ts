@@ -415,7 +415,7 @@ export function lastRestoreOf(doc: BackupsDoc): LastRestore {
 // it: it asks until portal-api answers again.
 export type Answer = { doc: BackupsAnswer } | { error: unknown };
 
-export type Followed = 'restoring' | 'ended' | 'refused';
+export type Followed = 'restoring' | 'ended' | 'refused' | 'left';
 
 // unanswered: nothing of the platform's came back.
 export const unanswered = (answer: Answer): boolean => ('error' in answer ? true : !answer.doc?.available);
@@ -423,15 +423,19 @@ export const unanswered = (answer: Answer): boolean => ('error' in answer ? true
 // followed is where the restore asked for (request) stands, by an answer.
 // missed: a poll before this one got no answer.
 //
-// - No answer, or one that says nothing of this request: the platform is down,
-//   stopping, or the operator has not taken the request yet.
-// - After the platform was away, another restore that has ended: the one asked
-//   for is behind it. While it still waits to be taken up, what the status
-//   says ended is the one before it.
+// - No answer, or one that is not the platform's: the platform is down or
+//   stopping.
 // - The sign-in is not taken any more: portal-api answers again, and the
 //   sign-in went with what was written since the set was made.
 // - The operator answers the request with an end: the restore has ended. One it
 //   refused changed nothing, and the sign-in stands.
+// - The request still waits to be taken up, or a restore runs: restoring.
+// - Else portal-api says the request neither waits nor runs: another restore
+//   has ended after it, or it is gone. After the platform was away, the restore
+//   has ended; while portal-api has answered all along, nothing was restored
+//   from here, and the page is left for the backups page.
+// - An older portal-api does not say what waits: only another restore that has
+//   ended while the platform was away tells.
 export function followed(request: string, answer: Answer, missed = false): Followed {
   if ('error' in answer) {
     const { status } = failureOf(answer.error);
@@ -440,11 +444,15 @@ export function followed(request: string, answer: Answer, missed = false): Follo
   const { doc } = answer;
   // An empty answer, or one of no platform, is none.
   if (!doc?.available) return 'restoring';
-  const { restore } = doc;
+  const { restore, restoreAsked } = doc;
   const over = restore?.result === 'Succeeded' || restore?.result === 'Failed' || restore?.result === 'Refused';
-  if (restore?.request !== request) return missed && over && doc.restoreAsked !== request ? 'ended' : 'restoring';
-  if (restore.result === 'Refused') return 'refused';
-  return over ? 'ended' : 'restoring';
+  if (restore?.request === request) {
+    if (restore.result === 'Refused') return 'refused';
+    return over ? 'ended' : 'restoring';
+  }
+  if (typeof restoreAsked !== 'string') return missed && over ? 'ended' : 'restoring';
+  if (restoreAsked === request || restoreRuns(restore)) return 'restoring';
+  return missed ? 'ended' : 'left';
 }
 
 // mayHaveRestored: a request for a restore that failed may have been taken all

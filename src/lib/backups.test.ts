@@ -276,7 +276,9 @@ test('a failed restore shows the operator’s message whole', () => {
 const REQUEST = `${OLD}#new`;
 
 test('a restore is followed while the platform is away', () => {
-  const answer = (result?: string, request = REQUEST) => ({ doc: doc({ restore: result ? restore({ request, result }) : null }) });
+  const answer = (result?: string, request = REQUEST) => ({
+    doc: doc({ restore: result ? restore({ request, result }) : null, restoreAsked: result && request === REQUEST ? '' : REQUEST }),
+  });
   // Not taken yet: the status still says the last one, or none.
   assert.equal(followed(REQUEST, answer()), 'restoring');
   assert.equal(followed(REQUEST, answer('Succeeded', `${OLD}#earlier`)), 'restoring');
@@ -303,20 +305,36 @@ test('an answer that is none is read as still restoring', () => {
   }
 });
 
-test('after the platform was away, another restore that has ended says the followed one has', () => {
-  const other = (result: string, over: Partial<BackupsDoc> = {}) => ({ doc: doc({ restore: restore({ request: `${OLD}#other`, result }), ...over }) });
-  for (const result of ['Succeeded', 'Failed', 'Refused']) {
-    assert.equal(followed(REQUEST, other(result), true), 'ended', result);
-    // While it has answered all along, that is the restore before this one.
-    assert.equal(followed(REQUEST, other(result)), 'restoring', result);
-    // And so it is while this one still waits to be taken up.
-    assert.equal(followed(REQUEST, other(result, { restoreAsked: REQUEST }), true), 'restoring', result);
+test('a restore that neither waits nor runs is over: ended where the platform was away, else the page', () => {
+  const other = (result: string, restoreAsked = '') => ({ doc: doc({ restore: restore({ request: `${OLD}#other`, result }), restoreAsked }) });
+  // Nothing waits, or another request does; the status has another restore, or none.
+  const gone = [
+    ...['Succeeded', 'Failed', 'Refused'].flatMap((result) => [other(result), other(result, `${OLD}#next`)]),
+    { doc: doc() },
+    { doc: doc({ restoreAsked: `${OLD}#next` }) },
+  ];
+  for (const [i, answer] of gone.entries()) {
+    assert.equal(followed(REQUEST, answer, true), 'ended', String(i));
+    assert.equal(followed(REQUEST, answer), 'left', String(i));
   }
-  // Another that runs, or none at all, ends nothing.
+  // While this one still waits to be taken up, and while another runs, it is followed.
+  for (const result of ['Succeeded', 'Failed', 'Refused']) assert.equal(followed(REQUEST, other(result, REQUEST), true), 'restoring', result);
   for (const result of ['Stopping', 'Running']) assert.equal(followed(REQUEST, other(result), true), 'restoring', result);
-  assert.equal(followed(REQUEST, { doc: doc() }, true), 'restoring');
-  // An answer that is not the platform's document ends nothing either.
+  // An answer that is not the platform's document ends nothing.
   assert.equal(followed(REQUEST, { doc: { available: false, reason: 'no-operator' } }, true), 'restoring');
+});
+
+test('an older portal-api does not say what waits: another restore that ended while it was away ends this one', () => {
+  const older = (result?: string) => {
+    const next = doc({ restore: result ? restore({ request: `${OLD}#other`, result }) : null });
+    delete (next as Partial<BackupsDoc>).restoreAsked;
+    return { doc: next };
+  };
+  for (const result of ['Succeeded', 'Failed', 'Refused']) {
+    assert.equal(followed(REQUEST, older(result), true), 'ended', result);
+    assert.equal(followed(REQUEST, older(result)), 'restoring', result);
+  }
+  for (const result of ['Stopping', 'Running', undefined]) assert.equal(followed(REQUEST, older(result), true), 'restoring', result);
 });
 
 test('only a refusal by name says that no restore was asked for', () => {
