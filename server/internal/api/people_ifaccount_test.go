@@ -1,12 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +131,60 @@ func TestAChangeIsNotMadeToTheAccountThatHasTheUsernameNow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The username moves while the change is under way: after it was looked up and
+// before anything is written. The change stays with the account that was
+// compared, which is gone, and nothing of the other account is touched.
+func TestAUsernameThatMovesDuringAChangeDoesNotMoveTheChange(t *testing.T) {
+	for _, c := range theChanges {
+		t.Run(c.command, func(t *testing.T) {
+			e := newMovedEnv(t)
+			var before map[string]any
+			e.afterNextLookup(func() {
+				e.move()
+				before = e.kept()
+			})
+			rec := e.do(adminCLI, c.method, c.path+"?ifAccount="+miaID, c.body)
+			if before == nil {
+				t.Fatal("the username was not looked up")
+			}
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("%d %s, want 404", rec.Code, rec.Body)
+			}
+			if after := e.kept(); !reflect.DeepEqual(before, after) {
+				t.Errorf("something changed:\n%v\n%v", before, after)
+			}
+		})
+	}
+}
+
+// afterNextLookup runs then once: when the identity provider has listed its
+// accounts, which is how a username is looked up, and before portal-api has
+// the list.
+func (e *movedEnv) afterNextLookup(then func()) {
+	e.t.Helper()
+	target, err := url.Parse(e.kc.URL)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var done atomic.Bool
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ModifyResponse = func(res *http.Response) error {
+		if res.Request.Method != http.MethodGet || !strings.HasSuffix(res.Request.URL.Path, "/users") || !done.CompareAndSwap(false, true) {
+			return nil
+		}
+		list, err := io.ReadAll(res.Body)
+		if err != nil {
+			return err
+		}
+		res.Body = io.NopCloser(bytes.NewReader(list))
+		then()
+		return nil
+	}
+	front := httptest.NewServer(proxy)
+	e.t.Cleanup(front.Close)
+	e.api.people = peopleAt(e.kc, front.URL+"/auth")
 }
 
 // The account the change was meant for is changed, named by its username or by
