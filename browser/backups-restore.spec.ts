@@ -220,6 +220,47 @@ test.describe('R.C15 a restore whose answer does not come is not asked for twice
   });
 });
 
+test.describe('R.C15 a restore another admin has made meanwhile', () => {
+  test('R.C15 every press reads first: it is shown, and nothing is sent', async ({ page, request, mock }) => {
+    await page.clock.install();
+    const doc = await documentOf(request, mock);
+    const state = await platform(page);
+    const bodies: unknown[] = [];
+    await page.route(RESTORE, (route) => {
+      bodies.push(route.request().postDataJSON());
+      return route.fallback();
+    });
+    await open(page);
+    await fill(page);
+    // Theirs ran and ended while this page was idle.
+    const theirs = `${doc.backups[3].name}#theirs`;
+    state.stands = says({ ...doc, restore: { request: theirs, result: 'Succeeded', finishedAt: '2026-11-20T01:00:00Z' } });
+    await confirm(page).click();
+    await expect(refusal(page)).toContainText(/the last restore: Restored from .+, on .+\./);
+    await expect(name(page)).toHaveValue('');
+    await expect(confirm(page)).toBeDisabled();
+    expect(bodies).toEqual([]);
+    // Seen: the name typed again, it is asked for, naming the one seen.
+    await name(page).fill(PLATFORM);
+    await confirm(page).click();
+    await expect(title(page)).toHaveText('restoring');
+    expect(bodies).toEqual([{ confirm: PLATFORM, anyVersion: false, lastRestore: theirs }]);
+  });
+
+  test('R.C15 a press while nothing can be read sends nothing, and says so', async ({ page }) => {
+    const state = await platform(page);
+    const sent = await posts(page, (_n, route) => route.fallback());
+    await open(page);
+    await fill(page);
+    state.stands = down;
+    await confirm(page).click();
+    await expect(refusal(page)).toBeVisible();
+    await expect(name(page)).toHaveValue(PLATFORM);
+    await expect(confirm(page)).toBeEnabled();
+    expect(sent.count).toBe(0);
+  });
+});
+
 test.describe('R.C15 the restoring page', () => {
   for (const [what, body] of [
     ['an empty body', ''],

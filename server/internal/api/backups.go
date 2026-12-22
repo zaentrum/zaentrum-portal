@@ -54,6 +54,7 @@ var (
 	refuseRestoreIncomplete    = refusal{Error: "restore_backup_incomplete", Message: "This backup is incomplete."}
 	refuseRestoreRunning       = refusal{Error: "restore_running", Message: "A restore already runs."}
 	refuseRestoreWaiting       = refusal{Error: "restore_waiting", Message: "A restore asked for has not started yet."}
+	refuseRestoreSince         = refusal{Error: "restore_since", Message: "Another restore has ended meanwhile."}
 	refuseRestoreNotComparable = refusal{Error: "restore_version_not_comparable", Message: "Its version cannot be compared with this platform's."}
 )
 
@@ -103,6 +104,7 @@ func backupsRefusal(err error) (int, refusal) {
 		{operator.ErrBackupWaiting, http.StatusConflict, refuseBackupWaiting},
 		{operator.ErrRestoreRunning, http.StatusConflict, refuseRestoreRunning},
 		{operator.ErrRestoreWaiting, http.StatusConflict, refuseRestoreWaiting},
+		{operator.ErrRestoreSince, http.StatusConflict, refuseRestoreSince},
 		{operator.ErrResourceBusy, http.StatusConflict, refuseBackupsBusy},
 		{operator.ErrNotThePlatform, http.StatusBadRequest, refuseRestoreName},
 		{operator.ErrNoSuchSet, http.StatusNotFound, refuseRestoreNoSet},
@@ -279,12 +281,14 @@ func (a *API) lookAtBackups(w http.ResponseWriter, r *http.Request) {
 	a.askBackups(w, r, "a reading of the backups' claim", func() (string, error) { return a.op.RequestReading(r.Context()) })
 }
 
-// restoreBackup handles POST /backups/{name}/restore {confirm, anyVersion}.
+// restoreBackup handles POST /backups/{name}/restore {confirm, anyVersion,
+// lastRestore}. lastRestore may be left out.
 func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxMailBody)
 	var body struct {
-		Confirm    json.RawMessage `json:"confirm"`
-		AnyVersion json.RawMessage `json:"anyVersion"`
+		Confirm     json.RawMessage `json:"confirm"`
+		AnyVersion  json.RawMessage `json:"anyVersion"`
+		LastRestore json.RawMessage `json:"lastRestore"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -292,6 +296,11 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	var anyVersion bool
 	if !leftOut(body.AnyVersion) && json.Unmarshal(body.AnyVersion, &anyVersion) != nil {
 		refuse(w, http.StatusBadRequest, refuseBackupValueKind("anyVersion"))
+		return
+	}
+	var last *string
+	if !leftOut(body.LastRestore) && json.Unmarshal(body.LastRestore, &last) != nil {
+		refuse(w, http.StatusBadRequest, refuseBackupValueKind("lastRestore"))
 		return
 	}
 	// A value of another kind is no name, and "" is no platform's.
@@ -302,6 +311,6 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		what += " whatever its version"
 	}
 	a.askBackups(w, r, what, func() (string, error) {
-		return a.op.RequestRestore(r.Context(), name, confirm, anyVersion)
+		return a.op.RequestRestore(r.Context(), name, confirm, anyVersion, last)
 	})
 }

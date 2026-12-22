@@ -87,6 +87,9 @@ var (
 	// ErrRestoreWaiting: one asked for has no answer yet.
 	ErrRestoreRunning = errors.New("a restore runs")
 	ErrRestoreWaiting = errors.New("a restore asked for waits")
+	// ErrRestoreSince: the status has another last restore than the one who
+	// asks knows of.
+	ErrRestoreSince = errors.New("another restore has ended")
 	// ErrNotThePlatform: the name typed is not the platform's.
 	ErrNotThePlatform = errors.New("the name typed is not the platform's")
 	ErrNoSuchSet      = errors.New("the backups' claim holds no such set")
@@ -394,14 +397,18 @@ func (cr *backupCR) restoring() error {
 	return nil
 }
 
+// lastRestore is the request the status's last restore answers, "" for none.
+func (cr *backupCR) lastRestore() string {
+	if r := cr.Status.Backup.Restore; r != nil {
+		return r.Request
+	}
+	return ""
+}
+
 // restoreAsked is the value of a restore asked for that the status has not
 // answered, "" for none.
 func (cr *backupCR) restoreAsked() string {
-	answered := ""
-	if r := cr.Status.Backup.Restore; r != nil {
-		answered = r.Request
-	}
-	if !cr.waits(AnnotationRestoreRequest, answered) {
+	if !cr.waits(AnnotationRestoreRequest, cr.lastRestore()) {
 		return ""
 	}
 	return strings.TrimSpace(cr.Metadata.Annotations[AnnotationRestoreRequest])
@@ -633,14 +640,18 @@ func (s *Service) RequestReading(ctx context.Context) (string, error) {
 // answers the request's value. confirm is the platform's name as it was
 // typed, and has to be that name to the letter. anyVersion lets a set go on
 // whose version cannot be compared with the platform's, never one of a newer
-// release.
-func (s *Service) RequestRestore(ctx context.Context, name, confirm string, anyVersion bool) (string, error) {
+// release. last, where given, is the request of the last restore the one who
+// asks knows of, "" for none: where another has ended since, nothing is set.
+func (s *Service) RequestRestore(ctx context.Context, name, confirm string, anyVersion bool, last *string) (string, error) {
 	return s.annotate(ctx, func(cr *backupCR) (string, map[string]any, error) {
 		if confirm != cr.platform() {
 			return "", nil, ErrNotThePlatform
 		}
 		if err := cr.restoring(); err != nil {
 			return "", nil, err
+		}
+		if last != nil && *last != cr.lastRestore() {
+			return "", nil, ErrRestoreSince
 		}
 		if err := cr.restorable(name, anyVersion); err != nil {
 			return "", nil, err

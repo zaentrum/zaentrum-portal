@@ -503,7 +503,7 @@ operator's jobs cannot sign in to the identity provider afterwards.
 | `PATCH /api/portal/backups` | admin | any of `{enabled, schedule, retention, claimName}` into `spec.backup`, with strict field validation, an empty schedule or claim the operator's own; `claimName` not while a restore waits or runs; answers the four as they are then |
 | `POST /api/portal/backups` | admin | a backup now (`zaentrum.io/backup-request`); 202 `{request}`, answered once `request` of `GET` is that value |
 | `POST /api/portal/backups/look` | admin | the claims are read again (`zaentrum.io/storage-request`); 202 `{request}`, answered once `claim.request` is that value |
-| `POST /api/portal/backups/{name}/restore` | admin | `{confirm, anyVersion}`: the restore of that set (`zaentrum.io/restore-request`), with `anyVersion` true also of one whose version cannot be compared (`zaentrum.io/restore-any-version`, removed otherwise); 202 `{request}`, which `restore.request` is once the operator has taken it |
+| `POST /api/portal/backups/{name}/restore` | admin | `{confirm, anyVersion, lastRestore}`: the restore of that set (`zaentrum.io/restore-request`), with `anyVersion` true also of one whose version cannot be compared (`zaentrum.io/restore-any-version`, removed otherwise); `lastRestore`, which may be left out, is the `restore.request` the caller knows of, `""` for none: nothing is set where the status has another by then; 202 `{request}`, which `restore.request` is once the operator has taken it |
 
 from a terminal these are `zae portal backups`, `backups look`, `backups now` and
 `backups set` (`--enabled`, `--schedule`, `--keep`, `--claim`, which asks first): portal-api
@@ -517,11 +517,12 @@ command and is not declared.
 | `backups_schedule_invalid` | 400 | `PATCH` | a schedule the cluster would not take: neither five cron fields nor one of its words, such as `@daily` |
 | `backups_retention_invalid` | 400 | `PATCH` | no whole number from 1 to 365 |
 | `backups_claim_invalid` | 400 | `PATCH` | a name no claim can have; whether there is one of that name is not checked |
-| `backups_value_invalid` | 400 | `PATCH`, restore | `enabled` or `anyVersion` that is not true or false, in `values.field` |
+| `backups_value_invalid` | 400 | `PATCH`, restore | `enabled` or `anyVersion` that is not true or false, or `lastRestore` that is no text, in `values.field` |
 | `backups_off`, `backups_no_volume` | 409 | `POST` | backups are off; the databases are not on a volume of their own |
 | `backups_running`, `backups_waiting` | 409 | `POST` | a backup runs; one asked for has no answer yet |
 | `restore_name_mismatch` | 400 | restore | `confirm` is not the platform's name |
 | `restore_running`, `restore_waiting` | 409 | restore, `POST`, `PATCH` with `claimName` | a restore runs; one asked for has no answer yet |
+| `restore_since` | 409 | restore | another restore has ended since the one `lastRestore` names |
 | `restore_backup_not_found` | 404 | restore | the claim does not hold the set |
 | `restore_backup_incomplete` | 409 | restore | the set has no checksums |
 | `restore_version_newer` | 409 | restore | a newer release made the set: never restored; `values.version` and `.platform` |

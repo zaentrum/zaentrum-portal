@@ -32,6 +32,7 @@ import {
   type BackupsAnswer,
   type BackupsDoc,
   type Every,
+  type LastRestore,
   type Problem,
   type SettingsForm,
   type Warning,
@@ -156,6 +157,7 @@ function Backups() {
     // An empty answer says nothing: the page stays as it is.
     if (!next) throw new TypeError('an empty answer');
     show(next);
+    return next;
   }, [show]);
 
   const load = useCallback(async () => {
@@ -166,12 +168,12 @@ function Backups() {
     }
   }, [read]);
 
-  // After an answer that did not come, a press asks what there is before it
-  // sends: false where there is a restore to follow.
-  const stillToSend = async () => {
-    if (!doubt.current) return true;
-    await read();
-    return !following();
+  // Every press reads what there is before it sends, as another admin may have
+  // restored meanwhile: null where the page has a restore to follow, or no
+  // backups to show.
+  const readToSend = async () => {
+    const next = await read();
+    return following() || !next.available ? null : next;
   };
   // A press that failed: the page reads again, as a restore may run or have
   // been asked for, and where the answer did not come, until it can.
@@ -403,7 +405,8 @@ function Backups() {
           doc={d}
           set={restore}
           onClose={() => setRestore(null)}
-          stillToSend={stillToSend}
+          readToSend={readToSend}
+          inDoubt={unsure}
           onFailed={failed}
           onAccepted={take}
         />
@@ -506,19 +509,22 @@ function LastRestoreSection({ doc }: { doc: BackupsDoc }) {
 
 // The restore's dialog: what happens, and the platform's name typed. A failure
 // stays in the dialog, in the server's words. Where it may have restored all
-// the same, the name is to be typed again.
+// the same, the name is to be typed again. So it is where another restore has
+// ended since the dialog was opened: it is shown, and nothing is sent.
 function RestoreDialog({
   doc,
   set,
   onClose,
-  stillToSend,
+  readToSend,
+  inDoubt,
   onFailed,
   onAccepted,
 }: {
   doc: BackupsDoc;
   set: BackupSet;
   onClose: () => void;
-  stillToSend: () => Promise<boolean>;
+  readToSend: () => Promise<BackupsDoc | null>;
+  inDoubt: boolean;
   onFailed: (before: string, mayHaveRestored: boolean) => void;
   onAccepted: (request: string) => void;
 }) {
@@ -528,6 +534,10 @@ function RestoreDialog({
   const [anyVersion, setAnyVersion] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  // The last restore the person has seen: what the dialog opened with, and
+  // what it has shown since.
+  const seen = useRef(doc.restore?.request ?? '');
+  const [since, setSince] = useState<LastRestore | null>(null);
   const sent = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   // The dialog's own effect puts the focus on its first button; this one runs
@@ -536,6 +546,15 @@ function RestoreDialog({
     input.current?.focus();
   }, []);
   const may = mayRestore(text, doc.platform, typed, anyVersion);
+
+  const nameAgain = () => {
+    setTyped('');
+    setAnyVersion(false);
+  };
+  const again = () => {
+    setBusy(false);
+    sent.current = false;
+  };
 
   async function restore(e?: FormEvent) {
     e?.preventDefault();
@@ -546,25 +565,39 @@ function RestoreDialog({
     input.current?.focus();
     setBusy(true);
     setProblem(null);
-    const before = doc.restore?.request ?? '';
+    setSince(null);
+    let now: BackupsDoc | null;
     try {
-      if (!(await stillToSend())) return;
+      now = await readToSend();
+    } catch (err) {
+      // Nothing was sent.
+      setProblem(problemOf(err));
+      if (inDoubt) nameAgain();
+      again();
+      return;
+    }
+    if (!now) return;
+    const last = now.restore?.request ?? '';
+    if (last !== seen.current) {
+      seen.current = last;
+      setSince(lastRestoreOf(now));
+      nameAgain();
+      again();
+      return;
+    }
+    try {
       const res = await api<{ request: string } | null>(`/backups/${encodeURIComponent(set.name)}/restore`, {
         method: 'POST',
-        body: JSON.stringify({ confirm: typed, anyVersion: text.anyVersion !== null && anyVersion }),
+        body: JSON.stringify({ confirm: typed, anyVersion: text.anyVersion !== null && anyVersion, lastRestore: last }),
       });
       if (!res?.request) throw new TypeError('an empty answer');
       onAccepted(res.request);
     } catch (err) {
       setProblem(problemOf(err));
-      setBusy(false);
-      sent.current = false;
+      again();
       const mayHave = mayHaveRestored(err);
-      if (mayHave) {
-        setTyped('');
-        setAnyVersion(false);
-      }
-      onFailed(before, mayHave);
+      if (mayHave) nameAgain();
+      onFailed(last, mayHave);
     }
   }
 
@@ -604,6 +637,11 @@ function RestoreDialog({
           {/* Enter sends, as the button does. */}
           <button type="submit" hidden />
         </form>
+      )}
+      {since && (
+        <Banner state="warning" details={since.detail} className="bkp__refused">
+          {`${words.lastRestore}: ${since.text}`}
+        </Banner>
       )}
       {problem && (
         <Banner state="error" details={problem.detail} className="bkp__refused">
