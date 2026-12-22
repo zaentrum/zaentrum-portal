@@ -6,10 +6,9 @@
 // harness's mock. The stand-in checks the sign-in's check value (PKCE) as the
 // identity provider does.
 import { createHash } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const app = `http://localhost:${Number(process.env.BROWSER_APP_PORT) || 8893}`;
-const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
 
 const HOME = 'http://192.168.1.50';
 const ELSEWHERE = 'http://media.example.org';
@@ -19,7 +18,7 @@ const jwt = (claims: object) =>
   [{ alg: 'RS256' }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.sig';
 
 // serveAs answers every request to `origin`, and says what was asked.
-async function serveAs(page: Page, origin: string) {
+async function serveAs(page: Page, origin: string, mock: string) {
   const asked: string[] = [];
   const signIn = { challenge: '', method: '', checked: false };
   await page.route(`${origin}/**`, async (route) => {
@@ -66,8 +65,8 @@ async function serveAs(page: Page, origin: string) {
 // A request still being answered when a test ends is no failure of the test.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-test('N.C4 at a home address on plain http the portal signs in, with its own SHA-256 for the check value', async ({ page }) => {
-  const { signIn } = await serveAs(page, HOME);
+test('N.C4 at a home address on plain http the portal signs in, with its own SHA-256 for the check value', async ({ page, mock }) => {
+  const { signIn } = await serveAs(page, HOME, mock);
   await page.goto(`${HOME}/portal/`);
   await expect(page.getByRole('link', { name: 'zaentrum, home' })).toBeVisible();
   expect(signIn).toMatchObject({ method: 'S256', checked: true });
@@ -80,8 +79,8 @@ for (const [name, path] of [
   ['the home page', '/portal/'],
   ['the invite page, which takes a password without a sign-in,', '/portal/invite/0123456789abcdef'],
 ]) {
-  test(`N.C4 on plain http at no home address ${name} says can't sign in here, and nothing is asked`, async ({ page }) => {
-    const { asked } = await serveAs(page, ELSEWHERE);
+  test(`N.C4 on plain http at no home address ${name} says can't sign in here, and nothing is asked`, async ({ page, mock }) => {
+    const { asked } = await serveAs(page, ELSEWHERE, mock);
     await page.goto(`${ELSEWHERE}${path}`);
     await expect(page.getByRole('heading', { name: "can't sign in here" })).toBeVisible();
     await expect(page.getByText('no https at this address', { exact: true })).toBeVisible();

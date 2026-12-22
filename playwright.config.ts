@@ -2,11 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The browser tests: the real views in a real browser, against the harness's
 // recorded answers (harness/README.md), with no cluster and no sign-in
-// service. `npm run test:browser` starts the mock portal-api, the harness and,
-// for the start-up's own tests (plain-http.spec.ts), the app's dev server;
-// BROWSER_MOCK_PORT, BROWSER_PORT and BROWSER_APP_PORT move them off their
-// defaults.
-const mock = Number(process.env.BROWSER_MOCK_PORT) || 8891;
+// service. `npm run test:browser` starts the harness and, for the start-up's
+// own tests (plain-http.spec.ts), the app's dev server; BROWSER_PORT and
+// BROWSER_APP_PORT move them off their defaults. No mock portal-api is shared:
+// each test starts its own (browser/test.ts).
 const port = Number(process.env.BROWSER_PORT) || 8892;
 const appPort = Number(process.env.BROWSER_APP_PORT) || 8893;
 
@@ -23,14 +22,10 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'node harness/mock-server.mjs',
-      env: { MOCK_PORT: String(mock) },
-      port: mock,
-      reuseExistingServer: false,
-    },
-    {
       command: 'npx vite --config harness/vite.config.ts --strictPort',
-      env: { MOCK_PORT: String(mock), HARNESS_PORT: String(port) },
+      // Nothing listens on port 1: a request that names no mock of its own
+      // gets no answer, not that of a mock someone runs by hand.
+      env: { MOCK_PORT: '1', HARNESS_PORT: String(port) },
       port,
       reuseExistingServer: false,
     },
