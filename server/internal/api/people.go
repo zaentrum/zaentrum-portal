@@ -409,8 +409,12 @@ func ratingNote(n *int) string {
 // sent changes, an empty email removes the address, null removes the cap or
 // another limit. With ifRole, admin or user, the change holds only while the
 // person has that role: else nothing is written and the answer is 409
-// role_changed. Nothing else of the account can be named. A body that names
-// none of them, ifRole alone too, is answered 400 "Nothing to change.". Each
+// role_changed. With ifLibraries, a list of library ids or null for none, it
+// holds only while that is the person's list, compared as a set: else nothing
+// is written and the answer is 409 libraries_changed. Without it there is no
+// such condition: `zae portal people set` sends the whole list it was typed.
+// Nothing else of the account can be named. A body that names none of them,
+// the two conditions alone too, is answered 400 "Nothing to change.". Each
 // change, made, refused or stopped part way, is logged (rights.go).
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
@@ -424,6 +428,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		MaxRating   json.RawMessage `json:"maxRating"`
 		Enabled     *bool           `json:"enabled"`
 		IfRole      *string         `json:"ifRole"`
+		IfLibraries json.RawMessage `json:"ifLibraries"`
 		rightsBody
 	}
 	// Who is named is looked up first, so that what is logged of a change
@@ -460,6 +465,17 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ch.MaxRating = &n
+	}
+	// null is a condition too, that the person has no list, so it is kept apart
+	// from a body without the field.
+	if len(body.IfLibraries) > 0 {
+		var ids []string
+		if err := json.Unmarshal(body.IfLibraries, &ids); err != nil {
+			logRefusal(r, id, "a value that is not taken")
+			badRequest(w, "ifLibraries is a list of library ids, or null for none")
+			return
+		}
+		ch.IfLibraries = &ids
 	}
 	if ch.RightsChange, err = body.change(); err == nil {
 		ch.Unlisted, err = a.unlistedLibraries(r, ch.Libraries)
@@ -978,6 +994,7 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	var notKept *people.NotKept
 	var unfinished *people.Unfinished
 	var roleChanged *people.RoleChanged
+	var librariesChanged *people.LibrariesChanged
 	switch {
 	// First: its cause is one of the errors below, its answer is not theirs.
 	case errors.As(err, &unfinished):
@@ -985,6 +1002,9 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	case errors.As(err, &roleChanged):
 		refuse(w, http.StatusConflict, refusal{Error: "role_changed", Values: map[string]any{"name": roleChanged.Name},
 			Message: "The role of " + roleChanged.Name + " has changed. Nothing was saved."})
+	case errors.As(err, &librariesChanged):
+		refuse(w, http.StatusConflict, refusal{Error: "libraries_changed", Values: map[string]any{"name": librariesChanged.Name},
+			Message: "The libraries of " + librariesChanged.Name + " have changed. Nothing was saved."})
 	case errors.Is(err, errNotGone):
 		http.Error(w, "Accounts cannot be deleted right now. Try again in a few minutes.", http.StatusServiceUnavailable)
 	case errors.Is(err, people.ErrBusy):

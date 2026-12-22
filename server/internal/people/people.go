@@ -641,6 +641,10 @@ type Change struct {
 	// IfRole, where it is set, is the role the change was made for: of a
 	// person who has another by now, nothing is written.
 	IfRole *string
+	// IfLibraries, where it is set, is the list the change was made over, nil
+	// for none: of a person whose list is another by now, nothing is written.
+	// It is compared as a set.
+	IfLibraries *[]string
 	RightsChange
 }
 
@@ -648,6 +652,12 @@ type Change struct {
 type RoleChanged struct{ Name string }
 
 func (e *RoleChanged) Error() string { return "the role of " + e.Name + " has changed" }
+
+// LibrariesChanged is a change that was made over a list of libraries the
+// person no longer has.
+type LibrariesChanged struct{ Name string }
+
+func (e *LibrariesChanged) Error() string { return "the libraries of " + e.Name + " have changed" }
 
 // Update changes a person, as caller (the subject of the admin's token).
 func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Person, error) {
@@ -677,6 +687,11 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		if p.Role != *ch.IfRole {
 			return Person{}, &RoleChanged{Name: p.DisplayName}
 		}
+	}
+	// The same of the libraries: a list sent from a page that is older than a
+	// narrowing would give back what was taken off.
+	if ch.IfLibraries != nil && !slices.Equal(sorted(*ch.IfLibraries), sorted(a.user.Values(LibrariesAttribute))) {
+		return Person{}, &LibrariesChanged{Name: p.DisplayName}
 	}
 	if a.keycloakAdmin() {
 		return Person{}, keycloakManaged(p)
