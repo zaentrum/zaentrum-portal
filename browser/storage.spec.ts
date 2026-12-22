@@ -30,7 +30,7 @@ function reads(page: Page): string[] {
   return sent;
 }
 
-test('R.C21 the settings space has the tile storage after mail, and it opens the page', async ({ page }) => {
+test('R.C21 the settings space has the tile storage, and it opens the page', async ({ page }) => {
   await page.goto('/?view=shell&at=%2Fspaces%2Fsettings');
   const tile = main(page).locator('[data-nc-tile]').filter({ has: page.getByText('storage', { exact: true }) });
   await expect(tile).toContainText('Volumes, and what takes the room');
