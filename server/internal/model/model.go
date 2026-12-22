@@ -112,9 +112,20 @@ type LaunchTile struct {
 	Open        string `json:"open"` // inline|newtab
 	Disabled    bool   `json:"disabled"`
 	// Group is the settings space's tile group the tile stands in (H.C6):
-	// platform or diagnostics. Set for the portal's own tiles alone; a tile
-	// of the registry has none.
+	// platform, diagnostics or addons. Set for the portal's own tiles alone;
+	// a tile of the registry has none.
 	Group string `json:"group,omitempty"`
+	// Setup is set on an addon's setup tile alone (H.C17).
+	Setup *LaunchSetup `json:"setup,omitempty"`
+}
+
+// LaunchSetup is what a browser needs to ask an addon how its setup stands,
+// with the admin's own sign-in (ADR-0010): the addon's key, its setup path,
+// reached through the app proxy, and the sections its manifest declares.
+type LaunchSetup struct {
+	Addon    string   `json:"addon"`
+	Path     string   `json:"path"`
+	Sections []string `json:"sections"`
 }
 
 // LaunchSpace is a launchpad section with its resolved tiles (ordered).

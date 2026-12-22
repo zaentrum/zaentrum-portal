@@ -25,6 +25,16 @@ export interface LaunchTile {
   external: boolean;
   open: string; // inline|newtab (resolved server-side)
   disabled: boolean;
+  // setup: an addon's setup tile alone (H.C17): what to ask the addon.
+  // Absent from an older portal-api, which answers no such tile.
+  setup?: LaunchSetup;
+}
+export interface LaunchSetup {
+  addon: string;
+  // path: the addon's setup path, reached through the app proxy.
+  path: string;
+  // sections: the keys of the sections its manifest declares.
+  sections: string[];
 }
 export interface LaunchSpace {
   key: string;

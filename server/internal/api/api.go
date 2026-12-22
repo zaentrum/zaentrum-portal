@@ -628,7 +628,7 @@ func (a *API) launchpad(w http.ResponseWriter, r *http.Request) {
 	// The settings space is for admins of the portal's own clients alone
 	// (H.C4): an admin signed in through another client gets none.
 	if p != nil && p.Admin {
-		lp = withSettings(lp)
+		lp = withSettings(lp, a.addonSetupTiles(r.Context()))
 	}
 	writeJSON(w, http.StatusOK, lp)
 }

@@ -21,7 +21,9 @@ for (const [server, query] of [
     test('H.C4 an admin’s settings space holds the consoles once, each with its own icon, and opens them inside the shell', async ({ page }) => {
       await page.goto(`/?view=shell&at=%2Fspaces%2Fsettings${query}`);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
-      await expect(tileNames(page)).toHaveText(CONSOLES);
+      // After them, where portal-api answers the space, the setup tile of the
+      // mock's one addon with setup sections (H.C17).
+      await expect(tileNames(page)).toHaveText(query ? CONSOLES : [...CONSOLES, 'Example']);
       await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
       // No tile falls back to the grid icon of a name the page doesn't know.
       await expect(page.getByRole('main').locator('.nc-tile svg.lucide-layout-grid')).toHaveCount(0);

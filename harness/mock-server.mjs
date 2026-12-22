@@ -1272,6 +1272,15 @@ const SETTINGS_TILES = [
   badge: '', badgeTone: '', status: '', external: false, open: 'inline', disabled: false,
   group: ['logs', 'events', 'database', 'export'].includes(title) ? 'diagnostics' : 'platform',
 }));
+// The setup tiles of the installed addons (H.C17): one for each that declares
+// setup sections, in the group addons, with what the browser asks the addon.
+const setupTiles = () =>
+  addons.filter((a) => a.setup?.sections?.length).map((a, i) => ({
+    key: `settings.addon.${a.key}`, title: a.title, description: '', icon: apps.find((x) => x.key === a.key)?.icon || 'puzzle',
+    href: `/portal/settings/addons/${a.key}`, order: (SETTINGS_TILES.length + i + 1) * 10,
+    badge: '', badgeTone: '', status: '', external: false, open: 'inline', disabled: false, group: 'addons',
+    setup: { addon: a.key, path: a.setup.path, sections: a.setup.sections.map((s) => s.key) },
+  }));
 const settingsMode = (req) => /(?:^|;\s*)mock-settings=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
 const launchpad = (req) => {
   const roles = rolesOf(req);
@@ -1281,7 +1290,7 @@ const launchpad = (req) => {
   const joined = lp.spaces.filter((sp) => sp.key === 'settings').flatMap((sp) => sp.tiles);
   const rest = lp.spaces.filter((sp) => sp.key !== 'settings');
   const last = Math.max(0, ...rest.map((sp) => sp.order));
-  return { spaces: [...rest, { key: 'settings', title: 'settings', order: last + 10, tiles: [...SETTINGS_TILES, ...joined] }] };
+  return { spaces: [...rest, { key: 'settings', title: 'settings', order: last + 10, tiles: [...SETTINGS_TILES, ...setupTiles(), ...joined] }] };
 };
 
 const MOCK_PORT = Number(process.env.MOCK_PORT || 8791);
