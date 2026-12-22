@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/smtp"
@@ -188,7 +189,32 @@ func (s *Sender) Send(ctx context.Context, m Message) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.total)
 	defer cancel()
-	return s.send(ctx, from, to, m)
+	err := s.send(ctx, from, to, m)
+	// A server may quote what it was sent, the sign-in among it: the words
+	// that are shown hold no password.
+	var f *Failure
+	if errors.As(err, &f) && f.reply != nil {
+		f.Words = serverWords(f.reply, s.passwordForms()...)
+	}
+	return err
+}
+
+// passwordForms are the password as it is and as it goes to the server: in
+// base64, alone (LOGIN) or behind the user (PLAIN), with its padding or
+// without. None where nothing signs in.
+func (s *Sender) passwordForms() []string {
+	st := s.settings
+	if st.Username == "" || st.Password == "" {
+		return nil
+	}
+	forms := []string{st.Password}
+	for _, sent := range []string{st.Password, "\x00" + st.Username + "\x00" + st.Password} {
+		padded := base64.StdEncoding.EncodeToString([]byte(sent))
+		forms = append(forms, padded, strings.TrimRight(padded, "="))
+	}
+	// The longest first: a shorter one inside it must not leave the rest.
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	return forms
 }
 
 // The steps of a session, which say what a server's refusal means.
@@ -371,8 +397,10 @@ type Failure struct {
 	Reason Reason
 	// Address is the address the server refused, for RecipientRefused.
 	Address string
-	// Words are the server's own, for Answered.
+	// Words are the server's own, for Answered, the password taken out.
 	Words string
+	// reply is what the server said, for Send to make Words of.
+	reply *textproto.Error
 }
 
 // Error names the reason and nothing else: no address, no words of the
@@ -458,7 +486,7 @@ func failed(ctx context.Context, at step, to string, err error) *Failure {
 		case at == stepRecipient && addressRefused(reply.Code):
 			return &Failure{Reason: RecipientRefused, Address: to}
 		}
-		return &Failure{Reason: Answered, Words: serverWords(reply)}
+		return &Failure{Reason: Answered, Words: serverWords(reply), reply: reply}
 	}
 	if at == stepTLS || at == stepStartTLS {
 		// A handshake that failed for another reason than the certificate:
@@ -497,15 +525,16 @@ func certificateRefused(err error) bool {
 const maxServerWords = 300
 
 // serverWords are a refusal's text on one line, without a control character
-// — its code when it has none — cut to maxServerWords characters.
-func serverWords(reply *textproto.Error) string {
-	text := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
+// and with each of secrets replaced — its code when it has none — cut to
+// maxServerWords characters.
+func serverWords(reply *textproto.Error, secrets ...string) string {
+	words := oneLine(reply.Msg)
+	// Replaced before the cut, which could leave half a secret.
+	for _, secret := range secrets {
+		if secret = oneLine(secret); secret != "" {
+			words = strings.ReplaceAll(words, secret, "[password]")
 		}
-		return r
-	}, strings.ToValidUTF8(reply.Msg, ""))
-	words := strings.Join(strings.Fields(text), " ")
+	}
 	if words == "" {
 		return strconv.Itoa(reply.Code)
 	}
@@ -513,4 +542,15 @@ func serverWords(reply *textproto.Error) string {
 		words = string([]rune(words)[:maxServerWords]) + "…"
 	}
 	return words
+}
+
+// oneLine is s with a space for every run of spaces and control characters.
+func oneLine(s string) string {
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	return strings.Join(strings.Fields(text), " ")
 }
