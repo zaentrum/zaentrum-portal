@@ -271,8 +271,31 @@ platform's public origin, `PORTAL_PUBLIC_URL`, which the operator always gives, 
 signs no pass — only a portal-api run without it takes the origin each request came to, and
 says so in its log once), `aud` (the addon's key), `sub` (the person's subject), `role` (`admin` for a
 person who holds the platform's admin role, whichever app they signed in through, else
-`user`), `iat` and `exp`, 60 seconds apart, and nothing else. the app proxy is as it was:
-an addon's console and its commands still get the person's token.
+`user`), `iat` and `exp`, 60 seconds apart, the person's limits where they are known, and
+nothing else. the app proxy is as it was: an addon's console and its commands still get the
+person's token.
+
+the limits are read from the verified token of the request, with no call to the sign-in
+service:
+
+| `limited` | `libraries`, `max_rating` | the person |
+|---|---|---|
+| `true` | one or both, as the person's own token has them: a list of library ids, a whole number | is limited to these; one left out is no limit of its kind, an empty `libraries` is no library |
+| `false` | left out | has no limit |
+| left out | left out | may have limits: they are not known |
+
+- a claim the token leaves out is no limit only in a token made for the platform's audience
+  (`OIDC_AUDIENCE`, `chino`): the clients with that audience are those that map a person's
+  limits. any other token leaves the limits not known, unless it carries both claims.
+- a claim that is not what the realm puts there is the strictest value, as in chino-api: no
+  library, the age 0.
+- a picture's pass never says them: its address holds for a day, and is asked for without a
+  sign-in.
+- a changed limit is in the passes made with the person's next token. the bundled realm's
+  tokens live 5 minutes, so it is there 5 minutes later at the most; another sign-in service
+  sets its own time.
+- an account with a limit is answered nothing of an addon (the apps, below), so its reads and
+  actions reach none, and `limited` is `true` on none of today's routes.
 
 | route | who | what |
 |---|---|---|
@@ -322,7 +345,7 @@ addon, with a pass, and answers the template's fields.
   kind and its identities; a section that takes one the title lacks is answered empty.
 - **the bounds.** a read 5 s, 3 s for a group in search; an action 10 s; an answer 256
   KiB; 60 reads and 10 actions a minute for one person at one addon. a read's answer is
-  kept 10 s for the person, the role and the language, so two contributions with one read
+  kept 10 s for the person, the role, the limits and the language, so two contributions with one read
   are one call; what is kept is 16 MiB at the most, the oldest dropped first, and an
   answer is dropped as it ends; a page's rows are read at once, and a row not read within
   5 s is left out; an action

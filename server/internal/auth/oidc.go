@@ -55,6 +55,9 @@ type Principal struct {
 	// LibraryLimited: the token carries a list of libraries, the libraries
 	// claim, whatever its value; a token without it sees every library.
 	LibraryLimited bool
+	// Limits are the values of the two, as the token says them; nil where it
+	// doesn't say whether the person has any (limitsOf).
+	Limits *Limits
 }
 
 // HasRole reports whether the principal carries the named realm role.
@@ -151,6 +154,9 @@ type JWTVerifier struct {
 
 	issuer string
 	cfg    *oidc.Config
+	// audience is the platform's: a token made for it says a person's limits
+	// (limitsOf), whether or not the audience is required.
+	audience string
 
 	mu       sync.RWMutex
 	verifier *oidc.IDTokenVerifier // nil until discovery succeeds
@@ -169,7 +175,7 @@ func NewJWTVerifier(ctx context.Context, issuer, audience, adminRole string, aud
 	if audienceRequired {
 		cfg.ClientID = audience
 	}
-	j := &JWTVerifier{issuer: issuer, cfg: cfg}
+	j := &JWTVerifier{issuer: issuer, cfg: cfg, audience: audience}
 
 	if !j.discover(ctx) {
 		log.Printf("auth: OIDC issuer %s not reachable yet — serving with auth fail-closed, retrying discovery in the background", issuer)
@@ -272,9 +278,11 @@ func (j *JWTVerifier) verifyBearer(ctx context.Context, r *http.Request) (*Princ
 		// never more.
 		p := &Principal{Subject: tok.Subject, Expiry: tok.Expiry}
 		p.RatingCapped, p.LibraryLimited = limitsAlone(tok.Claims)
+		p.Limits = j.limits(tok.Claims, tok.Audience)
 		return p, true
 	}
 	p := principalOf(tok.Subject, c)
 	p.Expiry = tok.Expiry
+	p.Limits = j.limits(tok.Claims, tok.Audience)
 	return p, true
 }

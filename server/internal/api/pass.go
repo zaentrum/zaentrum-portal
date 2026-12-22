@@ -20,9 +20,10 @@ import (
 // signs a pass of its own and sends it as the call's bearer, in place of the
 // person's token, which never reaches the addon on those calls (callAddon).
 // The pass names the platform as its issuer, the addon as its audience, the
-// person's subject and role, and when it was made and ends, 60 seconds on,
-// and nothing else. GET /api/portal/pass/keys answers the public half of the
-// key, without a sign-in, so that an addon checks a pass (passKeys).
+// person's subject and role, their limits where the token of the request says
+// them, and when it was made and ends, 60 seconds on, and nothing else.
+// GET /api/portal/pass/keys answers the public half of the key, without a
+// sign-in, so that an addon checks a pass (passKeys).
 //
 // The portal's app proxy is as built (appproxy.go): an addon's console and
 // its commands are still handed the person's token whole.
@@ -107,11 +108,11 @@ func (a *API) passRole(p *auth.Principal) string {
 // pass for.
 var errNoPerson = errors.New("no person is signed in to sign a pass for")
 
-// passFor signs the pass of one call at addon, for the person sub in role;
-// r is the request the call serves, whose origin is the issuer's where
-// portal-api is given no public address.
-func (a *API) passFor(r *http.Request, addon, sub, role string) (string, error) {
-	if sub == "" {
+// passFor signs the pass of one call at addon, for who; r is the request the
+// call serves, whose origin is the issuer's where portal-api is given no
+// public address.
+func (a *API) passFor(r *http.Request, addon string, who appsPerson) (string, error) {
+	if who.sub == "" {
 		return "", errNoPerson
 	}
 	if a.pass == nil {
@@ -121,7 +122,11 @@ func (a *API) passFor(r *http.Request, addon, sub, role string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return a.pass.Sign(pass.For(iss, addon, sub, role, a.pass.Now()))
+	c := pass.For(iss, addon, who.sub, who.role, a.pass.Now())
+	if who.limits != nil {
+		c = c.WithLimits(who.limits.Libraries, who.limits.MaxRating)
+	}
+	return a.pass.Sign(c)
 }
 
 // addonCall is one call portal-api makes at an addon for a contribution: a
@@ -155,17 +160,17 @@ func (a *API) callAddon(r *http.Request, app *model.App, c addonCall) (*http.Res
 	if p == nil {
 		return nil, errNoPerson
 	}
-	return a.callAddonAs(r.Context(), r, app, p.Subject, a.passRole(p), c)
+	return a.callAddonAs(r.Context(), r, app, a.personOf(p), c)
 }
 
-// callAddonAs is callAddon for the person sub in role, within ctx: a
-// picture's call is made for whom its seal names.
-func (a *API) callAddonAs(ctx context.Context, r *http.Request, app *model.App, sub, role string, c addonCall) (*http.Response, error) {
+// callAddonAs is callAddon for who, within ctx: a picture's call is made for
+// whom its seal names.
+func (a *API) callAddonAs(ctx context.Context, r *http.Request, app *model.App, who appsPerson, c addonCall) (*http.Response, error) {
 	target, err := embedTarget(app.ProxyURL)
 	if err != nil {
 		return nil, err
 	}
-	token, err := a.passFor(r, app.Key, sub, role)
+	token, err := a.passFor(r, app.Key, who)
 	if err != nil {
 		return nil, err
 	}

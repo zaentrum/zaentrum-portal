@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -176,7 +177,7 @@ func passAddon(t *testing.T, e *tokenEnv) func() []addonRequest {
 // token; it answers the person's token and what the call answered.
 func (e *tokenEnv) callAs(claims map[string]any, c addonCall) (string, *http.Response, error) {
 	e.t.Helper()
-	jwtv, err := auth.NewJWTVerifier(context.Background(), e.iss.URL, "", e.api.cfg.AdminRole, false, false)
+	jwtv, err := auth.NewJWTVerifier(context.Background(), e.iss.URL, "chino", e.api.cfg.AdminRole, false, false)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestRC19C5TheAddonIsHandedAPassAndNeverThePersonsToken(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		want := pass.Claims{Iss: "http://example.com/api/portal", Aud: "requests", Sub: c.sub, Role: c.role, Iat: claims.Iat, Exp: claims.Iat + 60}
-		if claims != want {
+		if !reflect.DeepEqual(claims, want) {
 			t.Errorf("%s: the pass names %+v, want %+v", c.name, claims, want)
 		}
 	}

@@ -5,11 +5,12 @@
 // action, a picture — it signs a pass of its own and sends it as the call's
 // bearer. The person's token never reaches the addon on those calls. A pass is
 // a JSON Web Token signed with ES256 by a key of portal-api's own, and names
-// iss, aud, sub, role, iat and exp, 60 seconds apart, and nothing else: no
-// name, no email address, no rating cap. An addon checks it against the
-// public half of the key, which portal-api publishes as a JWK Set without a
-// sign-in (GET /api/portal/pass/keys); after the key is replaced, the set
-// holds the one before for ten minutes (Keeper).
+// iss, aud, sub, role, iat and exp, 60 seconds apart, and, where they are
+// known, the person's limits (Claims.WithLimits); nothing else: no name, no
+// email address. An addon checks it against the public half of the key, which
+// portal-api publishes as a JWK Set without a sign-in (GET
+// /api/portal/pass/keys); after the key is replaced, the set holds the one
+// before for ten minutes (Keeper).
 //
 // The pass is good for the addon's own API, for a minute. No service of the
 // platform takes one: each checks tokens of the identity provider.
@@ -60,10 +61,29 @@ type Claims struct {
 	// Iat and Exp are seconds since the epoch, Lifetime apart.
 	Iat int64 `json:"iat"`
 	Exp int64 `json:"exp"`
+
+	// Limited says whether the person is limited to some libraries or an age:
+	// true, false, or left out where that is not known. Libraries and
+	// MaxRating name the limits, in the form the person's own token has them,
+	// and stand beside a Limited of true alone: there, one left out is no
+	// limit of its kind. An empty list is no library.
+	Limited   *bool    `json:"limited,omitempty"`
+	Libraries []string `json:"libraries,omitzero"`
+	MaxRating *int     `json:"max_rating,omitempty"`
+}
+
+// WithLimits is c for a person whose limits are known: the ids of the
+// libraries they see, nil for every library, and the age they are capped at,
+// nil for no cap. A pass without it says that they are not known.
+func (c Claims) WithLimits(libraries []string, maxRating *int) Claims {
+	limited := libraries != nil || maxRating != nil
+	c.Limited, c.Libraries, c.MaxRating = &limited, libraries, maxRating
+	return c
 }
 
 // For is the pass of one call: for the person sub, in role, at the addon aud,
-// issued by iss at now and good for Lifetime.
+// issued by iss at now and good for Lifetime. It says nothing of the person's
+// limits (WithLimits).
 func For(iss, aud, sub, role string, now time.Time) Claims {
 	iat := now.Unix()
 	return Claims{Iss: iss, Aud: aud, Sub: sub, Role: role, Iat: iat, Exp: iat + int64(Lifetime/time.Second)}

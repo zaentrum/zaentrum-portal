@@ -48,7 +48,7 @@ func newTokenEnv(t *testing.T) *tokenEnv {
 	a := &API{reg: st, addons: st, notices: nt, cfg: cfg, op: op, charts: op, workloads: op}
 	a.registration.kick = make(chan struct{}, 1)
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
-	jwt, err := auth.NewJWTVerifier(context.Background(), iss.URL, "", cfg.AdminRole, false, false)
+	jwt, err := auth.NewJWTVerifier(context.Background(), iss.URL, "chino", cfg.AdminRole, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

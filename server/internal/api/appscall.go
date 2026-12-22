@@ -378,22 +378,26 @@ func decodeAnswer(body []byte) (any, error) {
 	return v, nil
 }
 
-// readAt makes a read at the addon app for the person sub, in their
-// language lang, of the path and query its values filled, within bound: once
-// in readKept for that person and that language — or in the shorter time
-// life gives an answer (appsCalls.read) — and within the person's reads a
-// minute at that addon.
-func (a *API) readAt(r *http.Request, app *model.App, sub, role, lang, path string, q url.Values, bound time.Duration, life func([]byte) time.Duration) (any, error) {
-	key := callsOf(sub, app.Key) + role + "\x00" + lang + "\x00" + path + "?" + q.Encode()
+// readAt makes a read at the addon app for who, in their language lang, of
+// the path and query its values filled, within bound: once in readKept for
+// that person, their role, their limits and that language — or in the shorter
+// time life gives an answer (appsCalls.read) — and within the person's reads
+// a minute at that addon.
+func (a *API) readAt(r *http.Request, app *model.App, who appsPerson, lang, path string, q url.Values, bound time.Duration, life func([]byte) time.Duration) (any, error) {
+	limits, err := json.Marshal(who.limits)
+	if err != nil {
+		return nil, err
+	}
+	key := callsOf(who.sub, app.Key) + who.role + "\x00" + string(limits) + "\x00" + lang + "\x00" + path + "?" + q.Encode()
 	body, err := a.calls.read(key, life, func() ([]byte, error) {
-		if ok, _ := a.calls.reads.Allow(callsOf(sub, app.Key)); !ok {
+		if ok, _ := a.calls.reads.Allow(callsOf(who.sub, app.Key)); !ok {
 			return nil, errTooMany
 		}
 		// The call is the read's, not the request's that asked first: a
 		// request that goes away leaves it to the others that wait for it.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), bound)
 		defer cancel()
-		resp, err := a.callAddonAs(ctx, r, app, sub, role, addonCall{Method: http.MethodGet, Path: path, Query: q, Language: lang})
+		resp, err := a.callAddonAs(ctx, r, app, who, addonCall{Method: http.MethodGet, Path: path, Query: q, Language: lang})
 		return addonAnswer(ctx, resp, err, answerBound, nil)
 	})
 	if err != nil {

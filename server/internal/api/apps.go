@@ -59,16 +59,23 @@ type personsContribution struct {
 	c       *Contribution
 }
 
-// appsPerson is who asks: their subject and their role, user or admin.
+// appsPerson is who asks: their subject, their role, user or admin, and their
+// limits; nil where those are not known.
 type appsPerson struct {
 	sub, role string
+	limits    *auth.Limits
+}
+
+// personOf is p as the pass names them.
+func (a *API) personOf(p *auth.Principal) appsPerson {
+	return appsPerson{sub: p.Subject, role: a.passRole(p), limits: p.Limits}
 }
 
 // person is who r is signed in as, where the routes answer them anything: a
 // signed-in person, not a client's service account, without a rating cap and
 // not limited to some libraries — an addon's titles have no rating and are in
-// no library, and its pass names no limit — while portal-api has a key to
-// sign a pass with. Both limits are read from the token of the request.
+// no library — while portal-api has a key to sign a pass with. Both limits
+// are read from the token of the request.
 func (a *API) person(r *http.Request) (appsPerson, bool) {
 	p, _ := auth.PrincipalFrom(r.Context())
 	if p == nil || p.Subject == "" || auth.IsServiceAccount(p) || p.RatingCapped || p.LibraryLimited {
@@ -77,7 +84,7 @@ func (a *API) person(r *http.Request) (appsPerson, bool) {
 	if a.pass == nil || !a.pass.Has() {
 		return appsPerson{}, false
 	}
-	return appsPerson{sub: p.Subject, role: a.passRole(p)}, true
+	return a.personOf(p), true
 }
 
 // contributionsFor are the contributions who is answered, in the order an
@@ -345,7 +352,7 @@ func (a *API) contributionContent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return a.readAt(r, app, who.sub, who.role, lang, path, q, bound, life)
+		return a.readAt(r, app, who, lang, path, q, bound, life)
 	}
 	// A row's own read shows cards, and no progress.
 	read := func(rd *ContributionRead) (any, error) { return readFor(rd, nil) }
@@ -569,7 +576,7 @@ func (a *API) runAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.calls.actionBound)
 	defer cancel()
-	resp, err := a.callAddonAs(ctx, r, app, who.sub, who.role, addonCall{Method: http.MethodPost, Path: path, Query: q, Body: body,
+	resp, err := a.callAddonAs(ctx, r, app, who, addonCall{Method: http.MethodPost, Path: path, Query: q, Body: body,
 		Language: personsLanguage(r)})
 	answerBody, err := addonAnswer(ctx, resp, err, answerBound, errAddonRefused)
 	// What the person read of the addon is read again: the page shows what
@@ -679,7 +686,9 @@ func (a *API) picture(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.calls.pictureBound)
 	defer cancel()
-	resp, err := a.callAddonAs(ctx, r, app, seal.Sub, seal.Role, addonCall{Method: http.MethodGet, Path: path, Query: q})
+	// Nobody is signed in here, and the seal may be a day old: the person's
+	// limits are not known, and the pass says so.
+	resp, err := a.callAddonAs(ctx, r, app, appsPerson{sub: seal.Sub, role: seal.Role}, addonCall{Method: http.MethodGet, Path: path, Query: q})
 	if err != nil {
 		refuseApps(w, callFailed(ctx, err))
 		return
