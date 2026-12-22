@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -20,15 +21,18 @@ import (
 //	GET  /storage          admin  the volumes, the databases, the library, the largest titles
 //	POST /storage/measure  admin  asks the operator to measure every volume now
 //
-// The catalog is asked with the admin's own sign-in, never as portal-api. GET
-// takes limit and offset for the titles; a further page (an offset above 0)
-// asks the catalog for its titles alone, which adds nothing up. With
-// library=no it doesn't ask the catalog at all, as a page that waits for a
-// measuring does.
+// The catalog is asked with the admin's own sign-in, never as portal-api, one
+// question at a time, and its answer is given again for a minute
+// (storagelibrary.go). GET takes limit and offset for the titles; a further
+// page (an offset above 0) asks the catalog for its titles alone, which adds
+// nothing up, and is refused where the catalog does not answer. With
+// library=no it doesn't ask the catalog at all, as a page or a command that
+// waits for a measuring does.
 
 var (
 	refuseStorageNotRunByOperator = refusal{Error: "storage_not_run_by_operator", Message: "This platform is not run by the operator, so its volumes cannot be measured from here."}
 	refuseStorageMayNotChange     = refusal{Error: "storage_write_forbidden", Message: "The portal is not allowed to have the volumes measured. Update the operator, which gives the portal that right."}
+	refuseStorageCatalog          = refusal{Error: "storage_catalog_unanswered", Message: libraryUnanswered}
 )
 
 // libraryUnanswered is libraryError: the catalog did not answer, or has no
@@ -105,29 +109,43 @@ func (a *API) getStorage(w http.ResponseWriter, r *http.Request) {
 	if q.Get("library") != "no" {
 		limit := pageNumber(q.Get("limit"), 1, largestMost, largestDefault)
 		offset := pageNumber(q.Get("offset"), 0, 1<<31-1, 0)
-		a.addLibrary(r, &out, limit, offset)
+		// A further page the catalog does not answer is refused: an empty one
+		// would be taken for the last, and whoever reads every page would end
+		// there.
+		if !a.addLibrary(r, &out, limit, offset) && offset > 0 {
+			refuse(w, http.StatusBadGateway, refuseStorageCatalog)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // addLibrary asks the catalog, with the admin's own sign-in, for the largest
 // titles and on a first page for the sums, and works out everything else. A
-// catalog that does not answer leaves the rest of the answer as it is.
-func (a *API) addLibrary(r *http.Request, out *storageAnswer, limit, offset int) {
+// catalog that does not answer leaves the rest of the answer as it is; false
+// says so.
+func (a *API) addLibrary(r *http.Request, out *storageAnswer, limit, offset int) bool {
 	if a.katalog == nil {
 		out.LibraryError = libraryUnanswered
-		return
+		return false
 	}
 	sums := offset == 0
-	lib, err := a.katalog.LibraryStorage(r.Context(), r.Header.Get("Authorization"), limit, offset, sums)
+	lib, err := a.library.read(libraryPage{limit, offset}, a.clock, func() (katalog.LibraryStorage, error) {
+		// Others may wait for this answer: it is not given up where the one
+		// who asked first leaves. The catalog's call has its own limit.
+		lib, err := a.katalog.LibraryStorage(context.WithoutCancel(r.Context()), r.Header.Get("Authorization"), limit, offset, sums)
+		if err != nil {
+			log.Printf("storage: the catalog did not add up the library: %v", err)
+		}
+		return lib, err
+	})
 	if err != nil {
-		log.Printf("storage: the catalog did not add up the library: %v", err)
 		out.LibraryError = libraryUnanswered
-		return
+		return false
 	}
 	out.Largest = lib.Largest
 	if !sums {
-		return
+		return true
 	}
 	out.Library = &librarySums{PackagesBytes: lib.PackagesBytes, OriginalsBytes: lib.OriginalsBytes,
 		ExtrasBytes: lib.ExtrasBytes, Titles: lib.Titles, Unsized: lib.Unsized}
@@ -135,6 +153,7 @@ func (a *API) addLibrary(r *http.Request, out *storageAnswer, limit, offset int)
 		other := max(*out.LibraryUsed-out.Beside-lib.PackagesBytes-lib.OriginalsBytes-lib.ExtrasBytes, 0)
 		out.OtherBytes = &other
 	}
+	return true
 }
 
 // measureStorage handles POST /storage/measure: 202 with the request's value,

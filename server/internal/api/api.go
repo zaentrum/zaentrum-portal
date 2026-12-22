@@ -56,6 +56,8 @@ type API struct {
 	// checklist reads, nil when none is configured (setup.go).
 	setup   setupStore
 	katalog katalogAPI
+	// library keeps the catalog's library answers (storagelibrary.go).
+	library libraryReads
 	// libraries is katalog-manager as the people routes ask it for the
 	// catalog's libraries (rights.go); nil when none is configured.
 	libraries librariesAPI

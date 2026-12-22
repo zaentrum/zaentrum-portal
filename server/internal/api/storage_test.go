@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -295,6 +296,130 @@ func TestRC21TheCatalogDidNotAnswer(t *testing.T) {
 		}
 		if name == "no such query" && !strings.Contains(logs.String(), "Cannot query field") {
 			t.Errorf("the log says why: %q", logs)
+		}
+	}
+}
+
+// A further page the catalog does not answer is refused: an empty page would be
+// taken for the last one.
+func TestRC21AFurtherPageTheCatalogDidNotAnswerIsRefused(t *testing.T) {
+	for name, without := range map[string]func(e *opEnv){
+		"it fails":       func(e *opEnv) { e.withCatalog().answer = `{"errors":[{"message":"no"}],"data":null}` },
+		"not configured": func(*opEnv) {},
+	} {
+		e := newOpEnv(t)
+		e.putStorage(nil)
+		without(e)
+		rec := e.do(http.MethodGet, "/api/portal/storage?limit=10&offset=50", nil)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("%s: a further page = %d %s, want 502", name, rec.Code, rec.Body)
+		}
+		if got := e.decodeBody(rec); got["error"] != "storage_catalog_unanswered" ||
+			got["message"] != "The catalog did not answer, so the library's figures are missing." {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// storageAs is GET /storage with a sign-in of its own.
+func (e *opEnv) storageAs(bearer, query string) map[string]any {
+	e.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/portal/storage"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return e.decodeBody(rec)
+}
+
+// The catalog reads every recorded size for its answer, so an answer is given
+// again for a minute: to another tab, to a renewed sign-in. A failure is not.
+func TestRC21TheCatalogsAnswerIsGivenAgainForAMinute(t *testing.T) {
+	e := newOpEnv(t)
+	e.putStorage(nil)
+	c := e.withCatalog()
+	at := func(since time.Duration) { e.api.now = func() time.Time { return storageNow.Add(since) } }
+	asked := func(since time.Duration, bearer, query string, want int) map[string]any {
+		t.Helper()
+		at(since)
+		got := e.storageAs(bearer, query)
+		if len(c.queries) != want {
+			t.Errorf("after %v, %q: the catalog was asked %d times, want %d", since, query, len(c.queries), want)
+		}
+		return got
+	}
+	asked(0, "first", "", 1)
+	if got := asked(59*time.Second, "renewed", "?limit=50", 1); got["library"] == nil || got["otherBytes"] != 259100.0 || len(got["largest"].([]any)) != 1 {
+		t.Errorf("the answer given again: %v", got)
+	}
+	// Another page is another question.
+	asked(59*time.Second, "renewed", "?offset=50", 2)
+	asked(time.Minute, "renewed", "", 3)
+
+	c.answer = `{"errors":[{"message":"no"}],"data":null}`
+	if got := asked(3*time.Minute, "renewed", "", 4); got["libraryError"] == nil {
+		t.Errorf("a catalog that failed: %v", got)
+	}
+	c.answer = ""
+	if got := asked(3*time.Minute, "renewed", "", 5); got["libraryError"] != nil || got["library"] == nil {
+		t.Errorf("asked again after a failure: %v", got)
+	}
+}
+
+// However many ask at once, the catalog is asked one question at a time; who
+// waits for the same page takes its answer, a failure too.
+func TestRC21TheCatalogIsAskedOneQuestionAtATime(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer string
+		failed bool
+	}{"answered": {answer: storageFigures}, "failed": {answer: `{"errors":[{"message":"no"}],"data":null}`, failed: true}} {
+		e := newOpEnv(t)
+		e.putStorage(nil)
+		var (
+			mu               sync.Mutex
+			now, most, asked int
+			release          = make(chan struct{})
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			now, asked = now+1, asked+1
+			most = max(most, now)
+			mu.Unlock()
+			<-release
+			mu.Lock()
+			now--
+			mu.Unlock()
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		t.Cleanup(srv.Close)
+		e.api.katalog = katalog.New(srv.URL)
+
+		queries := []string{"", "", ""}
+		if !c.failed {
+			queries = append(queries, "?offset=50")
+		}
+		recs := make([]*httptest.ResponseRecorder, len(queries))
+		var wg sync.WaitGroup
+		for i, query := range queries {
+			recs[i] = httptest.NewRecorder()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.h.ServeHTTP(recs[i], httptest.NewRequest(http.MethodGet, "/api/portal/storage"+query, nil))
+			}()
+		}
+		// Long enough for every request to have arrived while the first waits.
+		time.Sleep(300 * time.Millisecond)
+		close(release)
+		wg.Wait()
+
+		if want := len(queries) - 2; most != 1 || asked != want {
+			t.Errorf("%s: %d at once and %d asks, want 1 and %d", name, most, asked, want)
+		}
+		for i := range 3 {
+			got := e.decodeBody(recs[i])
+			if (got["libraryError"] != nil) != c.failed || (got["library"] != nil) == c.failed {
+				t.Errorf("%s: request %d was answered %v", name, i, got)
+			}
 		}
 	}
 }

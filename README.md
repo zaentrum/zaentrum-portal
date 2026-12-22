@@ -544,15 +544,17 @@ the storage page (`/portal/storage`) shows the volumes as the operator measured 
 (`status.storage`), what the library takes as katalog-manager adds it up (`libraryStorage`,
 asked with the admin's own sign-in, within 20 seconds), the databases and the largest
 titles. volumes that share a filesystem are one disk, whose size and free space are said
-once.
+once. the catalog is asked one question at a time, and its answer is given again for a
+minute, to whoever is an admin; a failure is not.
 
 | route | who | what |
 |---|---|---|
-| `GET /api/portal/storage` | admin | `{available, volumes, databases, request, measuringError, volumeFullPercent, library, largest, otherBytes, libraryError}`; `available` false with `reason` `no-operator` where the operator does not run the platform; `library` with `unsized`, the files without their size, and `otherBytes` what else is on the library's disk, never below 0; `limit` (50, 200 at most) and `offset` for the titles, an offset above 0 asking for the titles alone; `library=no` leaves the catalog unasked |
+| `GET /api/portal/storage` | admin | `{available, volumes, databases, request, measuringError, volumeFullPercent, library, largest, otherBytes, libraryError}`; `available` false with `reason` `no-operator` where the operator does not run the platform; `library` with `unsized`, the files without their size, and `otherBytes` what else is on the library's disk, never below 0; `limit` (50, 200 at most) and `offset` for the titles, an offset above 0 asking for the titles alone, refused `storage_catalog_unanswered` (502) where the catalog does not answer; `library=no` leaves the catalog unasked |
 | `POST /api/portal/storage/measure` | admin | every volume measured now (`zaentrum.io/storage-request`); 202 `{request}`, answered once `request` of `GET` is that value |
 
 from a terminal these are `zae portal storage` (the 10 largest titles; `--limit`, `--all`)
-and `zae portal storage measure` (`--wait` waits two minutes at most), declared in
+and `zae portal storage measure` (`--wait` waits two minutes at most, and prints the
+volumes and databases), declared in
 `server/internal/api/storagecommands.go`. a refusal is `storage_not_run_by_operator` (409),
 `storage_write_forbidden` (503), or `platform_read_forbidden` and
 `cluster_unexpected_answer` as above.
