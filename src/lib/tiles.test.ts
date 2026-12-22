@@ -128,7 +128,7 @@ test('H.C7 the settings space’s tiles have the names and descriptions of the s
 });
 
 test('H.C7 a tile shows its name as it is written, and the top bar writes the same name for the open console', () => {
-  assert.equal(own.length, 8);
+  assert.equal(own.length, 9);
   for (const { name, description, route } of own) {
     // What the design system's Tile draws: the name and the description as
     // they are given.
