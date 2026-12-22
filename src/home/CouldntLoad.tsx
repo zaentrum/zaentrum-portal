@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Banner, Button, EmptyState } from '@nalet/design-system';
+import { Link } from 'react-router-dom';
 import { couldntLoadWords, detailsOf, reasonOf, type LoadFailure } from '../lib/couldntLoad';
 import './couldntLoad.css';
 
@@ -11,8 +12,8 @@ import './couldntLoad.css';
 // reason phrase. try again takes the focus each time the state appears, after
 // a try again that failed too, unless something else has it: the way out gets
 // the focus first, and the state is in no live region, so the focus is what
-// tells a screen reader.
-export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onTryAgain: () => void }) {
+// tells a screen reader. An admin also gets a link to the platform's logs.
+export function CouldntLoad({ failure, isAdmin, onTryAgain }: { failure: LoadFailure; isAdmin: boolean; onTryAgain: () => void }) {
   const tryAgain = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (document.activeElement === document.body) tryAgain.current?.focus();
@@ -24,7 +25,17 @@ export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onT
         size="lg"
         title={couldntLoadWords.title}
         description={reasonOrRefused(failure)}
-        actions={<Button ref={tryAgain} onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>}
+        actions={
+          <>
+            <Button ref={tryAgain} onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>
+            {isAdmin && (
+              // A link, in the look of the design system's quiet button.
+              <Link className="nc-btn nc-btn--ghost nc-btn--md lp-couldnt__logs" to="/logs">
+                {couldntLoadWords.logs}
+              </Link>
+            )}
+          </>
+        }
         details={detailsOf(failure) ?? undefined}
       />
     </div>

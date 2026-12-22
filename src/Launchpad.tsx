@@ -193,7 +193,7 @@ export function Launchpad({
           checklist steps aside with it. */}
       {first && !looking && <SetupCard isAdmin={isAdmin} />}
 
-      {couldntLoad && <CouldntLoad failure={couldntLoad} onTryAgain={tryAgain} />}
+      {couldntLoad && <CouldntLoad failure={couldntLoad} isAdmin={isAdmin} onTryAgain={tryAgain} />}
       {!spaces && !couldntLoad && <Loading />}
       {/* An empty list of spaces is no error: the account may open nothing (H.C16). */}
       {spaces && spaces.length === 0 && <NothingToOpen />}

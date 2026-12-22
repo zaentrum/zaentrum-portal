@@ -163,7 +163,8 @@ made on the People page works there too — once:
 The shell view is the launchpad inside the shell, under the design system's top
 bar: the product's name, the notices bell and the user menu behind the
 person's avatar. It takes the whole window, as the shell does. The person
-signed in is Anna Urban, an admin, so the menu offers settings; `me=viewer`
+signed in is Anna Urban, an admin, so the menu offers settings and a
+couldn't-load page the link to the logs; `me=viewer`
 signs in someone who is not, and `name=`, `email=` and `username=` replace a
 claim of the sign-in (an empty one plays an account without it). `at=` opens
 the shell at a route: the launchpad, or the settings, operator and People
