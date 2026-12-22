@@ -11,7 +11,10 @@ type Watched struct {
 	Kind string `json:"kind"`
 	// Setting is the threshold, nil for the update's alert, which has none.
 	Setting *Setting `json:"setting"`
-	Now     Now      `json:"now"`
+	// When is the sentence of the column when, the threshold in it; empty
+	// where the threshold could not be read.
+	When string `json:"when"`
+	Now  Now    `json:"now"`
 }
 
 // Setting is a threshold's value and its range.
@@ -62,11 +65,37 @@ func Watch(now time.Time, f Facts, s Settings) []Watched {
 		{Kind: UpdateFailed, Now: Now{State: NowRuns, Values: map[string]any{"version": f.Version}, Message: clean(f.Version) + " runs"}},
 	}
 	for i := range out {
+		out[i].When = whenOf(out[i].Kind, out[i].Setting)
 		if f.Unread[out[i].Kind] {
-			out[i].Now = Now{State: NowStatusUnreadable}
+			out[i].Now = statusUnreadable
 		}
 	}
 	return out
+}
+
+// statusUnreadable is now where the status cannot be read.
+var statusUnreadable = Now{State: NowStatusUnreadable, Message: "couldn't load"}
+
+// whenOf is the sentence of the column when.
+func whenOf(kind string, s *Setting) string {
+	if kind == UpdateFailed {
+		return "when a rollout gives up, or the check after an update fails"
+	}
+	if s == nil {
+		return ""
+	}
+	n := int64(s.Value)
+	switch kind {
+	case PartNotReady:
+		return "for " + Count(n, "minute")
+	case VolumeFull:
+		return "at " + strconv.Itoa(s.Value) + " % full"
+	case CertificateEnds:
+		return "within " + Count(n, "day")
+	case NoGoodBackup:
+		return "for " + Count(n, "day") + ", or when the last one failed"
+	}
+	return ""
 }
 
 // Unwatched are the five where the status cannot be read: none has a
@@ -74,7 +103,7 @@ func Watch(now time.Time, f Facts, s Settings) []Watched {
 func Unwatched() []Watched {
 	out := make([]Watched, 0, len(Kinds))
 	for _, k := range Kinds {
-		out = append(out, Watched{Kind: k, Now: Now{State: NowStatusUnreadable}})
+		out = append(out, Watched{Kind: k, When: whenOf(k, nil), Now: statusUnreadable})
 	}
 	return out
 }

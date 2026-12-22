@@ -186,14 +186,14 @@ const (
 // addons add to the apps is declared (19.C3): its list, its switches and its
 // approval (switches.go). So are mail (R.C24, mailcommands.go), the backups
 // (R.C18, backupcommands.go), people (P.C17, peoplecommands.go), the
-// registry (H.C20, registrycommands.go) and storage (R.C21,
-// storagecommands.go).
+// registry (H.C20, registrycommands.go), storage (R.C21,
+// storagecommands.go) and the alerts (R.C25, alertcommands.go).
 func ownDescriptor() Descriptor {
 	return Descriptor{
 		CapabilityVersion: capabilityVersion,
 		Service:           portalServiceName,
 		Base:              portalServiceBase,
-		Commands:          slices.Concat(registryCommands(), contributionCommands(), mailCommands(), backupCommands(), peopleCommands(), storageCommands()),
+		Commands:          slices.Concat(registryCommands(), contributionCommands(), mailCommands(), backupCommands(), peopleCommands(), storageCommands(), alertCommands()),
 	}
 }
 

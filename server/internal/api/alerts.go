@@ -436,8 +436,10 @@ type alertView struct {
 	Link      string          `json:"link"`
 	StartedAt time.Time       `json:"startedAt"`
 	EndedAt   *time.Time      `json:"endedAt"`
-	Mail      alertMailView   `json:"mail"`
-	Seen      bool            `json:"seen"`
+	// State is active or ended: whether EndedAt is set, as a word.
+	State string        `json:"state"`
+	Mail  alertMailView `json:"mail"`
+	Seen  bool          `json:"seen"`
 }
 
 func viewOf(al store.Alert) alertView {
@@ -446,8 +448,12 @@ func viewOf(al store.Alert) alertView {
 	if len(bytes.TrimSpace(values)) == 0 {
 		values = json.RawMessage(`{}`)
 	}
+	state := "active"
+	if al.EndedAt != nil {
+		state = "ended"
+	}
 	return alertView{ID: al.ID, Kind: al.Kind, About: al.About, Title: al.Title, Text: al.Text, Values: values,
-		Link: alerts.Link(al.Kind), StartedAt: al.StartedAt, EndedAt: al.EndedAt, Mail: m.view(), Seen: al.Seen()}
+		Link: alerts.Link(al.Kind), StartedAt: al.StartedAt, EndedAt: al.EndedAt, State: state, Mail: m.view(), Seen: al.Seen()}
 }
 
 // alertStatus reads the platform's resource for a route; false once it

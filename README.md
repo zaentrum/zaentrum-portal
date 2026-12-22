@@ -492,7 +492,7 @@ once the end mail is done the addresses go, from the server's own words too.
 
 | route | who | what |
 |---|---|---|
-| `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, mail, seen}`; `watched`, the five with their `setting` (`value`, `least`, `most`) and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform; where the cluster cannot be read, the alerts kept, and each of `watched` with `now.state` `status-unreadable` |
+| `GET /api/portal/alerts` | admin | `{available, alerts, more, unseen, watched}`: every active alert and the newest 500 that ended in the last 90 days, each `{id, kind, about, title, text, values, link, startedAt, endedAt, state, mail, seen}`, `state` `active` or `ended`; `watched`, the five with their `setting` (`value`, `least`, `most`), it as a sentence in `when`, and what the status says `now` (`state`, `values`, `message`); `{available: false, reason: "no-operator"}` alone where the operator does not run the platform; where the cluster cannot be read, the alerts kept, and each of `watched` with `now.state` `status-unreadable` |
 | `PATCH /api/portal/alerts/settings` | admin | any of `{partNotReadyMinutes, volumeFullPercent, certificateDays, backupAgeDays, mail}` into `spec.alerts`, with strict field validation; answers `{generation}` |
 | `POST /api/portal/alerts/{id}/read` | admin | the alert, seen by the admin who asks; answers `{unseen}` |
 | `POST /api/portal/alerts/read-all` | admin | every alert, seen by the admin who asks; answers `{read, unseen}` |
@@ -500,6 +500,11 @@ once the end mail is done the addresses go, from the server's own words too.
 `mail` of an alert is `{state, addresses, sent, reason, message}`, `state` one of `sent`,
 `sending`, `not-set-up`, `off`, `no-address`, `admins-unread`, `sent-recently`,
 `ended-before-mail` and `failed`, with `failed` the reason as a refusal.
+
+from a terminal these are `zae portal alerts`, `alerts set` (`--part-not-ready-minutes`,
+`--volume-full-percent`, `--certificate-days`, `--backup-age-days` and `--mail`, which asks
+first), `alerts read <id>` and `alerts read-all`, declared in
+`server/internal/api/alertcommands.go`.
 
 | code | status | route | the case |
 |---|---|---|---|
