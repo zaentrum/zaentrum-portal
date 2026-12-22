@@ -133,6 +133,7 @@ func TestRC14BackupsAreRead(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{
 		"available": true, "platform": "media.example.org", "version": "v0.6.9",
 		"enabled": true, "noVolume": false, "schedule": "0 */6 * * *", "retention": 7, "restoreAsked": "",
+		"timeZone": "", "nextRun": null, "timeZoneRefused": "", "scheduleText": "0 */6 * * *, the cluster's time",
 		"claim": {"name": "backups", "sizeBytes": 5000, "freeBytes": 2000, "withDatabases": true, "request": "look-1"},
 		"state": "ok", "last": {"name": "2026-11-20T00-00-05Z", "bytes": 1000}, "failure": null, "request": "asked-1",
 		"backups": [

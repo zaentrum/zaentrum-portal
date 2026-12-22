@@ -209,6 +209,36 @@ type Backups struct {
 	RestoreAsked string `json:"restoreAsked"`
 	// Request is the backup asked for that was answered last.
 	Request string `json:"request"`
+	// TimeZone is the zone the backups' job reads the schedule in, NextRun
+	// when it is next due there and TimeZoneRefused why spec.backup.timeZone
+	// is not used, as status.backup has them: "", null and "" where it says
+	// none.
+	TimeZone        string     `json:"timeZone"`
+	NextRun         *time.Time `json:"nextRun"`
+	TimeZoneRefused string     `json:"timeZoneRefused"`
+	// ScheduleText is the schedule as zae says it (scheduleText).
+	ScheduleText string `json:"scheduleText"`
+}
+
+// ownZone is a schedule that names its zone itself: TZ= or CRON_TZ=, the
+// zone, then the times.
+var ownZone = regexp.MustCompile(`^\s*(?:CRON_TZ|TZ)=(\S+)\s+(.+?)\s*$`)
+
+// scheduleText is a schedule and the zone its times are read in: the
+// schedule's own where it names one, else the one the operator reports, else
+// the cluster's. An interval (@every) is read in none. zae's lines cannot work
+// this out, so it is said here; the backups page has words of its own.
+func scheduleText(schedule, zone string) string {
+	if own := ownZone.FindStringSubmatch(schedule); own != nil {
+		zone, schedule = own[1], own[2]
+	}
+	if strings.HasPrefix(schedule, "@every") {
+		return schedule
+	}
+	if zone == "" {
+		zone = "the cluster's time"
+	}
+	return schedule + ", " + zone
 }
 
 // backupSpec is spec.backup, as much of it as the portal reads.
@@ -250,7 +280,12 @@ type backupCR struct {
 			Dumps       []string   `json:"dumps"`
 			Running     string     `json:"running"`
 			Request     string     `json:"request"`
-			Sets        []struct {
+			// The schedule's zone, as the operator reports it; an older
+			// one reports none of the three.
+			TimeZone        string     `json:"timeZone"`
+			NextRun         *time.Time `json:"nextRun"`
+			TimeZoneRefused string     `json:"timeZoneRefused"`
+			Sets            []struct {
 				Name        string `json:"name"`
 				Bytes       int64  `json:"bytes"`
 				Version     string `json:"version"`
@@ -433,7 +468,13 @@ func (cr *backupCR) backups(now time.Time) *Backups {
 	set, b := cr.settings(), cr.Status.Backup
 	out := &Backups{Platform: cr.platform(), Version: cr.Status.CurrentVersion,
 		Enabled: set.Enabled, NoVolume: cr.noVolume(), Schedule: set.Schedule, Retention: set.Retention,
-		Claim: cr.claim(), Backups: cr.sets(), Restore: cr.restore(), RestoreAsked: cr.restoreAsked(), Request: b.Request}
+		Claim: cr.claim(), Backups: cr.sets(), Restore: cr.restore(), RestoreAsked: cr.restoreAsked(), Request: b.Request,
+		TimeZone: b.TimeZone, ScheduleText: scheduleText(set.Schedule, b.TimeZone)}
+	// Backups that are off are next due never, whatever a status not yet
+	// written again says.
+	if set.Enabled {
+		out.NextRun, out.TimeZoneRefused = b.NextRun, b.TimeZoneRefused
+	}
 	if b.LastSuccess != nil {
 		out.Last = &LastBackup{Name: b.LastDump, At: *b.LastSuccess}
 		for _, s := range out.Backups {

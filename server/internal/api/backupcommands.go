@@ -8,15 +8,17 @@ const (
 	backupsUnreadable = `{"when": {"path": "reason", "is": ["no-operator"]}, "lines": [{"text": "This platform is not run by the operator, so its backups cannot be read from here."}]},
 		{"when": {"path": "reason", "is": ["external-databases"]}, "lines": [{"text": "The databases run outside the platform. Back them up where they run."}]}`
 	backupsStand = `"lines": [
-			{"text": "backups of {platform} · {schedule}, the cluster's time · the newest {retention} kept · claim {claim.name}, {claim.freeBytes|bytes} free",
+			{"text": "backups of {platform} · {scheduleText} · the newest {retention} kept · claim {claim.name}, {claim.freeBytes|bytes} free",
 				"when": {"path": "claim.freeBytes", "not": [null]}},
-			{"text": "backups of {platform} · {schedule}, the cluster's time · the newest {retention} kept · claim {claim.name}",
+			{"text": "backups of {platform} · {scheduleText} · the newest {retention} kept · claim {claim.name}",
 				"when": {"path": "claim.freeBytes", "is": [null]}},
 			{"text": "a backup runs", "when": {"path": "state", "is": ["running"]}},
 			{"text": "the last backup failed: {failure.reason}", "when": {"path": "state", "is": ["failed"]}},
 			{"text": "backups are off", "when": {"path": "state", "is": ["off"]}},
 			{"text": "last backup: {last.name}, {last.at|age} ago", "when": {"path": "last", "set": true}},
-			{"text": "no backup yet: the first runs on the schedule", "when": {"path": "last", "set": false}}],
+			{"text": "no backup yet: the first runs on the schedule", "when": {"path": "last", "set": false}},
+			{"text": "next backup: {nextRun|date}", "when": {"path": "nextRun", "set": true}},
+			{"text": "time zone refused: {timeZoneRefused}", "when": {"path": "timeZoneRefused", "set": true}}],
 		"items": "backups",
 		"columns": [
 			{"heading": "name", "path": "name"},
@@ -76,7 +78,7 @@ func backupCommands() []Command {
 			Method: http.MethodPatch, Path: "/backups", Role: "admin",
 			Params: []Param{
 				in("enabled", "bool", "whether backups are made on the schedule"),
-				in("schedule", "string", "when a backup is made, as a cron schedule in the cluster's time; empty for every day"),
+				in("schedule", "string", "when a backup is made, as a cron schedule in the schedule's time zone, else the cluster's; empty for every day"),
 				in("keep", "int", "how many of the newest backups are kept, 1 to 365"),
 				in("claim", "string", "the claim that holds the backups; empty for the platform's own"),
 			},
