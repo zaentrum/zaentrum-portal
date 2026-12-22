@@ -553,18 +553,27 @@ export interface DbPage {
   offset: number;
 }
 
-// useMe resolves the caller's identity + admin flag from the portal-api.
-export function useMe(): Me | null {
+// useMe resolves the caller's identity + admin flag from the portal-api. Where
+// portal-api answered with nothing, an empty body or null, the caller is nobody
+// and askAgain is set: the home page shows that as it does a launchpad with
+// nothing in it (H.C15).
+export function useMe(): (Me & { askAgain?: () => void }) | null {
   const api = usePortalApi();
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMe] = useState<(Me & { askAgain?: () => void }) | null>(null);
+  const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
-    api<Me>('/me')
-      .then((m) => live && setMe(m))
-      .catch(() => live && setMe({ username: '', roles: [], isAdmin: false }));
+    const nobody: Me = { username: '', roles: [], isAdmin: false };
+    const askAgain = () => {
+      setMe(null);
+      setRound((n) => n + 1);
+    };
+    api<Me | null | undefined>('/me')
+      .then((m) => live && setMe(m || { ...nobody, askAgain }))
+      .catch(() => live && setMe(nobody));
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, round]);
   return me;
 }

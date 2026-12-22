@@ -74,6 +74,26 @@ for (const [what, body] of [
   });
 }
 
+for (const [what, body] of [
+  ['an empty body', ''],
+  ['null', 'null'],
+] as const) {
+  test(`H.C15 who is signed in answered with ${what} is a problem on the server, not a wait; try again asks again`, async ({ page }) => {
+    const ME = '**/api/portal/me';
+    await page.route(ME, (route) => route.fulfill({ status: 200, contentType: 'application/json', body }));
+    await page.goto('/?view=shell');
+    await expect(title(page)).toBeVisible();
+    await expect(page.getByText('The server ran into a problem.', { exact: true })).toBeVisible();
+    await expect(details(page)).toHaveCount(0);
+    await expect(page.locator('.lp-loading')).toHaveCount(0);
+
+    await page.unroute(ME);
+    await tryAgain(page).click();
+    await expect(h1(page)).toHaveText('apps');
+    await expect(title(page)).toHaveCount(0);
+  });
+}
+
 test('H.C15 a 401 with the sign-in service out of reach: the state for no connection, and try again tries the sign-in again', async ({ page, context }) => {
   const said = lines(context);
   await page.route(LAUNCHPAD, (route) => route.fulfill({ status: 401 }));

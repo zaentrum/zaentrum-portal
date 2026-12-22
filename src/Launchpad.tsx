@@ -39,7 +39,8 @@ export function Launchpad({
   // me: who is signed in; null until portal-api has said. An admin has the
   // settings space. Someone who holds the admin role in a token issued to a
   // client the admin routes do not take has none, and the page says why.
-  me: Me | null;
+  // askAgain is set where portal-api answered with nothing who that is.
+  me: (Me & { askAgain?: () => void }) | null;
 }) {
   const { pathname, key: arrival } = useLocation();
   const arrivedBy = useNavigationType();
@@ -67,7 +68,8 @@ export function Launchpad({
   // The person's spaces are known once the list and who they are have both
   // arrived: only then is it sure whether there is a settings space, a bar,
   // and a space at this address.
-  const held = me && answer ? spacesOf(answer, isAdmin) : null;
+  const unanswered = me?.askAgain;
+  const held = me && !unanswered && answer ? spacesOf(answer, isAdmin) : null;
   const unknown = !!held && namesNoSpace(held, pathname);
   useEffect(() => {
     if (!unknown || asked.arrival === arrival) return;
@@ -121,10 +123,12 @@ export function Launchpad({
     setPressed(null);
   }, [answer, err, pressed]);
   const shownFailure = unreached ? noConnection : signedOut ? null : failed;
-  const couldntLoad = answer ? null : shownFailure;
+  // Not knowing who is signed in, the page can't say which spaces are theirs:
+  // that is a problem on the server, whatever the launchpad's request did.
+  const couldntLoad = unanswered ? problem : answer ? null : shownFailure;
   // While the banner's try again runs, the banner stays as it was.
   const running = !!pressed && !shownFailure && !(answeredSince && !err);
-  const bannerFailure = answer ? (running ? pressed : shownFailure) : null;
+  const bannerFailure = answer && !unanswered ? (running ? pressed : shownFailure) : null;
   // try again asks once more. With no answer held, the page shows the loading
   // state until the answer comes.
   const tryAgain = () => {
@@ -134,6 +138,7 @@ export function Launchpad({
     setUnreached(false);
     setAsked({ arrival, at: settled });
     reload();
+    unanswered?.();
   };
   // The first space is where the first-run checklist stands. Until the spaces
   // are known, the home address is the first space's.
@@ -228,6 +233,9 @@ export function Launchpad({
     </div>
   );
 }
+
+// An answer that came and can't be shown (H.C15).
+const problem: LoadFailure = { status: null, unreachable: false };
 
 // The mark that the portal is signing the person in again after a 401. The
 // document the sign-in comes back to takes it from the tab's storage at once:
