@@ -244,7 +244,8 @@ function Storage() {
               shown={shown}
               titles={doc.library.titles}
               reading={reading}
-              problem={moreProblem}
+              // A refusal the catalog's banner already says isn't said twice.
+              problem={moreProblem?.message === doc.libraryError ? null : moreProblem}
               onMore={() => void showMore()}
             />
           )}

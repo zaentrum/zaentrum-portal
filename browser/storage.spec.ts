@@ -290,6 +290,35 @@ test('R.C21 a further page that is refused says why and keeps the titles', async
   await expect(button(page, 'show more')).toBeFocused();
 });
 
+test('R.C21 show more under the catalog banner says its sentence once', async ({ page }) => {
+  await open(page);
+  await expect(rows(page, 'largest titles')).toHaveCount(50);
+  await page.route('**/api/portal/storage', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, library: null, largest: [], otherBytes: null, libraryError: NO_CATALOG } });
+  });
+  // Once measured, everything is read again.
+  await button(page, 'measure now').click();
+  await expect(banner(page, NO_CATALOG)).toBeVisible({ timeout: 15_000 });
+
+  let refusal = { error: 'storage_catalog_unanswered', message: NO_CATALOG };
+  await page.route(/\/api\/portal\/storage\?offset=50&limit=50$/, (route) => route.fulfill({ status: 502, json: refusal }));
+  const further = () => page.waitForResponse(/\/api\/portal\/storage\?offset=50&limit=50$/);
+  let answered = further();
+  await button(page, 'show more').click();
+  await answered;
+  await expect(button(page, 'show more')).toBeFocused();
+  await expect(banner(page, NO_CATALOG)).toHaveCount(1);
+  // Another refusal still says why, beside the catalog's banner.
+  refusal = { error: 'platform_call_failed', message: 'The call to the cluster failed.' };
+  answered = further();
+  await button(page, 'show more').click();
+  await answered;
+  await expect(banner(page, refusal.message)).toHaveCount(1);
+  await expect(banner(page, NO_CATALOG)).toHaveCount(1);
+});
+
 test('R.C21 the first load’s try again turns to a loader while it asks', async ({ page }) => {
   await open(page, 'down');
   await expect(main(page)).toContainText("couldn't load storage");
