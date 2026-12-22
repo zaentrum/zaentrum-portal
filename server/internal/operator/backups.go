@@ -2,6 +2,7 @@ package operator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -216,8 +217,16 @@ type Backups struct {
 	TimeZone        string     `json:"timeZone"`
 	NextRun         *time.Time `json:"nextRun"`
 	TimeZoneRefused string     `json:"timeZoneRefused"`
-	// ScheduleText is the schedule as zae says it (scheduleText).
-	ScheduleText string `json:"scheduleText"`
+	// RunningSchedule is the schedule the backups' job holds, as
+	// status.backup.schedule names it: "" where the operator names none and
+	// while backups are off. Schedule is the one the resource asks for, which
+	// differs while the operator does not apply it.
+	RunningSchedule string `json:"runningSchedule"`
+	// ScheduleText is the schedule that runs as zae says it (scheduleText),
+	// the one asked for where the operator names none. WaitingScheduleText is
+	// the one asked for while another runs (waitingText), else "".
+	ScheduleText        string `json:"scheduleText"`
+	WaitingScheduleText string `json:"waitingScheduleText"`
 }
 
 // ownZone is a schedule that names its zone itself: TZ= or CRON_TZ=, the
@@ -239,6 +248,15 @@ func scheduleText(schedule, zone string) string {
 		zone = "the cluster's time"
 	}
 	return schedule + ", " + zone
+}
+
+// waitingText is a schedule that waits: with the zone it names itself, else
+// with none, as nothing says which it will be read in.
+func waitingText(schedule string) string {
+	if own := ownZone.FindStringSubmatch(schedule); own != nil {
+		return scheduleText(schedule, "")
+	}
+	return schedule
 }
 
 // backupSpec is spec.backup, as much of it as the portal reads.
@@ -280,8 +298,10 @@ type backupCR struct {
 			Dumps       []string   `json:"dumps"`
 			Running     string     `json:"running"`
 			Request     string     `json:"request"`
-			// The schedule's zone, as the operator reports it; an older
-			// one reports none of the three.
+			// The schedule the CronJob holds, its zone, when it is next
+			// due and why the zone asked for is not used; an older
+			// operator reports none of them.
+			Schedule        string     `json:"schedule"`
 			TimeZone        string     `json:"timeZone"`
 			NextRun         *time.Time `json:"nextRun"`
 			TimeZoneRefused string     `json:"timeZoneRefused"`
@@ -469,11 +489,16 @@ func (cr *backupCR) backups(now time.Time) *Backups {
 	out := &Backups{Platform: cr.platform(), Version: cr.Status.CurrentVersion,
 		Enabled: set.Enabled, NoVolume: cr.noVolume(), Schedule: set.Schedule, Retention: set.Retention,
 		Claim: cr.claim(), Backups: cr.sets(), Restore: cr.restore(), RestoreAsked: cr.restoreAsked(), Request: b.Request,
-		TimeZone: b.TimeZone, ScheduleText: scheduleText(set.Schedule, b.TimeZone)}
-	// Backups that are off are next due never, whatever a status not yet
-	// written again says.
+		TimeZone: b.TimeZone}
+	// Backups that are off run no schedule and are next due never, whatever a
+	// status not yet written again says.
 	if set.Enabled {
-		out.NextRun, out.TimeZoneRefused = b.NextRun, b.TimeZoneRefused
+		out.RunningSchedule, out.NextRun, out.TimeZoneRefused = b.Schedule, b.NextRun, b.TimeZoneRefused
+	}
+	runs := cmp.Or(out.RunningSchedule, set.Schedule)
+	out.ScheduleText = scheduleText(runs, b.TimeZone)
+	if runs != set.Schedule {
+		out.WaitingScheduleText = waitingText(set.Schedule)
 	}
 	if b.LastSuccess != nil {
 		out.Last = &LastBackup{Name: b.LastDump, At: *b.LastSuccess}

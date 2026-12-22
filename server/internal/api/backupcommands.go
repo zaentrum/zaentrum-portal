@@ -18,7 +18,8 @@ const (
 			{"text": "last backup: {last.name}, {last.at|age} ago", "when": {"path": "last", "set": true}},
 			{"text": "no backup yet: the first runs on the schedule", "when": {"path": "last", "set": false}},
 			{"text": "next backup: {nextRun|date}", "when": {"path": "nextRun", "set": true}},
-			{"text": "time zone refused: {timeZoneRefused}", "when": {"path": "timeZoneRefused", "set": true}}],
+			{"text": "time zone refused: {timeZoneRefused}", "when": {"path": "timeZoneRefused", "set": true}},
+			{"text": "waiting schedule: {waitingScheduleText}", "when": {"path": "waitingScheduleText", "set": true}}],
 		"items": "backups",
 		"columns": [
 			{"heading": "name", "path": "name"},

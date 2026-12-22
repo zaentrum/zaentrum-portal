@@ -177,6 +177,7 @@ func TestRC18TheBackupCommandsSayTheSpecificationsWords(t *testing.T) {
 		"no backup yet: the first runs on the schedule",
 		"next backup: {nextRun|date}",
 		"time zone refused: {timeZoneRefused}",
+		"waiting schedule: {waitingScheduleText}",
 		"the backups' claim is being read",
 		"a backup was asked for",
 		"backups: {enabled} · {schedule} · the newest {retention} kept · claim {claimName}",

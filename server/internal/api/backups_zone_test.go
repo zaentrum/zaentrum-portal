@@ -77,6 +77,89 @@ func TestBackupsSayTheSchedulesZone(t *testing.T) {
 	}
 }
 
+// The operator names the schedule its CronJob runs. It is the one said, and
+// the one the resource asks for waits where it differs.
+func TestBackupsSayTheScheduleThatRuns(t *testing.T) {
+	for name, c := range map[string]struct {
+		asked   string
+		report  map[string]any
+		running string
+		said    string
+		waiting string
+	}{
+		"an operator that names none": {"0 5 * * *", map[string]any{"timeZone": zurich},
+			"", "0 5 * * *, Europe/Zurich", ""},
+		"the one asked for": {"0 3 * * *", map[string]any{"schedule": "0 3 * * *", "timeZone": zurich},
+			"0 3 * * *", "0 3 * * *, Europe/Zurich", ""},
+		"the default, asked for by no word": {"", map[string]any{"schedule": "@daily"},
+			"@daily", "@daily, the cluster's time", ""},
+		"another, the zone staying": {"0 5 * * *", map[string]any{"schedule": "0 3 * * *", "timeZone": zurich},
+			"0 3 * * *", "0 3 * * *, Europe/Zurich", "0 5 * * *"},
+		"another, no zone before": {"0 5 * * *", map[string]any{"schedule": "@daily"},
+			"@daily", "@daily, the cluster's time", "0 5 * * *"},
+		"a waiting one that names its zone": {"CRON_TZ=Asia/Tokyo 0 5 * * *", map[string]any{"schedule": "0 3 * * *", "timeZone": zurich},
+			"0 3 * * *", "0 3 * * *, Europe/Zurich", "0 5 * * *, Asia/Tokyo"},
+		"a running one that names its zone": {"0 5 * * *", map[string]any{"schedule": "TZ=UTC 0 3 * * *"},
+			"TZ=UTC 0 3 * * *", "0 3 * * *, UTC", "0 5 * * *"},
+		"a waiting interval": {"@every 5h", map[string]any{"schedule": "0 3 * * *", "timeZone": zurich},
+			"0 3 * * *", "0 3 * * *, Europe/Zurich", "@every 5h"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOpEnv(t)
+			e.putBackups(zoned(c.asked, c.report))
+			got := e.readBackups()
+			asked := c.asked
+			if asked == "" {
+				asked = "@daily"
+			}
+			want := map[string]any{"schedule": asked, "runningSchedule": c.running,
+				"scheduleText": c.said, "waitingScheduleText": c.waiting}
+			for field, value := range want {
+				if v, ok := got[field]; !ok || v != value {
+					t.Errorf("%s = %v, want %v", field, v, value)
+				}
+			}
+		})
+	}
+}
+
+// Backups that are off run no schedule, whatever a status not yet written
+// again says.
+func TestBackupsOffRunNoSchedule(t *testing.T) {
+	e := newOpEnv(t)
+	e.putBackups(func(p *backupParts) {
+		p.spec["backup"] = map[string]any{"enabled": false, "schedule": "0 5 * * *"}
+		p.backup["schedule"] = "0 3 * * *"
+	})
+	got := e.readBackups()
+	if got["runningSchedule"] != "" || got["waitingScheduleText"] != "" || got["scheduleText"] != "0 5 * * *, the cluster's time" {
+		t.Errorf("off: runningSchedule %v, waitingScheduleText %v, scheduleText %v",
+			got["runningSchedule"], got["waitingScheduleText"], got["scheduleText"])
+	}
+}
+
+// `zae portal backups` says which schedule waits, where one does.
+func TestBackupsCommandSaysTheWaitingSchedule(t *testing.T) {
+	const waiting = "waiting schedule: {waitingScheduleText}"
+	for name, c := range map[string]struct {
+		running string
+		waits   bool
+	}{
+		"an operator that names none": {"", false},
+		"the one asked for":           {"0 5 * * *", false},
+		"another":                     {"0 3 * * *", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOpEnv(t)
+			e.putBackups(zoned("0 5 * * *", map[string]any{"schedule": c.running}))
+			lines := printed(t, outputOf(t, declaredBackups(t)["backups"]), e.readBackups())
+			if slices.Contains(lines, waiting) != c.waits {
+				t.Errorf("waits %v: %q", c.waits, lines)
+			}
+		})
+	}
+}
+
 // Backups that are off have no next run and no zone to refuse, whatever a
 // status not yet written again says.
 func TestBackupsOffHaveNoNextRun(t *testing.T) {
