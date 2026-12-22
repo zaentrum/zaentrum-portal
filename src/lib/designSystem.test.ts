@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-const VERSION = '0.11.6';
+const VERSION = '0.11.7';
 const NAME = '@nalet/design-system';
 const TARBALL = `vendor/nalet-design-system-${VERSION}.tgz`;
 
