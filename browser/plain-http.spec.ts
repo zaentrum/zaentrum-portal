@@ -17,11 +17,16 @@ const issuer = `${HOME}/auth/realms/zaentrum`;
 const jwt = (claims: object) =>
   [{ alg: 'RS256' }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.sig';
 
-// serveAs answers every request to `origin`, and says what was asked.
+// serveAs answers every request to `origin`, and says what was asked. An answer
+// it fetches goes with the request context, so a test calls `over` last: what
+// is under way is passed on first, and nothing is fetched after it.
 async function serveAs(page: Page, origin: string, mock: string) {
   const asked: string[] = [];
   const signIn = { challenge: '', method: '', checked: false };
+  const underway = new Set<Promise<void>>();
+  let ended = false;
   const answer = async (route: Route) => {
+    if (ended) return route.abort();
     const request = route.request();
     const url = new URL(request.url());
     asked.push(url.pathname);
@@ -59,18 +64,29 @@ async function serveAs(page: Page, origin: string, mock: string) {
     });
     return route.fulfill({ response });
   };
-  await page.route(`${origin}/**`, outlasting(answer));
-  return { asked, signIn };
+  const passOn = outlasting(answer);
+  await page.route(`${origin}/**`, async (route) => {
+    const answered = passOn(route);
+    underway.add(answered);
+    await answered;
+    underway.delete(answered);
+  });
+  const over = async () => {
+    ended = true;
+    await Promise.all(underway);
+  };
+  return { asked, signIn, over };
 }
 
 test('N.C4 at a home address on plain http the portal signs in, with its own SHA-256 for the check value', async ({ page, mock }) => {
-  const { signIn } = await serveAs(page, HOME, mock);
+  const { signIn, over } = await serveAs(page, HOME, mock);
   await page.goto(`${HOME}/portal/`);
   await expect(page.getByRole('link', { name: 'zaentrum, home' })).toBeVisible();
   expect(signIn).toMatchObject({ method: 'S256', checked: true });
   expect(page.url()).toBe(`${HOME}/portal/`);
   // The page is one a browser gives nothing secure: the digest is the app's.
   expect(await page.evaluate(() => [window.isSecureContext, Object.keys(crypto.subtle)])).toEqual([false, ['digest']]);
+  await over();
 });
 
 for (const [name, path] of [
@@ -78,7 +94,7 @@ for (const [name, path] of [
   ['the invite page, which takes a password without a sign-in,', '/portal/invite/0123456789abcdef'],
 ]) {
   test(`N.C4 on plain http at no home address ${name} says can't sign in here, and nothing is asked`, async ({ page, mock }) => {
-    const { asked } = await serveAs(page, ELSEWHERE, mock);
+    const { asked, over } = await serveAs(page, ELSEWHERE, mock);
     await page.goto(`${ELSEWHERE}${path}`);
     await expect(page.getByRole('heading', { name: "can't sign in here" })).toBeVisible();
     await expect(page.getByText('no https at this address', { exact: true })).toBeVisible();
@@ -86,5 +102,6 @@ for (const [name, path] of [
     await expect(page.getByRole('link')).toHaveCount(0);
     await expect(page.locator('input')).toHaveCount(0);
     expect(asked.filter((p) => p.startsWith('/api/') || p.startsWith('/auth/'))).toEqual([]);
+    await over();
   });
 }
