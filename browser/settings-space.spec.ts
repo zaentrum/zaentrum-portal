@@ -1,10 +1,10 @@
 // H.C4, the web's part: the settings space comes from the server's answer
 // where portal-api holds it, and the page draws it itself where portal-api
-// is from before (?settings=old). Either way an admin sees the seven
-// consoles once, opens them inside the shell, and the search lists each once.
+// is from before (?settings=old). Either way an admin sees each console
+// once, opens them inside the shell, and the search lists each once.
 import { expect, test, type Page } from './test';
 
-const CONSOLES = ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'];
+const CONSOLES = ['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export'];
 const tileNames = (page: Page) => page.getByRole('main').locator('.nc-tile:visible .nc-tile__title');
 const tile = (page: Page, name: string) => page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText(name, { exact: true }) });
 const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));
@@ -18,7 +18,7 @@ for (const [server, query] of [
   ['a portal-api from before', '&settings=old'],
 ] as const) {
   test.describe(`H.C4 with ${server}`, () => {
-    test('H.C4 an admin’s settings space holds the seven consoles once, each with its own icon, and opens them inside the shell', async ({ page }) => {
+    test('H.C4 an admin’s settings space holds the consoles once, each with its own icon, and opens them inside the shell', async ({ page }) => {
       await page.goto(`/?view=shell&at=%2Fspaces%2Fsettings${query}`);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
       await expect(tileNames(page)).toHaveText(CONSOLES);

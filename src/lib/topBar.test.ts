@@ -192,7 +192,7 @@ test('H.C2 an open console’s name stands beside the product’s, the word on i
   // The tiles the launchpad draws for the portal's own consoles, each with
   // the route it opens. (They become the server's with H.C4.)
   const tiles = SETTINGS_TILES;
-  assert.deepEqual(tiles.map((tile) => tile.route), ['/settings', '/people', '/operator', '/logs', '/events', '/database', '/export']);
+  assert.deepEqual(tiles.map((tile) => tile.route), ['/settings', '/people', '/operator', '/mail', '/logs', '/events', '/database', '/export']);
   // The bar writes an app's name in lowercase, as a tile does.
   for (const tile of tiles) assert.equal(appNameAt(tile.route), tile.title.toLowerCase());
   assert.equal(appNameAt('/settings'), 'registry');

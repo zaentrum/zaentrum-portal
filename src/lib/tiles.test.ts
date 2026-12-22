@@ -57,10 +57,10 @@ const drawn = (t: LaunchTile) =>
   );
 
 test('H.C9 the settings space’s tiles, which the portal draws itself, have no badge and no status square', () => {
-  // The seven consoles, each a tile with its name.
+  // The consoles, each a tile with its name.
   assert.deepEqual(
     SETTINGS_TILES.map((tile) => tile.title),
-    ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'],
+    ['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export'],
   );
   for (const tile of SETTINGS_TILES) {
     // No “admin”: only the people a tile is for see it. No square: the
@@ -109,6 +109,7 @@ test('H.C7 the settings space’s tiles have the names and descriptions of the s
     { name: 'registry', description: 'Apps, spaces, tiles and addons', route: '/settings' },
     { name: 'people', description: 'Accounts, invites and rating caps', route: '/people' },
     { name: 'operator', description: 'Instances, scaling and updates', route: '/operator' },
+    { name: 'mail', description: 'Mail server, and what is sent', route: '/mail' },
     { name: 'logs', description: "Every container's logs, redacted", route: '/logs' },
     { name: 'events', description: 'The event bus and a live tail', route: '/events' },
     { name: 'database', description: 'Chosen tables, read-only', route: '/database' },
@@ -126,7 +127,7 @@ test('H.C7 the settings space’s tiles have the names and descriptions of the s
 });
 
 test('H.C7 a tile shows its name as it is written, and the top bar writes the same name for the open console', () => {
-  assert.equal(own.length, 7);
+  assert.equal(own.length, 8);
   for (const { name, description, route } of own) {
     // What the design system's Tile draws: the name and the description as
     // they are given.

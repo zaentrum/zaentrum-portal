@@ -33,9 +33,9 @@ func spaceKeysOf(lp model.Launchpad) []string {
 }
 
 // H.C4: the launchpad answers an admin the settings space, last, with the
-// seven consoles in the specification's order, each opened inside the
-// portal, with no badge and no status.
-func TestHC4AnAdminIsAnsweredSettingsLastWithTheSevenConsoles(t *testing.T) {
+// consoles in the specification's order (mail after operator, H.C19), each
+// opened inside the portal, with no badge and no status.
+func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 	e := audienceEnv(t)
 	lp := launchpadOf(t, e, adminPortal)
 	if got := spaceKeysOf(lp); !slices.Equal(got, []string{"apps", "manage", "settings"}) {
@@ -49,6 +49,7 @@ func TestHC4AnAdminIsAnsweredSettingsLastWithTheSevenConsoles(t *testing.T) {
 		{"registry", "Apps, spaces, tiles and addons", "/portal/settings"},
 		{"people", "Accounts, invites and rating caps", "/portal/people"},
 		{"operator", "Instances, scaling and updates", "/portal/operator"},
+		{"mail", "Mail server, and what is sent", "/portal/mail"},
 		{"logs", "Every container's logs, redacted", "/portal/logs"},
 		{"events", "The event bus and a live tail", "/portal/events"},
 		{"database", "Chosen tables, read-only", "/portal/database"},
@@ -85,7 +86,7 @@ func TestHC4NoOneButAnAdminOfThePortalIsAnsweredSettings(t *testing.T) {
 }
 
 // H.C4: a space of the registry keyed settings, made before the key was
-// refused, gives an admin its tiles after the seven consoles, in one settings
+// refused, gives an admin its tiles after the consoles, in one settings
 // space, and is a space like any other for anyone else.
 func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
 	e := audienceEnv(t)
@@ -96,8 +97,8 @@ func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
 		t.Fatalf("an admin's spaces are %v, want one settings, last", got)
 	}
 	tiles := lp.Spaces[2].Tiles
-	if len(tiles) != 8 || tiles[7].Key != "chino.settings" || tiles[0].Title != "registry" {
-		t.Errorf("settings' tiles are %+v, want the seven consoles and then the registry's", tiles)
+	if len(tiles) != 9 || tiles[8].Key != "chino.settings" || tiles[0].Title != "registry" {
+		t.Errorf("settings' tiles are %+v, want the consoles and then the registry's", tiles)
 	}
 	if got := tileKeysOf(launchpadOf(t, e, viewerPortal)); !slices.Contains(got, "settings/chino.settings") {
 		t.Errorf("a viewer is answered %v, want the registry's space settings as any other", got)

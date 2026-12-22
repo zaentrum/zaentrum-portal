@@ -1,7 +1,7 @@
 # zaentrum-portal
 
 The portal of zaentrum: the shell a person signs in to, the launchpad of spaces and tiles
-the apps open from, and the admin's consoles (settings, operator, People, logs, events,
+the apps open from, and the admin's consoles (settings, operator, People, mail, logs, events,
 database, export). Two components, each its own image: the front end (React, Vite,
 TypeScript), served by nginx under `/portal/`, and portal-api in `server/` (Go), the registry
 of apps, spaces and tiles behind `/api/portal`, which also keeps invites, the notices

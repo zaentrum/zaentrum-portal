@@ -30,6 +30,7 @@ test('a known name draws its own icon', () => {
   assert.equal(drawn('library'), 'Library');
   assert.equal(drawn('layout-grid'), 'LayoutGrid');
   assert.equal(drawn('scroll-text'), 'ScrollText');
+  assert.equal(drawn('mail'), 'Mail');
   assert.equal(drawn('puzzle'), 'Puzzle');
   // A product's mark is no puzzle, and each is its own.
   const marks = ICON_CHOICES.filter((n: string) => n.startsWith('glyph:')).map((n: string) => resolveIcon(n));

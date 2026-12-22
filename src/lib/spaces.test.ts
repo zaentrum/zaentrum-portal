@@ -358,7 +358,7 @@ const served = (...joined: LaunchTile[]): LaunchSpace =>
   space(
     'settings',
     'settings',
-    ...['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'].map((name) => ({ ...tile(`settings.${name}`, name), href: `/portal/${name === 'registry' ? 'settings' : name}` })),
+    ...['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export'].map((name) => ({ ...tile(`settings.${name}`, name), href: `/portal/${name === 'registry' ? 'settings' : name}` })),
     ...joined,
   );
 
@@ -367,7 +367,7 @@ test('H.C4 an answer that holds settings gives an admin that space as it comes, 
   assert.deepEqual(keys(spaces), ['apps', 'manage', 'settings']);
   const settings = spaces[2];
   assert.equal(settings.own, undefined);
-  assert.deepEqual(settings.tiles.map((t) => t.title), ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export']);
+  assert.deepEqual(settings.tiles.map((t) => t.title), ['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export']);
   assert.equal(settings.name, 'settings');
   // A registry space keyed settings is joined by the server, after the seven.
   const withJoined = spacesOf({ spaces: [apps, served(tile('queue.open', 'queue'))] }, true);

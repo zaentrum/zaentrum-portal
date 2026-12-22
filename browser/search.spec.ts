@@ -1,7 +1,7 @@
 // H.C11, the search across spaces, in a real browser: the shell and its home
 // page as the harness draws them against recorded answers. The admin has
 // three spaces: apps (chino), manage (catalog, catalog admin) and settings
-// (the seven consoles). Someone who is not an admin has apps alone.
+// (the consoles). Someone who is not an admin has apps alone.
 import { expect, test, type Page } from './test';
 
 async function open(page: Page, { at = '/', me = '' } = {}) {

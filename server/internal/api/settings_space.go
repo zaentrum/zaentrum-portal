@@ -7,23 +7,25 @@ import (
 )
 
 // The settings space (H.C4, spec/portal/home.md): the portal's own, last in
-// the launchpad's answer and for admins alone, with the seven consoles the
-// portal opens inside the shell as its tiles. A space of the registry that
-// took the key settings before the registry refused it gives its tiles to
-// this one, after the seven, so nothing an admin could open is lost.
+// the launchpad's answer and for admins alone, with the consoles the portal
+// opens inside the shell as its tiles. A space of the registry that took the
+// key settings before the registry refused it gives its tiles to this one,
+// after the consoles, so nothing an admin could open is lost.
 const settingsSpace = "settings"
 
 // settingsRefusal is the sentence a write of the space settings is refused
 // with.
 const settingsRefusal = "settings is the portal's own space. Choose another key."
 
-// settingsTiles are the seven consoles, in the specification's order and
-// words: a name as the tile shows it, in lowercase, and a description in
-// sentence case. None has a badge or a status (H.C9).
+// settingsTiles are the consoles, in the specification's order and words: a
+// name as the tile shows it, in lowercase, and a description in sentence
+// case. None has a badge or a status (H.C9). mail stands after operator
+// (H.C19).
 var settingsTiles = []model.LaunchTile{
 	{Key: "settings.registry", Title: "registry", Description: "Apps, spaces, tiles and addons", Icon: "settings", Href: "/portal/settings"},
 	{Key: "settings.people", Title: "people", Description: "Accounts, invites and rating caps", Icon: "users", Href: "/portal/people"},
 	{Key: "settings.operator", Title: "operator", Description: "Instances, scaling and updates", Icon: "boxes", Href: "/portal/operator"},
+	{Key: "settings.mail", Title: "mail", Description: "Mail server, and what is sent", Icon: "mail", Href: "/portal/mail"},
 	{Key: "settings.logs", Title: "logs", Description: "Every container's logs, redacted", Icon: "scroll-text", Href: "/portal/logs"},
 	{Key: "settings.events", Title: "events", Description: "The event bus and a live tail", Icon: "radio", Href: "/portal/events"},
 	{Key: "settings.database", Title: "database", Description: "Chosen tables, read-only", Icon: "database", Href: "/portal/database"},
@@ -36,7 +38,7 @@ func isSettingsKey(key string) bool {
 }
 
 // withSettings is lp as an admin is answered it: the registry's spaces in
-// their order, but one keyed settings, then settings, last, with the seven
+// their order, but one keyed settings, then settings, last, with the
 // consoles and after them the tiles of the registry's space settings.
 func withSettings(lp model.Launchpad) model.Launchpad {
 	out := model.Launchpad{Spaces: []model.LaunchSpace{}}
