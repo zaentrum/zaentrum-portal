@@ -337,40 +337,58 @@ export function BackupsPage() {
   );
 }
 
+// The sets: the table, and on a phone, where its columns don't fit, a card for
+// each, as on the People page.
 function Sets({ sets, onRestore }: { sets: BackupSet[]; onRestore: (set: BackupSet) => void }) {
+  const made = (set: BackupSet) => (
+    <span className="bkp__made">
+      <span>{madeText(set)}</span>
+      {underDate(set).map((line) => (
+        <Text key={line} variant="dim" className="bkp__under">
+          {line}
+        </Text>
+      ))}
+    </span>
+  );
+  const state = (set: BackupSet) => (set.whole ? words.state.whole : words.state.incomplete);
+  const restore = (set: BackupSet) => (
+    <Button size="sm" disabled={set.restorable === 'incomplete'} aria-label={`${words.buttons.restore} ${madeText(set)}`} onClick={() => onRestore(set)}>
+      {words.buttons.restore}
+    </Button>
+  );
   const columns: TableColumn<BackupSet>[] = [
-    {
-      key: 'name',
-      header: words.columns.made,
-      render: (set) => (
-        <span className="bkp__made">
-          <span>{madeText(set)}</span>
-          {underDate(set).map((line) => (
-            <Text key={line} variant="dim" className="bkp__under">
-              {line}
-            </Text>
-          ))}
-        </span>
-      ),
-    },
+    { key: 'name', header: words.columns.made, render: made },
     { key: 'bytes', header: words.columns.size, render: (set) => sizeText(set.bytes) },
     { key: 'version', header: words.columns.version },
-    { key: 'whole', header: words.columns.state, render: (set) => (set.whole ? words.state.whole : words.state.incomplete) },
-    {
-      key: 'restorable',
-      header: <span className="nc-sr-only">{words.buttons.restore}</span>,
-      align: 'right',
-      render: (set) => (
-        <Button size="sm" disabled={set.restorable === 'incomplete'} aria-label={`${words.buttons.restore} ${madeText(set)}`} onClick={() => onRestore(set)}>
-          {words.buttons.restore}
-        </Button>
-      ),
-    },
+    { key: 'whole', header: words.columns.state, render: state },
+    { key: 'restorable', header: <span className="nc-sr-only">{words.buttons.restore}</span>, align: 'right', render: restore },
   ];
   return (
-    <div className="bkp__table">
-      <Table columns={columns} rows={sets} rowKey={(set) => set.name} />
-    </div>
+    <>
+      <div className="bkp__table">
+        <Table columns={columns} rows={sets} rowKey={(set) => set.name} />
+      </div>
+      <ul className="bkp__cards">
+        {sets.map((set) => (
+          <li key={set.name} className="bkp__card">
+            {made(set)}
+            <dl className="bkp__facts">
+              <dt>{words.columns.size}</dt>
+              <dd>{sizeText(set.bytes)}</dd>
+              {set.version && (
+                <>
+                  <dt>{words.columns.version}</dt>
+                  <dd>{set.version}</dd>
+                </>
+              )}
+              <dt>{words.columns.state}</dt>
+              <dd>{state(set)}</dd>
+            </dl>
+            {restore(set)}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

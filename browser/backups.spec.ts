@@ -186,14 +186,22 @@ test.describe('R.C15 the page', () => {
     await expect(title(page)).toHaveText('backups');
   });
 
-  test('R.C15 on a phone the page and the dialog stay within the width', async ({ page }) => {
+  test('R.C15 on a phone each set is a card, and the page and the dialog stay within the width', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
-    await expect(rows(page)).toHaveCount(6);
+    const cards = main(page).getByRole('listitem');
+    await expect(cards).toHaveCount(6);
+    await expect(page.getByRole('table')).toHaveCount(0);
+    await expect(cards.nth(2)).toContainText('from another platform');
+    await expect(cards.nth(2).locator('dt')).toHaveText(['size', 'version', 'state']);
+    await expect(cards.nth(2).locator('dd')).toHaveText(['1.2 GB', 'v0.6.0', 'whole']);
+    // A version that isn't known is left out, and said under the date.
+    await expect(cards.nth(4).locator('dt')).toHaveText(['size', 'state']);
+    await expect(cards.nth(4)).toContainText('version unknown');
     const wide = () => page.evaluate(() => [...document.querySelectorAll('.bkp, .bkp *, .nc-modal, .nc-modal *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 0.5).map((el) => `${el.tagName}.${el.className}`));
     expect(await wide()).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await restoreOf(page, 2).click();
+    await cards.nth(2).getByRole('button', { name: /^restore / }).click();
     await expect(dialog(page)).toBeVisible();
     expect(await wide()).toEqual([]);
   });

@@ -50,12 +50,41 @@
   text-decoration: underline;
 }
 
-/* the table stays a table on a phone, where the shell would let it scroll
-   sideways: the cells wrap instead */
-.bkp .bkp__table table {
-  display: table;
-  width: 100%;
-  white-space: normal;
+/* a card for each set, on a phone alone */
+.bkp__cards {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+.bkp__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border, #1F2633);
+  background: var(--surface, #11161F);
+  font-family: var(--ff-mono);
+  font-size: 13px;
+}
+.bkp__facts {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  align-self: stretch;
+}
+.bkp__facts dt {
+  font-size: 11px;
+  color: var(--fg-dim);
+  align-self: center;
+}
+.bkp__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .bkp__made {
   display: flex;
@@ -150,8 +179,10 @@
   .bkp__loading .bkp__summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .bkp .bkp__table th,
-  .bkp .bkp__table td {
-    padding-inline: 6px;
+  .bkp__table {
+    display: none;
+  }
+  .bkp__cards {
+    display: flex;
   }
 }
