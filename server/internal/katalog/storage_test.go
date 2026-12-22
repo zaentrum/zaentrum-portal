@@ -33,9 +33,13 @@ func TestRC21LibraryStorageAsksTheSumsAndTheTitles(t *testing.T) {
 	if f.bearers[0] != "Bearer admin" || f.vars[0]["limit"] != 50.0 || f.vars[0]["offset"] != 0.0 {
 		t.Errorf("asked as %q with %v", f.bearers, f.vars)
 	}
-	for _, field := range []string{"libraryStorage", "packagesBytes", "originalsBytes", "extrasBytes", "titles", "unsized", "largest(limit: $limit, offset: $offset)"} {
-		if !strings.Contains(f.queries[0], field) {
-			t.Errorf("the query asks for no %s: %s", field, f.queries[0])
+	// The library's unsized and each title's: two fields of one name.
+	for _, part := range []string{
+		"libraryStorage { packagesBytes originalsBytes extrasBytes titles unsized largest(limit: $limit, offset: $offset) {",
+		"totalBytes unsized }",
+	} {
+		if !strings.Contains(f.queries[0], part) {
+			t.Errorf("the query does not ask %q: %s", part, f.queries[0])
 		}
 	}
 }
