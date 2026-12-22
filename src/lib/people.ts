@@ -193,6 +193,9 @@ export function errorText(e: unknown): string {
     return causeOf(failure) === 'unreachable' ? couldntLoadWords.reasons.unreachable : couldntLoadWords.reasons.problem;
   }
   const text = (e as Error).message;
+  // A portal-api older than this page refuses a field it doesn't know in its
+  // decoder's words.
+  if (text.startsWith('invalid json:')) return couldntLoadWords.reasons.refused;
   // Some refusals come as {error, message}.
   if (text.startsWith('{')) {
     try {

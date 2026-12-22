@@ -312,6 +312,9 @@ test('P.C3 a refused request reads in portal-api’s sentence, one with no answe
   assert.equal(errorText(Object.assign(new Error('That username is taken: choose another.'), { status: 409 })), 'That username is taken: choose another.');
   assert.equal(errorText(new TypeError('Failed to fetch')), "Can't reach the server.");
   assert.equal(errorText(Object.assign(new Error('{"error":"not-an-address","message":"That is not an address."}'), { status: 400 })), 'That is not an address.');
+  // A portal-api from before a field the page sends refuses the body in its
+  // decoder's words, which say nothing to an admin.
+  assert.equal(errorText(Object.assign(new Error('invalid json: json: unknown field "ifRole"'), { status: 400 })), "The server didn't accept the request. Check for an app update.");
 });
 
 test('the link to share is portal-api’s, else this origin’s, and says until when', () => {
