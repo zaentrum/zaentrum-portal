@@ -54,9 +54,11 @@ export interface Person {
 // Security is what guards an account, of GET /people/{id}. lock: whether the
 // person has a code, which chino-api keeps, and since when; null where it did
 // not say. secondFactor: the identity provider's, by its credential types.
+// password: whether the account has one; none before the invite link is used.
 export interface Security {
   lock: { set: boolean; setAt?: string } | null;
   secondFactor: { set: boolean; kinds: string[] };
+  password: { set: boolean };
 }
 
 export type PeopleMode = 'bundled' | 'external' | 'unavailable';
@@ -257,7 +259,7 @@ export function tokenMinutes(token: string | undefined): number | null {
 
 // ─── what a change may be ────────────────────────────────────────────────────
 
-export type Action = 'role' | 'invite' | 'switch' | 'delete' | 'secondFactor';
+export type Action = 'role' | 'invite' | 'switch' | 'delete';
 
 // offReason says why an action or the role is off for a person, or null.
 export function offReason(p: Person, action: Action): string | null {
@@ -271,10 +273,7 @@ export function offReason(p: Person, action: Action): string | null {
     case 'switch':
       return offWords.switchSelf;
     case 'delete':
-      return offWords.deleteSelf;
-    case 'secondFactor':
-      return offWords.secondFactorSelf;
-  }
+      return offWords.deleteSelf;  }
 }
 
 // lastAdmin: p is the only enabled admin.
@@ -284,19 +283,31 @@ export function lastAdmin(people: Person[], p: Person): boolean {
 
 // ─── the security tab ────────────────────────────────────────────────────────
 
-// lockText is the account lock's value. The code itself is never answered.
-export function lockText(lock: Security['lock']): string {
-  if (lock === null) return securityWords.notAsked;
-  if (!lock.set) return securityWords.noCode;
-  const at = new Date(lock.setAt ?? '');
-  return securityWords.codeSet(Number.isNaN(at.getTime()) ? null : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }));
+// setText is the value of the account lock and of the password: set, not set,
+// or unknown where nobody said. What is set is never answered.
+export function setText(what: { set: boolean } | null | undefined): string {
+  if (!what) return securityWords.unknown;
+  return what.set ? securityWords.set : securityWords.notSet;
+}
+
+// lockSince is the day the code was set, or null where there is none to tell.
+export function lockSince(lock: Security['lock']): string | null {
+  const at = new Date((lock?.set && lock.setAt) || '');
+  return Number.isNaN(at.getTime()) ? null : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 // secondFactorText is the second factor's value: which kinds are set, each
 // named once.
 export function secondFactorText(factor: Security['secondFactor']): string {
   if (!factor.set) return securityWords.off;
-  return securityWords.on([...new Set(factor.kinds.flatMap((kind) => securityWords.kinds[kind] ?? []))]);
+  return [...new Set(factor.kinds.flatMap((kind) => securityWords.kinds[kind] ?? []))].join(', ') || securityWords.on;
+}
+
+// secondFactorStays is why a person's second factor is not removed here, or
+// null.
+export function secondFactorStays(p: Person): string | null {
+  if (p.managed === 'keycloak') return securityWords.identityAdmin;
+  return p.self ? securityWords.ownAccount : null;
 }
 
 // ─── the forms ───────────────────────────────────────────────────────────────

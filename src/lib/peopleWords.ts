@@ -117,25 +117,31 @@ export const rightsWords = {
 
 export const securityWords = {
   lock: 'account lock',
-  codeSet: (since: string | null) => (since === null ? 'A code is set.' : `A code is set, since ${since}.`),
-  noCode: 'No code is set.',
-  // chino-api did not say.
-  notAsked: "Couldn't ask whether a code is set.",
+  status: 'status',
+  since: 'since',
+  set: 'set',
+  notSet: 'not set',
+  // What keeps it did not say.
+  unknown: 'unknown',
   clearCode: 'clear code',
   secondFactor: 'second factor',
-  on: (kinds: string[]) => (kinds.length === 0 ? 'On.' : `On: ${kinds.join(', ')}.`),
-  off: 'Off.',
+  // on: a second factor of a kind without a word below.
+  on: 'on',
+  off: 'off',
   // By the credential types of the identity provider. A security key is one of
   // the kinds a passkey is kept as.
   kinds: {
-    otp: 'an authenticator app',
-    webauthn: 'a passkey',
-    'webauthn-passwordless': 'a passkey',
+    otp: 'authenticator app',
+    webauthn: 'passkey',
+    'webauthn-passwordless': 'passkey',
     'recovery-authn-codes': 'recovery codes',
   } as Record<string, string>,
   removeSecondFactor: 'remove second factor',
+  // Why that button is off.
+  ownAccount: 'own account',
+  identityAdmin: 'administers the identity provider',
   password: 'password',
-  passwordText: (name: string) => `A new invite link lets ${name} choose a new password. The old one works until then.`,
+  couldnt: "couldn't load security",
 } as const;
 
 // The questions before what can't be undone: the action and the person as the
@@ -183,9 +189,7 @@ export const offWords = {
   switchSelf: 'You cannot switch yourself off: another admin can.',
   deleteSelf: 'You cannot delete yourself here: another admin can, or you delete your account from the apps.',
   switchedOff: 'Switched off: switch them on first.',
-  roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',
-  secondFactorSelf: 'You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.',
-} as const;
+  roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',} as const;
 
 export const linkWords = {
   title: (name: string) => `invite link for ${name}`,
@@ -210,8 +214,8 @@ export const toastWords = {
   switchedOff: (name: string) => `${name} switched off`,
   switchedOn: (name: string) => `${name} switched on`,
   deleted: (name: string) => `${name} deleted`,
-  codeCleared: 'Code cleared',
-  secondFactorRemoved: 'Second factor removed',
+  codeCleared: (name: string) => `${name}'s code cleared`,
+  secondFactorRemoved: (name: string) => `${name}'s second factor removed`,
 } as const;
 
 export const stateWords = {

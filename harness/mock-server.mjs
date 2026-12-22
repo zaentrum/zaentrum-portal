@@ -908,9 +908,12 @@ const people = [
 // provider's, by the person's id. Neither is ever the code or a secret.
 const codes = new Map([['user-owner', '2026-10-12T09:00:00Z'], [people[3].id, '2026-11-03T18:42:00Z']]);
 const factors = new Map([['user-owner', ['otp']], ['user-harness', ['otp']], [people[3].id, ['otp']], [people[4].id, ['webauthn', 'webauthn-passwordless']]]);
+// Everyone here has a password but Opa Hans, whose invite ran out unused.
+const passwords = new Set(people.filter((p) => p.username !== 'opa').map((p) => p.id));
 const securityOf = (req, p) => ({
   lock: securityMode(req) === 'nolock' ? null : codes.has(p.id) ? { set: true, setAt: codes.get(p.id) } : { set: false },
   secondFactor: { set: factors.has(p.id), kinds: factors.get(p.id) ?? [] },
+  password: { set: passwords.has(p.id) || [...invites.values()].some((i) => i.personId === p.id && !!i.usedAt) },
 });
 // invites: token -> {personId, createdAt, expiresAt, usedAt, revokedAt}
 const invites = new Map();
@@ -1016,17 +1019,14 @@ async function servePeople(req, res, pathname) {
   // too.
   if (part === 'lock' && req.method === 'DELETE') {
     if (securityMode(req) === 'nolock') return text(res, 502, `chino-api did not clear ${p.displayName}'s code. Try again.`), true;
-    codes.delete(p.id);
-    res.writeHead(204).end();
-    return true;
+    return json(res, 200, { id: p.id, cleared: codes.delete(p.id) }), true;
   }
   if (p.managed === 'keycloak') return text(res, 409, `${p.displayName} administers Keycloak itself: change this account in Keycloak's admin console.`), true;
   if (part === 'second-factor' && req.method === 'DELETE') {
-    if (self) return text(res, 409, 'You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.'), true;
+    if (self) return text(res, 409, 'Your own second factor is changed under sign-in and security, not here.'), true;
     if (securityMode(req) === 'stays') return text(res, 502, `The identity provider did not remove ${p.displayName}'s second factor. Try again.`), true;
-    factors.delete(p.id);
-    res.writeHead(204).end();
-    return true;
+    const kinds = factors.get(p.id) ?? [];
+    return json(res, 200, { id: p.id, removed: factors.delete(p.id), kinds }), true;
   }
   if (inviting && req.method === 'POST') {
     if (self) return text(res, 409, 'You are signed in already: change your own password in your account settings.'), true;

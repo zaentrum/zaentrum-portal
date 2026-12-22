@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, toast } from '@nalet/design-system';
+import { Button, Facts, toast } from '@nalet/design-system';
 import { usePortalApi } from '../lib/api';
 import { failureOf, type LoadFailure } from '../lib/couldntLoad';
-import { clearCodeQuestion, lockText, offReason, removeSecondFactorQuestion, secondFactorText, type Person, type Security } from '../lib/people';
+import {
+  clearCodeQuestion,
+  lockSince,
+  removeSecondFactorQuestion,
+  secondFactorStays,
+  secondFactorText,
+  setText,
+  type Person,
+  type Security,
+} from '../lib/people';
 import { securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
 import type { Ask } from './PersonPage';
@@ -18,15 +27,12 @@ export function SecurityTab({
   path,
   reload,
   ask,
-  bannerId,
   invite,
 }: {
   p: Person;
   path: string;
   reload: PeopleData['reload'];
   ask: Ask;
-  // The page's banner on an account that administers the identity provider.
-  bannerId: string;
   // The button new invite link, as the page's actions have it.
   invite: ReactNode;
 }) {
@@ -76,34 +82,42 @@ export function SecurityTab({
   }, [asking]);
 
   // One of the two is cleared. Where that is refused, or its answer is lost,
-  // the tab reads what stands now: it may have been done in part.
+  // the tab and the person are read again: it may have been done in part, and
+  // they may be someone by now whom it is refused of. Where there was nothing
+  // to clear, nothing is said to have been.
   async function clear(what: 'lock' | 'second-factor', cleared: Partial<Security>, said: string) {
+    let answer: { cleared?: boolean; removed?: boolean };
     try {
-      await api(`${path}/${what}`, { method: 'DELETE' });
+      answer = await api(`${path}/${what}`, { method: 'DELETE' });
     } catch (e) {
-      await read();
+      await Promise.all([read(), reload()]);
       throw e;
     }
     newest.current++;
     setState((cur) => (cur.security ? { security: { ...cur.security, ...cleared }, failure: null } : cur));
-    toast(said, { id: 'people' });
+    if (answer.cleared || answer.removed) toast(said, { id: 'people' });
   }
 
-  const factorOff = offReason(p, 'secondFactor');
-  const managed = p.managed === 'keycloak';
+  const since = lockSince(security?.lock ?? null);
+  const stays = security?.secondFactor.set ? secondFactorStays(p) : null;
   const section = (name: string) => ({ 'aria-labelledby': `${ids}-${name}`, className: 'ppl-section' });
   const title = (name: string) => ({ id: `${ids}-${name}`, className: 'ppl-section__title' });
 
   return (
     <>
-      {!security && (failure ? <CouldntLoad failure={failure} onTryAgain={() => void tryAgain()} /> : <Loading shape="security" />)}
+      {!security && (failure ? <CouldntLoad title={securityWords.couldnt} failure={failure} onTryAgain={() => void tryAgain()} /> : <Loading shape="security" />)}
       {security && (
         <>
           <section {...section('lock')}>
             <h2 {...title('lock')} ref={lockTitle} tabIndex={-1}>
               {securityWords.lock}
             </h2>
-            <p className="ppl-text">{lockText(security.lock)}</p>
+            <Facts
+              items={[
+                { name: securityWords.status, value: setText(security.lock) },
+                ...(since ? [{ name: securityWords.since, value: since }] : []),
+              ]}
+            />
             {!security.lock && (
               <div>
                 <Button ref={again} loading={asking} onClick={() => void tryAgain()}>
@@ -113,7 +127,7 @@ export function SecurityTab({
             )}
             {security.lock?.set && (
               <div>
-                <Button variant="danger" onClick={() => ask(clearCodeQuestion(p), () => clear('lock', { lock: { set: false } }, toastWords.codeCleared))}>
+                <Button variant="danger" onClick={() => ask(clearCodeQuestion(p), () => clear('lock', { lock: { set: false } }, toastWords.codeCleared(p.displayName)))}>
                   {securityWords.clearCode}
                 </Button>
               </div>
@@ -121,16 +135,16 @@ export function SecurityTab({
           </section>
           <section {...section('second')}>
             <h2 {...title('second')}>{securityWords.secondFactor}</h2>
-            <p className="ppl-text">{secondFactorText(security.secondFactor)}</p>
+            <Facts items={[{ name: securityWords.status, value: secondFactorText(security.secondFactor) }]} />
             {security.secondFactor.set && (
               <div>
                 <Button
                   variant="danger"
-                  disabled={!!factorOff}
-                  aria-describedby={!factorOff ? undefined : managed ? bannerId : `${ids}-second-off`}
+                  disabled={!!stays}
+                  aria-describedby={stays ? `${ids}-stays` : undefined}
                   onClick={() =>
                     ask(removeSecondFactorQuestion(p), () =>
-                      clear('second-factor', { secondFactor: { set: false, kinds: [] } }, toastWords.secondFactorRemoved),
+                      clear('second-factor', { secondFactor: { set: false, kinds: [] } }, toastWords.secondFactorRemoved(p.displayName)),
                     )
                   }
                 >
@@ -138,17 +152,15 @@ export function SecurityTab({
                 </Button>
               </div>
             )}
-            {security.secondFactor.set && factorOff && !managed && (
-              <p className="ppl-hinttext" id={`${ids}-second-off`}>
-                {factorOff}
-              </p>
+            {stays && (
+              <Facts className="ppl-off" items={[{ name: securityWords.removeSecondFactor, value: <span id={`${ids}-stays`}>{stays}</span> }]} />
             )}
           </section>
         </>
       )}
       <section {...section('password')}>
         <h2 {...title('password')}>{securityWords.password}</h2>
-        <p className="ppl-text">{securityWords.passwordText(p.displayName)}</p>
+        {(security || failure) && <Facts items={[{ name: securityWords.status, value: setText(security?.password) }]} />}
         <div>{invite}</div>
       </section>
     </>

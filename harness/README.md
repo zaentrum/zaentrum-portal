@@ -183,9 +183,9 @@ it, and a link made in the console works there too — once:
     http://localhost:8792/?view=shell&at=/people&limits=all    # every limit offered
     http://localhost:8792/?view=shell&at=/people&limits=age    # the rating cap alone
 
-The security tab says whether a code and a second factor are set: Mia has both,
-the first admin too, Anna a second factor of her own, Leo a passkey, the others
-neither. `security=` picks what it meets:
+The security tab says whether a code, a second factor and a password are set: Mia
+has all three, the first admin too, Anna a second factor of her own, Leo a passkey,
+the others neither code nor second factor, and Opa Hans no password. `security=` picks what it meets:
 
     http://localhost:8792/?view=shell&at=/people&security=nolock  # chino-api did not say whether a code is set
     http://localhost:8792/?view=shell&at=/people&security=stays   # the identity provider keeps a second factor

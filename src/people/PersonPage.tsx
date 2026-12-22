@@ -254,7 +254,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         {tab === 'rights' && (
           <RightsForm p={p} libraries={doc.libraries} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
         )}
-        {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} bannerId={bannerId} invite={invite} />}
+        {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} invite={invite} />}
       </div>
     </div>
   );

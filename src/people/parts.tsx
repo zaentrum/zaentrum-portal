@@ -66,13 +66,13 @@ export function Loading({ shape }: { shape: keyof typeof BLOCKS }) {
   );
 }
 
-// The people couldn't load: why, by the answer's status, try again, and the
-// status under details.
-export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onTryAgain: () => void }) {
+// What title names couldn't load, the people unless it says otherwise: why, by
+// the answer's status, try again, and the status under details.
+export function CouldntLoad({ failure, onTryAgain, title = stateWords.couldnt }: { failure: LoadFailure; onTryAgain: () => void; title?: string }) {
   return (
     <EmptyState
       illustration="error"
-      title={stateWords.couldnt}
+      title={title}
       description={reasonOf(failure) ?? couldntLoadWords.reasons.refused}
       actions={<Button onClick={onTryAgain}>{stateWords.tryAgain}</Button>}
       details={detailsOf(failure) ?? undefined}
