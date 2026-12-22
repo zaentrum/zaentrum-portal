@@ -118,6 +118,18 @@ deletion. chino-api's `409` `deletion_not_kept` is nothing to undo; portal-api's
 says what became of the look and the undo. where the account stays and the undo is
 not asked for or fails, the person cannot write to chino-api for up to an hour.
 
+chino-api keeps the account's code through an admin's deletion, as the account may stay.
+once the identity provider has deleted the account, portal-api has chino-api clear the
+code — `DELETE /api/v1/admin/accounts/{sub}/lock`, with the admin's own bearer — beside
+the request: the admin's answer neither waits for it nor fails with it. the account's id is
+kept before the account is deleted (migration 024) and taken out once the code is cleared.
+where chino-api does not clear it, or portal-api stops in between, the id stays open and is
+tried again with the bearer of the next admin who opens or changes people; no bearer is
+kept. the identity provider is asked before each call: an account it has is never named,
+and its id is dropped ten minutes after the deletion began. a chino-api older than the
+account lock (`404`) keeps no codes, and the id is dropped. a person's own deletion opens
+none: chino-api deletes their code with their data.
+
 configuration: `PORTAL_PEOPLE_KEYCLOAK_URL` (in-cluster, e.g. `http://keycloak:80/auth`),
 `PORTAL_PEOPLE_REALM`, `PORTAL_PEOPLE_CLIENT_ID`, `PORTAL_PEOPLE_CLIENT_SECRET`,
 `PORTAL_PEOPLE_HIDDEN` (the platform's own accounts), `PORTAL_PEOPLE_MANAGE_URL` (external),

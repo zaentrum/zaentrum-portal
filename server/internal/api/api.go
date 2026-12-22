@@ -71,6 +71,11 @@ type API struct {
 	inviteToken *ratelimit.Limiter
 	chino       *chino.Client
 	lock        *chino.LockClient
+	// codes are the deleted accounts whose code chino-api has still to
+	// clear, and codeRuns counts the tries that run beside requests
+	// (peoplecodes.go).
+	codes    codeStore
+	codeRuns sync.WaitGroup
 	// notices are what addons tell people (notices.go); noticeAddon and
 	// noticePerson the limits of posting them, per addon and per person
 	// posting to themselves.
@@ -138,7 +143,7 @@ type registryStore interface {
 }
 
 func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap.Tap, br *dbbrowse.Browser) *API {
-	a := &API{reg: st, addons: st, setup: st, invites: st, notices: st, alerts: st, cfg: cfg, op: op, tap: tap, br: br}
+	a := &API{reg: st, addons: st, setup: st, invites: st, codes: st, notices: st, alerts: st, cfg: cfg, op: op, tap: tap, br: br}
 	a.registration.kick = make(chan struct{}, 1)
 	a.alertWatch.kick = make(chan struct{}, 1)
 	a.inviteIP, a.inviteToken = newInviteLimits()
@@ -322,18 +327,22 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 
 				// People: one account per person, an admin's to add, change,
 				// invite and delete, through the realm's people client
-				// (people.go).
-				ar.Get("/people", a.listPeople)
-				ar.Post("/people", a.createPerson)
-				ar.Patch("/people/{id}", a.patchPerson)
-				ar.Delete("/people/{id}", a.deletePerson)
-				ar.Post("/people/{id}/invite", a.invitePerson)
-				// One person, with what guards their account: their code,
-				// which chino-api keeps, and their second factor
-				// (security.go).
-				ar.Get("/people/{id}", a.getPerson)
-				ar.Delete("/people/{id}/lock", a.clearCode)
-				ar.Delete("/people/{id}/second-factor", a.removeSecondFactor)
+				// (people.go). Each also tries, beside the request, the codes
+				// of deleted accounts still to be cleared (peoplecodes.go).
+				ar.Group(func(pr chi.Router) {
+					pr.Use(a.openCodesGo)
+					pr.Get("/people", a.listPeople)
+					pr.Post("/people", a.createPerson)
+					pr.Patch("/people/{id}", a.patchPerson)
+					pr.Delete("/people/{id}", a.deletePerson)
+					pr.Post("/people/{id}/invite", a.invitePerson)
+					// One person, with what guards their account: their code,
+					// which chino-api keeps, and their second factor
+					// (security.go).
+					pr.Get("/people/{id}", a.getPerson)
+					pr.Delete("/people/{id}/lock", a.clearCode)
+					pr.Delete("/people/{id}/second-factor", a.removeSecondFactor)
+				})
 
 				// Each addon's notices, counted — never what they say
 				// (notices.go).

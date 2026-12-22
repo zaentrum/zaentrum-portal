@@ -462,6 +462,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		}
 		data = "deleted"
 	}
+	a.openCode(r, id)
 	if err := a.people.Delete(r.Context(), id); err != nil {
 		if data == "deleted" {
 			a.undoDataDeletion(r, id, deletion)
@@ -469,6 +470,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
+	a.codeGoes(r, id) // peoplecodes.go
 	ctx, cancel := afterChange(r)
 	defer cancel()
 	if err := a.invites.DeleteInvites(ctx, id); err != nil {

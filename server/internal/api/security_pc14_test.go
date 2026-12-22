@@ -133,6 +133,8 @@ func newLockEnv(t *testing.T) *lockEnv {
 	e := newPeopleEnv(t)
 	f := newFakeLock(t)
 	e.api.lock = chino.NewLock(f.URL)
+	e.api.codes = newFakeCodes()
+	t.Cleanup(e.api.codeRuns.Wait)
 	mia := e.kc.Add(kctest.Seed{ID: miaID, Username: "mia", FirstName: "Mia", Roles: []string{kctest.UserRole}, MaxRating: "12"})
 	return &lockEnv{peopleEnv: e, lock: f, mia: mia}
 }

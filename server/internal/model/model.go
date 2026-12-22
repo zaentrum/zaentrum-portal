@@ -421,6 +421,13 @@ type Invite struct {
 	RevokedAt *time.Time `json:"revokedAt"`
 }
 
+// CodeToClear is an account whose code chino-api has still to clear: its id
+// at the identity provider, and since when.
+type CodeToClear struct {
+	AccountID string
+	OpenedAt  time.Time
+}
+
 // Invite states, as the People page lists them.
 const (
 	InvitePending = "pending" // open, until ExpiresAt
