@@ -127,7 +127,8 @@ function PeopleTable({ people, now, onOpen }: { people: Person[]; now: number; o
     { id: 'name', header: columnWords.name, cell: (p) => <Name p={p} /> },
     { id: 'username', header: columnWords.username, cell: (p) => <span className="ppl-mono">{p.username}</span>, importance: 'low' },
     { id: 'role', header: columnWords.role, cell: (p) => <RoleBadges p={p} /> },
-    { id: 'limits', header: columnWords.limits, cell: (p) => limitsOf(p), importance: 'medium' },
+    // In its own direction, whichever way the page reads.
+    { id: 'limits', header: columnWords.limits, cell: (p) => <bdi>{limitsOf(p)}</bdi>, importance: 'medium' },
     { id: 'status', header: columnWords.status, cell: (p) => <EnabledStatus p={p} /> },
     { id: 'invite', header: columnWords.invite, cell: (p) => <InviteValue p={p} now={now} />, importance: 'low' },
   ];
@@ -169,7 +170,9 @@ function Cards({ people, now }: { people: Person[]; now: number }) {
               <RoleBadges p={p} />
             </dd>
             <dt>{columnWords.limits}</dt>
-            <dd>{limitsOf(p)}</dd>
+            <dd>
+              <bdi>{limitsOf(p)}</bdi>
+            </dd>
             <dt>{columnWords.status}</dt>
             <dd>
               <EnabledStatus p={p} />

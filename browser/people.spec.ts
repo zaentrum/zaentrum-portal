@@ -78,6 +78,46 @@ test('P.C3 the view people is a worklist in the console’s own navigation, with
   await expect(grid(page).locator('tbody').getByRole('button')).toHaveCount(0);
 });
 
+test('P.C3 in the table an address stays whole and, right to left, the limits read as written', async ({ page }) => {
+  // A window where all six columns are just shown, and are short of room.
+  await page.setViewportSize({ width: 1040, height: 720 });
+  await page.goto(console_);
+  const address = row(page, 'Zaentrum Administrator').getByText('admin@zaentrum.local', { exact: true });
+  await expect(address).toBeVisible();
+  await noSidewaysScroll(page);
+  // Not broken inside a word to make its column narrow.
+  const lines = () =>
+    address.evaluate((e) => {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return range.getClientRects().length;
+    });
+  await expect.poll(lines).toBe(1);
+
+  // Right to left, what a user is limited to reads in its own direction: the
+  // number stays before the word it counts.
+  await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+  const numberFirst = () =>
+    row(page, 'Mia')
+      .getByRole('gridcell')
+      .filter({ hasText: '2 libraries' })
+      .evaluate((cell) => {
+        const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        let text = walk.nextNode();
+        while (text && !text.textContent!.startsWith('2 libraries')) text = walk.nextNode();
+        const boxOf = (from: number) => {
+          const range = document.createRange();
+          range.setStart(text!, from);
+          range.setEnd(text!, from + 1);
+          return range.getBoundingClientRect();
+        };
+        // The 2 and the l after its space, on one line.
+        const [number, word] = [boxOf(0), boxOf(2)];
+        return Math.abs(number.top - word.top) < 2 && number.left < word.left;
+      });
+  await expect.poll(numberFirst).toBe(true);
+});
+
 test('P.C3 a row opens the person’s page, by a press and by the keyboard, and the view leads back', async ({ page }) => {
   await page.goto(console_);
   await row(page, 'Leo').getByRole('gridcell').first().click();

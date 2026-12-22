@@ -81,6 +81,11 @@
 .ppl-table tbody tr {
   cursor: pointer;
 }
+/* A name and an address are not broken inside a word to make their column
+   narrow; only a very long one is. */
+.ppl-table .ppl-name {
+  min-width: min(11rem, 22vw);
+}
 /* A hint wraps, and takes no room while it is hidden. */
 .ppl .nc-tooltip__bubble {
   display: none;
