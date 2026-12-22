@@ -1,5 +1,6 @@
 import type { AuthProviderProps } from 'react-oidc-context';
 import { WebStorageStateStore } from 'oidc-client-ts';
+import { following } from '../lib/restoring';
 
 const env = import.meta.env;
 
@@ -47,21 +48,37 @@ function buildConfig(): AuthProviderProps {
   };
 }
 
+// The last answer of /api/config, in the tab's storage.
+const CONFIG_KEPT = 'zaentrum.config';
+
+// adopt takes the issuer and the portal's client id an answer names, and says
+// whether it named either.
+function adopt(cfg: unknown): boolean {
+  const { oidcIssuer: issuer, oidcClientId: ids } = (cfg ?? {}) as { oidcIssuer?: unknown; oidcClientId?: { portal?: unknown } };
+  const id = ids?.portal;
+  if (typeof issuer === 'string' && issuer) authority = issuer;
+  if (typeof id === 'string' && id) clientId = id;
+  return !!(issuer || id);
+}
+
 // Adopt the serving server's issuer (+ portal client id, when advertised) from
 // GET /api/config (self-host discovery). Any failure keeps the build-time
-// fallbacks.
+// fallbacks — but while a restore is followed (R.C15): what serves the answer
+// is stopped with the platform, and the sign-in this tab holds is found under
+// the issuer the last answer named.
 export async function initAuth(): Promise<AuthProviderProps> {
+  let cfg: unknown = null;
   try {
     const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
-    if (res.ok) {
-      const cfg: unknown = await res.json();
-      const issuer = (cfg as { oidcIssuer?: unknown }).oidcIssuer;
-      if (typeof issuer === 'string' && issuer) authority = issuer;
-      const ids = (cfg as { oidcClientId?: { portal?: unknown } }).oidcClientId;
-      if (ids && typeof ids.portal === 'string' && ids.portal) clientId = ids.portal;
-    }
+    if (res.ok) cfg = await res.json();
   } catch {
     /* keep fallback authority */
+  }
+  try {
+    if (adopt(cfg)) sessionStorage.setItem(CONFIG_KEPT, JSON.stringify(cfg));
+    else if (following()) adopt(JSON.parse(sessionStorage.getItem(CONFIG_KEPT) ?? 'null'));
+  } catch {
+    /* a browser may refuse its storage */
   }
   return buildConfig();
 }
