@@ -125,10 +125,15 @@ the request: the admin's answer neither waits for it nor fails with it. the acco
 kept before the account is deleted (migration 024) and taken out once the code is cleared.
 where chino-api does not clear it, or portal-api stops in between, the id stays open and is
 tried again with the bearer of the next admin who opens or changes people; no bearer is
-kept. the identity provider is asked before each call: an account it has is never named,
-and its id is dropped ten minutes after the deletion began. a chino-api older than the
-account lock (`404`) keeps no codes, and the id is dropped. a person's own deletion opens
-none: chino-api deletes their code with their data.
+kept. the identity provider is asked before each call, and a code is cleared only where it
+answers that it has no such user (`404` `User not found`) and a read of the realm's users
+answers too; after any other answer the id stays open. an account it has is never named,
+and its id is dropped ten minutes after the deletion began. a failure that may be one
+account's alone holds up no other. a run over the open ids stops at one that would meet the
+next account too (no answer, `401`, `403`, `429`, `502`, `503`, `504`): the next run is a
+minute later at the earliest, and tries the account that failed last. a chino-api older
+than the account lock (`404`) keeps no codes, and the id is dropped. a person's own
+deletion opens none: chino-api deletes their code with their data.
 
 configuration: `PORTAL_PEOPLE_KEYCLOAK_URL` (in-cluster, e.g. `http://keycloak:80/auth`),
 `PORTAL_PEOPLE_REALM`, `PORTAL_PEOPLE_CLIENT_ID`, `PORTAL_PEOPLE_CLIENT_SECRET`,

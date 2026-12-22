@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -72,10 +73,12 @@ type API struct {
 	chino       *chino.Client
 	lock        *chino.LockClient
 	// codes are the deleted accounts whose code chino-api has still to
-	// clear, and codeRuns counts the tries that run beside requests
-	// (peoplecodes.go).
-	codes    codeStore
-	codeRuns sync.WaitGroup
+	// clear, codeRuns counts the tries that run beside requests, and
+	// codesAfter is until when, in Unix nanoseconds, no run over the open
+	// ids starts (peoplecodes.go).
+	codes      codeStore
+	codeRuns   sync.WaitGroup
+	codesAfter atomic.Int64
 	// notices are what addons tell people (notices.go); noticeAddon and
 	// noticePerson the limits of posting them, per addon and per person
 	// posting to themselves.

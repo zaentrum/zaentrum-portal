@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,10 +26,16 @@ type fakeCodes struct {
 	held   map[string]bool
 	claims int
 	err    error
+	// turn orders the ids for the next claim, as claimed_until does in the
+	// store: the one released last comes last. turns counts the releases.
+	turn  map[string]int
+	turns int
+	// ends are the limits the tries were ended under.
+	ends []time.Time
 }
 
 func newFakeCodes() *fakeCodes {
-	return &fakeCodes{rows: map[string]model.CodeToClear{}, held: map[string]bool{}}
+	return &fakeCodes{rows: map[string]model.CodeToClear{}, held: map[string]bool{}, turn: map[string]int{}}
 }
 
 func (f *fakeCodes) OpenCode(_ context.Context, id string) (model.CodeToClear, error) {
@@ -47,27 +54,47 @@ func (f *fakeCodes) ClaimCodes(_ context.Context, limit int) ([]model.CodeToClea
 	f.claims++
 	var out []model.CodeToClear
 	for id, c := range f.rows {
-		if !f.held[id] && len(out) < limit {
-			f.held[id] = true
+		if !f.held[id] {
 			out = append(out, c)
 		}
 	}
-	slices.SortFunc(out, func(a, b model.CodeToClear) int { return strings.Compare(a.AccountID, b.AccountID) })
+	slices.SortFunc(out, func(a, b model.CodeToClear) int {
+		return cmp.Or(cmp.Compare(f.turn[a.AccountID], f.turn[b.AccountID]), strings.Compare(a.AccountID, b.AccountID))
+	})
+	out = out[:min(limit, len(out))]
+	for _, c := range out {
+		f.held[c.AccountID] = true
+	}
 	return out, f.err
 }
 
-func (f *fakeCodes) ReleaseCode(_ context.Context, c model.CodeToClear) error {
+func (f *fakeCodes) ReleaseCode(ctx context.Context, c model.CodeToClear) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.end(ctx)
 	if f.rows[c.AccountID] == c {
-		f.held[c.AccountID] = false
+		f.turns++
+		f.held[c.AccountID], f.turn[c.AccountID] = false, f.turns
 	}
 	return f.err
 }
 
-func (f *fakeCodes) CloseCode(_ context.Context, c model.CodeToClear) error {
+// end keeps the limit a try was ended under.
+func (f *fakeCodes) end(ctx context.Context) {
+	by, _ := ctx.Deadline()
+	f.ends = append(f.ends, by)
+}
+
+func (f *fakeCodes) ended() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return slices.Clone(f.ends)
+}
+
+func (f *fakeCodes) CloseCode(ctx context.Context, c model.CodeToClear) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.end(ctx)
 	if f.rows[c.AccountID] == c {
 		delete(f.rows, c.AccountID)
 		delete(f.held, c.AccountID)
@@ -242,6 +269,8 @@ func TestACodeChinoAPIDidNotClearIsTriedAgain(t *testing.T) {
 			}
 			e.api.lock = chino.NewLock(e.lock.URL)
 			e.lock.answer(0, "")
+			// Past any pause a run beside the deletion began.
+			e.later(2 * time.Minute)
 			e.cleared(e.mia, e.opens())
 		})
 	}

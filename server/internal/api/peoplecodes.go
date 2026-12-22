@@ -27,7 +27,9 @@ import (
 // again with the sign-in of the next admin who opens or changes people. The
 // id is written before the account is deleted, so that a portal-api stopped
 // in between leaves it open too. Whether the account is gone is looked up
-// before every call: one the identity provider has is never named.
+// before every call: chino-api is named one only where the identity provider
+// says it has it no more (keycloak.Client.Has), never where it cannot be
+// told.
 //
 // All of it runs beside the request: no list and no change waits for it, and
 // none fails with it. With an outside identity provider nobody is deleted
@@ -36,11 +38,15 @@ import (
 // with the rest: nothing is opened for them.
 
 const (
-	// codesTimeout bounds one run over the open ids; the store holds a
-	// claimed id for longer.
+	// codesTimeout bounds one run over the open ids, and cleanupTimeout past
+	// it the ending of all its tries: the store holds a claimed id for longer
+	// than both together.
 	codesTimeout = 30 * time.Second
 	// codesAtOnce is how many open ids one run takes.
 	codesAtOnce = 20
+	// codesPause is how long after a run that could not go on the next one
+	// waits.
+	codesPause = time.Minute
 	// deletionEnds is after how long a deletion begun has surely ended: an
 	// account that is still there then was not deleted.
 	deletionEnds = 10 * time.Minute
@@ -80,7 +86,8 @@ func (a *API) codeGoes(r *http.Request, id string) {
 			log.Printf("people: the account %s is not kept as one whose code is to be cleared: %v", id, err)
 			c = model.CodeToClear{AccountID: id}
 		}
-		a.clearGone(ctx, authorization, c)
+		done, _ := a.clearGone(ctx, authorization, c)
+		a.endTry(ctx, c, done)
 	})
 }
 
@@ -114,45 +121,60 @@ func (a *API) besideRequest(r *http.Request, what func(ctx context.Context, auth
 	}()
 }
 
-// clearOpen tries the open ids nobody else is trying. Where the identity
-// provider or chino-api takes nothing from it, the rest is left to the next
-// run.
+// clearOpen tries the open ids nobody else is trying, the longest untried
+// first. A failure that may be one account's alone holds up no other. After
+// one that would meet the next account too, the rest is left to a later run,
+// codesPause on at the earliest. The ids that stay open are released last,
+// behind those not tried, so that none comes first for having failed.
 func (a *API) clearOpen(ctx context.Context, authorization string) {
+	if a.clock().UnixNano() < a.codesAfter.Load() {
+		return
+	}
 	open, err := a.codes.ClaimCodes(ctx, codesAtOnce)
 	if err != nil {
 		log.Printf("people: the accounts whose code is to be cleared could not be read: %v", err)
 		return
 	}
+	var stay []model.CodeToClear
 	for i, c := range open {
-		if !a.clearGone(ctx, authorization, c) {
+		done, goOn := a.clearGone(ctx, authorization, c)
+		if done {
+			a.endTry(ctx, c, true)
+		} else {
+			stay = append(stay, c)
+		}
+		if !goOn {
+			a.codesAfter.Store(a.clock().Add(codesPause).UnixNano())
 			for _, left := range open[i+1:] {
 				a.endTry(ctx, left, false)
 			}
-			return
+			break
 		}
+	}
+	for _, c := range stay {
+		a.endTry(ctx, c, false)
 	}
 }
 
 // clearGone has chino-api clear the code of one account, where the identity
-// provider no longer has it, and says whether another is worth trying.
-func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeToClear) bool {
+// provider no longer has it. done says that nothing is left to do for the id,
+// goOn that another is worth trying now.
+func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeToClear) (done, goOn bool) {
 	look, cancel := context.WithTimeout(ctx, accountLookTimeout)
-	_, err := a.people.Keycloak().User(look, c.AccountID)
+	there, err := a.people.Keycloak().Has(look, c.AccountID)
 	cancel()
 	switch {
-	case err == nil:
+	case err != nil:
+		log.Printf("people: could not tell whether the account %s is gone (%v): its code is not cleared yet", c.AccountID, err)
+		return false, errors.Is(err, keycloak.ErrThatUser)
+	case there:
 		// Not deleted, or there again. A deletion that may still run keeps
 		// its id open.
 		stays := a.clock().Sub(c.OpenedAt) > deletionEnds
 		if stays {
 			log.Printf("people: the identity provider has the account %s: its code stays", c.AccountID)
 		}
-		a.endTry(ctx, c, stays)
-		return true
-	case !errors.Is(err, keycloak.ErrNotFound):
-		log.Printf("people: could not tell whether the account %s is gone (%v): its code is not cleared yet", c.AccountID, err)
-		a.endTry(ctx, c, false)
-		return false
+		return stays, true
 	}
 	err = a.lock.ClearLock(ctx, authorization, c.AccountID)
 	switch {
@@ -162,18 +184,33 @@ func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeT
 		log.Printf("people: chino-api keeps no codes: nothing to clear of the deleted account %s", c.AccountID)
 	default:
 		log.Printf("people: chino-api did not clear the code of the deleted account %s (%v): tried again when an admin next opens or changes people", c.AccountID, err)
-		a.endTry(ctx, c, false)
 		var refused *chino.Refused
-		return errors.As(err, &refused) && refused.Status != http.StatusUnauthorized && refused.Status != http.StatusForbidden
+		return false, errors.As(err, &refused) && !meetsAll(refused.Status)
 	}
-	a.endTry(ctx, c, true)
-	return true
+	return true, true
+}
+
+// meetsAll says whether chino-api, having answered status for one account,
+// would answer it for the next too: it takes nothing from this sign-in, or
+// nothing at all for now.
+func meetsAll(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 // endTry closes an id for which nothing is left to do, and releases any other
-// for the next try, also where the run's time is up.
+// for the next try, also where the run's time is up. All of a run's tries end
+// within one limit, cleanupTimeout past the run's own, however many they are.
 func (a *API) endTry(ctx context.Context, c model.CodeToClear, done bool) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	by, ok := ctx.Deadline()
+	if !ok {
+		by = time.Now()
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), by.Add(cleanupTimeout))
 	defer cancel()
 	end := a.codes.ReleaseCode
 	if done {
