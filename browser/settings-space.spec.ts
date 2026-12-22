@@ -2,12 +2,16 @@
 // where portal-api holds it, and the page draws it itself where portal-api
 // is from before (?settings=old). Either way an admin sees the seven
 // consoles once, opens them inside the shell, and the search lists each once.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const CONSOLES = ['registry', 'people', 'operator', 'logs', 'events', 'database', 'export'];
 const tileNames = (page: Page) => page.getByRole('main').locator('.nc-tile:visible .nc-tile__title');
 const tile = (page: Page, name: string) => page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText(name, { exact: true }) });
 const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));
+
+// The address a new tab is at, as the tab itself says: the browser can have
+// loaded it while the test's side still holds about:blank.
+const isAt = (tab: Page, path: string) => expect(async () => expect(await tab.evaluate(() => location.pathname)).toBe(path)).toPass({ timeout: 5000 });
 
 for (const [server, query] of [
   ['a portal-api that answers settings', ''],
@@ -59,32 +63,25 @@ test('H.C4 someone who is not an admin has no settings space, whatever portal-ap
   }
 });
 
-const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
-
 test('H.C4 a press on a console’s tile with ctrl or cmd held opens it in a new tab and leaves the shell where it was', async ({ page, context }) => {
   await page.goto('/?view=shell&at=%2Fspaces%2Fsettings');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
   const opened = context.waitForEvent('page');
   await tile(page, 'logs').click({ modifiers: ['ControlOrMeta'] });
   const tab = await opened;
-  await tab.waitForLoadState();
-  expect(new URL(tab.url()).pathname).toBe('/portal/logs');
+  await isAt(tab, '/portal/logs');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
   await expect(page.locator('.nc-topbar__app-name')).toHaveCount(0);
 });
 
 test.describe('H.C4 a tile set to open in a new tab', () => {
-  // In the ops space, which the ops role alone sees, so the admin's spaces
-  // stay as the other tests expect them.
+  // In the ops space, which the ops role alone sees.
   const newTab = {
     key: 'hc4.newtab', appKey: 'example', spaceKey: 'ops', title: 'zz new tab', description: '', icon: '', target: '#/queue',
     order: 90, badge: '', badgeTone: '', status: '', external: false, open: 'newtab', enabled: true, audience: [],
   };
-  test.beforeEach(async ({ request }) => {
+  test.beforeEach(async ({ request, mock }) => {
     expect((await request.post(`${mock}/api/portal/tiles`, { data: newTab })).ok()).toBe(true);
-  });
-  test.afterEach(async ({ request }) => {
-    await request.delete(`${mock}/api/portal/tiles/${newTab.key}`);
   });
 
   test('H.C4 a tile set to open in a new tab that leads inside the shell opens a new tab, from the home page and from the search’s list', async ({ page, context }) => {
@@ -93,8 +90,7 @@ test.describe('H.C4 a tile set to open in a new tab', () => {
     let opened = context.waitForEvent('page');
     await tile(page, 'zz new tab').click();
     let tab = await opened;
-    await tab.waitForLoadState();
-    expect(new URL(tab.url()).pathname).toBe('/portal/app/example');
+    await isAt(tab, '/portal/app/example');
     await tab.close();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('ops');
     await expect(page.locator('.nc-topbar__app-name')).toHaveCount(0);
@@ -106,8 +102,7 @@ test.describe('H.C4 a tile set to open in a new tab', () => {
     opened = context.waitForEvent('page');
     await page.getByRole('listbox', { name: 'results' }).getByRole('option', { name: 'zz new tab' }).click();
     tab = await opened;
-    await tab.waitForLoadState();
-    expect(new URL(tab.url()).pathname).toBe('/portal/app/example');
+    await isAt(tab, '/portal/app/example');
     await expect(page.locator('.nc-topbar__app-name')).toHaveText('example queue');
   });
 });

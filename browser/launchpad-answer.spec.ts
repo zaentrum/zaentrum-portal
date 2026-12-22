@@ -4,9 +4,8 @@
 // judged unknown only from an answer asked for after the person arrived at
 // its address, and a request that fails after an earlier answer keeps that
 // answer, on the home page as in the search.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from './test';
 
-const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
 const fresh = {
   key: 'p2.fresh',
   appKey: 'chino',
@@ -24,18 +23,14 @@ const fresh = {
   enabled: true,
   audience: [],
 };
-// A space only the ops role sees, so the other tests' spaces stay as they are.
+// A space only the ops role sees, so the admin's bar stays as it is.
 const extra = { key: 'extra', title: 'extra', order: 40, audience: ['ops'] };
 const extraTile = { ...fresh, key: 'p2.extra', spaceKey: 'extra', title: 'zz extra', description: 'In the extra space' };
-
-test.afterEach(async ({ request }) => {
-  for (const path of [`tiles/${fresh.key}`, `tiles/${extraTile.key}`, `spaces/${extra.key}`]) await request.delete(`${mock}/api/portal/${path}`);
-});
 
 const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));
 const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
 
-test('P2 a tile added while the shell is open shows when the home page opens again, and the search on a console finds it', async ({ page, request }) => {
+test('P2 a tile added while the shell is open shows when the home page opens again, and the search on a console finds it', async ({ page, request, mock }) => {
   await page.goto('/?view=shell');
   await expect(h1(page)).toHaveText('apps');
   await expect(page.getByText('zz fresh', { exact: true })).toHaveCount(0);
@@ -59,7 +54,7 @@ test('P2 a tile added while the shell is open shows when the home page opens aga
   await expect(page.getByText('zz fresh', { exact: true })).toBeVisible();
 });
 
-async function addExtra(request: import('@playwright/test').APIRequestContext) {
+async function addExtra(request: APIRequestContext, mock: string) {
   expect((await request.post(`${mock}/api/portal/spaces`, { data: extra })).ok()).toBe(true);
   expect((await request.post(`${mock}/api/portal/tiles`, { data: extraTile })).ok()).toBe(true);
 }
@@ -69,7 +64,7 @@ async function followSpaceNotice(page: Page) {
   await page.getByText('A space of its own', { exact: true }).click();
 }
 
-test('P2 a notice’s link to a space added since the answer was held opens that space, from a console', async ({ page, request }) => {
+test('P2 a notice’s link to a space added since the answer was held opens that space, from a console', async ({ page, request, mock }) => {
   await page.goto('/?view=shell&me=ops&notices=space');
   await expect(h1(page)).toHaveText('apps');
   // To another page inside the shell.
@@ -77,17 +72,17 @@ test('P2 a notice’s link to a space added since the answer was held opens that
   await page.getByText('A page inside the shell', { exact: true }).click();
   await expect(page.getByText(/a page inside the shell: a notice's link opened it/)).toBeVisible();
   await expect(h1(page)).toHaveCount(0);
-  await addExtra(request);
+  await addExtra(request, mock);
   await followSpaceNotice(page);
   await expect(h1(page)).toHaveText('extra');
   await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'extra', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('zz extra', { exact: true })).toBeVisible();
 });
 
-test('P2 a notice’s link to a space added since the answer was held opens that space, from the home page', async ({ page, request }) => {
+test('P2 a notice’s link to a space added since the answer was held opens that space, from the home page', async ({ page, request, mock }) => {
   await page.goto('/?view=shell&me=ops&notices=space');
   await expect(h1(page)).toHaveText('apps');
-  await addExtra(request);
+  await addExtra(request, mock);
   await followSpaceNotice(page);
   await expect(h1(page)).toHaveText('extra');
   await expect(page.getByText('zz extra', { exact: true })).toBeVisible();

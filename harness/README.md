@@ -211,6 +211,11 @@ Read one, **Mark All Read** and delete play out as portal-api answers them:
 
 The mock keeps its state in memory; restart it for the seeded state.
 
+The browser tests (`npm run test:browser`, `../browser/`) give each test a mock
+of its own, on a free port: a test takes `test` from `browser/test.ts`, whose
+`mock` is that one's address, and the page's requests reach it by the
+`x-mock-port` header. What one test changes there, no other sees.
+
 The registry fixture mirrors what migrations 002/003/004 actually seed — every
 seeded app has an **empty** `proxyUrl`, which is the state that made the
 `embeddable` column worth adding: nothing in a fresh install can be hosted

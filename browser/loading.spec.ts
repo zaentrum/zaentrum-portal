@@ -2,7 +2,7 @@
 // seconds, then grey blocks in the shape of a space's title and its tiles; a
 // screen reader hears “Loading your apps” once. The test holds portal-api's
 // answer until it lets it go.
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './test';
 
 async function holdAnswer(page: Page) {
   let release: () => void = () => {};

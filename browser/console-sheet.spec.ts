@@ -2,7 +2,7 @@
 // is taken out when the person leaves it, so the shell's own pages look as
 // they did before. The harness's stand-in console links the example addon's
 // sheet as AppHost does; the sheet turns the home page's title red.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const title = (page: Page) => page.getByRole('heading', { level: 1 });
 const colour = (page: Page) => title(page).evaluate((el) => getComputedStyle(el).color);

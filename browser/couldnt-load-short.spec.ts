@@ -1,7 +1,7 @@
 // H.C15, couldn't load: in a window too short for both, the state keeps its
 // large size and leaves out its picture; an admin also gets a link to the
 // platform's logs.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const LAUNCHPAD = '**/api/portal/launchpad';
 const title = (page: Page) => page.getByRole('heading', { name: "couldn't load your apps" });

@@ -3,7 +3,7 @@
 // place, without the spaces bar: what couldn't load, the reason by the
 // answer's status, try again, and the status under details. Signed out has
 // no empty state, and an empty list of spaces is no error.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const LAUNCHPAD = '**/api/portal/launchpad';
 const title = (page: Page) => page.getByRole('heading', { name: "couldn't load your apps" });

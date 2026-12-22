@@ -1,7 +1,7 @@
 // H.C2: while an app the shell hosts is open, the bar names it with the word
 // of its tile, from the launchpad's answer. The example addon's app has one
 // tile, "example queue", in the ops space, which the ops role sees.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 const appName = (page: Page) => page.getByRole('banner').locator('.nc-topbar__app-name');
 

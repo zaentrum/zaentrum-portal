@@ -2,7 +2,7 @@
 // page as the harness draws them against recorded answers. The admin has
 // three spaces: apps (chino), manage (catalog, catalog admin) and settings
 // (the seven consoles). Someone who is not an admin has apps alone.
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
 
 async function open(page: Page, { at = '/', me = '' } = {}) {
   await page.goto(`/?view=shell&at=${encodeURIComponent(at)}${me ? `&me=${me}` : ''}`);
@@ -188,8 +188,10 @@ test.describe('H.C11 on a computer', () => {
   test('H.C11 with a console open, the bar lists the matching tiles under the field, and the console stays', async ({ page }) => {
     await open(page, { at: '/operator' });
     await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
-    const console = page.getByRole('main');
-    const before = await console.textContent();
+    // The console's parts arrive one answer after another, so its words are no
+    // measure of whether it stayed: the node it is drawn in is.
+    await expect(page.getByRole('main').getByText('platform services', { exact: true })).toBeVisible();
+    const console = (await page.locator('.op').elementHandle())!;
     await search(page).fill('log');
     const list = page.getByRole('listbox', { name: 'results' });
     await expect(list.getByRole('group')).toHaveText([/^manage/, /^settings/]);
@@ -197,7 +199,7 @@ test.describe('H.C11 on a computer', () => {
     await expect(page.getByRole('search').getByRole('status')).toHaveText('3 apps match');
     // The console is where it was, under the list.
     await expect(page.locator('.nc-topbar__app-name')).toHaveText('operator');
-    expect(await console.textContent()).toBe(before);
+    expect(await console.evaluate((op) => op.isConnected)).toBe(true);
 
     // Esc sends the list away and keeps the words; a second empties the field.
     await page.keyboard.press('Escape');

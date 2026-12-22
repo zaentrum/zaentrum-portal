@@ -1124,7 +1124,7 @@ const launchpad = (req) => {
   return { spaces: [...rest, { key: 'settings', title: 'settings', order: last + 10, tiles: [...SETTINGS_TILES, ...joined] }] };
 };
 
-const MOCK_PORT = Number(process.env.MOCK_PORT) || 8791;
+const MOCK_PORT = Number(process.env.MOCK_PORT || 8791);
 
 createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1278,4 +1278,8 @@ createServer(async (req, res) => {
     return json(res, 200, { removed: { tiles: 3, rows: 1, space: '' }, remainingWorkloads: ['example', 'example-worker'] });
   }
   json(res, 200, []);
-}).listen(MOCK_PORT, () => console.log(`mock portal-api on :${MOCK_PORT}`));
+}).listen(MOCK_PORT, function () {
+  // MOCK_PORT=0 takes a free port: the line says which, and the browser tests
+  // read it (browser/test.ts).
+  console.log(`mock portal-api on :${this.address().port}`);
+});
