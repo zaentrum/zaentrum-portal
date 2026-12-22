@@ -409,8 +409,9 @@ func ratingNote(n *int) string {
 // sent changes, an empty email removes the address, null removes the cap or
 // another limit. With ifRole, admin or user, the change holds only while the
 // person has that role: else nothing is written and the answer is 409
-// role_changed. Nothing else of the account can be named. Each change, made,
-// refused or stopped part way, is logged (rights.go).
+// role_changed. Nothing else of the account can be named. A body that names
+// none of them, ifRole alone too, is answered 400 "Nothing to change.". Each
+// change, made, refused or stopped part way, is logged (rights.go).
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		logRefusal(r, chi.URLParam(r, "id"), "people are not changed here: "+a.peopleMode())
@@ -462,6 +463,13 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	if ch.RightsChange, err = body.change(); err == nil {
 		err = a.knownLibraries(r, ch.Libraries)
+	}
+	// A body that names no value changes nothing, and is not answered as a
+	// change made: `zae portal people set` with none given sends ifRole alone.
+	if err == nil && changedFields(ch) == "nothing" {
+		logRefusal(r, id, "nothing to change")
+		badRequest(w, "Nothing to change.")
+		return
 	}
 	var p people.Person
 	if err == nil {

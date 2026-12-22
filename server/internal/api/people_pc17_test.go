@@ -304,7 +304,7 @@ func TestPC17PeopleCarryTheirLimitsInWords(t *testing.T) {
 		body              map[string]any
 		limits, libraries string
 	}{
-		{map[string]any{}, "up to 12", "every library"},
+		{map[string]any{"maxRating": 12}, "up to 12", "every library"},
 		{map[string]any{"maxRating": nil}, "none", "every library"},
 		{map[string]any{"libraries": []string{"kids"}, "maxStreams": 1, "maxHeight": 480},
 			"1 library · Low (480p) · 1 stream", "1 library"},
