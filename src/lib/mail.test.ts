@@ -13,6 +13,7 @@ import {
   furtherOf,
   mailChanged,
   nobodyHasAnAddress,
+  passwordNeeded,
   problemOf,
   problemsOf,
   recipientsOf,
@@ -131,6 +132,34 @@ test('the refusals of save, each under its field, in the chapter’s words', () 
   assert.deepEqual(problemsOf(form(), false), { password: 'Type the password of this user.' });
   assert.deepEqual(problemsOf(form({ password: 'x' }), false), {});
   assert.deepEqual(problemsOf(form({ user: '' }), false), {});
+});
+
+test('a kept password is needed again for another server, port or user, or a weaker encryption', () => {
+  const base = form({ encryption: 'tls', port: '465' });
+  const needed = (over: Partial<Form>) => passwordNeeded(base, { ...base, ...over }, true);
+  for (const over of [
+    { host: 'mail.example.org' }, { host: '' }, { port: '587' }, { user: 'other' }, { user: 'Mailer' },
+    { encryption: 'starttls' as const }, { encryption: 'none' as const },
+  ]) {
+    assert.equal(needed(over), true, JSON.stringify(over));
+  }
+  // The name's case and last dot, a port left to the encryption and what is
+  // not the server's change nothing; without a user nobody signs in.
+  for (const over of [
+    {}, { host: ' SMTP.Example.org. ' }, { port: '' }, { from: 'media@example.org', fromName: 'Media', further: '' }, { alerts: false },
+    { user: '', host: 'mail.example.org', encryption: 'none' as const },
+  ]) {
+    assert.equal(needed(over), false, JSON.stringify(over));
+  }
+  const plain = form({ encryption: 'none', port: '25' });
+  assert.equal(passwordNeeded(plain, { ...plain, encryption: 'tls' }, true), false, 'a stronger encryption');
+  // Nothing kept: the refusal is the one of a user without a password.
+  assert.equal(passwordNeeded(base, { ...base, host: 'mail.example.org' }, false), false);
+  // save refuses it under the field, and takes a typed one.
+  const moved = { ...base, host: 'mail.example.org' };
+  assert.deepEqual(problemsOf(moved, true, base), { password: 'needed for a new server' });
+  assert.deepEqual(problemsOf({ ...moved, password: 'x' }, true, base), {});
+  assert.deepEqual(problemsOf(moved, false, base), { password: 'Type the password of this user.' });
 });
 
 test('a refusal of portal-api’s is its sentence, the cluster’s words under details', () => {

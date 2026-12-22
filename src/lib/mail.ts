@@ -67,6 +67,8 @@ export const mailWords = {
     user: 'Leave it empty if the server asks for none.',
     password: 'It is kept as a secret of the platform and never shown again.',
     passwordKept: 'A password is kept. Type a new one to replace it.',
+    // Where the one kept is not for the server in the form.
+    newServer: 'needed for a new server',
     further: 'Up to 10. They get every alert mail.',
   },
   // The password's field where nothing can be typed, as zae says it.
@@ -231,6 +233,28 @@ export function changed(base: Form, form: Form): boolean {
   return mailChanged(base, form) || base.alerts !== form.alerts;
 }
 
+// ─── whose password is kept ─────────────────────────────────────────────────
+
+// The password kept belongs to the server it was typed for, so that pointing
+// the settings elsewhere doesn't send it there. portal-api holds the rule; the
+// page asks for the password before the save that it would refuse.
+const STRENGTH: Record<Encryption, number> = { none: 0, starttls: 1, tls: 2 };
+// A server's name is one whatever its case, a closing dot or brackets.
+const serverName = (host: string) => host.trim().replace(/^\[(.*)\]$/, '$1').replace(/\.$/, '').toLowerCase();
+const portOf = (form: Form) => Number(form.port.trim() || DEFAULT_PORT[form.encryption]);
+
+// passwordNeeded: a password is kept, a user signs in with it, and form names
+// another server, port or user than base, or a weaker encryption.
+export function passwordNeeded(base: Form, form: Form, passwordKept: boolean): boolean {
+  if (!passwordKept || !form.user.trim()) return false;
+  return (
+    serverName(form.host) !== serverName(base.host) ||
+    portOf(form) !== portOf(base) ||
+    form.user.trim() !== base.user.trim() ||
+    STRENGTH[form.encryption] < STRENGTH[base.encryption]
+  );
+}
+
 // ─── the refusals the page finds ────────────────────────────────────────────
 
 // The realm import's address for the first admin counts as none.
@@ -276,8 +300,9 @@ export type FieldName = 'host' | 'port' | 'from' | 'fromName' | 'password' | 'fu
 export type Problems = Partial<Record<FieldName, string>>;
 
 // problemsOf are the refusals of save the page finds, each under its field.
-// passwordKept: a password is kept, and its Secret isn't missing.
-export function problemsOf(form: Form, passwordKept: boolean): Problems {
+// passwordKept: a password is kept, and its Secret isn't missing. base: the
+// settings saved, which the password kept belongs to.
+export function problemsOf(form: Form, passwordKept: boolean, base?: Form): Problems {
   const w = mailWords.refusals;
   const problems: Problems = {};
   const host = form.host.trim();
@@ -300,7 +325,10 @@ export function problemsOf(form: Form, passwordKept: boolean): Problems {
   if (why) problems.further = why === 'not' ? w.further : w[why];
   else if (further.length > MAX_FURTHER) problems.further = w.furtherLimit;
 
-  if (form.user.trim() && !form.password && !passwordKept) problems.password = w.userNoPassword;
+  if (form.user.trim() && !form.password) {
+    if (!passwordKept) problems.password = w.userNoPassword;
+    else if (base && passwordNeeded(base, form, passwordKept)) problems.password = mailWords.under.newServer;
+  }
   return problems;
 }
 
