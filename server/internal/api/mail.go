@@ -722,7 +722,8 @@ func (a *API) patchMail(w http.ResponseWriter, r *http.Request) {
 // kept password is checked against the very settings the write replaces: where
 // another save — or the operator, writing its status — came between, the
 // cluster refuses the write, and the resource is read and the whole check run
-// again.
+// again — except where that would send a typed password somewhere else than
+// the first try would have (errDestinationMoved), which is refused.
 func (a *API) saveMail(w http.ResponseWriter, r *http.Request, under func(operator.MailSpec) mailBody) {
 	if a.op == nil {
 		refuse(w, http.StatusConflict, refuseNotRunByOperator)
@@ -733,13 +734,11 @@ func (a *API) saveMail(w http.ResponseWriter, r *http.Request, under func(operat
 		badRequest(w, "invalid json: "+err.Error())
 		return
 	}
-	// secret is the one Secret this request makes for its password, however
-	// often it has to try.
-	var secret string
+	var own ownPassword
 	saved := false
 	defer func() {
-		if secret != "" && !saved {
-			log.Printf("mail: the settings were not saved; Secret %s, made for the new password, is named by nothing, and the operator removes it", secret)
+		if own.secret != "" && !saved {
+			log.Printf("mail: the settings were not saved; Secret %s, made for the new password, is named by nothing, and the operator removes it", own.secret)
 		}
 	}()
 	for range updateAttempts {
@@ -752,11 +751,13 @@ func (a *API) saveMail(w http.ResponseWriter, r *http.Request, under func(operat
 		if !decode(w, r, &body) {
 			return
 		}
-		generation, err := a.writeMail(r.Context(), cur, body, &secret)
+		generation, err := a.writeMail(r.Context(), cur, body, &own)
 		var refused refusedSave
 		switch {
 		case k8s.IsConflict(err):
 			continue
+		case errors.Is(err, errDestinationMoved):
+			refuse(w, http.StatusConflict, refuseMailBusy)
 		case errors.As(err, &refused):
 			refuse(w, http.StatusBadRequest, refused.f)
 		case err != nil:
@@ -765,8 +766,8 @@ func (a *API) saveMail(w http.ResponseWriter, r *http.Request, under func(operat
 			saved = true
 			// Who saved, in the log: the request reaches the cluster as
 			// portal-api's own service account.
-			if secret != "" {
-				log.Printf("mail: %s saved the mail settings, with a new password in Secret %s", requester(r), secret)
+			if own.secret != "" {
+				log.Printf("mail: %s saved the mail settings, with a new password in Secret %s", requester(r), own.secret)
 			} else {
 				log.Printf("mail: %s saved the mail settings", requester(r))
 			}
@@ -799,14 +800,41 @@ type refusedSave struct{ f refusal }
 
 func (s refusedSave) Error() string { return s.f.Error }
 
+// destination is where a password goes: what of the settings it is written
+// next to.
+type destination struct {
+	host, user, encryption string
+	port                   int
+}
+
+// ownPassword is what a request keeps of the password it brought from one try
+// to the next: the one Secret made for it, "" until then, and where the first
+// try would have sent it.
+type ownPassword struct {
+	secret string
+	to     *destination
+}
+
+// errDestinationMoved is a try that would send the request's password to
+// another server, port, user or encryption than the first one: the settings it
+// takes those from, where the body names none, changed in between.
+var errDestinationMoved = errors.New("the server of a typed password changed meanwhile")
+
 // writeMail checks a body of PUT against cur and writes it on the version of
 // the resource cur was read at, as putMail says, and answers the generation
-// the write made. *secret names the Secret of this request's password: "" until
-// one is made, and the same one on every later try.
-func (a *API) writeMail(ctx context.Context, cur *operator.Mail, body mailBody, secret *string) (int64, error) {
+// the write made. own is what the request's earlier tries left.
+func (a *API) writeMail(ctx context.Context, cur *operator.Mail, body mailBody, own *ownPassword) (int64, error) {
 	in, refused := body.clean()
 	if refused.Error != "" {
 		return 0, refusedSave{refused}
+	}
+	if in.password != "" {
+		to := destination{host: in.host, user: in.user, encryption: in.encryption, port: in.port}
+		if own.to == nil {
+			own.to = &to
+		} else if *own.to != to {
+			return 0, errDestinationMoved
+		}
 	}
 	spec := in.spec()
 	// The Secret's name is written with the server it belongs to, so that no
@@ -818,7 +846,7 @@ func (a *API) writeMail(ctx context.Context, cur *operator.Mail, body mailBody, 
 	}
 	switch {
 	case in.password != "":
-		spec["secretName"] = cmp.Or(*secret, operator.MailPendingSecret)
+		spec["secretName"] = cmp.Or(own.secret, operator.MailPendingSecret)
 	case in.user != "" && cur.Spec.SecretName == "":
 		return 0, refusedSave{refuseUserNoPassword}
 	case cur.Spec.SecretName != "" && !passwordStays(cur.Spec, in):
@@ -827,12 +855,12 @@ func (a *API) writeMail(ctx context.Context, cur *operator.Mail, body mailBody, 
 	if _, err := a.op.SetMail(ctx, cur.Resource, cur.ResourceVersion, spec, true); err != nil {
 		return 0, err
 	}
-	if in.password != "" && *secret == "" {
+	if in.password != "" && own.secret == "" {
 		name, err := a.op.CreateMailSecret(ctx, in.password)
 		if err != nil {
 			return 0, err
 		}
-		*secret, spec["secretName"] = name, name
+		own.secret, spec["secretName"] = name, name
 	}
 	return a.op.SetMail(ctx, cur.Resource, cur.ResourceVersion, spec, false)
 }

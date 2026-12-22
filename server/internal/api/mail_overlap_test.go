@@ -152,6 +152,55 @@ func TestRC3ASaveGoesThroughAsTheStatusChanges(t *testing.T) {
 	}
 }
 
+// A password goes where its sender saw it go. A PATCH that brings one and does
+// not name the whole sign-in takes the rest from what stands, so a try after
+// another admin's save could lay the password over their server, port, user or
+// encryption: it is refused instead. What changes nothing of that is tried
+// again and goes through.
+func TestRC3ARetryDoesNotMoveATypedPassword(t *testing.T) {
+	alone := map[string]any{"password": "a-new-password"}
+	for name, c := range map[string]struct {
+		body  map[string]any
+		other map[string]any
+		moved bool
+	}{
+		"the server": {alone, map[string]any{"host": "other.example.net"}, true},
+		"the port":   {alone, map[string]any{"port": 2526}, true},
+		"the user":   {alone, map[string]any{"user": "other@example.org"}, true},
+		"the encryption, the server named with the password": {
+			map[string]any{"host": "smtp.example.org", "password": "a-new-password"}, map[string]any{"encryption": "none"}, true},
+		"the sender alone": {alone, map[string]any{"fromName": "Theirs"}, false},
+	} {
+		for at, when := range map[int]string{1: "before the dry run", 2: "before the write"} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				e := newMailEnv(t, false, mailtest.Options{})
+				e.putPlatform(keptMail(), operator.MailConfigured)
+				theirs := changedMail(keptMail(), c.other)
+				done := false
+				e.atPatch(at, func() {
+					if !done {
+						done = true
+						e.putPlatform(theirs, operator.MailConfigured)
+					}
+				})
+				rec := e.do(adminCLI, http.MethodPatch, "/api/portal/mail", c.body)
+				if !c.moved {
+					names := e.kube.SecretNames()
+					if rec.Code != http.StatusOK || len(names) != 1 {
+						t.Fatalf("PATCH = %d %s, Secrets %v", rec.Code, rec.Body, names)
+					}
+					e.keptAs(changedMail(theirs, map[string]any{"secretName": names[0]}))
+					return
+				}
+				if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error":"mail_resource_busy"`) {
+					t.Errorf("PATCH = %d %s, want mail_resource_busy", rec.Code, rec.Body)
+				}
+				e.keptAs(theirs)
+			})
+		}
+	}
+}
+
 // A resource that changes under every try is refused, as the portal refuses
 // elsewhere, and nothing is written.
 func TestRC3ASaveOfSettingsThatKeepChangingIsRefused(t *testing.T) {
