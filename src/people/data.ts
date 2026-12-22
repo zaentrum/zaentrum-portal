@@ -21,6 +21,11 @@ export interface PeopleData {
   drop: (id: string) => void;
 }
 
+// The list of the console that is open. A change answered after the console
+// that made it was left has this one read the list again.
+let openList: (() => Promise<PeopleDoc | null>) | null = null;
+const readOpen = () => openList?.() ?? Promise.resolve(null);
+
 export function usePeopleData(): PeopleData {
   const api = usePortalApi();
   const [doc, setDoc] = useState<PeopleDoc | null>(null);
@@ -30,7 +35,10 @@ export function usePeopleData(): PeopleData {
   // would show what no longer stands.
   const newest = useRef(0);
 
-  const reload = useCallback(async () => {
+  // Set once the console is gone: its own list is then shown to nobody.
+  const gone = useRef(false);
+
+  const read = useCallback(async () => {
     const mine = ++newest.current;
     let taken: PeopleDoc | null = null;
     try {
@@ -48,15 +56,24 @@ export function usePeopleData(): PeopleData {
   }, [api]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    gone.current = false;
+    openList = read;
+    void read();
+    return () => {
+      gone.current = true;
+      if (openList === read) openList = null;
+    };
+  }, [read]);
 
+  const reload = useCallback(() => (gone.current ? readOpen() : read()), [read]);
   const put = useCallback((p: Person) => {
+    if (gone.current) return void readOpen();
     newest.current++;
     // By name, as portal-api lists them.
     setDoc((d) => d && { ...d, people: [...d.people.filter((o) => o.id !== p.id), p].sort((a, b) => a.displayName.localeCompare(b.displayName)) });
   }, []);
   const drop = useCallback((id: string) => {
+    if (gone.current) return void readOpen();
     newest.current++;
     setDoc((d) => d && { ...d, people: d.people.filter((o) => o.id !== id) });
   }, []);

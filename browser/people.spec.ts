@@ -990,6 +990,74 @@ test('P.C3 at the largest text and right to left nothing runs sideways', async (
   }
 });
 
+// ─── answers that come late ─────────────────────────────────────────────────
+
+const home = (page: Page) => page.getByRole('link', { name: 'zaentrum, home' });
+
+// Holds the requests of one method to one address until release() is called.
+// release waits until the answers are in.
+async function holdAt(page: Page, method: string, url: string, change?: (body: Record<string, unknown>) => Record<string, unknown>) {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    await held;
+    if (!change) return route.fallback();
+    const response = await route.fetch();
+    return route.fulfill({ response, json: change(await response.json()) });
+  });
+  return async () => {
+    const done = page.waitForResponse((r) => r.request().method() === method);
+    release();
+    await done;
+    await page.waitForLoadState('networkidle');
+  };
+}
+
+test('P.C3 a change that lands after the console was left and opened again shows in the console that is open', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada');
+  await page.goto(at(id));
+  let release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  const leaveAndComeBack = async () => {
+    await home(page).click();
+    await expect(h1(page)).toHaveText('apps');
+    await go(page, -1);
+  };
+  await nameOf(page).fill('Ada King');
+  await save(page).click();
+  await leaveAndComeBack();
+  await expect(h1(page)).toHaveText('Ada');
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await release();
+  await expect(h1(page)).toHaveText('Ada King');
+  await expect(nameOf(page)).toHaveValue('Ada King');
+  await expect(unsaved(page)).toHaveCount(0);
+
+  // Switching on, the same.
+  await page.unroute('**/api/portal/people/*');
+  await button(page, 'switch off').click();
+  await dialog(page).getByRole('button', { name: 'switch off' }).click();
+  await expect(button(page, 'switch on')).toBeVisible();
+  release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  await button(page, 'switch on').click();
+  await leaveAndComeBack();
+  await expect(button(page, 'switch on')).toBeVisible();
+  await release();
+  await expect(button(page, 'switch off')).toBeVisible();
+
+  // And a change that stopped part way: what stands now, and why.
+  await page.unroute('**/api/portal/people/*');
+  const dora = await add(request, mock, 'dora', 'Dora', { maxRating: 12 });
+  await page.goto(`${at(dora)}&change=stops`);
+  release = await holdAt(page, 'PATCH', '**/api/portal/people/*');
+  await field(page, 'Role').selectOption('admin');
+  await save(page).click();
+  await leaveAndComeBack();
+  await release();
+  await expect(page.locator('.ppl-head__facts')).toContainText('admin');
+  await expect(panelAlert(page)).toContainText('Dora is an admin with limits now.');
+});
+
 test('P.C6 highest quality is offered: the field in the chapter’s words, the limits column, the claim, and save sends it', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'ada', 'Ada');
   await page.goto(at(id, '%3Ftab%3Drights'));
