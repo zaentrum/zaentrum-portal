@@ -55,6 +55,15 @@ func otherServices(t *testing.T, doc []byte) []string {
 	return out
 }
 
+// heads are the starts of services as they are written, for a failure to show.
+func heads(services []string) string {
+	out := make([]string, len(services))
+	for i, s := range services {
+		out[i] = s[:min(len(s), 90)]
+	}
+	return strings.Join(out, " | ")
+}
+
 // chino-api's descriptor is in the document of version 2 as the platform's,
 // at /api: its two commands, each on a path of chino-api's. The document of
 // version 1, which holds no platform service, stays as it is. Without an
@@ -168,7 +177,7 @@ func Test66AChinoAPIThatIsAwayOldOrWrongLeavesTheOthersAsTheyAre(t *testing.T) {
 				t.Errorf("chino in the document:\n got %s\nwant %s\nthe log says %s", got, c.want, in.said())
 			}
 			if got, want := otherServices(t, found.v2), otherServices(t, plain.v2); !reflect.DeepEqual(got, want) {
-				t.Errorf("the other services are as they were:\n got %v\nwant %v", got, want)
+				t.Errorf("the other services are as they were:\n got %s\nwant %s", heads(got), heads(want))
 			}
 			if string(found.v1) != string(plain.v1) {
 				t.Errorf("the document of version 1 is as it was:\n got %s\nwant %s", found.v1, plain.v1)
