@@ -224,10 +224,15 @@ test('R.C4 the account tab keeps the address: it is sent only where it was chang
   await save.click();
   await expect(toast(page, 'Changes saved')).toBeVisible();
   expect(patches.at(-1)).toEqual({ role: 'admin', ifRole: 'user' });
+  // An answered save gives its button the focus back: typing before that could
+  // lose what was typed to it.
+  await expect(save).toBeFocused();
   await email.fill('king@example.org');
   await expect(page.getByRole('tabpanel').getByText('unsaved changes', { exact: true })).toBeVisible();
   await save.click();
   await expect.poll(() => patches.at(-1)).toEqual({ email: 'king@example.org' });
+  await expect(page.getByRole('tabpanel').getByText('unsaved changes', { exact: true })).toHaveCount(0);
+  await expect(save).toBeFocused();
 
   // Another account's: said at the field, the form kept as typed.
   await email.fill('mia@example.org');
