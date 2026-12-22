@@ -321,10 +321,15 @@ test.describe('R.C15 the schedule’s time zone', () => {
   test('a schedule that names its zone, an interval, and the first backup to come', async ({ page }) => {
     await open(page, '&backups=zone-own');
     await expect(summary(page).nth(2)).toHaveText('30 2 * * *, Asia/Tokyo');
+    await page.getByRole('button', { name: 'settings', exact: true }).click();
+    await expect(dialog(page)).toContainText('A cron schedule, in Asia/Tokyo.');
     await open(page, '&backups=every');
     await expect(summary(page).nth(2)).toHaveText('@every 5h');
+    // No backup yet: when the first runs is said once, as next backup.
     await open(page, '&backups=zone-none');
-    await expect(main(page)).toContainText('The first backup runs at 00:00, Europe/Zurich.');
+    await expect(page.locator('.bkp__summary dt').nth(3)).toHaveText('next backup');
+    await expect(main(page)).toContainText('Moving from another machine?');
+    await expect(main(page)).not.toContainText('The first backup runs');
   });
 
   test('saving a schedule sends no time zone, and the page keeps saying it', async ({ page }) => {

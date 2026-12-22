@@ -455,6 +455,25 @@ test('the summary has the next backup, in the browser’s time zone, and a refus
   assert.deepEqual(stays.map((f) => f.label), ['last backup', 'where', 'schedule', 'next backup', 'kept', 'time zone']);
 });
 
+test('where the summary says when the next backup is, the first run isn’t said a second time', () => {
+  const none = (nextRun: string | null | undefined) => doc({ state: 'none-yet', last: null, backups: [], schedule: '@daily', timeZone: ZURICH, nextRun });
+  const due = none('2026-11-15T23:00:00Z');
+  assert.ok(summaryOf(due).some((f) => f.label === 'next backup'));
+  assert.equal(firstRunText(due), '');
+  // Where it doesn't, an older operator, the sentence stands.
+  for (const nextRun of [null, undefined, '']) {
+    assert.equal(firstRunText(none(nextRun)), 'The first backup runs at 00:00, Europe/Zurich.', String(nextRun));
+  }
+});
+
+test('the hint under a schedule that names its own zone names that one', () => {
+  for (const timeZone of [undefined, '', ZURICH]) {
+    for (const schedule of ['CRON_TZ=Asia/Tokyo 30 2 * * *', 'TZ=Asia/Tokyo 30 2 * * *']) {
+      assert.equal(scheduleHintOf(doc({ schedule, timeZone })), 'A cron schedule, in Asia/Tokyo.', `${schedule} ${timeZone}`);
+    }
+  }
+});
+
 test('saving the settings never sends a time zone, and keeps a schedule that names one', () => {
   const zoned = settingsFormOf(doc({ timeZone: ZURICH, nextRun: '2026-11-15T23:00:00Z', schedule: '15 3 * * *' }));
   assert.deepEqual(settingsPatch(zoned, zoned), {});

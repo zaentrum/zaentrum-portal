@@ -260,9 +260,11 @@ export function scheduleText(schedule: string, timeZone?: string): string {
 }
 
 // scheduleHintOf is what stands under the field of another schedule: the zone
-// a schedule typed there is read in.
-export const scheduleHintOf = (doc: BackupsDoc): string =>
-  doc.timeZone ? backupsWords.settingsDialog.scheduleHintIn(doc.timeZone) : backupsWords.settingsDialog.scheduleHint;
+// the schedule there is read in, its own where it names one.
+export const scheduleHintOf = (doc: BackupsDoc): string => {
+  const { zone } = timesOf(doc.schedule, doc.timeZone);
+  return zone ? backupsWords.settingsDialog.scheduleHintIn(zone) : backupsWords.settingsDialog.scheduleHint;
+};
 
 // timeOfDay is the one time of day a schedule runs at, "" where it names none
 // or several.
@@ -274,10 +276,12 @@ function timeOfDay(schedule: string): string {
 
 // firstRunText says when the first backup runs, while none has: at the
 // schedule's time of day, in its zone or else the cluster's. "" for a schedule
-// without one, as when it next runs would depend on the time it is there.
+// without one, as when it next runs would depend on the time it is there, and
+// where the status says when the next run is: the summary's next backup says
+// it then.
 export function firstRunText(doc: BackupsDoc): string {
   const { times, zone } = timesOf(doc.schedule, doc.timeZone);
-  const time = doc.state === 'none-yet' ? timeOfDay(times) : '';
+  const time = doc.state === 'none-yet' && !doc.nextRun ? timeOfDay(times) : '';
   return time ? backupsWords.empty.first(inZone(time, zone)) : '';
 }
 
