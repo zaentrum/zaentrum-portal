@@ -57,6 +57,7 @@ const CONSOLES = new Map([
   ['operator', 'operator'],
   ['mail', 'mail'],
   ['backups', 'backups'],
+  ['storage', 'storage'],
   ['logs', 'logs'],
   ['events', 'events'],
   ['database', 'database'],

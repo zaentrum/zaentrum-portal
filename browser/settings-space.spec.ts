@@ -4,7 +4,7 @@
 // once, opens them inside the shell, and the search lists each once.
 import { expect, test, type Page } from './test';
 
-const CONSOLES = ['registry', 'people', 'operator', 'mail', 'backups', 'logs', 'events', 'database', 'export'];
+const CONSOLES = ['registry', 'people', 'operator', 'mail', 'backups', 'storage', 'logs', 'events', 'database', 'export'];
 const tileNames = (page: Page) => page.getByRole('main').locator('.nc-tile:visible .nc-tile__title');
 const tile = (page: Page, name: string) => page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText(name, { exact: true }) });
 const field = (page: Page) => page.getByRole('combobox', { name: 'search apps' }).or(page.getByRole('searchbox', { name: 'search apps' }));

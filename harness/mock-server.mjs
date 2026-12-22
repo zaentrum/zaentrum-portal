@@ -1187,6 +1187,7 @@ const SETTINGS_TILES = [
   ['operator', 'Instances, scaling and updates', 'boxes', '/portal/operator'],
   ['mail', 'Mail server, and what is sent', 'mail', '/portal/mail'],
   ['backups', 'Backups of the databases, and restoring', 'database-backup', '/portal/backups'],
+  ['storage', 'Volumes, and what takes the room', 'hard-drive', '/portal/storage'],
   ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
   ['events', 'The event bus and a live tail', 'radio', '/portal/events'],
   ['database', 'Chosen tables, read-only', 'database', '/portal/database'],
