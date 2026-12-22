@@ -161,6 +161,43 @@ for (const [status, still] of [
   });
 }
 
+// Home by the top bar, and back to the backups page by its tile.
+const leave = (page: Page) => page.getByRole('link', { name: /zaentrum/ }).first().click();
+async function back(page: Page) {
+  await page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'settings' }).click();
+  await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('backups', { exact: true }) }).click();
+}
+
+test('R.C15 left through the top bar while it restores, nothing of it is followed; the backups page finds it in the status again', async ({ page, mock }) => {
+  await page.clock.install();
+  const { doc, state } = await platform(page, mock);
+  await open(page);
+  const request = await restore(page);
+  await leave(page);
+  await expect(title(page)).toHaveText('apps');
+  expect(await kept(page)).toEqual({});
+
+  state.stands = says({ ...doc, restore: { request, result: 'Running' } });
+  await back(page);
+  await expect(title(page)).toHaveText('restoring');
+  expect(await kept(page)).toEqual({ [KEPT]: request });
+
+  // Left again: a renewal that fails is said as at any other time.
+  await leave(page);
+  await expect(title(page)).toHaveText('apps');
+  await renewalFails(page);
+  await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+});
+
+test('R.C15 a page loaded elsewhere than the backups page follows no restore', async ({ page }) => {
+  await page.addInitScript((key) => sessionStorage.setItem(key, '2026-11-20T00-00-05Z#left'), KEPT);
+  await page.goto('/?view=app&at=%2F');
+  await expect(title(page)).toHaveText('apps');
+  expect(await kept(page)).toEqual({});
+  await renewalFails(page);
+  await expect(page.getByText('sign-in failed: Failed to fetch')).toBeVisible();
+});
+
 test('R.C15 once the restore has ended and the page is left, nothing of it stays', async ({ page, mock }) => {
   await page.clock.install();
   const { state } = await platform(page, mock);

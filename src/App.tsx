@@ -18,7 +18,7 @@ import { BackupsPage } from './backups/BackupsPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
-import { following, keptWhileRestoring, onFollowing } from './lib/restoring';
+import { following, keptWhileRestoring, onFollowing, stopFollowing } from './lib/restoring';
 import { saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
@@ -27,7 +27,16 @@ import { Splash } from './Splash';
 // whose person has no password to sign in with yet.
 export function App() {
   const auth = useAuth();
-  const inviting = isInvitePath(useLocation().pathname);
+  const { pathname } = useLocation();
+  const inviting = isInvitePath(pathname);
+  const restore = useSyncExternalStore(onFollowing, following);
+
+  // A restore is followed on the backups page alone (R.C15). Left for another
+  // page it is let go, and the backups page finds it in the status again. The
+  // sign-in's own callback is on the way to a page, not one.
+  useEffect(() => {
+    if (!pathname.startsWith('/backups') && !pathname.startsWith('/auth/')) stopFollowing();
+  }, [pathname]);
 
   useEffect(() => {
     if (inviting) return;
