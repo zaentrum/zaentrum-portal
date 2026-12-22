@@ -1,24 +1,29 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Banner, Button, Field, Input, Modal, Select } from '@nalet/design-system';
 import { flushSync } from 'react-dom';
-import { addProblems, createBody, emptyNewPerson, errorText, type NewPerson } from '../lib/people';
-import { addWords } from '../lib/peopleWords';
+import { addProblems, addressRefusal, createBody, emptyNewPerson, errorText, type NewPerson } from '../lib/people';
+import { addWords, emailWords } from '../lib/peopleWords';
 
-// add person: a name, a username, a role and, for a user, a cap, so that a
-// child's account is capped before its invite link exists. It runs at once.
+// add person: a name, a username, an address if they have one, a role and, for
+// a user, a cap, so that a child's account is capped before its invite link
+// exists. It runs at once.
 export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (body: ReturnType<typeof createBody>) => Promise<void> }) {
   const [draft, setDraft] = useState<NewPerson>(emptyNewPerson);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The address portal-api refused, and why, until another is typed.
+  const [refused, setRefused] = useState<{ email: string; why: string } | null>(null);
   const name = useRef<HTMLInputElement>(null);
   const username = useRef<HTMLInputElement>(null);
+  const email = useRef<HTMLInputElement>(null);
   const rating = useRef<HTMLInputElement>(null);
   // After the dialog's own effect, which takes the focus to its first control:
   // typing starts in the name. (autoFocus would come before it, and the dialog
   // would then not know where the focus was to go back to.)
   useEffect(() => name.current?.focus(), []);
   const problems = tried ? addProblems(draft) : {};
+  const emailProblem = problems.email ?? (refused && refused.email === draft.email.trim() ? refused.why : undefined);
   const set = (d: Partial<NewPerson>) => setDraft((cur) => ({ ...cur, ...d }));
 
   async function submit(e?: FormEvent) {
@@ -26,16 +31,24 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
     // Drawn first, so that the field is read with why it is not taken.
     flushSync(() => setTried(true));
     const found = addProblems(draft);
-    const first = found.displayName ? name : found.username ? username : found.maxRating ? rating : null;
+    const first = found.displayName ? name : found.username ? username : found.email ? email : found.maxRating ? rating : null;
     first?.current?.focus();
     if (busy || first) return;
     setBusy(true);
     setError(null);
+    setRefused(null);
+    const body = createBody(draft);
     try {
-      await onAdd(createBody(draft));
+      await onAdd(body);
     } catch (err) {
-      setError(errorText(err));
-      setBusy(false);
+      const why = body.email ? addressRefusal(err) : null;
+      // The field's error where it is the address's, else the dialog's.
+      flushSync(() => {
+        if (why) setRefused({ email: body.email!, why });
+        else setError(errorText(err));
+        setBusy(false);
+      });
+      if (why) email.current?.focus();
     }
   }
 
@@ -63,6 +76,9 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
         </Field>
         <Field label={addWords.username} hint={addWords.usernameHint} error={problems.username}>
           <Input ref={username} value={draft.username} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ username: e.target.value })} />
+        </Field>
+        <Field label={emailWords.label} hint={emailWords.hint} error={emailProblem}>
+          <Input ref={email} value={draft.email} inputMode="email" spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ email: e.target.value })} />
         </Field>
         <Field label={addWords.role}>
           <Select

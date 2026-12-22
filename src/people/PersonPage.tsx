@@ -10,7 +10,9 @@ import {
   accountSave,
   accountTrim,
   accountUnsaved,
+  addressRefusal,
   deleteQuestion,
+  emailProblem,
   errorText,
   inviteQuestion,
   lastAdmin,
@@ -35,7 +37,7 @@ import {
   type Person,
   type RightsDraft,
 } from '../lib/people';
-import { cellWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
+import { cellWords, emailWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
 import { formsOf, linkAsked, setForms, useForms, type FormState } from './drafts';
 import { useLeftOut } from './limits';
@@ -299,7 +301,7 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
       set(beside(p, { ...now().draft, ...d }, now().sent), p);
     },
     clear() {
-      set({ draft: {}, over: {}, error: null, tried: false }, p);
+      set({ draft: {}, over: {}, error: null, tried: false, refused: null }, p);
     },
     press() {
       set({ tried: true }, p);
@@ -310,11 +312,11 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
       // save of the form is under way.
       const draft = cur.sent ? cur.draft : stillOver(kept(p), cur.draft, cur.over);
       const next = beside(p, draft, cur.sent);
-      set({ ...next, ...(back && Object.keys(next.draft).length === 0 ? { error: null, tried: false } : {}) }, p);
+      set({ ...next, ...(back && Object.keys(next.draft).length === 0 ? { error: null, tried: false, refused: null } : {}) }, p);
     },
     async run(body: Patch) {
       if (now().sent) return;
-      set({ error: null });
+      set({ error: null, refused: null });
       if (Object.keys(body).length === 0) {
         toast(toastWords.nothing, { id: 'people' });
         return;
@@ -327,7 +329,9 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
         set({ ...beside(saved, typedSince(now().draft, sent), null), sent: null, tried: false }, saved);
         toast(toastWords.saved, { id: 'people' });
       } catch (e) {
-        set({ error: errorText(e) });
+        // A refused address is its field's error, anything else the form's.
+        const why = body.email ? addressRefusal(e) : null;
+        set(why ? { refused: { email: body.email!, why } } : { error: errorText(e) });
         // A change may have stopped part way: show what stands now.
         const stands = (await reload())?.people.find((o) => o.id === p.id) ?? latest.current;
         // A role left to send was chosen for the one they had. Where they have
@@ -368,14 +372,29 @@ function AccountForm({ p, form, busy, onAdmin }: { p: Person; form: Form<'accoun
   const held = body() === null;
   const values = { ...accountOf(p), ...form.draft };
   const problem = form.tried ? nameProblem(values.displayName) : null;
+  // An address is checked where it was changed: one kept that the page would
+  // not take, set at the identity provider, holds up no other change.
+  const address = values.email.trim();
+  const addressTyped = !off && address !== (p.email ?? '');
+  const addressWrong = addressTyped ? emailProblem(address) : null;
+  const refusedWhy = addressTyped && form.refused?.email === address ? form.refused.why : null;
   const name = useRef<HTMLInputElement>(null);
+  const email = useRef<HTMLInputElement>(null);
+  // A save that was answered with a refusal of the address: its field takes
+  // the focus, and is read with why.
+  const refusal = useRef(form.refused);
+  useEffect(() => {
+    if (form.refused && form.refused !== refusal.current) email.current?.focus();
+    refusal.current = form.refused;
+  }, [form.refused]);
 
   function submit(e: FormEvent) {
     e.preventDefault();
     // Drawn first, so that the field is read with why it is not taken.
     flushSync(form.press);
-    if (!off && nameProblem(values.displayName)) {
-      name.current?.focus();
+    const first = !off && nameProblem(values.displayName) ? name : addressWrong ? email : null;
+    if (first) {
+      first.current?.focus();
       return;
     }
     const sends = body();
@@ -397,6 +416,20 @@ function AccountForm({ p, form, busy, onAdmin }: { p: Person; form: Form<'accoun
       </Field>
       <Field label={personWords.username}>
         <Input value={p.username} readOnly disabled={off} spellCheck={false} />
+      </Field>
+      <Field label={emailWords.label} hint={emailWords.hint} error={(form.tried ? addressWrong : null) ?? refusedWhy ?? undefined}>
+        <Input
+          ref={email}
+          value={values.email}
+          disabled={off}
+          inputMode="email"
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          onChange={(e) => form.type({ email: e.target.value })}
+          // Spaces around the kept address are no change.
+          onBlur={() => address === (p.email ?? '') && form.type({ email: p.email ?? '' })}
+        />
       </Field>
       <Field label={personWords.role} hint={p.self && !off ? offReason(p, 'role') : undefined}>
         <Select

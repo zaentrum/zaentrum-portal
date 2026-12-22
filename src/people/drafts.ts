@@ -17,6 +17,9 @@ export interface FormState<D> {
   error: string | null;
   // tried: save was pressed, so a field that is not taken says why.
   tried: boolean;
+  // refused: the address portal-api refused and why, the field's error while
+  // that address stands in it.
+  refused: { email: string; why: string } | null;
 }
 
 export interface Forms {
@@ -26,7 +29,7 @@ export interface Forms {
   rights: FormState<RightsDraft>;
 }
 
-const blank = { draft: {}, over: {}, sent: null, error: null, tried: false };
+const blank = { draft: {}, over: {}, sent: null, error: null, tried: false, refused: null };
 const NONE: Forms = { person: null, account: blank, rights: blank };
 
 // By who is signed in and by whose page: nobody else sees what was typed.

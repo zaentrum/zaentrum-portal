@@ -920,6 +920,9 @@ const latestInvite = (id) => {
   return latest && { status: inviteStatus(latest), createdAt: latest.createdAt, expiresAt: latest.expiresAt, ...(latest.usedAt ? { usedAt: latest.usedAt } : {}) };
 };
 const view = (p) => ({ ...p, invite: latestInvite(p.id), self: p.id === 'user-harness' });
+// An address is one account's (the page itself refuses one that is none).
+const takenAddress = (email, except) => !!email && people.some((p) => p.id !== except && p.email?.toLowerCase() === email.toLowerCase());
+const ADDRESS_TAKEN = { error: 'address_taken', message: 'Another account already has this address.' };
 const enabledAdmins = (except) => people.filter((p) => p.id !== except && p.role === 'admin' && p.enabled).length;
 const issue = (p) => {
   for (const i of invites.values()) if (i.personId === p.id && !i.usedAt && !i.revokedAt) i.revokedAt = new Date().toISOString();
@@ -969,8 +972,10 @@ async function servePeople(req, res, pathname) {
     if (!/^[a-z0-9]([a-z0-9._-]{1,62})[a-z0-9]$/.test(username)) return text(res, 400, 'A username has letters a to z, digits, and . _ - between them.'), true;
     if (people.some((p) => p.username === username)) return text(res, 409, 'That username is taken: choose another.'), true;
     if (b.role === 'admin' && b.maxRating != null) return text(res, 400, 'An admin has no limits: a limit is for a user.'), true;
+    const email = String(b.email ?? '').trim();
+    if (takenAddress(email)) return json(res, 409, ADDRESS_TAKEN), true;
     const p = person({ username, displayName: String(b.displayName ?? '').trim(), role: b.role === 'admin' ? 'admin' : 'user',
-      maxRating: b.maxRating ?? null, createdAt: new Date().toISOString() });
+      ...(email ? { email } : {}), maxRating: b.maxRating ?? null, createdAt: new Date().toISOString() });
     people.push(p);
     const link = issue(p);
     console.log(`mock: added ${username}`);
@@ -1010,6 +1015,10 @@ async function servePeople(req, res, pathname) {
       p.role = 'admin';
       return text(res, 502, `The change did not finish: ${p.displayName} is an admin with limits now. Send the change again.`), true;
     }
+    const email = typeof b.email === 'string' ? b.email.trim() : null;
+    if (takenAddress(email, p.id)) return json(res, 409, ADDRESS_TAKEN), true;
+    // An empty one removes it.
+    if (email !== null) p.email = email || undefined;
     Object.assign(p, { role, enabled, ...next, ...(b.displayName ? { displayName: b.displayName } : {}) });
     if (!enabled) for (const i of invites.values()) if (i.personId === p.id && !i.usedAt && !i.revokedAt) i.revokedAt = new Date().toISOString();
     console.log(`mock: changed ${p.username}`);

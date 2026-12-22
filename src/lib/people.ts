@@ -1,7 +1,8 @@
 import type { BadgeTone } from '@nalet/design-system';
 import type { Confirmation } from './confirm';
 import { causeOf, couldntLoadWords, failureOf } from './couldntLoad.ts';
-import { cellWords, consoleWords, hintWords, linkWords, offWords, questionWords } from './peopleWords.ts';
+import { addressProblem } from './mail.ts';
+import { cellWords, consoleWords, emailWords, hintWords, linkWords, offWords, questionWords } from './peopleWords.ts';
 
 // The people console and the invite page: what they read of portal-api's
 // answers, what they send, and what they say.
@@ -294,36 +295,69 @@ export function ratingOf(raw: string): { cap: number | null; problem: string | n
   return { cap: n, problem: null };
 }
 
+// emailProblem is why an address typed is not taken, or null: none is one too,
+// the field being optional. portal-api keeps the rules; the page finds what it
+// can before it sends, in the same words.
+export function emailProblem(raw: string): string | null {
+  if (!raw.trim()) return null;
+  const why = addressProblem(raw);
+  return why ? emailWords[why] : null;
+}
+
+// The codes portal-api refuses an address with (server/internal/api).
+const ADDRESS_REFUSALS: Record<string, string> = {
+  address_taken: emailWords.taken,
+  address_invalid: emailWords.not,
+  address_placeholder: emailWords.placeholder,
+  address_unsupported: emailWords.letters,
+};
+
+// addressRefusal is a refused request's sentence for the address field, or
+// null where the refusal is of something else.
+export function addressRefusal(e: unknown): string | null {
+  try {
+    const code: unknown = JSON.parse((e as Error).message).error;
+    return typeof code === 'string' ? (ADDRESS_REFUSALS[code] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 // add person.
 
 export interface NewPerson {
   username: string;
   displayName: string;
+  // email as typed: '' for none.
+  email: string;
   role: Role;
   // maxRating as typed: '' for no cap.
   maxRating: string;
 }
 
-export const emptyNewPerson = (): NewPerson => ({ username: '', displayName: '', role: 'user', maxRating: '' });
+export const emptyNewPerson = (): NewPerson => ({ username: '', displayName: '', email: '', role: 'user', maxRating: '' });
 
 // addProblems is what each field of add person lacks; nothing where it can be
 // sent. A cap is a user's.
-export function addProblems(d: NewPerson): Partial<Record<'username' | 'displayName' | 'maxRating', string>> {
+export function addProblems(d: NewPerson): Partial<Record<'username' | 'displayName' | 'email' | 'maxRating', string>> {
   const found = {
     username: usernameProblem(d.username),
     displayName: nameProblem(d.displayName),
+    email: emailProblem(d.email),
     maxRating: d.role === 'user' ? ratingOf(d.maxRating).problem : null,
   };
   return Object.fromEntries(Object.entries(found).filter(([, problem]) => problem !== null));
 }
 
 // createBody is POST /people's body.
-export function createBody(d: NewPerson): { username: string; displayName: string; role: Role; maxRating?: number } {
+export function createBody(d: NewPerson): { username: string; displayName: string; role: Role; email?: string; maxRating?: number } {
   const cap = d.role === 'user' ? ratingOf(d.maxRating).cap : null;
+  const email = d.email.trim();
   return {
     username: d.username.trim().toLowerCase(),
     displayName: d.displayName.trim(),
     role: d.role,
+    ...(email ? { email } : {}),
     ...(cap === null ? {} : { maxRating: cap }),
   };
 }
@@ -332,6 +366,8 @@ export function createBody(d: NewPerson): { username: string; displayName: strin
 
 export interface AccountDraft {
   displayName: string;
+  // '' for no address.
+  email: string;
   role: Role;
 }
 
@@ -344,7 +380,7 @@ export interface RightsDraft {
   maxStreams: string;
 }
 
-export const accountOf = (p: Person): AccountDraft => ({ displayName: p.displayName, role: p.role });
+export const accountOf = (p: Person): AccountDraft => ({ displayName: p.displayName, email: p.email ?? '', role: p.role });
 
 export const rightsOf = (p: Person): RightsDraft => ({
   libraries: p.libraries ?? [],
@@ -356,6 +392,8 @@ export const rightsOf = (p: Person): RightsDraft => ({
 
 export interface Patch {
   displayName?: string;
+  // An empty one removes the address.
+  email?: string;
   role?: Role;
   enabled?: boolean;
   maxRating?: number | null;
@@ -429,6 +467,8 @@ export function accountPatch(p: Person, d: Partial<AccountDraft>): Patch {
   const out: Patch = {};
   const name = d.displayName?.trim();
   if (name !== undefined && name !== p.displayName) out.displayName = name;
+  const email = d.email?.trim();
+  if (email !== undefined && email !== (p.email ?? '')) out.email = email;
   if (d.role !== undefined && d.role !== p.role) out.role = d.role;
   return d.role === 'admin' ? { ...out, ...noLimits(p) } : out;
 }

@@ -178,6 +178,18 @@ func TestRC4AnAddressOnCreateAndOnChange(t *testing.T) {
 			t.Errorf("the same in other letters: %+v, %d writes", p, n-puts)
 		}
 	})
+	// A change of the role names no address, and one of the address no role.
+	t.Run("R.C4 the role and the address change apart", func(t *testing.T) {
+		tom := e.add(map[string]any{"username": "tom", "displayName": "Tom", "role": "user", "email": "tom@example.org"}).Person.ID
+		p := decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"role": "admin"}))
+		if p.Role != "admin" || p.Email != "tom@example.org" || e.kc.User(tom)["email"] != "tom@example.org" {
+			t.Errorf("promoted: %+v, in Keycloak %v", p, e.kc.User(tom))
+		}
+		p = decodeAs[personView](t, e.patch(adminPortal, tom, map[string]any{"email": "tom.k@example.org"}))
+		if p.Role != "admin" || p.Email != "tom.k@example.org" {
+			t.Errorf("readdressed: %+v", p)
+		}
+	})
 	t.Run("R.C4 an empty one removes it", func(t *testing.T) {
 		for _, empty := range []string{"", "  "} {
 			if rec := e.patch(adminPortal, mia, map[string]any{"email": "mia@example.org"}); rec.Code != http.StatusOK {

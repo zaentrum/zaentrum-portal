@@ -4,10 +4,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  accountOf,
   accountPatch,
   accountTrim,
   accountUnsaved,
   addProblems,
+  addressRefusal,
+  emailProblem,
+  type NewPerson,
   consoleViews,
   createBody,
   daysLeft,
@@ -228,11 +232,50 @@ test('usernames, names and caps are checked as portal-api checks them', () => {
 });
 
 test('P.C3 add person checks its fields, and sends a cap for a user alone', () => {
+  const typed = (d: Partial<NewPerson>): NewPerson => ({ ...emptyNewPerson(), ...d });
   assert.deepEqual(Object.keys(addProblems(emptyNewPerson())).sort(), ['displayName', 'username']);
-  assert.deepEqual(addProblems({ username: 'mia', displayName: 'Mia', role: 'user', maxRating: '12' }), {});
-  assert.deepEqual(Object.keys(addProblems({ username: 'mia', displayName: 'Mia', role: 'user', maxRating: '40' })), ['maxRating']);
-  assert.deepEqual(createBody({ username: ' Mia ', displayName: ' Mia ', role: 'user', maxRating: '12' }), { username: 'mia', displayName: 'Mia', role: 'user', maxRating: 12 });
-  assert.deepEqual(createBody({ username: 'leo', displayName: 'Leo', role: 'admin', maxRating: '' }), { username: 'leo', displayName: 'Leo', role: 'admin' });
+  assert.deepEqual(addProblems(typed({ username: 'mia', displayName: 'Mia', maxRating: '12' })), {});
+  assert.deepEqual(Object.keys(addProblems(typed({ username: 'mia', displayName: 'Mia', maxRating: '40' }))), ['maxRating']);
+  assert.deepEqual(createBody(typed({ username: ' Mia ', displayName: ' Mia ', maxRating: '12' })), { username: 'mia', displayName: 'Mia', role: 'user', maxRating: 12 });
+  assert.deepEqual(createBody(typed({ username: 'leo', displayName: 'Leo', role: 'admin' })), { username: 'leo', displayName: 'Leo', role: 'admin' });
+});
+
+test('R.C4 the address is optional, and one that is not an address is said at its field', () => {
+  assert.equal(emailProblem(''), null);
+  assert.equal(emailProblem('  '), null);
+  assert.equal(emailProblem(' mia@example.org '), null);
+  assert.equal(emailProblem('mia'), 'This is not an e-mail address.');
+  assert.equal(emailProblem('Mia <mia@example.org>'), 'This is not an e-mail address.');
+  assert.equal(emailProblem('mia@zaentrum.local'), 'This address is a placeholder: nothing is sent to it. Type another.');
+  assert.equal(emailProblem('mïa@example.org'), 'Addresses with accented or non-Latin letters are not supported.');
+  const mia = { ...emptyNewPerson(), username: 'mia', displayName: 'Mia' };
+  assert.deepEqual(addProblems({ ...mia, email: 'mia' }), { email: 'This is not an e-mail address.' });
+  assert.deepEqual(createBody({ ...mia, email: ' mia@example.org ' }), { username: 'mia', displayName: 'Mia', role: 'user', email: 'mia@example.org' });
+  assert.equal('email' in createBody({ ...mia, email: ' ' }), false, 'no address, no key');
+});
+
+test('R.C4 portal-api’s refusal of an address is the field’s, in the chapter’s words, and no other refusal is', () => {
+  const refused = (error: string, status: number) => Object.assign(new Error(JSON.stringify({ error, message: 'as portal-api words it' })), { status });
+  assert.equal(addressRefusal(refused('address_taken', 409)), 'Another account already has this address.');
+  assert.equal(addressRefusal(refused('address_invalid', 400)), 'This is not an e-mail address.');
+  assert.equal(addressRefusal(refused('address_placeholder', 400)), 'This address is a placeholder: nothing is sent to it. Type another.');
+  assert.equal(addressRefusal(refused('address_unsupported', 400)), 'Addresses with accented or non-Latin letters are not supported.');
+  assert.equal(addressRefusal(refused('role_changed', 409)), null);
+  assert.equal(addressRefusal(Object.assign(new Error('That username is taken: choose another.'), { status: 409 })), null);
+});
+
+test('R.C4 the account form sends the address only where it was changed, and a change of role none', () => {
+  const mia = limited({ email: 'mia@example.org' });
+  assert.equal(accountOf(mia).email, 'mia@example.org');
+  assert.equal(accountOf(person()).email, '');
+  assert.deepEqual(accountPatch(mia, { email: ' mia@example.org ' }), {}, 'typed back to what is kept');
+  assert.deepEqual(accountPatch(person(), { email: '' }), {});
+  assert.deepEqual(accountSave(mia, { email: 'mo@example.org' }, false, []), { email: 'mo@example.org' }, 'no role and no limit with it');
+  assert.deepEqual(accountPatch(mia, { email: '' }), { email: '' }, 'an empty one removes it');
+  assert.deepEqual(accountPatch(mia, { role: 'admin' }).email, undefined);
+  assert.deepEqual(rightsPatch(mia, { maxRating: '6' }), { maxRating: 6 });
+  assert.deepEqual(accountTrim(mia, { email: 'mia@example.org' }), {});
+  assert.equal(accountUnsaved(mia, { email: '' }), true);
 });
 
 test('P.C3 a question names the action and the person, its lines are sentences, its button the action', () => {

@@ -68,6 +68,17 @@ export const addWords = {
   noInvite: 'The person is added, but no invite link could be made: use new invite link.',
 } as const;
 
+// A person's address (chapter "Running the platform", People and addresses):
+// the field of add person and of the account tab, and why a value is not taken.
+export const emailWords = {
+  label: 'email',
+  hint: 'For their invite, and for a forgotten password. Optional.',
+  taken: 'Another account already has this address.',
+  not: 'This is not an e-mail address.',
+  placeholder: 'This address is a placeholder: nothing is sent to it. Type another.',
+  letters: 'Addresses with accented or non-Latin letters are not supported.',
+} as const;
+
 export const personWords = {
   newInvite: 'new invite link',
   switchOff: 'switch off',
