@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Modal, Text } from '@nalet/design-system';
+import { Button, KeepCase, Modal, Text } from '@nalet/design-system';
 import type { Confirmation } from '../lib/confirm';
 import './confirm.css';
 
@@ -23,6 +23,18 @@ export function ConfirmDialog({
   const [err, setErr] = useState<string | null>(null);
   const c = confirmation;
 
+  // The title is lowercased; a name in it keeps its case.
+  const at = c.name ? c.title.indexOf(c.name) : -1;
+  const title = c.name && at >= 0 ? (
+    <>
+      {c.title.slice(0, at)}
+      <KeepCase>{c.name}</KeepCase>
+      {c.title.slice(at + c.name.length)}
+    </>
+  ) : (
+    c.title
+  );
+
   async function confirm() {
     setBusy(true);
     setErr(null);
@@ -41,7 +53,7 @@ export function ConfirmDialog({
       open
       width={560}
       onClose={() => !busy && onClose()}
-      title={c.title}
+      title={title}
       footer={
         c.blocked ? (
           <Button size="sm" onClick={onClose}>

@@ -17,6 +17,9 @@ import type { Instance, OperatorInfo } from './api';
 
 export interface Confirmation {
   title: string;
+  // name: a person's or a thing's own name in the title, which keeps its case
+  // where the title is lowercased.
+  name?: string;
   // lines: what happens, one fact each.
   lines: string[];
   // confirm: the word on the button that does it.
