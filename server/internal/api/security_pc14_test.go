@@ -553,6 +553,124 @@ func TestPC18TheTwoClearingsAreDeclared(t *testing.T) {
 	}
 }
 
+// P.C18: `zae portal people security` reads the person the security tab
+// reads and prints, under the tab's headings and in its words, whether a code
+// is set and since when, and whether a second factor is on. It asks nothing,
+// and only an admin is answered.
+func TestPC18PeopleSecuritySaysWhatTheTabSays(t *testing.T) {
+	var cmd Command
+	for _, c := range ownDescriptor().Commands {
+		if c.Name == "people security" {
+			cmd = c
+		}
+	}
+	if cmd.Method != http.MethodGet || cmd.Path != "/people/username:{username}" || cmd.Role != "admin" || cmd.Confirm != nil ||
+		len(cmd.Params) != 1 || cmd.Params[0].Name != "username" || !cmd.Params[0].Positional || !cmd.Params[0].Required {
+		t.Fatalf("people security: %+v", cmd)
+	}
+	e := newLockEnv(t)
+	path := "/api/portal" + strings.Replace(cmd.Path, "{username}", "mia", 1)
+	says := func(want ...string) {
+		t.Helper()
+		rec := e.do(adminCLI, cmd.Method, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		if got := fieldsSaid(t, cmd.Output, rec.Body.Bytes()); !slices.Equal(got, want) {
+			t.Errorf("prints %q, want %q", got, want)
+		}
+	}
+
+	says("account lock", "status: not set", "second factor", "status: off")
+
+	e.lock.setCode(e.mia, time.Date(2026, 11, 3, 18, 42, 0, 0, time.UTC))
+	for _, kind := range []string{"password", "recovery-authn-codes", "webauthn-passwordless", "webauthn", "otp"} {
+		e.kc.AddCredential(e.mia, kind)
+	}
+	says("account lock", "status: set", "since: date 2026-11-03T18:42:00Z",
+		"second factor", "status: authenticator app, passkey, recovery codes")
+
+	// chino-api does not say: the code is unknown, the rest is as it is.
+	e.lock.answer(http.StatusServiceUnavailable, "")
+	says("account lock", "status: unknown", "second factor", "status: authenticator app, passkey, recovery codes")
+
+	for _, claims := range []map[string]any{viewerPortal, adminMedia, miaMedia, addonSample} {
+		if rec := e.do(claims, cmd.Method, path, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("%v: %d", claims["azp"], rec.Code)
+		}
+	}
+}
+
+// P.C18: a second factor of a kind without a word of its own reads “on”, as
+// on the tab.
+func TestPC18AKindWithoutAWordReadsOn(t *testing.T) {
+	for want, f := range map[string]people.SecondFactor{
+		"off":     {Kinds: []string{}},
+		"on":      {Set: true, Kinds: []string{"a-new-kind"}},
+		"passkey": {Set: true, Kinds: []string{"webauthn", "a-new-kind"}},
+	} {
+		if got := secondFactorText(f); got != want {
+			t.Errorf("%v: %q, want %q", f.Kinds, got, want)
+		}
+	}
+}
+
+// fieldsSaid is an answer as a declared output of sections of fields has zae
+// print it: each title, then "label: value" for each field whose `when`
+// holds. A date stands as "date " and the time the answer holds, as zae
+// writes it in its own machine's zone.
+func fieldsSaid(t *testing.T, output json.RawMessage, answer []byte) []string {
+	t.Helper()
+	var o struct {
+		Sections []struct {
+			Title  string
+			Fields []struct {
+				Label, Path, Format string
+				Values              map[string]string
+				When                *struct {
+					Path string
+					Set  bool
+				}
+			}
+		}
+	}
+	var v any
+	if err := json.Unmarshal(output, &o); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(answer, &v); err != nil {
+		t.Fatal(err)
+	}
+	at := func(path string) string {
+		x := v
+		for _, k := range strings.Split(path, ".") {
+			m, _ := x.(map[string]any)
+			x = m[k]
+		}
+		if x == nil {
+			return "null"
+		}
+		return fmt.Sprint(x)
+	}
+	var out []string
+	for _, s := range o.Sections {
+		out = append(out, s.Title)
+		for _, f := range s.Fields {
+			if f.When != nil && (at(f.When.Path) != "null") != f.When.Set {
+				continue
+			}
+			value := at(f.Path)
+			if words, ok := f.Values[value]; ok {
+				value = words
+			} else if f.Format == "date" {
+				value = "date " + value
+			}
+			out = append(out, f.Label+": "+value)
+		}
+	}
+	return out
+}
+
 // declaredLines are a command's output lines as the descriptor carries them.
 type declaredLines struct {
 	Lines []struct {

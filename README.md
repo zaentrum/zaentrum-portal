@@ -69,7 +69,7 @@ identity provider people live there: the page says so and links to it.
 | `PATCH /api/portal/people/{id}` | admin | `displayName`, `email` (empty: the address removed), `role`, `maxRating` (`null`: no cap), `libraries` (ids the catalog names, or the account holds already; `null`: every library; `502` where the catalog does not say which it has), `enabled`; switched off, the open invite is revoked; `onlyLibraries` is `libraries` as `zae` sends it, an empty list for every library. with `ifRole` (`admin` or `user`, the role the caller acted on), nothing is written where the person has another by now: `409` `role_changed`. with `ifLibraries` (the list the caller showed, or `null` for none), nothing is written where the person's list is another by now, compared as a set: `409` `libraries_changed`. without it there is no such condition, as `zae` sends the whole list it was typed |
 | `DELETE /api/portal/people/{id}` | admin | chino-api deletes the person's data first, then the account goes, then their invites; where the account's deletion fails, chino-api's deletion is undone (see below) |
 | `POST /api/portal/people/{id}/invite` | admin | `{send}`, the body optional: a new link, and older ones stop working; with `send` true, `mail` and `mailError` as for `POST /api/portal/people`, and `email`, the person's address, where they have one |
-| `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has; `password`, `{set}` |
+| `GET /api/portal/people/{id}` | admin | one person as the list has them, with `security`: `lock`, `{set, setAt}` as chino-api answers it to the admin's own bearer, or `null` where chino-api did not say; `secondFactor`, `{set, kinds}`, the kinds of `otp`, `webauthn`, `webauthn-passwordless` and `recovery-authn-codes` the account has, and `text`, those in the tab's words; `password`, `{set}` |
 | `DELETE /api/portal/people/{id}/lock` | admin | chino-api clears the person's code, asked with the admin's own bearer; `{id, cleared}`, `cleared` false when none was set; 502 where chino-api did not clear it. with an outside identity provider `{id}` is the account's subject, passed on as it is |
 | `DELETE /api/portal/people/{id}/second-factor` | admin | every second factor of the account goes, its password stays, and what is left is read back (502 where one stays); `{id, removed, kinds}`, `removed` false when there was none; 409 for the admin's own account and for one that administers Keycloak |
 | `GET /api/portal/invites/{token}` | anyone with the link | `{valid, username, displayName, expiresAt, passwordPolicy}` while it works |
@@ -80,8 +80,8 @@ identity provider people live there: the page says so and links to it.
 in the place of `{id}` these routes take `username:` and a username, as
 `/api/portal/people/username:mia`; a value without that start is an id. from a terminal
 the page's work is `zae portal people`, `people add`, `people invite`, `people set`,
-`people remove`, `people clear-code` and `people remove-second-factor`: portal-api
-declares them in its capability descriptor
+`people remove`, `people security`, `people clear-code` and `people remove-second-factor`:
+portal-api declares them in its capability descriptor
 (`server/internal/api/peoplecommands.go`). `people set` sends as `ifRole` the role its
 question showed, so a change is not made once the person has another.
 

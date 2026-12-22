@@ -52,9 +52,16 @@ type personDoc struct {
 // did not answer whether a code is set (the tab says it couldn't ask); the
 // rest of the answer stands.
 type securityView struct {
-	Lock         *chino.Lock         `json:"lock"`
-	SecondFactor people.SecondFactor `json:"secondFactor"`
-	Password     passwordView        `json:"password"`
+	Lock         *chino.Lock      `json:"lock"`
+	SecondFactor secondFactorView `json:"secondFactor"`
+	Password     passwordView     `json:"password"`
+}
+
+// secondFactorView is the second factor, and the tab's value for it in words,
+// for zae.
+type secondFactorView struct {
+	people.SecondFactor
+	Text string `json:"text"`
 }
 
 // passwordView says whether the account has a password, and nothing of it: a
@@ -77,7 +84,7 @@ func (a *API) getPerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	doc := personDoc{personView: viewPerson(p, p.ID == caller(r)), Security: securityView{SecondFactor: sf, Password: passwordView{password}}}
+	doc := personDoc{personView: viewPerson(p, p.ID == caller(r)), Security: securityView{SecondFactor: secondFactorView{sf, secondFactorText(sf)}, Password: passwordView{password}}}
 	invites, err := a.invites.LatestInvites(r.Context())
 	if err != nil {
 		serverError(w, err)

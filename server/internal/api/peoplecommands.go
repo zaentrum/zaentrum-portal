@@ -129,8 +129,19 @@ func peopleCommands() []Command {
 			Confirm: raw(`{` + named + `, "type": {"input": "username"}, ` + bind + `}`),
 			Output:  raw(`{"lines": [{"text": "{input.username} deleted"}]}`),
 		},
-		// The two of the security tab (P.C18), each with the line of its
-		// question, which names the person as they are now.
+		// The security tab (P.C18): what it says, under its headings, and its
+		// two clearings, each with the line of its question, which names the
+		// person as they are now.
+		{
+			Name: "people security", Summary: "whether a person's account has a code, and since when, and a second factor",
+			Method: http.MethodGet, Path: one, Role: "admin", Params: []Param{username},
+			Output: raw(`{"sections": [
+				{"title": "account lock", "fields": [
+					{"label": "status", "path": "security.lock.set", "values": {"true": "set", "false": "not set", "null": "unknown"}},
+					{"label": "since", "path": "security.lock.setAt", "format": "date",
+						"when": {"path": "security.lock.setAt", "set": true}}]},
+				{"title": "second factor", "fields": [{"label": "status", "path": "security.secondFactor.text"}]}]}`),
+		},
 		{
 			Name: "people clear-code", Summary: "clears a person's account code",
 			Method: http.MethodDelete, Path: one + "/lock", Role: "admin", Params: []Param{username},
