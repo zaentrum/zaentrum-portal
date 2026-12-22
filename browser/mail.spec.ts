@@ -1,7 +1,7 @@
 // R.C3, the mail page, in a real browser: the page inside the shell as the
 // harness draws it. Where a test needs what a write leads to, or what it
 // sends, it answers portal-api's routes itself.
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './test';
 
 const open = (page: Page, mail = '', more = '') => page.goto(`/?view=shell&at=%2Fmail${mail ? `&mail=${mail}` : ''}${more}`);
 
