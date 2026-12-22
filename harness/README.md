@@ -183,6 +183,14 @@ it, and a link made in the console works there too — once:
     http://localhost:8792/?view=shell&at=/people&limits=all    # every limit offered
     http://localhost:8792/?view=shell&at=/people&limits=age    # the rating cap alone
 
+The security tab says whether a code and a second factor are set: Mia has both,
+the first admin too, Anna a second factor of her own, Leo a passkey, the others
+neither. `security=` picks what it meets:
+
+    http://localhost:8792/?view=shell&at=/people&security=nolock  # chino-api did not say whether a code is set
+    http://localhost:8792/?view=shell&at=/people&security=stays   # the identity provider keeps a second factor
+    http://localhost:8792/?view=shell&at=/people&security=down    # one person can't be read
+
 The console offers only the limits named nowhere in `NOT_HELD_YET`
 (src/lib/people.ts). The harness can show either side of that list.
 

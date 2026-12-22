@@ -116,6 +116,24 @@ export const rightsWords = {
 } as const;
 
 export const securityWords = {
+  lock: 'account lock',
+  codeSet: (since: string | null) => (since === null ? 'A code is set.' : `A code is set, since ${since}.`),
+  noCode: 'No code is set.',
+  // chino-api did not say.
+  notAsked: "Couldn't ask whether a code is set.",
+  clearCode: 'clear code',
+  secondFactor: 'second factor',
+  on: (kinds: string[]) => (kinds.length === 0 ? 'On.' : `On: ${kinds.join(', ')}.`),
+  off: 'Off.',
+  // By the credential types of the identity provider. A security key is one of
+  // the kinds a passkey is kept as.
+  kinds: {
+    otp: 'an authenticator app',
+    webauthn: 'a passkey',
+    'webauthn-passwordless': 'a passkey',
+    'recovery-authn-codes': 'recovery codes',
+  } as Record<string, string>,
+  removeSecondFactor: 'remove second factor',
   password: 'password',
   passwordText: (name: string) => `A new invite link lets ${name} choose a new password. The old one works until then.`,
 } as const;
@@ -145,6 +163,16 @@ export const questionWords = {
     older: 'Any link sent before stays revoked.',
     password: 'Their current password works until they use the new link.',
   },
+  clearCode: {
+    title: 'clear code',
+    confirm: 'clear code',
+    line: (name: string) => `${name}'s account opens without a code on a shared device until ${name} sets a new one.`,
+  },
+  removeSecondFactor: {
+    title: 'remove second factor',
+    confirm: 'remove second factor',
+    line: (name: string) => `${name} signs in with the password alone until ${name} adds a second factor again.`,
+  },
   lastAdmin: (name: string) => `${name} is the last admin: make someone else an admin first.`,
 } as const;
 
@@ -156,6 +184,7 @@ export const offWords = {
   deleteSelf: 'You cannot delete yourself here: another admin can, or you delete your account from the apps.',
   switchedOff: 'Switched off: switch them on first.',
   roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',
+  secondFactorSelf: 'You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.',
 } as const;
 
 export const linkWords = {
@@ -181,6 +210,8 @@ export const toastWords = {
   switchedOff: (name: string) => `${name} switched off`,
   switchedOn: (name: string) => `${name} switched on`,
   deleted: (name: string) => `${name} deleted`,
+  codeCleared: 'Code cleared',
+  secondFactorRemoved: 'Second factor removed',
 } as const;
 
 export const stateWords = {

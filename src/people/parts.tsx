@@ -38,7 +38,13 @@ const QUIET_MS = 400;
 // Loading is a page whose answer is on the way: nothing for 0.4 seconds, then
 // grey blocks in the shape of what is coming, which hold still. A screen reader
 // hears it once, when the blocks appear.
-export function Loading({ shape }: { shape: 'rows' | 'person' }) {
+const BLOCKS = {
+  rows: ['head', 'row', 'row', 'row', 'row', 'row'],
+  person: ['heading', 'facts', 'field', 'field', 'field'],
+  security: ['facts', 'facts', 'facts', 'facts'],
+};
+
+export function Loading({ shape }: { shape: keyof typeof BLOCKS }) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setShown(true), QUIET_MS);
@@ -51,7 +57,7 @@ export function Loading({ shape }: { shape: 'rows' | 'person' }) {
       </span>
       {shown && (
         <div className={`ppl-loading__blocks ppl-loading__blocks--${shape}`} aria-hidden="true">
-          {(shape === 'rows' ? ['head', 'row', 'row', 'row', 'row', 'row'] : ['heading', 'facts', 'field', 'field', 'field']).map((block, i) => (
+          {BLOCKS[shape].map((block, i) => (
             <div key={i} className={`ppl-loading__${block}`} />
           ))}
         </div>

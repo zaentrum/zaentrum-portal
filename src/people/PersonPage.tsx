@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Banner, Button, EmptyState, Facts, Field, Heading, Input, MultiSelect, Select, Switch, Tabs, toast } from '@nalet/design-system';
 import { flushSync } from 'react-dom';
 import { useAuth } from 'react-oidc-context';
@@ -37,11 +37,13 @@ import {
   type Person,
   type RightsDraft,
 } from '../lib/people';
-import { cellWords, emailWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
+import { cellWords, emailWords, personWords, rightsWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
 import { dropLink, formsOf, linkAsked, setForms, useForms, type FormState } from './drafts';
 import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
+import { SecurityTab } from './SecurityTab';
+import { useFocusBack } from './useFocusBack';
 
 // mailTo: the person's address, where the question offers to mail a link to it.
 export type Ask = (confirmation: Confirmation, run: (send: boolean) => Promise<unknown>, mailTo?: string) => void;
@@ -252,28 +254,10 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         {tab === 'rights' && (
           <RightsForm p={p} libraries={doc.libraries} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
         )}
-        {tab === 'security' && (
-          <section aria-labelledby={`${ids}-password`} className="ppl-section">
-            <h2 id={`${ids}-password`} className="ppl-section__title">
-              {securityWords.password}
-            </h2>
-            <p className="ppl-text">{securityWords.passwordText(p.displayName)}</p>
-            <div>{invite}</div>
-          </section>
-        )}
+        {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} bannerId={bannerId} invite={invite} />}
       </div>
     </div>
   );
-}
-
-// A button that was busy could not hold the focus: it gets it back, unless the
-// focus has gone somewhere else meanwhile.
-function useFocusBack(busy: boolean, to: RefObject<HTMLButtonElement | null>) {
-  const was = useRef(busy);
-  useEffect(() => {
-    if (was.current && !busy && (document.activeElement === document.body || document.activeElement === to.current)) to.current?.focus();
-    was.current = busy;
-  }, [busy, to]);
 }
 
 type Drafts = { account: AccountDraft; rights: RightsDraft };

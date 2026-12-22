@@ -869,6 +869,9 @@ async function serveSetup(req, res, pathname) {
 // the mode: '' the platform's own realm, external an identity provider,
 // unavailable the people client without its secret. ?libraries= picks what the
 // catalog answers: '' three libraries, one, or none (it does not say).
+// ?security= picks what the security tab meets: '' answers and clearings that
+// work, nolock a chino-api that does not answer about codes, stays an identity
+// provider that keeps a second factor, down a person that can't be read.
 // ?change=stops makes a promotion stop part way, once for each person: the role
 // is granted, the limits stay. ?view=invite&token=… opens an invite: the token
 // of the seeded open invite is logged at start.
@@ -876,6 +879,7 @@ async function serveSetup(req, res, pathname) {
 const peopleMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-people=([a-z]*)/)?.[1] ?? '';
 const librariesMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-libraries=([a-z]*)/)?.[1] ?? '';
 const changeMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-change=([a-z]*)/)?.[1] ?? '';
+const securityMode = (req) => (req.headers.cookie ?? '').match(/(?:^|;\s*)mock-security=([a-z]*)/)?.[1] ?? '';
 const LIBRARIES = [{ id: 'movies', name: 'Movies' }, { id: 'shows', name: 'Shows' }, { id: 'kids', name: 'Kids' }];
 const librariesFor = (req) => (librariesMode(req) === 'none' ? null : librariesMode(req) === 'one' ? LIBRARIES.slice(0, 1) : LIBRARIES);
 const stopped = new Set();
@@ -900,6 +904,14 @@ const people = [
   person({ username: 'opa', displayName: 'Opa Hans', createdAt: isoIn(-9 * DAY_MS) }),
   person({ username: 'gast', displayName: 'Gast', enabled: false, createdAt: isoIn(-20 * DAY_MS) }),
 ];
+// The codes chino-api keeps, since when, and the second factors of the identity
+// provider's, by the person's id. Neither is ever the code or a secret.
+const codes = new Map([['user-owner', '2026-10-12T09:00:00Z'], [people[3].id, '2026-11-03T18:42:00Z']]);
+const factors = new Map([['user-owner', ['otp']], ['user-harness', ['otp']], [people[3].id, ['otp']], [people[4].id, ['webauthn', 'webauthn-passwordless']]]);
+const securityOf = (req, p) => ({
+  lock: securityMode(req) === 'nolock' ? null : codes.has(p.id) ? { set: true, setAt: codes.get(p.id) } : { set: false },
+  secondFactor: { set: factors.has(p.id), kinds: factors.get(p.id) ?? [] },
+});
 // invites: token -> {personId, createdAt, expiresAt, usedAt, revokedAt}
 const invites = new Map();
 const invite = (personId, created, expires, extra = {}) => {
@@ -970,9 +982,10 @@ async function servePeople(req, res, pathname) {
     if (req.method !== 'GET') return text(res, 503, note), true;
     return json(res, 200, { mode: 'unavailable', note, people: [], libraries: null, deletesData: false, inviteDays: 7 }), true;
   }
-  const m = pathname.match(/^\/api\/portal\/people(?:\/([^/]+))?(\/invite)?$/);
+  const m = pathname.match(/^\/api\/portal\/people(?:\/([^/]+))?(?:\/(invite|lock|second-factor))?$/);
   if (!m) return text(res, 404, '404 page not found'), true;
-  const [, id, inviting] = m;
+  const [, id, part] = m;
+  const inviting = part === 'invite';
   if (!id && req.method === 'GET') {
     const list = [...people].sort((a, b) => a.displayName.localeCompare(b.displayName)).map(view);
     return json(res, 200, { mode: 'bundled', people: list, libraries: librariesFor(req), deletesData: true, inviteDays: 7 }), true;
@@ -995,7 +1008,26 @@ async function servePeople(req, res, pathname) {
   const p = people.find((x) => x.id === id);
   if (!p) return text(res, 404, 'No such person.'), true;
   const self = p.id === 'user-harness';
+  if (!part && req.method === 'GET') {
+    if (securityMode(req) === 'down') return text(res, 502, 'Keycloak did not answer. Try again in a moment.'), true;
+    return json(res, 200, { ...view(p), security: securityOf(req, p) }), true;
+  }
+  // A code may be cleared of any account, the admin's own and the first admin's
+  // too.
+  if (part === 'lock' && req.method === 'DELETE') {
+    if (securityMode(req) === 'nolock') return text(res, 502, `chino-api did not clear ${p.displayName}'s code. Try again.`), true;
+    codes.delete(p.id);
+    res.writeHead(204).end();
+    return true;
+  }
   if (p.managed === 'keycloak') return text(res, 409, `${p.displayName} administers Keycloak itself: change this account in Keycloak's admin console.`), true;
+  if (part === 'second-factor' && req.method === 'DELETE') {
+    if (self) return text(res, 409, 'You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.'), true;
+    if (securityMode(req) === 'stays') return text(res, 502, `The identity provider did not remove ${p.displayName}'s second factor. Try again.`), true;
+    factors.delete(p.id);
+    res.writeHead(204).end();
+    return true;
+  }
   if (inviting && req.method === 'POST') {
     if (self) return text(res, 409, 'You are signed in already: change your own password in your account settings.'), true;
     if (!p.enabled) return text(res, 409, `${p.displayName} is switched off: switch them on first, or the invite leads nowhere.`), true;
@@ -1036,7 +1068,7 @@ async function servePeople(req, res, pathname) {
     console.log(`mock: changed ${p.username}`);
     return json(res, 200, view(p)), true;
   }
-  if (req.method === 'DELETE') {
+  if (!part && req.method === 'DELETE') {
     if (self) return text(res, 409, 'You cannot delete your own account here: another admin can, or you delete it from the apps.'), true;
     if (p.role === 'admin' && p.enabled && enabledAdmins(p.id) === 0) return text(res, 409, `${p.displayName} is the last admin: make someone else an admin first.`), true;
     people.splice(people.indexOf(p), 1);

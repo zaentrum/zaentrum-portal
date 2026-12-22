@@ -227,6 +227,10 @@
   flex-direction: column;
   gap: var(--s-4);
 }
+/* The security tab's sections, further from each other than their own lines. */
+.ppl-section + .ppl-section {
+  margin-block-start: var(--s-3);
+}
 .ppl-section__title {
   margin: 0;
   font-family: var(--ff-mono);

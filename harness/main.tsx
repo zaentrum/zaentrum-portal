@@ -123,6 +123,9 @@ document.cookie = `mock-gpu=${params.get('gpu') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-libraries=${params.get('libraries') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-change=${params.get('change') ?? ''}; path=/; SameSite=Lax`;
+// ?security=nolock|stays|down: chino-api does not answer about codes, the
+// identity provider keeps a second factor, or one person can't be read.
+document.cookie = `mock-security=${params.get('security') ?? ''}; path=/; SameSite=Lax`;
 // ?notices=none|old|down|space: no notices yet, a portal-api without notices (no
 // bell), one that does not answer, or one more notice that links to the space
 // at /portal/spaces/extra and one to another page inside the shell.

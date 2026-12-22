@@ -29,6 +29,10 @@ import {
   lastAdmin,
   limitsOf,
   linkMail,
+  lockText,
+  secondFactorText,
+  clearCodeQuestion,
+  removeSecondFactorQuestion,
   NOT_HELD_YET,
   adminClears,
   accountSave,
@@ -297,6 +301,36 @@ test('R.C4 the link’s dialog says what became of the mail, in the chapter’s 
   assert.equal(linkMail({}, 'Mia', to, 'pending'), null);
   assert.equal(linkMail({}, 'Mia', to, null), null);
   assert.equal(linkMail({}, 'Mia', undefined, null), null, 'not that there is no address, before it is known that mail is set up');
+});
+
+test('P.C14 the security tab’s values, in the chapter’s words', () => {
+  assert.equal(lockText({ set: true, setAt: '2026-11-03T12:42:00Z' }), 'A code is set, since 3 Nov 2026.');
+  assert.equal(lockText({ set: true }), 'A code is set.');
+  assert.equal(lockText({ set: false }), 'No code is set.');
+  assert.equal(lockText(null), "Couldn't ask whether a code is set.", 'not that there is none');
+
+  const on = (...kinds: string[]) => secondFactorText({ set: true, kinds });
+  assert.equal(on('otp'), 'On: an authenticator app.');
+  assert.equal(on('webauthn', 'webauthn-passwordless'), 'On: a passkey.', 'named once');
+  assert.equal(on('otp', 'webauthn', 'recovery-authn-codes'), 'On: an authenticator app, a passkey, recovery codes.');
+  assert.equal(on('something-new'), 'On.', 'a kind without a word is still one');
+  assert.equal(secondFactorText({ set: false, kinds: [] }), 'Off.');
+});
+
+test('P.C14 the two clearings ask with their action and what it means for the person; who may not remove a second factor', () => {
+  const mia = person();
+  assert.deepEqual(clearCodeQuestion(mia), {
+    title: 'clear code', confirm: 'clear code', danger: true,
+    lines: ["Mia's account opens without a code on a shared device until Mia sets a new one."],
+  });
+  assert.deepEqual(removeSecondFactorQuestion(mia), {
+    title: 'remove second factor', confirm: 'remove second factor', danger: true,
+    lines: ['Mia signs in with the password alone until Mia adds a second factor again.'],
+  });
+  assert.equal(offReason(mia, 'secondFactor'), null);
+  assert.equal(offReason(person({ role: 'admin' }), 'secondFactor'), null, 'another admin’s can be');
+  assert.match(offReason(person({ role: 'admin', self: true }), 'secondFactor')!, /You cannot remove your own second factor here/);
+  assert.match(offReason(person({ managed: 'keycloak' }), 'secondFactor')!, /Keycloak's admin console/);
 });
 
 test('R.C4 portal-api’s refusal of an address is the field’s, in the chapter’s words, and no other refusal is', () => {

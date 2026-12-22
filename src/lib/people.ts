@@ -2,7 +2,7 @@ import type { BadgeTone } from '@nalet/design-system';
 import type { Confirmation } from './confirm';
 import { causeOf, couldntLoadWords, failureOf } from './couldntLoad.ts';
 import { addressProblem } from './mail.ts';
-import { cellWords, consoleWords, emailWords, hintWords, linkWords, offWords, questionWords } from './peopleWords.ts';
+import { cellWords, consoleWords, emailWords, hintWords, linkWords, offWords, questionWords, securityWords } from './peopleWords.ts';
 
 // The people console and the invite page: what they read of portal-api's
 // answers, what they send, and what they say.
@@ -49,6 +49,14 @@ export interface Person {
   managed?: string;
   invite: InviteState | null;
   self: boolean;
+}
+
+// Security is what guards an account, of GET /people/{id}. lock: whether the
+// person has a code, which chino-api keeps, and since when; null where it did
+// not say. secondFactor: the identity provider's, by its credential types.
+export interface Security {
+  lock: { set: boolean; setAt?: string } | null;
+  secondFactor: { set: boolean; kinds: string[] };
 }
 
 export type PeopleMode = 'bundled' | 'external' | 'unavailable';
@@ -249,7 +257,7 @@ export function tokenMinutes(token: string | undefined): number | null {
 
 // ─── what a change may be ────────────────────────────────────────────────────
 
-export type Action = 'role' | 'invite' | 'switch' | 'delete';
+export type Action = 'role' | 'invite' | 'switch' | 'delete' | 'secondFactor';
 
 // offReason says why an action or the role is off for a person, or null.
 export function offReason(p: Person, action: Action): string | null {
@@ -264,12 +272,31 @@ export function offReason(p: Person, action: Action): string | null {
       return offWords.switchSelf;
     case 'delete':
       return offWords.deleteSelf;
+    case 'secondFactor':
+      return offWords.secondFactorSelf;
   }
 }
 
 // lastAdmin: p is the only enabled admin.
 export function lastAdmin(people: Person[], p: Person): boolean {
   return p.role === 'admin' && p.enabled && !people.some((o) => o.id !== p.id && o.role === 'admin' && o.enabled);
+}
+
+// ─── the security tab ────────────────────────────────────────────────────────
+
+// lockText is the account lock's value. The code itself is never answered.
+export function lockText(lock: Security['lock']): string {
+  if (lock === null) return securityWords.notAsked;
+  if (!lock.set) return securityWords.noCode;
+  const at = new Date(lock.setAt ?? '');
+  return securityWords.codeSet(Number.isNaN(at.getTime()) ? null : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }));
+}
+
+// secondFactorText is the second factor's value: which kinds are set, each
+// named once.
+export function secondFactorText(factor: Security['secondFactor']): string {
+  if (!factor.set) return securityWords.off;
+  return securityWords.on([...new Set(factor.kinds.flatMap((kind) => securityWords.kinds[kind] ?? []))]);
 }
 
 // ─── the forms ───────────────────────────────────────────────────────────────
@@ -652,6 +679,18 @@ export function inviteQuestion(p: Person, inviteDays: number): Confirmation {
     confirm: words.confirm,
   };
 }
+
+// The two of the security tab have the action alone as their title, and the
+// person in their line.
+const securityQuestion = (words: { title: string; confirm: string; line: (name: string) => string }, p: Person): Confirmation => ({
+  title: words.title,
+  lines: [words.line(p.displayName)],
+  confirm: words.confirm,
+  danger: true,
+});
+
+export const clearCodeQuestion = (p: Person) => securityQuestion(questionWords.clearCode, p);
+export const removeSecondFactorQuestion = (p: Person) => securityQuestion(questionWords.removeSecondFactor, p);
 
 // ─── the invite page ─────────────────────────────────────────────────────────
 
