@@ -111,6 +111,10 @@ type LaunchTile struct {
 	External    bool   `json:"external"`
 	Open        string `json:"open"` // inline|newtab
 	Disabled    bool   `json:"disabled"`
+	// Group is the settings space's tile group the tile stands in (H.C6):
+	// platform or diagnostics. Set for the portal's own tiles alone; a tile
+	// of the registry has none.
+	Group string `json:"group,omitempty"`
 }
 
 // LaunchSpace is a launchpad section with its resolved tiles (ordered).

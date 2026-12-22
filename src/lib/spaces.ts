@@ -5,6 +5,7 @@
 // under node.
 import type { SpacesBarItem } from '@nalet/design-system';
 import type { LaunchSpace, LaunchTile } from './api';
+import { SETTINGS_TILES, type OwnTile } from './settingsTiles.ts';
 
 // ─── the spaces a person has ─────────────────────────────────────────────────
 
@@ -62,6 +63,36 @@ export function spacesOf(answer: { spaces?: LaunchSpace[] | null } | null | unde
   }
   if (isAdmin && !served) spaces.push({ key: SETTINGS_SPACE, name: 'settings', tiles: joined, own: true });
   return spaces;
+}
+
+// ─── a space's groups ────────────────────────────────────────────────────────
+
+// The settings space's tile groups, in their order (H.C6). addons holds the
+// addons' setup tiles (H.C17).
+const GROUPS = ['platform', 'diagnostics', 'addons'];
+
+// A part of a space's page: the tiles of one group, under its name, or the
+// tiles of no group, under the space's title alone.
+export interface SpacePart {
+  name?: string;
+  // own: the settings space's tiles that the page draws itself.
+  own: readonly OwnTile[];
+  tiles: LaunchTile[];
+}
+
+// partsOf is a space's page: its groups that have a tile, in their order, then
+// the tiles that name none. A space of one kind, as every space but settings,
+// is that last part alone; in settings it holds the tiles of a registry space
+// that took its key, which stand after the portal's own. A portal-api that
+// answers settings without groups (H.C4, before H.C6) has each console in the
+// group the page's own tile of that key stands in.
+export function partsOf(space: HomeSpace): SpacePart[] {
+  const own = space.own ? SETTINGS_TILES : [];
+  const groupOf = (tile: LaunchTile): string =>
+    tile.group ?? (space.key === SETTINGS_SPACE ? SETTINGS_TILES.find((t) => `settings.${t.key}` === tile.key)?.group : undefined) ?? '';
+  const parts: SpacePart[] = GROUPS.map((name) => ({ name, own: own.filter((t) => t.group === name), tiles: space.tiles.filter((t) => groupOf(t) === name) }));
+  parts.push({ own: [], tiles: space.tiles.filter((t) => !GROUPS.includes(groupOf(t))) });
+  return parts.filter((part) => part.own.length > 0 || part.tiles.length > 0);
 }
 
 // ─── addresses ───────────────────────────────────────────────────────────────

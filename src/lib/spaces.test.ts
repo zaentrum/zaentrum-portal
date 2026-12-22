@@ -12,7 +12,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Portal, SpacesBar, Tile } from '@nalet/design-system';
 import type { PortalProps } from '@nalet/design-system';
 import type { LaunchSpace, LaunchTile } from './api.ts';
-import { HOME, SETTINGS_SPACE, barOf, holdsSettings, hrefUnder, isPhone, namesNoSpace, routeOf, spaceAddress, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './spaces.ts';
+import { HOME, SETTINGS_SPACE, barOf, holdsSettings, hrefUnder, isPhone, namesNoSpace, partsOf, routeOf, spaceAddress, spaceAt, spaceKeyAt, spacesOf, windowTitle, type HomeSpace } from './spaces.ts';
+import { SETTINGS_TILES } from './settingsTiles.ts';
 import { PRODUCT } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -394,4 +395,19 @@ test('H.C4 someone who is not an admin keeps a registry space keyed settings as 
   assert.deepEqual(keys(spacesOf({ spaces: [apps, registrySettings] }, false)), ['apps', 'settings']);
   assert.equal(spacesOf({ spaces: [apps, registrySettings] }, false)[1].own, undefined);
   assert.deepEqual(keys(spacesOf({ spaces: [apps, manage] }, false)), ['apps', 'manage']);
+});
+
+test('H.C6 a portal-api that answers settings without groups still has its consoles under platform and diagnostics', () => {
+  // As portal-api answers since H.C4 and before H.C6: no group on any tile.
+  const consoles = SETTINGS_TILES.map((t) => tile(`settings.${t.key}`, t.title));
+  const answer = { spaces: [{ key: SETTINGS_SPACE, title: 'settings', order: 10, tiles: [...consoles, tile('example.mine', 'mine')] }] };
+  const parts = partsOf(spacesOf(answer, true)[0]);
+  assert.deepEqual(
+    parts.map((part) => [part.name, part.tiles.map((t) => t.title)]),
+    [
+      ['platform', ['registry', 'people', 'operator', 'mail', 'alerts', 'backups', 'storage']],
+      ['diagnostics', ['logs', 'events', 'database', 'export']],
+      [undefined, ['mine']],
+    ],
+  );
 });

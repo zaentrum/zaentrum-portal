@@ -11,6 +11,8 @@ export const PORTAL_API: string =
 // ─── registry types (mirror server/internal/model) ──────────────────────────
 
 export interface LaunchTile {
+  // group: the settings space's tile group (H.C6); none for a registry tile.
+  group?: string;
   key: string;
   title: string;
   description: string;
