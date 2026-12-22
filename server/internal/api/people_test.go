@@ -826,7 +826,8 @@ func TestNoUndoWhereNothingIsToUndo(t *testing.T) {
 }
 
 // After the account's deletion failed, the realm is looked at first. Only one
-// it shows gone after all — the answer to its deletion lost — gets no undo.
+// it shows gone after all — the answer to its deletion lost — gets no undo,
+// and is answered as deleted.
 // An account still there gets it, and so does one the look cannot tell of,
 // which may be there: the log says which.
 func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
@@ -891,8 +892,12 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 			id := e.add(map[string]any{"username": "mia", "displayName": "Mia", "role": "user"}).Person.ID
 			var deleted atomic.Bool
 			e.interceptAccountCalls(c.answer(e, &deleted))
-			if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id, nil); rec.Code != http.StatusBadGateway {
-				t.Fatalf("%d %s", rec.Code, rec.Body)
+			want := http.StatusBadGateway
+			if c.gone {
+				want = http.StatusOK
+			}
+			if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id, nil); rec.Code != want {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body, want)
 			}
 			if gone := e.kc.User(id) == nil; gone != c.gone {
 				t.Fatalf("the account gone: %v", gone)

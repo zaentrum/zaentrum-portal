@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -60,14 +61,24 @@ var (
 )
 
 // userNotFound is what Keycloak answers, with 404, to a read of a user its
-// realm has not (26.0.7). It is a message and no part of what the admin API
-// promises, so Has takes it for no proof by itself.
+// realm has not (26.0.7, the version the platform pins). It is a message and
+// no part of what the admin API promises, so Has takes it for no proof by
+// itself. But without exactly these words Has calls no account gone, and all
+// that waits for one to be gone stops: a deletion is answered as failed, and
+// chino-api keeps the data and the code. Whoever raises the pinned version
+// checks them; other words are logged (otherWords).
 const userNotFound = "User not found"
 
 // errNoSuchUser is the ErrNotFound of an answer in exactly those words. A 404
 // in other words, or in none, may come of a realm that is not there or of
 // whatever stands in front of Keycloak.
 var errNoSuchUser = fmt.Errorf("%w", ErrNotFound)
+
+// notFoundInWords is the ErrNotFound of a 404 in other words.
+type notFoundInWords struct{ words string }
+
+func (e *notFoundInWords) Error() string { return ErrNotFound.Error() }
+func (e *notFoundInWords) Unwrap() error { return ErrNotFound }
 
 // What Keycloak answers a write that would give a user what another user has,
 // exactly: an address, in a realm that lets no two users have one — on a
@@ -134,6 +145,8 @@ type Client struct {
 	// until its time (clientFailureKept).
 	clients map[string]string
 	failed  map[string]failedLookup
+	// words are the words of 404s already logged (otherWords).
+	words map[string]bool
 	// learning is held by the one look-up of an id that runs at a time: who
 	// waits for it takes its answer, and walks the users no second time.
 	learning chan struct{}
@@ -347,6 +360,7 @@ func (c *Client) Has(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("%w: %v", ErrThatUser, err)
 	case errors.Is(err, errNoSuchUser):
 	case errors.Is(err, ErrNotFound):
+		c.otherWords(err, id)
 		return false, fmt.Errorf("%w: a 404 that does not say the realm has no such user", ErrUnreachable)
 	default:
 		return false, err
@@ -362,6 +376,39 @@ func (c *Client) Has(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("%w: a read of the realm's users named none", ErrUnreachable)
 	}
 	return false, nil
+}
+
+// The words of a 404 the log shows: so many characters of them, and of so
+// many different answers while portal-api runs.
+const (
+	otherWordsLength = 200
+	otherWordsKept   = 10
+)
+
+// otherWords logs the words of a 404 to the read of the account id that are
+// not userNotFound's, each once and without the id: Keycloak's own may have
+// changed with its version.
+func (c *Client) otherWords(err error, id string) {
+	var said *notFoundInWords
+	if !errors.As(err, &said) {
+		return
+	}
+	words := []rune(strings.ReplaceAll(strings.TrimSpace(said.words), id, "…"))
+	if len(words) > otherWordsLength {
+		words = words[:otherWordsLength]
+	}
+	c.mu.Lock()
+	known := c.words[string(words)] || len(c.words) >= otherWordsKept
+	if !known {
+		if c.words == nil {
+			c.words = map[string]bool{}
+		}
+		c.words[string(words)] = true
+	}
+	c.mu.Unlock()
+	if !known {
+		log.Printf("keycloak: a 404 to the read of an account says %q, not %q: no account is taken as gone on it (has the identity provider's version changed?)", string(words), userNotFound)
+	}
 }
 
 // Create makes a user and answers its id.
@@ -836,10 +883,13 @@ func answerError(status int, raw []byte) error {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return ErrRefused
 	case http.StatusNotFound:
-		if e.Error == userNotFound {
+		switch e.Error {
+		case userNotFound:
 			return errNoSuchUser
+		case "":
+			return &notFoundInWords{string(raw)}
 		}
-		return ErrNotFound
+		return &notFoundInWords{e.Error}
 	case http.StatusConflict:
 		switch e.ErrorMessage {
 		case emailExists:

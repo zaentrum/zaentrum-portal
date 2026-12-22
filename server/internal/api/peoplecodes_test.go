@@ -314,7 +314,7 @@ func TestACodeLeftOverARestartIsCleared(t *testing.T) {
 // #82: an account whose deletion failed keeps its code: chino-api is never
 // asked, and the id is dropped once the deletion can't be running any more.
 // Where the account went although its deletion was answered with a failure,
-// the code goes.
+// it is deleted as any other, and the code goes at once.
 func TestAFailedDeletionKeepsTheCode(t *testing.T) {
 	e := newLockEnv(t)
 	e.lock.setCode(e.mia, time.Now())
@@ -344,13 +344,11 @@ func TestAFailedDeletionKeepsTheCode(t *testing.T) {
 			e.kc.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
 			w.WriteHeader(http.StatusInternalServerError)
 		})
-		e.deleteMia(http.StatusBadGateway)
+		bearer := e.deleteMia(http.StatusOK)
 		if e.kc.User(e.mia) != nil {
 			t.Fatal("the account stays")
 		}
-		// The claim of the deletion ends by itself in the store.
-		e.codes().left(e.mia, time.Now())
-		e.cleared(e.mia, e.opens())
+		e.cleared(e.mia, bearer)
 	})
 }
 

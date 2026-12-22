@@ -435,15 +435,21 @@ func (a *API) revokeInvites(r *http.Request, id string) {
 // (with the admin's bearer), then their account, then their invites and the
 // notices addons left them. A refusal of chino-api's deletes nothing. Where
 // the account's deletion fails after chino-api deleted the data, or the
-// account is not gone for certain after it (goneAfterDeletion), the admin is
-// answered that failure, and chino-api is asked to undo its deletion
-// (undoDataDeletion), so that the person, who keeps their account, writes
-// again at once; their data stays deleted.
+// account is not gone for certain after it (goneAfterDeletion), it is looked
+// for once more (goneAfterAll): gone, it is deleted as any other; else the
+// admin is answered the failure. A person not found because an earlier try
+// deleted them leaves nothing here either.
 func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
 	p, err := a.people.CanDelete(r.Context(), caller(r), chi.URLParam(r, "id"))
+	if errors.Is(err, people.ErrNotFound) {
+		id := chi.URLParam(r, "id")
+		if there, look := a.hasAccount(r.Context(), id); look == nil && !there {
+			a.forgetPerson(r, id)
+		}
+	}
 	if err != nil {
 		peopleFailure(w, err)
 		return
@@ -462,25 +468,29 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	a.openCode(r, id)
 	err = a.people.Delete(r.Context(), id)
-	if err == nil {
+	taken := err == nil
+	if taken {
 		err = a.goneAfterDeletion(r, id)
 	}
-	if err != nil {
-		if data == "deleted" {
-			a.undoDataDeletion(r, id, deletion)
-		}
+	if err != nil && !a.goneAfterAll(r, id, data == "deleted", deletion, taken) {
 		peopleFailure(w, err)
 		return
 	}
 	a.codeGoes(r, id) // peoplecodes.go
+	a.forgetPerson(r, id)
+	log.Printf("people: %s deleted the account %s (chino's data: %s)", caller(r), id, data)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "data": data})
+}
+
+// forgetPerson deletes what is kept here of the account id, which is gone:
+// its invites and its notices.
+func (a *API) forgetPerson(r *http.Request, id string) {
 	ctx, cancel := afterChange(r)
 	defer cancel()
 	if err := a.invites.DeleteInvites(ctx, id); err != nil {
 		log.Printf("people: the invites of the account %s stay: %v", id, err)
 	}
 	a.dropNotices(ctx, id, "the account "+id)
-	log.Printf("people: %s deleted the account %s (chino's data: %s)", caller(r), id, data)
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "data": data})
 }
 
 // The bounds of what follows a failed deletion of an account whose data
@@ -491,35 +501,45 @@ const (
 	undoTimeout        = 10 * time.Second
 )
 
-// undoDataDeletion runs where the deletion of the account id failed after
-// chino-api deleted its data: chino-api is asked to forget that deletion —
-// the value its answer named, with the admin's bearer and the deletion token
-// — so that the person, who keeps their account, writes again at once and
-// not after an hour. It runs apart from the request, which neither ends nor
-// cancels it. Nothing is asked where chino-api named no deletion, as a
-// chino-api from before it named them answers, or where the realm says the
-// account is gone after all (keycloak.Client.Has): then chino-api keeps the
-// deletion, and a bearer of the account still valid writes nothing. Where the
-// look cannot tell, the undo is asked: the account may be there, and is not
-// to be kept from writing. One that was deleted after all can then write with
-// a bearer still valid, until that expires, and what it writes stays at
-// chino-api. It logs what became of the look and the undo; the admin's answer
-// is the failure either way.
-func (a *API) undoDataDeletion(r *http.Request, id, deletion string) {
-	if deletion == "" {
-		log.Printf("people: chino-api named no deletion of the data of the account %s: nothing to undo", id)
-		return
-	}
+// goneAfterAll looks for the account id once more where its deletion failed
+// or was not confirmed, and says whether it is gone (keycloak.Client.Has):
+// then it is deleted, and chino-api keeps its deletion of the data, so that a
+// bearer of the account still valid writes nothing there.
+//
+// Else, where chino-api deleted the data (dataGone), it is asked to forget
+// that deletion — the value its answer named, with the admin's bearer and the
+// deletion token — so that the person, who keeps their account, writes again
+// at once and not after an hour. Nothing is asked where chino-api named no
+// deletion, as a chino-api from before it named them answers.
+//
+// Where the look cannot tell, it depends on taken, whether the identity
+// provider took the deletion. One it took is most likely done: nothing is
+// undone, as rows written with a bearer still valid would be deleted by
+// nobody, and an account that is there after all cannot write for up to an
+// hour, or until it is deleted again. After one it did not take the account
+// most likely stays, and the undo is asked.
+//
+// It runs apart from the request, which neither ends nor cancels it, and logs
+// what became of the look and the undo.
+func (a *API) goneAfterAll(r *http.Request, id string, dataGone bool, deletion string, taken bool) bool {
 	detached := context.WithoutCancel(r.Context())
 	look, cancel := context.WithTimeout(detached, accountLookTimeout)
 	there, err := a.people.Keycloak().Has(look, id)
 	cancel()
 	switch {
+	case err == nil && !there:
+		log.Printf("people: the account %s is gone after all: chino-api keeps its deletion of their data", id)
+		return true
+	case !dataGone:
+		return false
+	case deletion == "":
+		log.Printf("people: chino-api named no deletion of the data of the account %s: nothing to undo", id)
+		return false
+	case err != nil && taken:
+		log.Printf("people: could not tell whether the account %s is gone (%v): its deletion was taken, so chino-api keeps its deletion of their data; an account that stays cannot write there for up to an hour, or until it is deleted again", id, err)
+		return false
 	case err != nil:
 		log.Printf("people: could not tell whether the account %s is gone (%v): chino-api is asked to undo its deletion of their data, as the account may stay", id, err)
-	case !there:
-		log.Printf("people: the account %s is gone after all: chino-api keeps its deletion of their data", id)
-		return
 	}
 	undo, cancel := context.WithTimeout(detached, undoTimeout)
 	defer cancel()
@@ -532,6 +552,7 @@ func (a *API) undoDataDeletion(r *http.Request, id, deletion string) {
 	default:
 		log.Printf("people: chino-api did not undo its deletion of the data of the account %s (%v): they cannot write there for up to an hour", id, err)
 	}
+	return false
 }
 
 // invitePerson handles POST /people/{id}/invite {send}, the body optional: a
@@ -836,12 +857,7 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := afterChange(r)
-	defer cancel()
-	if err := a.invites.DeleteInvites(ctx, p.Subject); err != nil {
-		log.Printf("people: the invites of the account %s stay: %v", p.Subject, err)
-	}
-	a.dropNotices(ctx, p.Subject, "the account "+p.Subject)
+	a.forgetPerson(r, p.Subject)
 	if already {
 		writeJSON(w, http.StatusNotFound, map[string]any{"account": accountGone})
 		return

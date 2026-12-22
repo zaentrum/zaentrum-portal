@@ -112,7 +112,13 @@ account is still there or that can't be told, and an admin's delete on the Peopl
 then too. both routes also answer `503`, with a line in the log, unless the issuer people
 sign in with (`OIDC_ISSUER`) ends in `/realms/` and the realm managed here
 (`PORTAL_PEOPLE_REALM`): an account of another realm is unknown to this one, not gone. the
-operator sets both to the bundled realm.
+operator sets both to the bundled realm. only the realm's name is compared: two identity
+providers whose realms have one name are not told apart.
+
+"gone" hangs on the exact words of Keycloak's `404`, `User not found`, as 26.0.7, the
+version the platform pins, answers them. a version with other words has every deletion
+answered as failed, and no data and no code deleted later: check them before the pin is
+raised. the log shows such words once (`keycloak: a 404 to the read of an account says …`).
 
 where chino-api could not delete the data then, it does later, by itself. it asks
 `GET /api/portal/accounts/{sub}` first, `{sub}` the account's subject, with the account
@@ -124,18 +130,21 @@ ask it deletes as before.
 
 an admin's delete on the People page asks chino-api
 (`PORTAL_CHINO_API_URL`) for the person's data first, with the same token.
-where the account's deletion then fails, the admin is answered that failure, and
-portal-api asks chino-api to undo its deletion — `DELETE
+where the account's deletion then fails, or the account is not gone for certain after it,
+the account is looked for once more: gone, it is deleted as any other. else the admin is
+answered that failure, and portal-api asks chino-api to undo its deletion — `DELETE
 /api/v1/admin/accounts/{sub}/deleted?deletion=…`, with the value chino-api's answer
 named, the admin's bearer and the token — within 10 seconds of its own, also where
 the admin has gone before the answer: the person, who keeps their account, writes
 again at once, and their data stays deleted. nothing is asked where chino-api named no
-deletion, as one from before it named them answers, or where the realm says the account
-is gone after all: it answers that it has no such user (`404` `User not found`) and a
-read of the realm's users answers too. where the look cannot tell, the undo is asked all
-the same, so that an account that is there is not kept from writing. an account that was
-deleted after all then keeps no deletion at chino-api: a token of it still valid can
-write there until it expires, and what it writes stays. chino-api's `409`
+deletion, as one from before it named them answers. where the look cannot tell, it depends
+on the deletion. one the identity provider took is most likely done, and nothing is
+undone: an account that is there after all cannot write to chino-api for up to an hour, or
+until an admin deletes it again. after one it did not take, the undo is asked, so that an
+account that is there is not kept from writing; one that was deleted after all can then
+write with a token still valid until it expires, and what it writes stays. a second try
+for a person who is gone answers `404` and deletes the invites and notices the first one
+left. chino-api's `409`
 `deletion_not_kept` is nothing to undo; portal-api's log says what became of the look and
 the undo. where the account stays and the undo fails, the person cannot write to
 chino-api for up to an hour.
