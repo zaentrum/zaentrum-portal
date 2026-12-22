@@ -13,6 +13,7 @@ import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
 import { BackupsPage } from '../src/backups/BackupsPage';
 import { StoragePage } from '../src/storage/StoragePage';
+import { AlertsPage } from '../src/alerts/AlertsPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
 import { PORTAL_API, useMe } from '../src/lib/api';
@@ -73,6 +74,7 @@ const InShell = () => {
         <Route path="operator/*" element={<OperatorConsole />} />
         <Route path="people/*" element={<People />} />
         <Route path="mail/*" element={<MailPage />} />
+        <Route path="alerts/*" element={<AlertsPage />} />
         <Route path="backups/*" element={<BackupsPage />} />
         <Route path="storage/*" element={<StoragePage />} />
         <Route path="app/:key" element={<HostedConsole />} />
@@ -147,6 +149,9 @@ document.cookie = `mock-backups=${params.get('backups') ?? ''}; path=/; SameSite
 // ?storage=partial|full|failed|unmeasured|nocatalog|empty|external|unmanaged|
 // down|refused|slow: what the storage page is answered (mock-storage.mjs).
 document.cookie = `mock-storage=${params.get('storage') ?? ''}; path=/; SameSite=Lax`;
+// ?alerts=some|ended|unread|older|unmanaged|refused|down|old: what the alerts
+// page and an admin's bell are answered (mock-alerts.mjs).
+document.cookie = `mock-alerts=${params.get('alerts') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

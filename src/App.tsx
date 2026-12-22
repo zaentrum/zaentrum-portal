@@ -17,6 +17,7 @@ import { forgetOthersPeople } from './people/drafts';
 import { MailPage, forgetOthersEdits } from './mail/MailPage';
 import { BackupsPage } from './backups/BackupsPage';
 import { StoragePage } from './storage/StoragePage';
+import { AlertsPage } from './alerts/AlertsPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
@@ -172,6 +173,14 @@ function AuthedApp() {
           element={
             <RequireAdmin me={me}>
               <MailPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="alerts/*"
+          element={
+            <RequireAdmin me={me}>
+              <AlertsPage />
             </RequireAdmin>
           }
         />

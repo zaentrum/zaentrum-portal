@@ -225,6 +225,15 @@ operator), `down`, `refused` and `slow` (a measuring). The routes are in
     http://localhost:8792/?view=shell&at=/storage
     http://localhost:8792/?view=shell&at=/storage&storage=partial
 
+The alerts page is at `at=/alerts`, and an admin's bell shows the same alerts on
+every page. Without `alerts=` nothing is wrong; `alerts=` picks another state:
+`some` (two active, three that ended), `ended`, `unread` (the platform's status
+can't be read), `older` (an older operator), `unmanaged` (no operator),
+`refused` (the settings are not saved), `down`, and `old` (a portal-api without
+alerts). The routes are in `mock-alerts.mjs`:
+
+    http://localhost:8792/?view=shell&at=/alerts&alerts=some
+
 The shell view keeps its routes in memory: `window.harnessGo(-1)` and
 `harnessGo(1)` in the browser's console go back and forward.
 

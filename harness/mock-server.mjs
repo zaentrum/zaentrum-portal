@@ -4,6 +4,7 @@
 // declares, and one deliberately unclaimed workload so every group renders.
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { serveAlerts } from './mock-alerts.mjs';
 import { serveBackups } from './mock-backups.mjs';
 import { serveStorage } from './mock-storage.mjs';
 
@@ -1168,7 +1169,7 @@ const mailDoc = (mode) => {
   return ready;
 };
 async function serveMail(req, res, pathname) {
-  if (pathname !== '/api/portal/mail' && pathname !== '/api/portal/mail/test' && pathname !== '/api/portal/alerts/settings') return false;
+  if (pathname !== '/api/portal/mail' && pathname !== '/api/portal/mail/test') return false;
   const mode = mailMode(req);
   if (pathname === '/api/portal/mail/test' && req.method === 'POST') {
     const { to } = (await readBody(req)) ?? {};
@@ -1257,6 +1258,7 @@ const SETTINGS_TILES = [
   ['people', 'Accounts, invites and rating caps', 'users', '/portal/people'],
   ['operator', 'Instances, scaling and updates', 'boxes', '/portal/operator'],
   ['mail', 'Mail server, and what is sent', 'mail', '/portal/mail'],
+  ['alerts', 'What is watched, and what is wrong', 'bell', '/portal/alerts'],
   ['backups', 'Backups of the databases, and restoring', 'database-backup', '/portal/backups'],
   ['storage', 'Volumes, and what takes the room', 'hard-drive', '/portal/storage'],
   ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
@@ -1290,6 +1292,7 @@ createServer(async (req, res) => {
   if (await serveSetup(req, res, pathname)) return;
   if (await servePeople(req, res, pathname)) return;
   if (await serveMail(req, res, pathname)) return;
+  if (await serveAlerts(req, res, pathname, readBody)) return;
   if (serveStorage(req, res, pathname, searchParams)) return;
   if (serveNotices(req, res, pathname)) return;
   if (await serveBackups(req, res, pathname)) return;

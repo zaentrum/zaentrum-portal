@@ -1,0 +1,161 @@
+/* the alerts page (R.C9): two parts, each a table. Where the page is narrow, or
+   the text large, a row is a card and each fact in it a label and a value, as on
+   the storage page. reads design-system tokens. */
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  width: 100%;
+  max-width: 72rem;
+  min-width: 0;
+  /* its own width decides between tables and cards */
+  container: alerts / inline-size;
+}
+.alerts h1,
+.alerts h2 {
+  margin: 0;
+}
+.alerts h1 {
+  /* the design system's size, less where the word would be cut */
+  font-size: min(2rem, 18cqi);
+}
+.alerts__part,
+.alerts__form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+}
+.alerts__form > button {
+  align-self: flex-start;
+}
+/* a refusal or a reason may carry a long word with nowhere to break */
+.alerts .nc-strip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* the tables stay tables on a phone, where the shell would let them scroll
+   sideways; words wrap */
+.alerts .alerts__table {
+  display: table;
+  width: 100%;
+  white-space: normal;
+  overflow: visible;
+}
+.alerts__table td {
+  overflow-wrap: anywhere;
+}
+.alerts__table th,
+.alerts__k {
+  overflow-wrap: normal;
+}
+.alerts__k {
+  display: none;
+}
+.alerts__threshold {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.alerts__threshold .nc-input {
+  width: 5rem;
+}
+.alerts__said {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.alerts__title {
+  font-weight: 600;
+}
+.alerts__text {
+  max-width: 34rem;
+  font-family: var(--ff-sans, inherit);
+  overflow-wrap: break-word;
+}
+/* the filter goes under its label where both don't fit */
+.alerts .nc-filterbar__facets,
+.alerts .nc-filterbar__facet {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.alerts .nc-filterbar__facet .nc-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* loading: the two tables' shape, holding still */
+.alerts__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  min-height: 4rem;
+}
+.alerts__block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.alerts__block > div {
+  block-size: 2.5rem;
+  background: var(--surface-2);
+}
+.alerts__block > div:first-child {
+  inline-size: 8rem;
+  block-size: 1.25rem;
+  margin-bottom: 10px;
+}
+
+@container alerts (max-width: 48rem) {
+  .alerts .alerts__table,
+  .alerts .alerts__table tbody,
+  .alerts .alerts__table tr,
+  .alerts .alerts__table td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    height: auto;
+  }
+  /* the labels stand in the cells; the column heads stay for a screen reader */
+  .alerts .alerts__table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .alerts .alerts__table tr {
+    padding: var(--s-2, 8px) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .alerts .alerts__table tr:last-child {
+    border-bottom: 0;
+  }
+  .alerts .alerts__table td {
+    display: flex;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 3px var(--s-3, 12px);
+    border: 0;
+  }
+  .alerts .alerts__table td:empty {
+    display: none;
+  }
+  .alerts .alerts__table .nc-table__empty {
+    padding: var(--s-4, 16px);
+  }
+  .alerts__k {
+    display: block;
+    flex: none;
+    inline-size: 4.5rem;
+    color: var(--fg-muted);
+  }
+  .alerts__v {
+    min-inline-size: 0;
+  }
+}
