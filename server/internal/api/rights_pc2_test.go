@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,7 +149,7 @@ func TestPC2ValuesRefused(t *testing.T) {
 		"an admin made with a limit":  {id, map[string]any{"role": "admin", "maxRating": nil, "maxStreams": 3}, admin},
 		"an admin who keeps the caps": {id, map[string]any{"role": "admin"}, admin},
 	} {
-		if rec := e.patch(adminPortal, c.id, c.body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) {
+		if rec := e.patch(adminPortal, c.id, c.body); rec.Code != http.StatusBadRequest || !strings.Contains(cmp.Or(saidBy(rec), rec.Body.String()), c.want) {
 			t.Errorf("%s: %d %s, want 400 with %q", name, rec.Code, rec.Body, c.want)
 		}
 	}

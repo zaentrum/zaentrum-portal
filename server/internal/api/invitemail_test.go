@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -768,7 +769,9 @@ func TestRC4AnExternalIdentityProvider(t *testing.T) {
 		{http.MethodPost, "/api/portal/people/user-mia/invite", map[string]any{"send": true}},
 	} {
 		rec := e.do(adminPortal, rt.method, rt.path, rt.body)
-		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != "People live in your identity provider: add and change them there." {
+		// PATCH answers it as a refusal, the other two as text.
+		said := cmp.Or(saidBy(rec), strings.TrimSpace(rec.Body.String()))
+		if rec.Code != http.StatusConflict || said != "People live in your identity provider: add and change them there." {
 			t.Errorf("%s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body)
 		}
 	}

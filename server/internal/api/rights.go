@@ -107,14 +107,19 @@ func (b rightsBody) change() (people.RightsChange, error) {
 	if len(b.Libraries) > 0 {
 		var ids []string
 		if json.Unmarshal(b.Libraries, &ids) != nil {
-			return ch, &people.Invalid{Message: "libraries is a list of library ids, or null for every library"}
+			return ch, &people.Invalid{Field: "libraries", Message: "libraries is a list of library ids, or null for every library"}
 		}
 		ch.Libraries = &ids
 	}
 	if len(b.OnlyLibraries) > 0 {
 		var ids []string
-		if len(b.Libraries) > 0 || json.Unmarshal(b.OnlyLibraries, &ids) != nil || ids == nil {
-			return ch, &people.Invalid{Message: "onlyLibraries is a list of library ids, empty for every library, and goes without libraries"}
+		const only = "onlyLibraries is a list of library ids, empty for every library, and goes without libraries"
+		if len(b.Libraries) > 0 {
+			// Two members are refused together: neither is named.
+			return ch, &people.Invalid{Message: only}
+		}
+		if json.Unmarshal(b.OnlyLibraries, &ids) != nil || ids == nil {
+			return ch, &people.Invalid{Field: "onlyLibraries", Message: only}
 		}
 		if len(ids) == 0 {
 			ids = nil
@@ -124,7 +129,7 @@ func (b rightsBody) change() (people.RightsChange, error) {
 	if len(b.Downloads) > 0 {
 		var on *bool
 		if json.Unmarshal(b.Downloads, &on) != nil || on == nil {
-			return ch, &people.Invalid{Message: "downloads is true or false"}
+			return ch, &people.Invalid{Field: "downloads", Message: "downloads is true or false"}
 		}
 		ch.Downloads = on
 	}

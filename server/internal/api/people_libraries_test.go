@@ -31,7 +31,7 @@ func TestPC5ALibraryTheCatalogNoLongerNames(t *testing.T) {
 	e, libs, _ := newRightsEnv(t)
 	holder := e.kc.Add(kctest.Seed{ID: "user-ben", Username: "ben", FirstName: "Ben", Roles: []string{kctest.UserRole},
 		Attributes: map[string][]string{"libraries": {"kids", "attic"}}})
-	const no = "The catalog has no library with that id.\n"
+	const no = "The catalog has no library with that id."
 
 	rec := e.patch(adminPortal, holder, map[string]any{"libraries": []string{"attic", "shows"}})
 	if rec.Code != http.StatusOK || librariesAt(e, holder) != "attic shows" {
@@ -49,7 +49,7 @@ func TestPC5ALibraryTheCatalogNoLongerNames(t *testing.T) {
 		"one it never held, beside one it holds": {holder, []string{"attic", "cellar"}},
 		"another account's":                      {"user-mia", []string{"attic"}},
 	} {
-		if rec := e.patch(adminPortal, c.id, map[string]any{"libraries": c.ids, "maxStreams": 2}); rec.Code != http.StatusBadRequest || rec.Body.String() != no {
+		if rec := e.patch(adminPortal, c.id, map[string]any{"libraries": c.ids, "maxStreams": 2}); rec.Code != http.StatusBadRequest || saidBy(rec) != no {
 			t.Errorf("%s: %d %q", name, rec.Code, rec.Body)
 		}
 	}
@@ -129,11 +129,11 @@ func TestPC5AChangeHoldsOnlyOverTheListItWasMadeOver(t *testing.T) {
 		body map[string]any
 		want string
 	}{
-		{map[string]any{"ifLibraries": "kids", "libraries": []string{"kids"}}, "ifLibraries is a list of library ids, or null for none\n"},
-		{map[string]any{"ifLibraries": nil}, "Nothing to change.\n"},
-		{map[string]any{"ifLibraries": []string{"kids"}, "ifRole": "user"}, "Nothing to change.\n"},
+		{map[string]any{"ifLibraries": "kids", "libraries": []string{"kids"}}, "ifLibraries is a list of library ids, or null for none"},
+		{map[string]any{"ifLibraries": nil}, "Nothing to change."},
+		{map[string]any{"ifLibraries": []string{"kids"}, "ifRole": "user"}, "Nothing to change."},
 	} {
-		if rec := e.patch(adminPortal, mia, c.body); rec.Code != http.StatusBadRequest || rec.Body.String() != c.want {
+		if rec := e.patch(adminPortal, mia, c.body); rec.Code != http.StatusBadRequest || saidBy(rec) != c.want {
 			t.Errorf("%v: %d %q", c.body, rec.Code, rec.Body)
 		}
 	}

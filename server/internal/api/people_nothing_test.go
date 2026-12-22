@@ -18,12 +18,12 @@ func TestAChangeOfAPersonWithNothingToChange(t *testing.T) {
 		{"displayName": nil, "role": nil, "email": nil, "enabled": nil, "ifRole": "admin"},
 	} {
 		rec := e.patch(adminPortal, id, body)
-		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusBadRequest || got != "Nothing to change." {
+		if got := saidBy(rec); rec.Code != http.StatusBadRequest || got != "Nothing to change." {
 			t.Errorf("%v: %d %q, want 400 \"Nothing to change.\"", body, rec.Code, got)
 		}
 	}
 	rec := e.do(adminCLI, http.MethodPatch, "/api/portal/people/username:lukas", map[string]any{"ifRole": "admin"})
-	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusBadRequest || got != "Nothing to change." {
+	if got := saidBy(rec); rec.Code != http.StatusBadRequest || got != "Nothing to change." {
 		t.Errorf("by username: %d %q", rec.Code, got)
 	}
 	if e.attrs(id) != capped {

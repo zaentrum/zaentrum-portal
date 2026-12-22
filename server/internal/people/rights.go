@@ -72,9 +72,9 @@ const (
 )
 
 // The refusals of a value, for a caller that reads one itself.
-func NoSuchLibrary() error { return &Invalid{Message: noSuchLibrary} }
-func BadHeight() error     { return &Invalid{Message: badHeight} }
-func BadStreams() error    { return &Invalid{Message: badStreams} }
+func NoSuchLibrary() error { return &Invalid{Field: "libraries", Message: noSuchLibrary} }
+func BadHeight() error     { return &Invalid{Field: "maxHeight", Message: badHeight} }
+func BadStreams() error    { return &Invalid{Field: "maxStreams", Message: badStreams} }
 
 // libraryID is a library's id as the catalog gives them.
 var libraryID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -86,7 +86,7 @@ func (ch RightsChange) attributes() (map[string][]string, error) {
 	if ch.Libraries != nil {
 		ids := *ch.Libraries
 		if ids != nil && len(ids) == 0 {
-			return nil, &Invalid{Message: noLibraryNamed}
+			return nil, &Invalid{Field: "libraries", Message: noLibraryNamed}
 		}
 		for _, id := range ids {
 			if !libraryID.MatchString(id) {

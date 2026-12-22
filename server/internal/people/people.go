@@ -166,13 +166,19 @@ func ruled(rule, format string, args ...any) error {
 	return &Refused{Rule: rule, Message: fmt.Sprintf(format, args...)}
 }
 
-// Invalid is a value the page does not take, in words for the admin.
-type Invalid struct{ Message string }
+// Invalid is a value the page does not take, in words for the admin. Field is
+// the member of a change that holds it, "" where no one member does.
+type Invalid struct{ Message, Field string }
 
 func (e *Invalid) Error() string { return e.Message }
 
 func invalid(format string, args ...any) error {
 	return &Invalid{Message: fmt.Sprintf(format, args...)}
+}
+
+// invalidIn is invalid, of one field.
+func invalidIn(field, format string, args ...any) error {
+	return &Invalid{Field: field, Message: fmt.Sprintf(format, args...)}
 }
 
 // Service is the realm's people.
@@ -455,13 +461,13 @@ func CleanName(raw string) (string, error) {
 	n := strings.TrimSpace(raw)
 	switch {
 	case n == "":
-		return "", invalid("A name is needed: what the page and the apps call the person.")
+		return "", invalidIn("displayName", "A name is needed: what the page and the apps call the person.")
 	case utf8.RuneCountInString(n) > maxName:
-		return "", invalid("A name has at most %d characters.", maxName)
+		return "", invalidIn("displayName", "A name has at most %d characters.", maxName)
 	}
 	for _, r := range n {
 		if unicode.IsControl(r) || strings.ContainsRune(nameProhibited, r) {
-			return "", invalid("A name may not hold any of %s.", nameProhibited)
+			return "", invalidIn("displayName", "A name may not hold any of %s.", nameProhibited)
 		}
 	}
 	return n, nil
@@ -470,7 +476,7 @@ func CleanName(raw string) (string, error) {
 // CheckRole is admin or user.
 func CheckRole(role string) error {
 	if role != RoleAdmin && role != RoleUser {
-		return invalid(`A role is "admin" or "user".`)
+		return invalidIn("role", `A role is "admin" or "user".`)
 	}
 	return nil
 }
@@ -478,7 +484,7 @@ func CheckRole(role string) error {
 // CheckRating is a cap from 0 to MaxRating.
 func CheckRating(n int) error {
 	if n < 0 || n > MaxRating {
-		return invalid("A rating cap is an age from 0 to %d.", MaxRating)
+		return invalidIn("maxRating", "A rating cap is an age from 0 to %d.", MaxRating)
 	}
 	return nil
 }
@@ -682,6 +688,10 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	// what was decided for another role is not written in part either.
 	if ch.IfRole != nil {
 		if err := CheckRole(*ch.IfRole); err != nil {
+			var inv *Invalid
+			if errors.As(err, &inv) {
+				inv.Field = "ifRole"
+			}
 			return Person{}, err
 		}
 		if p.Role != *ch.IfRole {

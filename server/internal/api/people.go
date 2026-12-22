@@ -148,15 +148,23 @@ func (a *API) peopleMode() string {
 
 // peopleReady guards a change: only where people are managed here.
 func (a *API) peopleReady(w http.ResponseWriter) bool {
+	status, f, ok := a.peopleManaged()
+	if !ok {
+		http.Error(w, f.Message, status)
+	}
+	return ok
+}
+
+// peopleManaged is true where people are managed here, else the status and the
+// refusal of a change.
+func (a *API) peopleManaged() (int, refusal, bool) {
 	switch a.peopleMode() {
 	case peopleExternal:
-		http.Error(w, "People live in your identity provider: add and change them there.", http.StatusConflict)
-		return false
+		return http.StatusConflict, refusal{Error: "people_external", Message: "People live in your identity provider: add and change them there."}, false
 	case peopleUnavailable:
-		http.Error(w, notSetUp, http.StatusServiceUnavailable)
-		return false
+		return http.StatusServiceUnavailable, refusal{Error: "people_not_set_up", Message: notSetUp}, false
 	}
-	return true
+	return 0, refusal{}, true
 }
 
 // manageURL is where people are managed with an external provider: the one
@@ -465,7 +473,8 @@ func ratingNote(n *int) string {
 // change, made, refused or stopped part way, is logged (rights.go). ifAccount
 // in the query holds it to one account.
 func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
-	if !a.peopleReady(w) {
+	if status, f, ok := a.peopleManaged(); !ok {
+		refuse(w, status, f)
 		logRefusal(r, chi.URLParam(r, "id"), "people are not changed here: "+a.peopleMode())
 		return
 	}
@@ -484,7 +493,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	id, err := a.changedID(r)
 	if err != nil {
 		logRefusal(r, id, refusalReason(err))
-		peopleFailure(w, err)
+		patchFailure(w, err, false)
 		return
 	}
 	if !decode(w, r, &body) {
@@ -509,7 +518,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		var n int
 		if err := json.Unmarshal(body.MaxRating, &n); err != nil {
 			logRefusal(r, id, "a value that is not taken")
-			badRequest(w, "maxRating is an age from 0 to 21, or null for no cap")
+			refuseValue(w, "maxRating", "maxRating is an age from 0 to 21, or null for no cap")
 			return
 		}
 		ch.MaxRating = &n
@@ -520,7 +529,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		var ids []string
 		if err := json.Unmarshal(body.IfLibraries, &ids); err != nil {
 			logRefusal(r, id, "a value that is not taken")
-			badRequest(w, "ifLibraries is a list of library ids, or null for none")
+			refuseValue(w, "ifLibraries", "ifLibraries is a list of library ids, or null for none")
 			return
 		}
 		ch.IfLibraries = &ids
@@ -532,7 +541,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 	// change made: `zae portal people set` with none given sends ifRole alone.
 	if err == nil && changedFields(ch) == "nothing" {
 		logRefusal(r, id, "nothing to change")
-		badRequest(w, "Nothing to change.")
+		refuse(w, http.StatusBadRequest, refusal{Error: "people_nothing_to_change", Message: "Nothing to change."})
 		return
 	}
 	var p people.Person
@@ -547,12 +556,12 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 			a.revokeInvites(r, unfinished.ID)
 		}
 		logUnfinished(r, unfinished)
-		peopleFailure(w, err)
+		patchFailure(w, err, len(body.OnlyLibraries) > 0)
 		return
 	}
 	if err != nil {
 		logRefusal(r, id, refusalReason(err))
-		peopleFailure(w, err)
+		patchFailure(w, err, len(body.OnlyLibraries) > 0)
 		return
 	}
 	// Switched off, the person's open invite leads nowhere: by the id the
@@ -1035,8 +1044,63 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // peopleFailure answers a change that did not happen, in words for the admin
-// — never Keycloak's.
+// — never Keycloak's. A case that has had its code is answered as a refusal,
+// every other one as its sentence alone.
 func peopleFailure(w http.ResponseWriter, err error) {
+	status, f, text := peopleRefusal(w, err)
+	if text {
+		http.Error(w, f.Message, status)
+		return
+	}
+	refuse(w, status, f)
+}
+
+// patchFailure is peopleFailure for PATCH /people/{id}, which answers every
+// case as a refusal, for `zae portal people set`: a value's with the member of
+// the body that holds it. onlyLibraries: the libraries were sent under that
+// name.
+func patchFailure(w http.ResponseWriter, err error, onlyLibraries bool) {
+	status, f, _ := peopleRefusal(w, err)
+	if onlyLibraries && f.Values["field"] == "libraries" {
+		f = f.of("onlyLibraries")
+	}
+	refuse(w, status, f)
+}
+
+// refuseValue answers a value of a change that is not taken.
+func refuseValue(w http.ResponseWriter, field, message string) {
+	refuse(w, http.StatusBadRequest, valueRefusal(message, field))
+}
+
+// valueRefusal is the refusal of a value, of the field that holds it where one
+// does.
+func valueRefusal(message, field string) refusal {
+	f := refusal{Error: "people_value_invalid", Message: message}
+	if field != "" {
+		f = f.of(field)
+	}
+	return f
+}
+
+// ruleCodes are the codes of the rules that have a name (people.Refused); a
+// rule without one is people_change_not_allowed.
+var ruleCodes = map[string]string{
+	"the last admin":                            "people_last_admin",
+	"their own role or switch":                  "people_own_account",
+	"an administrator of the identity provider": "people_provider_admin",
+}
+
+// invalidFields are the members of a change that Keycloak's names of a value
+// stand for.
+var invalidFields = map[string]string{people.RatingAttribute: "maxRating", "firstName": "displayName", "lastName": "displayName"}
+
+// peopleRefusal is the status and the refusal for err; text where the routes
+// other than PATCH answer its sentence alone. It logs what the answer does not
+// say.
+func peopleRefusal(w http.ResponseWriter, err error) (status int, f refusal, text bool) {
+	plain := func(status int, code, message string) (int, refusal, bool) {
+		return status, refusal{Error: code, Message: message}, true
+	}
 	var refused *people.Refused
 	var inv *people.Invalid
 	var kcInvalid *keycloak.Invalid
@@ -1048,62 +1112,64 @@ func peopleFailure(w http.ResponseWriter, err error) {
 	switch {
 	// First: its cause is one of the errors below, its answer is not theirs.
 	case errors.As(err, &unfinished):
-		http.Error(w, unfinishedWords(unfinished), http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_change_unfinished", unfinishedWords(unfinished))
 	case errors.As(err, &roleChanged):
-		refuse(w, http.StatusConflict, refusal{Error: "role_changed", Values: map[string]any{"name": roleChanged.Name},
-			Message: "The role of " + roleChanged.Name + " has changed. Nothing was saved."})
+		return http.StatusConflict, refusal{Error: "role_changed", Values: map[string]any{"name": roleChanged.Name},
+			Message: "The role of " + roleChanged.Name + " has changed. Nothing was saved."}, false
 	case errors.As(err, &librariesChanged):
-		refuse(w, http.StatusConflict, refusal{Error: "libraries_changed", Values: map[string]any{"name": librariesChanged.Name},
-			Message: "The libraries of " + librariesChanged.Name + " have changed. Nothing was saved."})
+		return http.StatusConflict, refusal{Error: "libraries_changed", Values: map[string]any{"name": librariesChanged.Name},
+			Message: "The libraries of " + librariesChanged.Name + " have changed. Nothing was saved."}, false
 	case errors.Is(err, errOtherAccount):
-		refuse(w, http.StatusConflict, refusal{Error: "account_changed",
-			Message: "This is another account than the one the change was meant for. Nothing was changed."})
+		return http.StatusConflict, refusal{Error: "account_changed",
+			Message: "This is another account than the one the change was meant for. Nothing was changed."}, false
 	case errors.Is(err, errNotGone):
-		http.Error(w, "Accounts cannot be deleted right now. Try again in a few minutes.", http.StatusServiceUnavailable)
+		return plain(http.StatusServiceUnavailable, "people_delete_unavailable", "Accounts cannot be deleted right now. Try again in a few minutes.")
 	case errors.Is(err, people.ErrBusy):
 		w.Header().Set("Retry-After", "10")
-		http.Error(w, "Another change of an account is still running. Try again in a moment.", http.StatusServiceUnavailable)
+		return plain(http.StatusServiceUnavailable, "people_busy", "Another change of an account is still running. Try again in a moment.")
 	case errors.Is(err, errLibrariesUnknown):
-		http.Error(w, "The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.", http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_libraries_unknown", "The catalog did not say which libraries it has, so nothing was changed. Try again in a moment.")
 	case errors.As(err, &notKept):
 		log.Printf("people: %v", err)
-		http.Error(w, fmt.Sprintf("Keycloak did not keep %s: the realm's user profile does not declare it yet, or another change came between. The realm Job declares it (see the RealmConfigured condition); then try again.",
-			strings.Join(notKept.Attributes, ", ")), http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_value_not_kept", fmt.Sprintf("Keycloak did not keep %s: the realm's user profile does not declare it yet, or another change came between. The realm Job declares it (see the RealmConfigured condition); then try again.",
+			strings.Join(notKept.Attributes, ", ")))
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, keycloak.ErrNotFound):
-		http.Error(w, "No such person.", http.StatusNotFound)
+		return plain(http.StatusNotFound, "person_not_found", "No such person.")
 	case errors.Is(err, people.ErrUsernameUsed):
-		http.Error(w, "That username is taken: choose another.", http.StatusConflict)
+		return plain(http.StatusConflict, "username_taken", "That username is taken: choose another.")
 	case errors.Is(err, people.ErrEmailUsed):
-		refuse(w, http.StatusConflict, refuseAddressTaken)
+		return http.StatusConflict, refuseAddressTaken, false
 	case errors.As(err, &kcInvalid) && kcInvalid.Field == "email":
 		// An address Keycloak's own check declines, such as one with a
 		// local part over 64 characters.
 		log.Printf("people: keycloak declined %s (%s)", kcInvalid.Field, kcInvalid.Code)
-		refuse(w, http.StatusBadRequest, refuseNotAnAddress)
+		return http.StatusBadRequest, refuseNotAnAddress, false
 	case errors.As(err, &refused):
-		http.Error(w, refused.Message, http.StatusConflict)
+		code, named := ruleCodes[refused.Rule]
+		if !named {
+			code = "people_change_not_allowed"
+		}
+		return plain(http.StatusConflict, code, refused.Message)
 	case errors.As(err, &inv):
-		badRequest(w, inv.Message)
+		return http.StatusBadRequest, valueRefusal(inv.Message, inv.Field), true
 	case errors.Is(err, people.ErrRatingNotKept):
 		log.Printf("people: %v", err)
-		http.Error(w, "Keycloak did not keep the rating cap: the realm's user profile does not declare max_rating yet. The realm Job declares it (see the RealmConfigured condition); then try again.",
-			http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_value_not_kept", "Keycloak did not keep the rating cap: the realm's user profile does not declare max_rating yet. The realm Job declares it (see the RealmConfigured condition); then try again.")
 	case errors.As(err, &kcInvalid):
 		log.Printf("people: keycloak declined %s (%s)", kcInvalid.Field, kcInvalid.Code)
-		badRequest(w, invalidWords(kcInvalid))
+		return http.StatusBadRequest, valueRefusal(invalidWords(kcInvalid), invalidFields[kcInvalid.Field]), true
 	case errors.Is(err, keycloak.ErrRefused):
 		log.Printf("people: %v", err)
-		http.Error(w, "Keycloak refused the People page's client: its secret, or the roles the realm Job gives it. See the RealmConfigured condition of the platform.",
-			http.StatusServiceUnavailable)
+		return plain(http.StatusServiceUnavailable, "people_client_refused", "Keycloak refused the People page's client: its secret, or the roles the realm Job gives it. See the RealmConfigured condition of the platform.")
 	case errors.Is(err, keycloak.ErrUnreachable):
 		log.Printf("people: %v", err)
-		http.Error(w, "Keycloak did not answer. Try again in a moment.", http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_provider_unanswered", "Keycloak did not answer. Try again in a moment.")
 	case errors.As(err, &kcFailed):
 		log.Printf("people: %v", err)
-		http.Error(w, fmt.Sprintf("Keycloak refused the change (HTTP %d).", kcFailed.Status), http.StatusBadGateway)
+		return plain(http.StatusBadGateway, "people_provider_failed", fmt.Sprintf("Keycloak refused the change (HTTP %d).", kcFailed.Status))
 	default:
 		log.Printf("people: %v", err)
-		http.Error(w, "The change failed; the log of portal-api says why.", http.StatusInternalServerError)
+		return plain(http.StatusInternalServerError, "people_change_failed", "The change failed; the log of portal-api says why.")
 	}
 }
 
