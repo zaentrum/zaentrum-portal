@@ -43,12 +43,13 @@ export const settingsRoute = spaceAddress(SETTINGS_SPACE);
 // accountPageOf is the address of the account page of the person's identity
 // provider, where they see their devices and change how they sign in: the
 // `accountUrl` of GET /api/config (P.C15). Empty where the answer names none,
-// or something that is no web address.
+// something that is no web address, or one with a user or a password in it.
 export function accountPageOf(config: unknown): string {
   const address = text((config as { accountUrl?: unknown } | null | undefined)?.accountUrl);
   if (!/^https?:\/\//i.test(address)) return '';
   try {
-    new URL(address);
+    const { username, password } = new URL(address);
+    if (username || password) return '';
   } catch {
     return '';
   }

@@ -167,6 +167,20 @@ test('P.C15 the account page is the web address /api/config names, and nothing e
   }
 });
 
+test('P.C15 an account address with a user or a password in it is none', () => {
+  for (const accountUrl of [
+    'https://user:secret@id.example.org/account/',
+    'https://user@id.example.org/account/',
+    'https://:secret@id.example.org/account/',
+    // What reads as one host and leads to another.
+    'https://id.example.org@other.example.net/account/',
+  ]) {
+    assert.equal(accountPageOf({ accountUrl }), '', accountUrl);
+  }
+  // An @ further on is part of the address.
+  assert.equal(accountPageOf({ accountUrl: 'https://id.example.org/account/?as=a@example.org' }), 'https://id.example.org/account/?as=a@example.org');
+});
+
 test('P.C15 the user menu holds sign-in and security for everyone, between settings and sign out, where there is an account page', (t) => {
   const page = 'https://id.example.org/realms/media/account/';
   const opened: string[] = [];
