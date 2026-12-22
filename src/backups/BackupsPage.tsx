@@ -66,11 +66,41 @@ async function signInAnswers(): Promise<boolean> {
   }
 }
 
+// How long after the region is there it gets its words.
+const SAY_AFTER_MS = 100;
+
 // BackupsPage is the backups page (R.C15), for admins: what there is, the
 // warnings, a backup now, the settings, a reading of the claim, the sets with
 // restore, and the last restore. While a restore runs the page is the
 // restoring page.
 export function BackupsPage() {
+  const restoring = useSyncExternalStore(onFollowing, following);
+  const w = words.restoring;
+  return (
+    <>
+      <Said text={!restoring ? '' : restoring.ended ? w.ended : `${w.down} ${w.keep}`} />
+      <Backups />
+    </>
+  );
+}
+
+// What a screen reader is told of the restoring page: a region that is there
+// before it has anything to say, as what changes in one is read, and not what
+// arrives with its words.
+function Said({ text }: { text: string }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSaid(text), SAY_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return (
+    <p className="nc-sr-only bkp__said" role="status">
+      {said}
+    </p>
+  );
+}
+
+function Backups() {
   const api = usePortalApi();
   const [answer, setAnswer] = useState<BackupsAnswer | null>(null);
   const [loadProblem, setLoadProblem] = useState<Problem | null>(null);
@@ -692,6 +722,14 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
   const done = useRef({ onEnded, onRefused, signIn, signInError: auth.error });
   done.current = { onEnded, onRefused, signIn, signInError: auth.error };
 
+  // The page that was there, with what had the focus, is gone: the heading
+  // takes it, and sign in once the restore has ended.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    (restore.ended ? button.current : heading.current)?.focus();
+  }, [restore.ended]);
+
   // Left once it is over: nothing of it is followed any more.
   useEffect(() => {
     if (restore.ended) return () => stopFollowing();
@@ -735,9 +773,9 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
     return (
       <div className="bkp bkp--restoring">
         <Heading level={1}>{words.title}</Heading>
-        <p role="status">{w.ended}</p>
+        <p>{w.ended}</p>
         {signInFailed && <Banner state="error">{problemOf(new TypeError()).message}</Banner>}
-        <Button variant="primary" loading={auth.activeNavigator === 'signinRedirect'} onClick={signIn}>
+        <Button ref={button} variant="primary" loading={auth.activeNavigator === 'signinRedirect'} onClick={signIn}>
           {words.buttons.signIn}
         </Button>
       </div>
@@ -745,7 +783,9 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
   }
   return (
     <div className="bkp bkp--restoring">
-      <Heading level={1}>{w.title}</Heading>
+      <Heading ref={heading} level={1} tabIndex={-1}>
+        {w.title}
+      </Heading>
       <p>{w.down}</p>
       <p>{w.keep}</p>
       <Spinner />
