@@ -6,7 +6,7 @@
 // (H.C9): only the people the space is for see it, and the portal checks no
 // console's state. The home page draws them, and the search finds them.
 import type { LucideIcon } from 'lucide-react';
-import { Boxes, Database, DatabaseBackup, HardDrive, LifeBuoy, Mail, Radio, ScrollText, Settings, Users } from 'lucide-react';
+import { Bell, Boxes, Database, DatabaseBackup, HardDrive, LifeBuoy, Mail, Radio, ScrollText, Settings, Users } from 'lucide-react';
 
 export interface OwnTile {
   key: string;
@@ -22,6 +22,7 @@ export const SETTINGS_TILES: readonly OwnTile[] = [
   { key: 'people', title: 'people', description: 'Accounts, invites and rating caps', icon: Users, route: '/people' },
   { key: 'operator', title: 'operator', description: 'Instances, scaling and updates', icon: Boxes, route: '/operator' },
   { key: 'mail', title: 'mail', description: 'Mail server, and what is sent', icon: Mail, route: '/mail' },
+  { key: 'alerts', title: 'alerts', description: 'What is watched, and what is wrong', icon: Bell, route: '/alerts' },
   { key: 'backups', title: 'backups', description: 'Backups of the databases, and restoring', icon: DatabaseBackup, route: '/backups' },
   { key: 'storage', title: 'storage', description: 'Volumes, and what takes the room', icon: HardDrive, route: '/storage' },
   { key: 'logs', title: 'logs', description: "Every container's logs, redacted", icon: ScrollText, route: '/logs' },

@@ -33,7 +33,7 @@ func spaceKeysOf(lp model.Launchpad) []string {
 }
 
 // H.C4: the launchpad answers an admin the settings space, last, with the
-// consoles in the specification's order (mail, backups and storage after operator,
+// consoles in the specification's order (mail, alerts, backups and storage after operator,
 // H.C19), each opened inside the portal, with no badge and no status.
 func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 	e := audienceEnv(t)
@@ -50,6 +50,7 @@ func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 		{"people", "Accounts, invites and rating caps", "/portal/people"},
 		{"operator", "Instances, scaling and updates", "/portal/operator"},
 		{"mail", "Mail server, and what is sent", "/portal/mail"},
+		{"alerts", "What is watched, and what is wrong", "/portal/alerts"},
 		{"backups", "Backups of the databases, and restoring", "/portal/backups"},
 		{"storage", "Volumes, and what takes the room", "/portal/storage"},
 		{"logs", "Every container's logs, redacted", "/portal/logs"},
@@ -99,7 +100,7 @@ func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
 		t.Fatalf("an admin's spaces are %v, want one settings, last", got)
 	}
 	tiles := lp.Spaces[2].Tiles
-	if len(tiles) != 11 || tiles[10].Key != "chino.settings" || tiles[0].Title != "registry" {
+	if len(tiles) != 12 || tiles[11].Key != "chino.settings" || tiles[0].Title != "registry" {
 		t.Errorf("settings' tiles are %+v, want the consoles and then the registry's", tiles)
 	}
 	if got := tileKeysOf(launchpadOf(t, e, viewerPortal)); !slices.Contains(got, "settings/chino.settings") {

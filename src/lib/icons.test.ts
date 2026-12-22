@@ -31,6 +31,7 @@ test('a known name draws its own icon', () => {
   assert.equal(drawn('layout-grid'), 'LayoutGrid');
   assert.equal(drawn('scroll-text'), 'ScrollText');
   assert.equal(drawn('mail'), 'Mail');
+  assert.equal(drawn('bell'), 'Bell');
   assert.equal(drawn('hard-drive'), 'HardDrive');
   assert.equal(drawn('puzzle'), 'Puzzle');
   // A product's mark is no puzzle, and each is its own.

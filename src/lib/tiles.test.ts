@@ -60,7 +60,7 @@ test('H.C9 the settings space’s tiles, which the portal draws itself, have no 
   // The consoles, each a tile with its name.
   assert.deepEqual(
     SETTINGS_TILES.map((tile) => tile.title),
-    ['registry', 'people', 'operator', 'mail', 'backups', 'storage', 'logs', 'events', 'database', 'export'],
+    ['registry', 'people', 'operator', 'mail', 'alerts', 'backups', 'storage', 'logs', 'events', 'database', 'export'],
   );
   for (const tile of SETTINGS_TILES) {
     // No “admin”: only the people a tile is for see it. No square: the
@@ -110,6 +110,7 @@ test('H.C7 the settings space’s tiles have the names and descriptions of the s
     { name: 'people', description: 'Accounts, invites and rating caps', route: '/people' },
     { name: 'operator', description: 'Instances, scaling and updates', route: '/operator' },
     { name: 'mail', description: 'Mail server, and what is sent', route: '/mail' },
+    { name: 'alerts', description: 'What is watched, and what is wrong', route: '/alerts' },
     { name: 'backups', description: 'Backups of the databases, and restoring', route: '/backups' },
     { name: 'storage', description: 'Volumes, and what takes the room', route: '/storage' },
     { name: 'logs', description: "Every container's logs, redacted", route: '/logs' },
@@ -129,7 +130,7 @@ test('H.C7 the settings space’s tiles have the names and descriptions of the s
 });
 
 test('H.C7 a tile shows its name as it is written, and the top bar writes the same name for the open console', () => {
-  assert.equal(own.length, 10);
+  assert.equal(own.length, 11);
   for (const { name, description, route } of own) {
     // What the design system's Tile draws: the name and the description as
     // they are given.

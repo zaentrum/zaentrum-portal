@@ -19,13 +19,14 @@ const settingsRefusal = "settings is the portal's own space. Choose another key.
 
 // settingsTiles are the consoles, in the specification's order and words: a
 // name as the tile shows it, in lowercase, and a description in sentence
-// case. None has a badge or a status (H.C9). mail, backups and storage stand after
-// operator (H.C19).
+// case. None has a badge or a status (H.C9). mail, alerts, backups and storage
+// stand after operator (H.C19).
 var settingsTiles = []model.LaunchTile{
 	{Key: "settings.registry", Title: "registry", Description: "Apps, spaces, tiles and addons", Icon: "settings", Href: "/portal/settings"},
 	{Key: "settings.people", Title: "people", Description: "Accounts, invites and rating caps", Icon: "users", Href: "/portal/people"},
 	{Key: "settings.operator", Title: "operator", Description: "Instances, scaling and updates", Icon: "boxes", Href: "/portal/operator"},
 	{Key: "settings.mail", Title: "mail", Description: "Mail server, and what is sent", Icon: "mail", Href: "/portal/mail"},
+	{Key: "settings.alerts", Title: "alerts", Description: "What is watched, and what is wrong", Icon: "bell", Href: "/portal/alerts"},
 	{Key: "settings.backups", Title: "backups", Description: "Backups of the databases, and restoring", Icon: "database-backup", Href: "/portal/backups"},
 	{Key: "settings.storage", Title: "storage", Description: "Volumes, and what takes the room", Icon: "hard-drive", Href: "/portal/storage"},
 	{Key: "settings.logs", Title: "logs", Description: "Every container's logs, redacted", Icon: "scroll-text", Href: "/portal/logs"},
