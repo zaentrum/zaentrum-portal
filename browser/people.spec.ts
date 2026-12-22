@@ -1288,6 +1288,59 @@ test('P.C3 a save from a page read before the person stopped being an admin take
   expect(await personNow(request, mock, eli)).toMatchObject({ role: 'user', maxRating: 6, displayName: 'Eli King' });
 });
 
+// Dora, a user with a cap, whose promotion from this page stops part way: the
+// page keeps the role admin as something still to send.
+async function promotionStops(page: Page, request: APIRequestContext, mock: string) {
+  const id = await add(request, mock, 'dora', 'Dora', { maxRating: 12 });
+  await page.goto(`${at(id)}&change=stops`);
+  await field(page, 'Role').selectOption('admin');
+  await save(page).click();
+  await expect(page.locator('.ppl-head__facts')).toContainText('admin');
+  await expect(unsaved(page)).toBeVisible();
+  return id;
+}
+
+test('P.C3 a role left to send by a change that stopped part way is not sent once the person has another', async ({ page, request, mock }) => {
+  const id = await promotionStops(page, request, mock);
+  // Elsewhere: made a user again.
+  await request.patch(`${mock}/api/portal/people/${id}`, { data: { role: 'user' } });
+  const sent = patches(page);
+  await nameOf(page).fill('Dora King');
+  await save(page).click();
+  await expect(panelAlert(page)).toContainText('The role of Dora has changed. Nothing was saved.');
+  await expect(field(page, 'Role')).toHaveValue('user');
+  await expect(nameOf(page)).toHaveValue('Dora King');
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  expect(sent).toEqual([{ displayName: 'Dora King', maxRating: null, ifRole: 'admin' }, { displayName: 'Dora King' }]);
+  expect(await personNow(request, mock, id)).toMatchObject({ role: 'user', maxRating: 12, displayName: 'Dora King' });
+});
+
+test('P.C3 that role is let go too where a later read of the list overtakes the one after the refusal', async ({ page, request, mock }) => {
+  const id = await promotionStops(page, request, mock);
+  await request.patch(`${mock}/api/portal/people/${id}`, { data: { role: 'user' } });
+  // The first read from here on is held on its way back.
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let reads = 0;
+  await page.route('**/api/portal/people', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const first = reads++ === 0;
+    const response = await route.fetch();
+    if (first) await held;
+    return route.fulfill({ response });
+  });
+  await save(page).click();
+  await expect(panelAlert(page)).toContainText('has changed');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(page.locator('.ppl-head__facts')).toContainText('user');
+  release();
+  await expect(field(page, 'Role')).toHaveValue('user');
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
 test('P.C3 while a demotion is being saved, the rights tab takes nothing off', async ({ page, request, mock }) => {
   const id = await stoppedPromotion(request, mock, 'dora', 'Dora', { maxRating: 12 });
   const sent = patches(page);

@@ -283,6 +283,9 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
   const now = () => formsOf(who, p.id)[name] as FormState<D>;
   const set = (change: Partial<FormState<D>>, person?: Person) =>
     setForms(who, p.id, { ...(person ? { person } : {}), [name]: { ...now(), ...change } });
+  // The person as the page shows them now, for what runs after a save.
+  const latest = useRef(p);
+  latest.current = p;
   // The draft beside what is kept: its differences and, while a save is under
   // way, what that carries, so that typing it back counts as a change.
   const beside = (person: Person, draft: Partial<D>, sent: Partial<D> | null) => {
@@ -326,8 +329,12 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
       } catch (e) {
         set({ error: errorText(e) });
         // A change may have stopped part way: show what stands now.
-        const stands = (await reload())?.people.find((o) => o.id === p.id) ?? p;
-        set({ ...beside(stands, now().draft, null), sent: null }, stands);
+        const stands = (await reload())?.people.find((o) => o.id === p.id) ?? latest.current;
+        // A role left to send was chosen for the one they had. Where they have
+        // another by now, and not the chosen one, it is let go.
+        const draft: Partial<D> & Partial<AccountDraft> = { ...now().draft };
+        if (stands.role !== p.role && draft.role !== stands.role) delete draft.role;
+        set({ ...beside(stands, draft, null), sent: null }, stands);
       }
     },
   };
