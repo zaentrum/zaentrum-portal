@@ -385,7 +385,8 @@ test.describe('R.C15 the restoring page', () => {
     await page.clock.install();
     const doc = await documentOf(request, mock);
     const state = await platform(page);
-    let signIn = 503;
+    // The sign-in service answers: portal-api alone is away.
+    let signIn = 200;
     await page.route(DISCOVERY, (route) => route.fulfill({ status: signIn, json: {} }));
     await open(page);
     await restore(page);
@@ -405,6 +406,7 @@ test.describe('R.C15 the restoring page', () => {
     }
 
     // portal-api answers again, but signing in would lead nowhere yet.
+    signIn = 503;
     state.stands = unsigned;
     await tick(page, state);
     await tick(page, state);
