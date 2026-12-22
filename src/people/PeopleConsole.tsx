@@ -53,10 +53,11 @@ export function PeopleConsole() {
   }, [id]);
 
   // What was typed for someone who is gone, or by someone else, is let go, and
-  // so is a link that waited for them.
+  // so is a link that waited for them. Only a list the portal keeps says who is
+  // there: any other comes empty.
   const who = useAuth().user?.profile.sub ?? '';
   useEffect(() => {
-    if (data.doc) forget(who, data.doc.people.map((p) => p.id));
+    if (data.doc?.mode === 'bundled') forget(who, data.doc.people.map((p) => p.id));
   }, [who, data.doc]);
 
   // Another user signed in without a reload: the console's dialogs were the

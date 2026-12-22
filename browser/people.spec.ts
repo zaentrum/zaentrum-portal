@@ -1527,6 +1527,34 @@ test('P.C3 a link that waits for a person just added stays, though the list has 
   await expect(dialog(page).getByRole('textbox', { name: 'invite link for Nora' })).toBeVisible();
 });
 
+// A list that could not be read is empty, and says nothing of who is gone.
+test('P.C3 a link that waits stays while the list is unavailable', async ({ page, request, mock }) => {
+  await add(request, mock, 'gus', 'Gus');
+  await page.goto(console_);
+  await openRow(page, 'Gus');
+  const linkIn = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await go(page, -1);
+  await linkIn();
+  await expect.poll(() => reloadAsks(page), 'waiting').toBe(true);
+
+  const note = 'The People page is not set up.';
+  await page.route('**/api/portal/people', (route) =>
+    route.fulfill({ json: { mode: 'unavailable', note, people: [], libraries: null, deletesData: false, inviteDays: 7 } }),
+  );
+  await openRow(page, 'Mia');
+  await views(page).click();
+  await expect(page.getByText(note)).toBeVisible();
+  expect(await reloadAsks(page), 'still waiting').toBe(true);
+
+  await page.unroute('**/api/portal/people');
+  await home(page).click();
+  await go(page, -1);
+  await openRow(page, 'Gus');
+  await expect(dialog(page).getByRole('textbox', { name: 'invite link for Gus' })).toBeVisible();
+});
+
 const signInAs = (page: Page, sub: string) =>
   page.evaluate((who) => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs(who), sub);
 
