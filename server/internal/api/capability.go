@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -175,6 +176,10 @@ type platformService struct {
 	// address is where its descriptor is read, in the cluster; empty for
 	// portal-api itself, whose descriptor is in its code.
 	address string
+	// within bounds the reading of its descriptor, both paths of it together,
+	// for a service whose bound is shorter than a platform service's; 0 for
+	// none of its own.
+	within time.Duration
 }
 
 const (
@@ -182,7 +187,32 @@ const (
 	portalServiceBase  = "/api/portal"
 	catalogServiceName = "catalog"
 	catalogServiceBase = "/api/manage"
+	chinoServiceName   = "chino"
+	// chino-api answers everything under /api that neither of the other two
+	// takes, on the instance's own origin in either routing mode.
+	chinoServiceBase = "/api"
 )
+
+// chinosOwn reports whether a path declared under chino-api's base reaches
+// chino-api. The other platform services' bases lie under it — /api/portal and
+// /api/manage — and the router in front of the platform takes the longer one.
+// So the first segment of such a path is neither of theirs, and is written
+// out: a placeholder there could be filled with either.
+func chinosOwn(p string) bool {
+	path, _, _ := strings.Cut(p, "?")
+	decoded, err := decodePath(path)
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.TrimPrefix(decoded, "/"), "/")
+	name, _, _ := strings.Cut(first, ";")
+	for _, base := range []string{portalServiceBase, catalogServiceBase} {
+		if name == strings.TrimPrefix(base, chinoServiceBase+"/") {
+			return false
+		}
+	}
+	return !strings.ContainsAny(first, "{}")
+}
 
 // ownDescriptor is what portal-api declares for itself, as `portal`. The
 // commands of the registry, people, mail, alerts, backups and storage are
@@ -213,7 +243,7 @@ var (
 		"addon": true, "platform": true, "setup": true, "debug": true, "version": true, "help": true,
 	}
 	reservedV2 = map[string]bool{
-		portalServiceName: true, catalogServiceName: true, "backup": true, "machine": true,
+		portalServiceName: true, catalogServiceName: true, chinoServiceName: true, "backup": true, "machine": true,
 	}
 )
 
@@ -514,6 +544,9 @@ type commandParts struct {
 	output  *capOutput
 	wait    *capWait
 	page    capPage
+	// paths are every path the command declares: its own and, for one of
+	// version 2, those of its plan, its wait and its stream.
+	paths []string
 	// secret are the command's secret inputs, by name.
 	secret map[string]bool
 }
@@ -773,6 +806,20 @@ func (d *Descriptor) breaks(platform *platformService) string {
 			}
 		}
 	}
+	if platform != nil && platform.name == chinoServiceName {
+		for i := range d.Commands {
+			for _, p := range parts[i].paths {
+				if !chinosOwn(p) {
+					return fmt.Sprintf("its command %q declares the path %q, which is not held to chino-api: its first segment is another platform service's, or is not written out", d.Commands[i].Name, p)
+				}
+			}
+		}
+		for _, c := range d.Checks {
+			if !chinosOwn(c.Path) {
+				return fmt.Sprintf("its check %q declares the path %q, which is not held to chino-api: its first segment is another platform service's, or is not written out", c.Name, c.Path)
+			}
+		}
+	}
 	for _, c := range d.Checks {
 		if err := capabilityPath(c.Path); err != nil {
 			return fmt.Sprintf("its check %q declares the path %q, which breaks the rule of a path: %v", c.Name, c.Path, err)
@@ -806,6 +853,7 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 	if why := badPath("", c.Path); why != "" {
 		return parts, why
 	}
+	parts.paths = []string{c.Path}
 	if !v2 {
 		return parts, ""
 	}
@@ -825,17 +873,18 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 	confirm, output, wait := parts.confirm, parts.output, parts.wait
 
 	// Every path the command declares, for the inputs that must stay out of
-	// them.
+	// them; a read that is a GraphQL query names none.
 	paths := []string{c.Path}
-	if confirm != nil && confirm.Plan != nil {
+	if confirm != nil && confirm.Plan != nil && confirm.Plan.Path != "" {
 		paths = append(paths, confirm.Plan.Path)
 	}
-	if wait != nil && wait.Read != nil {
+	if wait != nil && wait.Read != nil && wait.Read.Path != "" {
 		paths = append(paths, wait.Read.Path)
 	}
 	if output != nil && output.Follow != nil {
 		paths = append(paths, output.Follow.Stream)
 	}
+	parts.paths = paths
 
 	// The inputs.
 	paged := map[string]bool{parts.page.Size: true, parts.page.Offset: true, parts.page.Cursor: true}

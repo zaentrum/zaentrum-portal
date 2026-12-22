@@ -28,8 +28,9 @@ import (
 // a descriptor's:
 //
 //   - the platform's own services, which portal-api knows in its code: itself,
-//     `portal`, and katalog-manager, `catalog`. These alone are marked
-//     `platform` and reached at a base on the instance's own origin;
+//     `portal`, katalog-manager, `catalog`, and chino-api, `chino`, where the
+//     platform gives its address. These alone are marked `platform` and
+//     reached at a base on the instance's own origin;
 //   - the apps of the registry that are switched on and carry a proxy
 //     address. Each such address is read once, and what it serves is tied to
 //     an app at that address: its commands go through that app's proxy and no
@@ -68,6 +69,10 @@ var (
 	// as its commands are the platform's own.
 	addonReadTimeout    = 2 * time.Second
 	platformReadTimeout = 4 * time.Second
+	// chinoReadTimeout bounds the reading of chino-api's descriptor, both of
+	// its paths together: no longer than an addon's read, so that a chino-api
+	// that does not answer costs a reading no more than such an addon does.
+	chinoReadTimeout = 2 * time.Second
 	// discoveryBuildTimeout bounds one reading of the whole instance. It is
 	// below the ten seconds a CLI waits for discovery, so that a reading ends
 	// with what it has while the CLI that asked for it still listens.
@@ -475,14 +480,21 @@ func readAddresses(u *url.URL) (address, root string) {
 // false where the registry could not be read: the addons are then missing
 // from the reading, not gone.
 func (a *API) capabilitySources(ctx context.Context, notes *discoveryNotes) (out []capabilitySource, listed bool) {
-	// The platform's own services, each where portal-api reaches it.
-	if raw := strings.TrimSpace(a.cfg.KatalogManagerURL); raw != "" {
-		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+	// The platform's own services, each where portal-api reaches it: its
+	// address is the platform's to give, and a service without one is none
+	// portal-api knows of.
+	for _, p := range []struct {
+		at      string
+		service platformService
+	}{
+		{a.cfg.KatalogManagerURL, platformService{name: catalogServiceName, base: catalogServiceBase}},
+		{a.cfg.ChinoAPIURL, platformService{name: chinoServiceName, base: chinoServiceBase, within: chinoReadTimeout}},
+	} {
+		if u, err := url.Parse(strings.TrimSpace(p.at)); err == nil && u.Host != "" {
 			address, root := readAddresses(u)
-			out = append(out, capabilitySource{
-				address: address, root: root,
-				platform: &platformService{name: catalogServiceName, base: catalogServiceBase, address: address},
-			})
+			service := p.service
+			service.address = address
+			out = append(out, capabilitySource{address: address, root: root, platform: &service})
 		}
 	}
 
@@ -700,6 +712,25 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 		return &http.Client{Timeout: addonReadTimeout, CheckRedirect: noRedirects}, addonDescriptorLimit
 	}
 
+	// A platform service with a bound of its own has it for all its reads
+	// together, whatever paths they are.
+	bounded := map[string]context.Context{}
+	for _, src := range sources {
+		if p := src.platform; p != nil && p.within > 0 {
+			limited, cancel := context.WithTimeout(ctx, p.within)
+			defer cancel()
+			bounded[p.name] = limited
+		}
+	}
+	under := func(src capabilitySource) context.Context {
+		if src.platform != nil {
+			if limited, ok := bounded[src.platform.name]; ok {
+				return limited
+			}
+		}
+		return ctx
+	}
+
 	// Every address, for its own descriptor.
 	type reading struct {
 		d       Descriptor
@@ -715,7 +746,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 			r := &readings[i]
 			defer recovered(&r.err)
 			c, limit := client(src)
-			r.d, r.version, r.err = readAtAddress(ctx, c, src.address+wellKnownCapabilityV2, src.address+wellKnownCapability, limit)
+			r.d, r.version, r.err = readAtAddress(under(src), c, src.address+wellKnownCapabilityV2, src.address+wellKnownCapability, limit)
 		}(i, src)
 	}
 	wg.Wait()
@@ -773,7 +804,7 @@ func readDescriptors(ctx context.Context, sources []capabilitySource, notes *dis
 			func() {
 				defer recovered(&err)
 				c, limit := client(src)
-				d, version, err = readAtOrigin(ctx, c, src.root, limit)
+				d, version, err = readAtOrigin(under(src), c, src.root, limit)
 			}()
 			file(src, src.root, d, version, err)
 		}(group)

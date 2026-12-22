@@ -115,7 +115,10 @@ type Config struct {
 	// person's account (DELETE /api/portal/me, after it deleted their data),
 	// and what portal-api shows chino-api to delete the data of someone an
 	// admin deletes (at ChinoAPIURL). Empty: no account deletion from the
-	// apps, and an admin's delete leaves chino's data of the person.
+	// apps, and an admin's delete leaves chino's data of the person. CLI
+	// discovery reads chino-api's capability descriptor at ChinoAPIURL too,
+	// without the token and without a sign-in; empty, it offers none of
+	// chino's commands.
 	AccountDeletionToken string // PORTAL_ACCOUNT_DELETION_TOKEN
 	ChinoAPIURL          string // PORTAL_CHINO_API_URL (e.g. http://chino-api)
 

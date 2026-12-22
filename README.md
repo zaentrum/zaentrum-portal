@@ -235,6 +235,13 @@ configuration: `PORTAL_PEOPLE_KEYCLOAK_URL` (in-cluster, e.g. `http://keycloak:8
 `PORTAL_ACCOUNT_DELETION_TOKEN`, `PORTAL_CHINO_API_URL`. the platform chart sets them with
 bundled identity.
 
+at `PORTAL_CHINO_API_URL` portal-api also reads chino-api's capability descriptor, without
+a token, and `zae` then has chino-api's commands as `zae chino`: `accounts gone` and
+`accounts gone delete`. without the address it offers none of them. `chino` is the
+platform service's name: an addon whose descriptor calls itself so is not installed, and
+one that is registered keeps its app and tiles while its commands are left out of what a
+`zae` of this version is answered.
+
 ## notices
 
 an addon can tell one person something — "your title is ready" — and every client that
