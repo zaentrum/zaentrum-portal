@@ -130,8 +130,21 @@ or `cluster_unexpected_answer` with the cluster's words in `detail`.
 | `role_changed` | 409 | `PATCH` | the person has another role than `ifRole`; nothing is written |
 | `libraries_changed` | 409 | `PATCH` | the person has another list than `ifLibraries`; nothing is written |
 
-a refusal with a code is as the mail routes' are; the people routes' other refusals are
-their sentence as plain text.
+a refusal with a code is as the mail routes' are. the people routes' other refusals are
+their sentence as plain text, except on `PATCH`, which answers them with a code too, for
+`zae portal people set`; a body that is no JSON, or holds a member `PATCH` does not know,
+stays `invalid json: …` as text.
+
+| code, `PATCH` | status | the case |
+|---|---|---|
+| `people_value_invalid` | 400 | a value that is not taken; `values.field` names the member of the body that holds it, where one does |
+| `people_nothing_to_change` | 400 | the body names no value |
+| `person_not_found` | 404 | no such person |
+| `people_last_admin`, `people_own_account`, `people_provider_admin`, `people_change_not_allowed` | 409 | a rule: the last admin; one's own role or switch; an administrator of the identity provider; an admin role held through a group |
+| `people_external`, `people_not_set_up` | 409, 503 | people live in an identity provider; the people client has no secret |
+| `people_busy`, `people_client_refused` | 503 | another change still runs; the identity provider refuses the people client |
+| `people_libraries_unknown`, `people_value_not_kept`, `people_change_unfinished`, `people_provider_unanswered`, `people_provider_failed` | 502 | the catalog or the identity provider did not do its part |
+| `people_change_failed` | 500 | anything else; the log says why |
 
 **invites.** a token is 32 random bytes (base64url); portal-api stores only its SHA-256
 (migration 014), with whose account it is for, who made it, until when it holds (7 days,
@@ -429,6 +442,10 @@ from a terminal the routes are `zae portal mail`, `mail set` (which calls `PATCH
 `mail test <address>` and `mail remove`: portal-api declares them in its capability
 descriptor (`server/internal/api/mailcommands.go`).
 
+a refusal of one of the server, the port, the encryption, the sender, the sender's name or
+the further addresses names it in `values.field` (`host`, `port`, `encryption`, `from`,
+`fromName`, `alertsTo`), of `PUT` and `PATCH`.
+
 | code | status | route | the case |
 |---|---|---|---|
 | `mail_server_missing` | 400 | `PUT` | no server |
@@ -567,9 +584,9 @@ command and is not declared.
 
 | code | status | route | the case |
 |---|---|---|---|
-| `backups_schedule_invalid` | 400 | `PATCH` | a schedule the cluster would not take: neither five cron fields nor one of its words, such as `@daily` |
-| `backups_retention_invalid` | 400 | `PATCH` | no whole number from 1 to 365 |
-| `backups_claim_invalid` | 400 | `PATCH` | a name no claim can have; whether there is one of that name is not checked |
+| `backups_schedule_invalid` | 400 | `PATCH` | a schedule the cluster would not take: neither five cron fields nor one of its words, such as `@daily`; `values.field` is `schedule` |
+| `backups_retention_invalid` | 400 | `PATCH` | no whole number from 1 to 365; `values.field` is `retention` |
+| `backups_claim_invalid` | 400 | `PATCH` | a name no claim can have; whether there is one of that name is not checked; `values.field` is `claimName` |
 | `backups_value_invalid` | 400 | `PATCH`, restore | `enabled` or `anyVersion` that is not true or false, or `lastRestore` that is no text, in `values.field` |
 | `backups_off`, `backups_no_volume` | 409 | `POST` | backups are off; the databases are not on a volume of their own |
 | `backups_running`, `backups_waiting` | 409 | `POST` | a backup runs; one asked for has no answer yet |
