@@ -113,20 +113,10 @@
 .ppl-table .ppl-name {
   min-width: min(11rem, 22vw);
 }
-/* The filter bar's search and selects are no wider than the console, where a
-   large text makes their least widths more than a small phone has. */
+/* The search keeps the width its placeholder takes: beside the filters button,
+   at a large text, it would be cut. */
 .ppl .nc-filterbar__search {
   min-width: min(11.25rem, 100%);
-}
-.ppl .nc-filterbar__facets,
-.ppl .nc-filterbar__facet {
-  flex-wrap: wrap;
-  min-width: 0;
-  max-width: 100%;
-}
-.ppl .nc-filterbar__facet .nc-select {
-  min-width: min(8rem, 100%);
-  max-width: 100%;
 }
 
 /* A hint wraps, and takes no room while it is hidden. */
