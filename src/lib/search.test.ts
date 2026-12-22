@@ -63,7 +63,8 @@ test('H.C11 the search finds every space’s matching tiles, in the bar’s orde
     ['manage', ['catalog', 'catalog admin']],
     ['settings', ['logs']],
   ]);
-  assert.deepEqual(names(found(admin, 'backup')), []);
+  assert.deepEqual(names(found(admin, 'restoring')), [['settings', ['backups']]]);
+  assert.deepEqual(names(found(admin, 'printer')), []);
   // Someone who is not an admin has no settings space, so nothing of it is found.
   const viewer = spacesOf({ spaces: [apps, manage] }, false);
   assert.deepEqual(names(found(viewer, 'log')), [['manage', ['catalog', 'catalog admin']]]);

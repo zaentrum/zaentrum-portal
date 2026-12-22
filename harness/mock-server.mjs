@@ -4,6 +4,7 @@
 // declares, and one deliberately unclaimed workload so every group renders.
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { serveBackups } from './mock-backups.mjs';
 
 const platform = [
   'analyzer','chino-api','chino-stream','chino-web','katalog-api','katalog-ingest',
@@ -1181,6 +1182,7 @@ const SETTINGS_TILES = [
   ['people', 'Accounts, invites and rating caps', 'users', '/portal/people'],
   ['operator', 'Instances, scaling and updates', 'boxes', '/portal/operator'],
   ['mail', 'Mail server, and what is sent', 'mail', '/portal/mail'],
+  ['backups', 'Backups of the databases, and restoring', 'database-backup', '/portal/backups'],
   ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
   ['events', 'The event bus and a live tail', 'radio', '/portal/events'],
   ['database', 'Chosen tables, read-only', 'database', '/portal/database'],
@@ -1213,6 +1215,7 @@ createServer(async (req, res) => {
   if (await servePeople(req, res, pathname)) return;
   if (await serveMail(req, res, pathname)) return;
   if (serveNotices(req, res, pathname)) return;
+  if (await serveBackups(req, res, pathname)) return;
   if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(req));
   if (pathname === '/api/portal/me') {
     const roles = rolesOf(req);

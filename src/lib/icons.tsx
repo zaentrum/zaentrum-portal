@@ -23,6 +23,7 @@ import {
   Radio,
   LifeBuoy,
   Mail,
+  DatabaseBackup,
 } from 'lucide-react';
 import { CGlyph, TGlyph, MGlyph, ZGlyph } from '../glyphs';
 
@@ -55,7 +56,7 @@ const MAP: Record<string, LucideIcon> = {
 
 // The icons of the settings space's tiles the server answers (H.C4), which
 // the registry console's picker doesn't offer.
-const SERVED: Record<string, LucideIcon> = { mail: Mail, 'scroll-text': ScrollText, radio: Radio, 'life-buoy': LifeBuoy };
+const SERVED: Record<string, LucideIcon> = { mail: Mail, 'database-backup': DatabaseBackup, 'scroll-text': ScrollText, radio: Radio, 'life-buoy': LifeBuoy };
 
 // resolveIcon turns a stored icon name into a renderable icon component. Any
 // name the portal doesn't know, or none, is the puzzle, the icon of an

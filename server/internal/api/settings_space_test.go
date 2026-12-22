@@ -33,8 +33,8 @@ func spaceKeysOf(lp model.Launchpad) []string {
 }
 
 // H.C4: the launchpad answers an admin the settings space, last, with the
-// consoles in the specification's order (mail after operator, H.C19), each
-// opened inside the portal, with no badge and no status.
+// consoles in the specification's order (mail and backups after operator,
+// H.C19), each opened inside the portal, with no badge and no status.
 func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 	e := audienceEnv(t)
 	lp := launchpadOf(t, e, adminPortal)
@@ -50,6 +50,7 @@ func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 		{"people", "Accounts, invites and rating caps", "/portal/people"},
 		{"operator", "Instances, scaling and updates", "/portal/operator"},
 		{"mail", "Mail server, and what is sent", "/portal/mail"},
+		{"backups", "Backups of the databases, and restoring", "/portal/backups"},
 		{"logs", "Every container's logs, redacted", "/portal/logs"},
 		{"events", "The event bus and a live tail", "/portal/events"},
 		{"database", "Chosen tables, read-only", "/portal/database"},

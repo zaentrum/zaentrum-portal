@@ -353,12 +353,12 @@ test('H.C5 the home page has no greeting and no foot: the space’s title is the
 });
 
 // The settings space as portal-api answers it to an admin since H.C4: last,
-// with the seven consoles, then the tiles of a registry space keyed settings.
+// with the consoles, then the tiles of a registry space keyed settings.
 const served = (...joined: LaunchTile[]): LaunchSpace =>
   space(
     'settings',
     'settings',
-    ...['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export'].map((name) => ({ ...tile(`settings.${name}`, name), href: `/portal/${name === 'registry' ? 'settings' : name}` })),
+    ...['registry', 'people', 'operator', 'mail', 'backups', 'logs', 'events', 'database', 'export'].map((name) => ({ ...tile(`settings.${name}`, name), href: `/portal/${name === 'registry' ? 'settings' : name}` })),
     ...joined,
   );
 
@@ -367,9 +367,9 @@ test('H.C4 an answer that holds settings gives an admin that space as it comes, 
   assert.deepEqual(keys(spaces), ['apps', 'manage', 'settings']);
   const settings = spaces[2];
   assert.equal(settings.own, undefined);
-  assert.deepEqual(settings.tiles.map((t) => t.title), ['registry', 'people', 'operator', 'mail', 'logs', 'events', 'database', 'export']);
+  assert.deepEqual(settings.tiles.map((t) => t.title), ['registry', 'people', 'operator', 'mail', 'backups', 'logs', 'events', 'database', 'export']);
   assert.equal(settings.name, 'settings');
-  // A registry space keyed settings is joined by the server, after the seven.
+  // A registry space keyed settings is joined by the server, after the consoles.
   const withJoined = spacesOf({ spaces: [apps, served(tile('queue.open', 'queue'))] }, true);
   assert.deepEqual(withJoined[1].tiles.map((t) => t.title).slice(-1), ['queue']);
   assert.equal(withJoined.filter((s) => s.key === 'settings').length, 1);

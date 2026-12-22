@@ -1,0 +1,147 @@
+/* the backups page (R.C15): the design system's worklist. reads its tokens. */
+.bkp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4, 16px);
+  max-width: 60rem;
+}
+
+/* the summary: four fields, each a name and its value */
+.bkp__summary {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 24px;
+  inline-size: 100%;
+  font-family: var(--ff-mono);
+}
+.bkp__summary dt {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.bkp__summary dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+/* the worklist's line under its title is the summary, across the page */
+.bkp .nc-worklist__titles {
+  flex: 1 1 100%;
+}
+
+.bkp__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+.bkp__link {
+  font-family: var(--ff-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cloud-blue);
+  text-decoration: none;
+}
+.bkp__link:hover,
+.bkp__link:focus-visible {
+  text-decoration: underline;
+}
+
+/* the table stays a table on a phone, where the shell would let it scroll
+   sideways: the cells wrap instead */
+.bkp .bkp__table table {
+  display: table;
+  width: 100%;
+  white-space: normal;
+}
+.bkp__made {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bkp__under {
+  font-size: 12px;
+}
+
+.bkp__last {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: var(--s-4, 16px);
+  overflow-wrap: anywhere;
+}
+.bkp__last h2,
+.bkp__last p {
+  margin: 0;
+}
+.bkp__last .nc-strip {
+  align-self: stretch;
+}
+.bkp__last summary {
+  cursor: pointer;
+  font-family: var(--ff-mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.bkp__detail {
+  font-family: var(--ff-mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* the dialogs */
+.bkp__dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.bkp__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bkp__lines p {
+  margin: 0;
+}
+.bkp__refused {
+  margin-top: 14px;
+}
+
+/* restoring: the whole page */
+.bkp--restoring {
+  align-items: flex-start;
+}
+.bkp--restoring h1,
+.bkp--restoring p {
+  margin: 0;
+}
+
+/* loading: the page's shape, holding still */
+.bkp__loading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bkp__block {
+  block-size: 2.5rem;
+  background: var(--surface-2);
+}
+.bkp__block--row {
+  block-size: 2rem;
+}
+
+@media (max-width: 720px) {
+  .bkp__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bkp .bkp__table th,
+  .bkp .bkp__table td {
+    padding-inline: 6px;
+  }
+}

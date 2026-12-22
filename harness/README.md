@@ -148,6 +148,18 @@ and **show setup again** reopens it:
 `setup=filled` has a key and a library, `setup=https` a public host over
 https; `gpu=1` gives the cluster a GPU node, so the transcoder runs.
 
+The backups page (`?view=shell&at=/backups`) reads six backups as portal-api
+answers them, one of another platform, one of a newer version, one whose
+version isn't known and one incomplete. A backup asked for is made, and
+settings are written, after a moment; a restore asked for, confirmed with the
+platform's name `media.example.org`, is followed by nothing answering for a
+while and then has ended. `backups=` picks another state: `none` (no backup
+yet), `failed`, `old`, `disk` (backups and databases on one disk), `off`,
+`running`, `restore-failed`, `restore-refused`, `external`, `unmanaged` and
+`forbidden`:
+
+    http://localhost:8792/?view=shell&at=/backups&backups=failed
+
 The people console reads seven people as portal-api answers them: you (Anna, an
 admin), the first admin — Keycloak's, so nothing of it changes here — another
 admin, a child with every limit set and an open invite, one capped at 6 who
@@ -192,8 +204,8 @@ signed in is Anna Urban, an admin, so the menu offers settings and a
 couldn't-load page the link to the logs; `me=viewer`
 signs in someone who is not, and `name=`, `email=` and `username=` replace a
 claim of the sign-in (an empty one plays an account without it). `at=` opens
-the shell at a route: the launchpad, or the settings, operator and People
-consoles, whose name the bar then shows beside the product's:
+the shell at a route: the launchpad, or the settings, operator, People and
+backups consoles, whose name the bar then shows beside the product's:
 
     http://localhost:8792/?view=shell&me=viewer        # not an admin: sign out alone, no settings
     http://localhost:8792/?view=shell&at=/operator     # a console inside the shell

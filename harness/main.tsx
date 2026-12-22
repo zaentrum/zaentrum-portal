@@ -11,6 +11,7 @@ import { PeopleConsole } from '../src/people/PeopleConsole';
 import { LeftOut } from '../src/people/limits';
 import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
+import { BackupsPage } from '../src/backups/BackupsPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
 import { PORTAL_API, useMe } from '../src/lib/api';
@@ -71,6 +72,7 @@ const InShell = () => {
         <Route path="operator/*" element={<OperatorConsole />} />
         <Route path="people/*" element={<People />} />
         <Route path="mail/*" element={<MailPage />} />
+        <Route path="backups/*" element={<BackupsPage />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
@@ -132,6 +134,10 @@ document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;
 // testfail|forbidden|down: where mail stands on the mail page (not set up by
 // default).
 document.cookie = `mock-mail=${params.get('mail') ?? ''}; path=/; SameSite=Lax`;
+// ?backups=none|failed|old|disk|off|running|restore-failed|restore-refused|
+// external|unmanaged|forbidden: where the platform stands on the backups page
+// (mock-backups.mjs).
+document.cookie = `mock-backups=${params.get('backups') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

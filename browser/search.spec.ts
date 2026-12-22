@@ -100,8 +100,8 @@ test.describe('H.C11 on a computer', () => {
   test('H.C11 nothing found: the page says so under the bar, and the screen reader hears it', async ({ page }) => {
     await open(page);
     await spaceShown(page, 'apps');
-    await search(page).fill('backup');
-    await expect(page.getByText('No apps match “backup”. Try another word.', { exact: true })).toBeVisible();
+    await search(page).fill('printer');
+    await expect(page.getByText('No apps match “printer”. Try another word.', { exact: true })).toBeVisible();
     await expect(tileNames(page)).toHaveCount(0);
     await expect(groups(page)).toHaveCount(0);
     await expect(told(page)).toHaveText('0 apps match');
@@ -109,7 +109,7 @@ test.describe('H.C11 on a computer', () => {
     await expect(page.getByText(/press Esc/)).toHaveCount(0);
     // The sentence stands under the spaces bar.
     const bar = await spaces(page).boundingBox();
-    const sentence = await page.getByText('No apps match “backup”. Try another word.').boundingBox();
+    const sentence = await page.getByText('No apps match “printer”. Try another word.').boundingBox();
     expect(sentence!.y).toBeGreaterThan(bar!.y + bar!.height);
   });
 
@@ -217,7 +217,7 @@ test.describe('H.C11 on a computer', () => {
     await expect(search(page)).toHaveValue('');
 
     // Nothing found: the list says so in its line.
-    await search(page).fill('backup');
+    await search(page).fill('printer');
     await expect(page.getByText('no results', { exact: true })).toBeVisible();
     await expect(page.getByRole('search').getByRole('status')).toHaveText('0 apps match');
   });
@@ -409,8 +409,8 @@ test.describe('H.C11 the words', () => {
     expect(await legend.evaluate((el) => getComputedStyle(el).textTransform)).not.toBe('uppercase');
     expect(await search(page).evaluate(face)).toMatch(/mono/i);
     // The sentence is the body's face, a sentence that starts with a capital.
-    await search(page).fill('backup');
-    const sentence = page.getByText('No apps match “backup”. Try another word.', { exact: true });
+    await search(page).fill('printer');
+    const sentence = page.getByText('No apps match “printer”. Try another word.', { exact: true });
     await expect(sentence).toBeVisible();
     expect(await sentence.evaluate(face)).not.toMatch(/mono/i);
   });
