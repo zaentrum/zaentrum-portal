@@ -549,9 +549,9 @@ func TestRC19C3PortalDeclaresTheSwitchesAndTheirRoutes(t *testing.T) {
 	if c := declared["contributions off"].Confirm; words(c) != `{}` {
 		t.Errorf("off asks, without a plan: %s", c)
 	}
-	// A test mail, a reading of the backups' claim and a backup change no
-	// setting and take nothing away: they ask nothing.
-	asksNothing := map[string]bool{"mail test": true, "backups look": true, "backups now": true}
+	// A test mail, a reading of the backups' claim, a backup and a measuring of
+	// the volumes change no setting and take nothing away: they ask nothing.
+	asksNothing := map[string]bool{"mail test": true, "backups look": true, "backups now": true, "storage measure": true}
 	for _, c := range d.Commands {
 		if !asksNothing[c.Name] && c.Method != http.MethodGet && len(c.Confirm) == 0 {
 			t.Errorf("%q changes something and asks nothing", c.Name)
