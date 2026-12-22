@@ -108,14 +108,33 @@ export const consoleViews = [{ name: consoleWords.people, path: '/people' }] as 
 
 export const MAX_RATING = 21;
 
+export type LimitName = 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams';
+
+// The limits nothing holds a person to yet. A limit that is saved and does
+// nothing would be trusted, so the console leaves these out: no field, no
+// words in the limits column, no claim to map. What an account already has of
+// one stays as it is. The change that makes the platform hold people to one
+// takes its line out here.
+export const NOT_HELD_YET: readonly LimitName[] = [
+  'libraries', // P.C5
+  'downloads', // P.C8 and P.C9: a download without a play session goes through
+  'maxHeight', // P.C6
+  'maxStreams', // P.C8
+];
+
 // limitsOf is the limits column: what the rights tab limits, in its order.
-export function limitsOf(p: Pick<Person, 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>): string {
-  const out: string[] = [];
-  if (p.libraries !== null) out.push(cellWords.libraries(p.libraries.length));
-  if (p.maxRating !== null) out.push(cellWords.upTo(p.maxRating));
-  if (!p.downloads) out.push(cellWords.noDownloads);
-  if (p.maxHeight !== null) out.push(cellWords.quality[p.maxHeight] ?? `${p.maxHeight}p`);
-  if (p.maxStreams !== null) out.push(cellWords.streams(p.maxStreams));
+export function limitsOf(
+  p: Pick<Person, 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>,
+  leftOut: readonly LimitName[] = NOT_HELD_YET,
+): string {
+  const said: Record<LimitName, string | null> = {
+    libraries: p.libraries === null ? null : cellWords.libraries(p.libraries.length),
+    maxRating: p.maxRating === null ? null : cellWords.upTo(p.maxRating),
+    downloads: p.downloads ? null : cellWords.noDownloads,
+    maxHeight: p.maxHeight === null ? null : (cellWords.quality[p.maxHeight] ?? `${p.maxHeight}p`),
+    maxStreams: p.maxStreams === null ? null : cellWords.streams(p.maxStreams),
+  };
+  const out = Object.entries(said).flatMap(([name, words]) => (words === null || leftOut.includes(name as LimitName) ? [] : [words]));
   return out.length ? out.join(cellWords.join) : cellWords.none;
 }
 

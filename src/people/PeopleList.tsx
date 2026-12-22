@@ -2,9 +2,10 @@ import { Badge, Banner, Button, DataTable, EmptyState, FilterBar, Toolbar, Workl
 import type { DataTableColumn } from '@nalet/design-system';
 import { ExternalLink, Plus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { filterPeople, limitsOf, type Filters, type Person } from '../lib/people';
+import { filterPeople, limitsOf, type Filters, type LimitName, type Person } from '../lib/people';
 import { cellWords, externalWords, listWords, stateWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
+import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, InviteValue, Loading, RoleBadges } from './parts';
 import { useNarrow } from './useNarrow';
 
@@ -123,12 +124,13 @@ function Name({ p }: { p: Person }) {
 }
 
 function PeopleTable({ people, now, onOpen }: { people: Person[]; now: number; onOpen: (p: Person) => void }) {
+  const leftOut = useLeftOut();
   const columns: DataTableColumn<Person>[] = [
     { id: 'name', header: columnWords.name, cell: (p) => <Name p={p} /> },
     { id: 'username', header: columnWords.username, cell: (p) => <span className="ppl-mono">{p.username}</span>, importance: 'low' },
     { id: 'role', header: columnWords.role, cell: (p) => <RoleBadges p={p} /> },
     // In its own direction, whichever way the page reads.
-    { id: 'limits', header: columnWords.limits, cell: (p) => <bdi>{limitsOf(p)}</bdi>, importance: 'medium' },
+    { id: 'limits', header: columnWords.limits, cell: (p) => <bdi>{limitsOf(p, leftOut)}</bdi>, importance: 'medium' },
     { id: 'status', header: columnWords.status, cell: (p) => <EnabledStatus p={p} /> },
     { id: 'invite', header: columnWords.invite, cell: (p) => <InviteValue p={p} now={now} />, importance: 'low' },
   ];
@@ -149,6 +151,7 @@ function PeopleTable({ people, now, onOpen }: { people: Person[]; now: number; o
 // On a phone each person is a card with the same facts, and the card opens
 // their page: the name is its link, stretched over the card.
 function Cards({ people, now }: { people: Person[]; now: number }) {
+  const leftOut = useLeftOut();
   return (
     <ul className="ppl-cards" aria-label={listWords.title}>
       {people.map((p) => (
@@ -171,7 +174,7 @@ function Cards({ people, now }: { people: Person[]; now: number }) {
             </dd>
             <dt>{columnWords.limits}</dt>
             <dd>
-              <bdi>{limitsOf(p)}</bdi>
+              <bdi>{limitsOf(p, leftOut)}</bdi>
             </dd>
             <dt>{columnWords.status}</dt>
             <dd>
@@ -191,6 +194,8 @@ function Cards({ people, now }: { people: Person[]; now: number }) {
 // An outside identity provider: where people live, and the claims that limit
 // a person there.
 function External({ manageUrl }: { manageUrl?: string }) {
+  const leftOut = useLeftOut();
+  const claims = Object.entries(externalWords.claims).filter(([limit]) => !leftOut.includes(limit as LimitName));
   return (
     <div className="ppl-external">
       <p className="ppl-text">{externalWords.text}</p>
@@ -203,8 +208,8 @@ function External({ manageUrl }: { manageUrl?: string }) {
       )}
       <p className="ppl-text">{externalWords.claimsIntro}</p>
       <ul className="ppl-claims">
-        {externalWords.claims.map((claim) => (
-          <li key={claim}>{claim}</li>
+        {claims.map(([limit, claim]) => (
+          <li key={limit}>{claim}</li>
         ))}
       </ul>
     </div>

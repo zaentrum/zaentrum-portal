@@ -889,7 +889,7 @@ const person = (over) => ({
   createdAt: isoIn(-3 * DAY_MS), managed: '', ...over,
 });
 const people = [
-  person({ id: 'user-owner', username: 'admin', displayName: 'Zaentrum Administrator', email: 'admin@zaentrum.local', role: 'admin', createdAt: null, managed: 'keycloak' }),
+  person({ id: 'user-owner', username: 'admin', displayName: 'Zaentrum Administrator', email: 'administrator@example.org', role: 'admin', createdAt: null, managed: 'keycloak' }),
   person({ id: 'user-harness', username: 'harness', displayName: 'Anna', role: 'admin' }),
   person({ username: 'lukas', displayName: 'Lukas', role: 'admin', createdAt: isoIn(-2 * DAY_MS) }),
   person({ username: 'mia', displayName: 'Mia', email: 'mia@example.org', maxRating: 12, libraries: ['kids', 'shows'],

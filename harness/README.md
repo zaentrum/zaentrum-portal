@@ -164,6 +164,11 @@ it, and a link made in the console works there too — once:
     http://localhost:8792/?view=people&libraries=none      # a catalog that did not say
     http://localhost:8792/?view=shell&at=/people/p-4       # Mia's page
     http://localhost:8792/?view=shell&at=/people&change=stops  # a promotion stops part way
+    http://localhost:8792/?view=shell&at=/people&limits=all    # every limit offered
+    http://localhost:8792/?view=shell&at=/people&limits=age    # the rating cap alone
+
+The console offers only the limits named nowhere in `NOT_HELD_YET`
+(src/lib/people.ts). The harness can show either side of that list.
 
 The mail page is inside the shell, at `at=/mail`. `mail=` picks where mail
 stands: not set up without it, `ready`, `applying`, `missing` (the password's

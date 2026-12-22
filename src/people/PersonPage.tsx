@@ -21,12 +21,14 @@ import {
   type AccountDraft,
   type InviteLink,
   type Library,
+  type LimitName,
   type Patch,
   type Person,
   type RightsDraft,
 } from '../lib/people';
 import { cellWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
+import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
 
 export type Ask = (confirmation: Confirmation, run: () => Promise<unknown>) => void;
@@ -350,6 +352,10 @@ function RightsForm({
   const [tried, setTried] = useState(false);
   const ids = useId();
   const auth = useAuth();
+  // A limit nothing holds a person to has no field, so it is never drafted and
+  // a save leaves what the account has of it as it is.
+  const leftOut = useLeftOut();
+  const offered = (limit: LimitName) => !leftOut.includes(limit);
   const admin = p.role === 'admin';
   const off = admin || p.managed === 'keycloak';
   // Fields that are off show what is kept, not what was typed before.
@@ -381,7 +387,7 @@ function RightsForm({
     <form className="ppl-form" onSubmit={submit} noValidate>
       {form.error && <Banner state="error">{form.error}</Banner>}
       {admin && <Banner state="information">{stateWords.adminNoLimits}</Banner>}
-      {known.length > 1 && (
+      {offered('libraries') && known.length > 1 && (
         <div className="ppl-libraries" role="group" aria-label={rightsWords.libraries} aria-describedby={`${ids}-libraries`}>
           <MultiSelect
             label={rightsWords.libraries}
@@ -396,28 +402,36 @@ function RightsForm({
           </p>
         </div>
       )}
-      <Field label={rightsWords.rating} hint={rightsWords.ratingHint} error={problem ?? undefined}>
-        <Input inputMode="numeric" value={values.maxRating} disabled={off} onChange={(e) => set({ maxRating: e.target.value })} />
-      </Field>
-      <Field label={rightsWords.downloads} hint={rightsWords.downloadsHint}>
-        <Switch checked={values.downloads} disabled={off} onChange={(e) => set({ downloads: e.target.checked })} />
-      </Field>
-      <Field label={rightsWords.quality} hint={rightsWords.qualityHint}>
-        <Select
-          value={values.maxHeight}
-          disabled={off}
-          onChange={(e) => set({ maxHeight: e.target.value })}
-          options={[{ value: '', label: rightsWords.noLimit }, ...HEIGHTS.map((h) => ({ value: String(h), label: cellWords.quality[h] }))]}
-        />
-      </Field>
-      <Field label={rightsWords.streams} hint={rightsWords.streamsHint}>
-        <Select
-          value={values.maxStreams}
-          disabled={off}
-          onChange={(e) => set({ maxStreams: e.target.value })}
-          options={[{ value: '', label: rightsWords.noLimit }, ...STREAMS.map((n) => ({ value: String(n), label: String(n) }))]}
-        />
-      </Field>
+      {offered('maxRating') && (
+        <Field label={rightsWords.rating} hint={rightsWords.ratingHint} error={problem ?? undefined}>
+          <Input inputMode="numeric" value={values.maxRating} disabled={off} onChange={(e) => set({ maxRating: e.target.value })} />
+        </Field>
+      )}
+      {offered('downloads') && (
+        <Field label={rightsWords.downloads} hint={rightsWords.downloadsHint}>
+          <Switch checked={values.downloads} disabled={off} onChange={(e) => set({ downloads: e.target.checked })} />
+        </Field>
+      )}
+      {offered('maxHeight') && (
+        <Field label={rightsWords.quality} hint={rightsWords.qualityHint}>
+          <Select
+            value={values.maxHeight}
+            disabled={off}
+            onChange={(e) => set({ maxHeight: e.target.value })}
+            options={[{ value: '', label: rightsWords.noLimit }, ...HEIGHTS.map((h) => ({ value: String(h), label: cellWords.quality[h] }))]}
+          />
+        </Field>
+      )}
+      {offered('maxStreams') && (
+        <Field label={rightsWords.streams} hint={rightsWords.streamsHint}>
+          <Select
+            value={values.maxStreams}
+            disabled={off}
+            onChange={(e) => set({ maxStreams: e.target.value })}
+            options={[{ value: '', label: rightsWords.noLimit }, ...STREAMS.map((n) => ({ value: String(n), label: String(n) }))]}
+          />
+        </Field>
+      )}
       <p className="ppl-hinttext">{rightsWords.change(tokenMinutes(auth.user?.access_token))}</p>
       {/* A cap that is not an age is typed and not kept, too. */}
       <Footer unsaved={!off && (Object.keys(rightsPatch(p, draft)).length > 0 || !!ratingOf(values.maxRating).problem)} saving={form.saving} onCancel={cancel} />

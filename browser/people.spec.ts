@@ -4,6 +4,9 @@
 // the questions before what can't be undone; and the states. Against the
 // harness's mock, one of its own for each test; a test that changes someone
 // adds that person first and leaves the seeded ones as they are.
+import type { Locator } from '@playwright/test';
+import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
+import { externalWords } from '../src/lib/peopleWords';
 import { expect, test, type APIRequestContext, type Page } from './test';
 
 const console_ = '/?view=shell&at=%2Fpeople';
@@ -45,8 +48,68 @@ async function noSidewaysScroll(page: Page) {
   expect.soft(wide, `${new URL(page.url()).search} ${await page.evaluate(() => document.documentElement.dir || 'ltr')}`).toEqual([]);
 }
 
-test('P.C3 the view people is a worklist in the console’s own navigation, with its six columns', async ({ page }) => {
+// Which limits the console offers is one list (src/lib/people.ts,
+// NOT_HELD_YET). The harness offers every limit with &limits=all and the age cap
+// alone with &limits=age, so that both states of each are tested whatever the
+// list holds.
+const all = '&limits=all';
+const age = '&limits=age';
+const LIMIT_FIELDS: Record<LimitName, (page: Page) => Locator> = {
+  libraries: (page) => page.getByRole('group', { name: 'Libraries' }),
+  maxRating: (page) => field(page, 'Rating cap'),
+  downloads: (page) => field(page, 'Downloads'),
+  maxHeight: (page) => field(page, 'Highest quality'),
+  maxStreams: (page) => field(page, 'Streams at once'),
+};
+
+// What Mia, who has every limit, is said to have of each.
+const MIA: Record<LimitName, string> = { libraries: '2 libraries', maxRating: 'up to 12', downloads: 'no downloads', maxHeight: 'High (1080p)', maxStreams: '2 streams' };
+const held = (words: Record<LimitName, string>) => Object.entries(words).flatMap(([limit, word]) => (NOT_HELD_YET.includes(limit as LimitName) ? [] : [word]));
+
+test('P.C3 the console offers the limits the platform holds people to, and no other', async ({ page }) => {
+  await page.goto(at('p-4', '%3Ftab%3Drights'));
+  await expect(field(page, 'Rating cap')).toBeVisible();
+  for (const [limit, control] of Object.entries(LIMIT_FIELDS)) await expect(control(page), limit).toHaveCount(NOT_HELD_YET.includes(limit as LimitName) ? 0 : 1);
+
   await page.goto(console_);
+  await expect(row(page, 'Mia').getByRole('gridcell').nth(2)).toHaveText(held(MIA).join(' · ') || 'none');
+
+  await page.goto(`${console_}&people=external`);
+  await expect(page.locator('.ppl-claims li')).toHaveText(held(externalWords.claims));
+});
+
+test('P.C3 a limit nothing holds a person to has no field, no words and no claim, and a save leaves it', async ({ page, request, mock }) => {
+  const others = { libraries: ['kids'], downloads: false, maxHeight: 720, maxStreams: 1 };
+  const id = await add(request, mock, 'hal', 'Hal', { maxRating: 12, ...others });
+  const sent: unknown[] = [];
+  page.on('request', (r) => r.method() === 'PATCH' && sent.push(r.postDataJSON()));
+
+  await page.goto(`${at(id, '%3Ftab%3Drights')}${age}`);
+  await expect(field(page, 'Rating cap')).toHaveValue('12');
+  for (const [limit, control] of Object.entries(LIMIT_FIELDS)) await expect(control(page), limit).toHaveCount(limit === 'maxRating' ? 1 : 0);
+  await field(page, 'Rating cap').fill('6');
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(unsaved(page)).toHaveCount(0);
+  await tab(page, 'account').click();
+  await field(page, 'Name').fill('Hal Nine');
+  await save(page).click();
+  await expect(h1(page)).toHaveText('Hal Nine');
+  await expect(unsaved(page)).toHaveCount(0);
+  expect(sent).toEqual([{ maxRating: 6 }, { displayName: 'Hal Nine' }]);
+
+  await page.getByRole('navigation', { name: 'views' }).getByRole('link', { name: 'people' }).click();
+  await expect(row(page, 'Hal Nine').getByRole('gridcell').nth(2)).toHaveText('up to 6');
+  // What the account had of the others it still has.
+  const doc = await (await request.get(`${mock}/api/portal/people`)).json();
+  expect(doc.people.find((p: { id: string }) => p.id === id)).toMatchObject({ ...others, maxRating: 6 });
+
+  await page.goto(`${console_}&people=external${age}`);
+  await expect(page.locator('.ppl-claims li')).toHaveText(['max_rating, an age']);
+});
+
+test('P.C3 the view people is a worklist in the console’s own navigation, with its six columns', async ({ page }) => {
+  await page.goto(`${console_}${all}`);
   await expect(h1(page)).toHaveText('people');
   await expect(page).toHaveTitle('people · zaentrum');
   // Its navigation lists the views that have a page.
@@ -80,8 +143,8 @@ test('P.C3 the view people is a worklist in the console’s own navigation, with
 test('P.C3 in the table an address stays whole and, right to left, the limits read as written', async ({ page }) => {
   // A window where all six columns are just shown, and are short of room.
   await page.setViewportSize({ width: 1040, height: 720 });
-  await page.goto(console_);
-  const address = row(page, 'Zaentrum Administrator').getByText('admin@zaentrum.local', { exact: true });
+  await page.goto(`${console_}${all}`);
+  const address = row(page, 'Zaentrum Administrator').getByText('administrator@example.org', { exact: true });
   await expect(address).toBeVisible();
   await noSidewaysScroll(page);
   // Not broken inside a word to make its column narrow.
@@ -227,7 +290,7 @@ test('P.C3 the account form: unsaved changes, cancel, and a save that asks nothi
 
 test('P.C3 the rights form sets the five limits, the libraries with the pointer, and the list says them', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'ben', 'Ben');
-  await page.goto(at(id, '%3Ftab%3Drights'));
+  await page.goto(`${at(id, '%3Ftab%3Drights')}${all}`);
   await expect(tab(page, 'rights')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('None chosen: every library, and each one added later.', { exact: true })).toBeVisible();
   await expect(page.getByText('A change applies to what this account starts next, within 5 minutes. A title that is playing plays on.', { exact: true })).toBeVisible();
@@ -262,7 +325,7 @@ test('P.C3 the rights form sets the five limits, the libraries with the pointer,
 });
 
 test('P.C3 an admin has no limits: the five fields are off under a banner', async ({ page }) => {
-  await page.goto(at('p-3', '%3Ftab%3Drights'));
+  await page.goto(`${at('p-3', '%3Ftab%3Drights')}${all}`);
   // A banner reads its state's name before the sentence.
   await expect(page.getByText('An admin has no limits. Make this account a user to set some.')).toBeVisible();
   for (const label of ['Rating cap', 'Downloads', 'Highest quality', 'Streams at once']) await expect(field(page, label)).toBeDisabled();
@@ -274,7 +337,7 @@ test('P.C3 an admin has no limits: the five fields are off under a banner', asyn
 test('P.C3 libraries are not shown while the catalog has one, or none yet', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'cleo', 'Cleo');
   for (const some of ['one', 'none']) {
-    await page.goto(`${at(id, '%3Ftab%3Drights')}&libraries=${some}`);
+    await page.goto(`${at(id, '%3Ftab%3Drights')}&libraries=${some}${all}`);
     await expect(field(page, 'Rating cap')).toBeVisible();
     await expect(page.getByRole('group', { name: 'Libraries' })).toHaveCount(0);
   }
@@ -391,7 +454,7 @@ test('P.C3 an account that is gone: this person isn’t here anymore, and back',
 });
 
 test('P.C3 an outside identity provider: no table, where people live and the claims to map', async ({ page }) => {
-  await page.goto(`${console_}&people=external`);
+  await page.goto(`${console_}&people=external${all}`);
   await expect(page.getByText('People sign in with your identity provider. Add them, change them and give them their roles there.', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'open identity provider' })).toHaveAttribute('href', 'https://sso.example.org/admin/household/console/');
   await expect(page.locator('.ppl-claims li')).toHaveText([
@@ -446,7 +509,7 @@ test('P.C3 loading: nothing for 0.4 seconds, then grey blocks; couldn’t load: 
 test('P.C3 on a phone each person is a card with the same facts, which opens their page', async ({ page }) => {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(console_);
+    await page.goto(`${console_}${all}`);
     const card = page.getByRole('list', { name: 'people' }).getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Mia', exact: true }) });
     await expect(card.locator('dt')).toHaveText(['username', 'role', 'limits', 'status', 'invite']);
     await expect(card.locator('dd').nth(2)).toHaveText('2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
@@ -475,7 +538,8 @@ test('P.C3 at the largest text and right to left nothing runs sideways', async (
     at('user-owner'),
   ];
   for (const url of pages) {
-    await page.goto(url);
+    // With every limit: the most there is to fit.
+    await page.goto(`${url}${all}`);
     await expect(page.getByRole('main').first()).toBeVisible();
     await page.addStyleTag({ content: 'html { font-size: 200%; }' });
     await noSidewaysScroll(page);

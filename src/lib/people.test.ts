@@ -20,6 +20,7 @@ import {
   isInvitePath,
   lastAdmin,
   limitsOf,
+  NOT_HELD_YET,
   nameProblem,
   offReason,
   passwordProblem,
@@ -49,14 +50,25 @@ const held = { maxRating: 12, libraries: ['kids', 'shows'], downloads: false, ma
 const limited = (over: Partial<Person> = {}) => person({ ...held, libraries: [...held.libraries], ...over });
 
 test('P.C3 the limits column says what the rights tab limits, in its order', () => {
-  assert.equal(limitsOf(person()), 'none');
-  assert.equal(limitsOf(limited()), '2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
-  assert.equal(limitsOf(person({ libraries: ['kids'], maxStreams: 1 })), '1 library · 1 stream');
-  assert.equal(limitsOf(person({ maxRating: 0 })), 'up to 0', 'a cap of 0 is a cap');
+  assert.equal(limitsOf(person(), []), 'none');
+  assert.equal(limitsOf(limited(), []), '2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
+  assert.equal(limitsOf(person({ libraries: ['kids'], maxStreams: 1 }), []), '1 library · 1 stream');
+  assert.equal(limitsOf(person({ maxRating: 0 }), []), 'up to 0', 'a cap of 0 is a cap');
   assert.deepEqual(
-    [2160, 1080, 720, 480].map((maxHeight) => limitsOf(person({ maxHeight }))),
+    [2160, 1080, 720, 480].map((maxHeight) => limitsOf(person({ maxHeight }), [])),
     ['Ultra (2160p)', 'High (1080p)', 'Medium (720p)', 'Low (480p)'],
   );
+});
+
+test('P.C3 a limit nothing holds a person to yet is not said', () => {
+  const others = ['libraries', 'downloads', 'maxHeight', 'maxStreams'] as const;
+  assert.equal(limitsOf(limited(), others), 'up to 12');
+  assert.equal(limitsOf(limited({ maxRating: null }), others), 'none', 'held on the account, and holding it to nothing');
+  assert.equal(limitsOf(limited(), ['downloads']), '2 libraries · up to 12 · High (1080p) · 2 streams');
+  // Without a list of its own it is the console's, and the age cap, which
+  // every app is held to, is never on it.
+  assert.equal(limitsOf(limited()), limitsOf(limited(), NOT_HELD_YET));
+  assert.ok(!NOT_HELD_YET.includes('maxRating'));
 });
 
 test('P.C3 an invite reads as what became of it, with its hint', () => {

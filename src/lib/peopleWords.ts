@@ -185,11 +185,12 @@ export const externalWords = {
   text: 'People sign in with your identity provider. Add them, change them and give them their roles there.',
   open: 'open identity provider',
   claimsIntro: 'What a person may do travels in their token. To limit a person, map these claims in your identity provider:',
-  claims: [
-    'libraries, a list of library ids',
-    'max_rating, an age',
-    'downloads, false to switch them off',
-    'max_height, 480, 720, 1080 or 2160',
-    'max_streams, a whole number',
-  ],
+  // By the limit each claim holds: only those of the limits offered are listed.
+  claims: {
+    libraries: 'libraries, a list of library ids',
+    maxRating: 'max_rating, an age',
+    downloads: 'downloads, false to switch them off',
+    maxHeight: 'max_height, 480, 720, 1080 or 2160',
+    maxStreams: 'max_streams, a whole number',
+  },
 } as const;

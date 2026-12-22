@@ -8,6 +8,8 @@ import { OperatorConsole } from '../src/operator/OperatorConsole';
 import { SettingsConsole } from '../src/settings/SettingsConsole';
 import { Launchpad } from '../src/Launchpad';
 import { PeopleConsole } from '../src/people/PeopleConsole';
+import { LeftOut } from '../src/people/limits';
+import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
@@ -34,6 +36,16 @@ const HostedConsole = () => {
   useConsoleSheet(`${PORTAL_API}/apps/${encodeURIComponent(key)}/`, key);
   return <p className="harness-console" style={{ padding: 24 }}>the {key} console, hosted in the shell</p>;
 };
+// ?limits=all|age: the people console with every limit, or with the age cap
+// alone; without it, with those the platform holds people to today.
+const limits = params.get('limits');
+const leftOut: readonly LimitName[] =
+  limits === 'all' ? [] : limits === 'age' ? ['libraries', 'downloads', 'maxHeight', 'maxStreams'] : NOT_HELD_YET;
+const People = () => (
+  <LeftOut.Provider value={leftOut}>
+    <PeopleConsole />
+  </LeftOut.Provider>
+);
 const InShell = () => {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
@@ -46,7 +58,7 @@ const InShell = () => {
         </Route>
         <Route path="settings/*" element={<SettingsConsole />} />
         <Route path="operator/*" element={<OperatorConsole />} />
-        <Route path="people/*" element={<PeopleConsole />} />
+        <Route path="people/*" element={<People />} />
         <Route path="mail/*" element={<MailPage />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
@@ -67,7 +79,7 @@ const View =
         ? // Alone, the console takes the window's height, as the shell gives it.
           () => (
             <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-              <PeopleConsole />
+              <People />
             </div>
           )
         : OperatorConsole;
