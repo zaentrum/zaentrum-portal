@@ -1,5 +1,6 @@
 // R.C9, the alerts, in a real browser: the page and the bell inside the shell
 // as the harness draws them (mock-alerts.mjs plays portal-api's routes).
+import type { Dialog } from '@playwright/test';
 import { expect, test, type Page } from './test';
 
 const open = (page: Page, alerts = '', at = '/alerts', more = '') =>
@@ -349,6 +350,85 @@ for (const [route, first] of [
     await expect.poll(() => n).toBe(first + 1);
   });
 }
+
+const goHome = async (page: Page) => {
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await expect(h1(page)).toHaveText('apps');
+};
+const goBack = (page: Page) => page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
+
+// reload says whether the browser asked before it.
+async function reload(page: Page) {
+  let asks = '';
+  const take = (d: Dialog) => {
+    asks = d.type();
+    void d.accept();
+  };
+  page.on('dialog', take);
+  await page.reload();
+  page.off('dialog', take);
+  return asks;
+}
+
+test('R.C9 thresholds typed and not saved stay through another page of the portal, and a reload asks first', async ({ page }) => {
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  await goHome(page);
+  await goBack(page);
+  await expect(field(page, 'A volume is almost full')).toHaveValue('80');
+  await expect(button(page, 'save')).toBeEnabled();
+  expect(await reload(page)).toBe('beforeunload');
+  await expect(field(page, 'A volume is almost full')).toHaveValue('90');
+
+  // From another page too, and not once there is nothing to lose.
+  await field(page, 'A volume is almost full').fill('80');
+  await goHome(page);
+  expect(await reload(page)).toBe('beforeunload');
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  await field(page, 'A volume is almost full').fill('90');
+  expect(await reload(page)).toBe('');
+});
+
+test('R.C9 a threshold typed over one that another admin changed meanwhile does not come back', async ({ page }) => {
+  let volume = 90;
+  await page.route(ALERTS, (r) => r.fulfill({ json: answer({}, volume) }));
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  await field(page, 'A part is not ready').fill('20');
+  await goHome(page);
+  volume = 75;
+  await goBack(page);
+  await expect(field(page, 'A part is not ready')).toHaveValue('20');
+  await expect(field(page, 'A volume is almost full')).toHaveValue('75');
+});
+
+test('R.C9 a save that ends on another page leaves nothing to ask about', async ({ page }) => {
+  let end = () => {};
+  const held = new Promise<void>((done) => (end = done));
+  await page.route('**/api/portal/alerts/settings', async (r) => {
+    await held;
+    await r.fulfill({ json: { generation: 2 } });
+  });
+  await open(page);
+  await field(page, 'A volume is almost full').fill('80');
+  const saved = page.waitForResponse('**/api/portal/alerts/settings');
+  await button(page, 'save').click();
+  await goHome(page);
+  end();
+  await saved;
+  await settled(page);
+  expect(await reload(page)).toBe('');
+});
+
+test('R.C9 another user who signs in on another page gets nothing that was typed', async ({ page }) => {
+  await page.goto('/?view=app&at=%2Falerts');
+  await field(page, 'A volume is almost full').fill('80');
+  await goHome(page);
+  await signInAs(page, 'another-admin');
+  await settled(page);
+  expect(await reload(page)).toBe('');
+});
 
 test('R.C9 loading: nothing for 0.4 seconds, then grey blocks', async ({ page }) => {
   await page.clock.install();

@@ -18,6 +18,7 @@ import { MailPage, forgetOthersEdits } from './mail/MailPage';
 import { BackupsPage } from './backups/BackupsPage';
 import { StoragePage } from './storage/StoragePage';
 import { AlertsPage } from './alerts/AlertsPage';
+import { forgetOthersThresholds } from './alerts/kept';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
@@ -100,12 +101,13 @@ function AuthedApp() {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
   // Another user signed in without a reload: what the one before typed on the
-  // mail page or about a person and didn't save is dropped, whatever page is
-  // shown.
+  // mail or the alerts page or about a person and didn't save is dropped,
+  // whatever page is shown.
   const who = useAuth().user?.profile.sub;
   useEffect(() => {
     forgetOthersEdits(who);
     forgetOthersPeople(who);
+    forgetOthersThresholds(who);
   }, [who]);
 
   return (

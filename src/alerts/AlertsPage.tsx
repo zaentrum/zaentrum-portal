@@ -13,6 +13,7 @@ import {
   patchOf,
   refusedOf,
   savedDoc,
+  settingsOf,
   typedOver,
   watchedRows,
   type Alert,
@@ -25,6 +26,7 @@ import { usePortalApi } from '../lib/api';
 import { dateText } from '../lib/backups';
 import { problemOf, type Problem } from '../lib/mail';
 import { READ_LIMIT_MS } from '../lib/notices';
+import { keepThresholds, keptThresholds, thresholdsSaved } from './kept';
 import './alerts.css';
 
 // How often the page reads again while it is shown: as often as portal-api
@@ -36,10 +38,10 @@ const POLL_MS = 60_000;
 export function AlertsPage() {
   // Another user starts from an empty page: nothing typed carries over.
   const who = useAuth().user?.profile.sub ?? '';
-  return <Alerts key={who} />;
+  return <Alerts key={who} who={who} />;
 }
 
-function Alerts() {
+function Alerts({ who }: { who: string }) {
   const api = usePortalApi();
   // The sign-in's token is renewed while the page is open, and the fetch with
   // it: the page reads with the newest, and doesn't read again for that alone.
@@ -62,6 +64,8 @@ function Alerts() {
   // How many reads wait for their answer: the page asks no more by itself
   // meanwhile.
   const waiting = useRef(0);
+  // Whether what was typed before another page was opened is back.
+  const restored = useRef(false);
 
   const load = useCallback(async () => {
     const nth = ++reads.current;
@@ -71,14 +75,20 @@ function Alerts() {
       if (nth !== reads.current) return;
       setLoadProblem(null);
       setDoc(next);
-      setTyped((cur) => typedOver(next, cur));
+      const back = restored.current ? {} : keptThresholds(who, settingsOf(next));
+      restored.current = true;
+      setTyped((cur) => typedOver(next, { ...back, ...cur }));
       setShown((cur) => cur ?? opensOn(next));
     } catch (e) {
       if (nth === reads.current) setLoadProblem(problemOf(e));
     } finally {
       waiting.current--;
     }
-  }, []);
+  }, [who]);
+
+  useEffect(() => {
+    if (doc) keepThresholds(who, typed, settingsOf(doc));
+  }, [who, doc, typed]);
 
   useEffect(() => {
     void load();
@@ -127,6 +137,8 @@ function Alerts() {
       setSaving(false);
       return;
     }
+    // The page may have been left meanwhile, so what is kept is told apart.
+    thresholdsSaved(who, changed);
     toast(words.saved, { state: 'success' });
     // What was sent is what is set, whatever a read asked for before says.
     setDoc((cur) => cur && savedDoc(cur, changed));
