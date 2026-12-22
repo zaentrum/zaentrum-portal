@@ -234,6 +234,33 @@ func TestTheOwnAccountInOtherLetters(t *testing.T) {
 	}
 }
 
+// #46: the last admin is told by the id the identity provider answered too:
+// with other letters they are not "another admin" who would be left.
+func TestTheLastAdminInOtherLetters(t *testing.T) {
+	s, kc := service(t)
+	kc.CaseInsensitiveIDs = true
+	ctx := context.Background()
+	lena := kc.Add(kctest.Seed{ID: "user-lena", Username: "lena", FirstName: "Lena", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	last := func(what string, err error) {
+		t.Helper()
+		var refused *Refused
+		if !errors.As(err, &refused) || !strings.Contains(refused.Message, "last admin") {
+			t.Errorf("%s: %v, want a refusal for the last admin", what, err)
+		}
+	}
+	_, err := s.CanDelete(ctx, "user-noah", "USER-LENA")
+	last("deleting the last admin", err)
+	_, err = s.CanDeleteOwn(ctx, "USER-LENA")
+	last("the last admin deleting their own account", err)
+	_, err = s.Update(ctx, "user-noah", "USER-LENA", Change{Enabled: ptr(false)})
+	last("switching the last admin off", err)
+	_, err = s.Update(ctx, "user-noah", "USER-LENA", Change{Role: ptr(RoleUser)})
+	last("demoting the last admin", err)
+	if !slices.Contains(kc.RealmRoles(lena), kctest.AdminRole) || kc.User(lena)["enabled"] != true {
+		t.Errorf("the last admin was changed: %v, %v", kc.RealmRoles(lena), kc.User(lena))
+	}
+}
+
 // #46: while the id of realm-management can't be learned, a page of people
 // is refused after one walk of the users, not one for every person.
 func TestAPageWithoutTheClientsIDWalksTheUsersOnce(t *testing.T) {

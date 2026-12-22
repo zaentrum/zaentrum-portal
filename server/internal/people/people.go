@@ -588,12 +588,12 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 		return Person{}, refused("You cannot change your own role or switch yourself off: another admin can.")
 	}
 	if p.Role == RoleAdmin && p.Enabled && (role != RoleAdmin || !enabled) {
-		if err := s.notLastAdmin(ctx, id, p); err != nil {
+		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
 			return Person{}, err
 		}
 	}
 	if emailChanged && email != "" {
-		if err := s.addressFree(ctx, email, id); err != nil {
+		if err := s.addressFree(ctx, email, p.ID); err != nil {
 			return Person{}, err
 		}
 	}
@@ -702,7 +702,7 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 	case p.ID == caller:
 		return p, refused("You cannot delete your own account here: another admin can, or you delete it from the apps.")
 	case p.Role == RoleAdmin && p.Enabled:
-		if err := s.notLastAdmin(ctx, id, p); err != nil {
+		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
 			return p, err
 		}
 	}
@@ -731,7 +731,7 @@ func (s *Service) CanDeleteOwn(ctx context.Context, id string) (Person, error) {
 	case a.keycloakAdmin():
 		return p, refused("Your account administers Keycloak itself: it is removed in Keycloak's admin console.")
 	case p.Role == RoleAdmin && p.Enabled:
-		if err := s.notLastAdmin(ctx, id, p); err != nil {
+		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
 			return p, refused("You are the last admin: make someone else an admin first.")
 		}
 	}

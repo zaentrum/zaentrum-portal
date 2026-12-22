@@ -371,6 +371,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
+	id = p.ID // as the identity provider answered it, not as the path spells it
 	if ch.Enabled != nil && !*ch.Enabled {
 		// Switched off, the person's open invite leads nowhere.
 		if err := a.invites.RevokeInvites(r.Context(), id); err != nil {
@@ -404,6 +405,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
+	id = p.ID // the data, the invites and the notices are kept under this one
 	data, deletion := "kept", ""
 	if a.chino != nil {
 		deletion, err = a.chino.DeleteData(r.Context(), r.Header.Get("Authorization"), id)
@@ -500,6 +502,7 @@ func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
+	id = p.ID // the invite is kept under the id the identity provider answered
 	link, err := a.issueInvite(r, id)
 	if err != nil {
 		serverError(w, err)
