@@ -756,7 +756,7 @@ func (s *Service) Update(ctx context.Context, caller, id string, ch Change) (Per
 	// One's own account is told by the id the identity provider answered,
 	// however the request spelled it.
 	if p.ID == caller && (role != p.Role || enabled != p.Enabled) {
-		return Person{}, ruled("their own role or switch", "You cannot change your own role or switch yourself off: another admin can.")
+		return Person{}, s.ownRefusal(ctx, p, ruled("their own role or switch", "You cannot change your own role or switch yourself off: another admin can."))
 	}
 	if p.Role == RoleAdmin && p.Enabled && (role != RoleAdmin || !enabled) {
 		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
@@ -913,6 +913,22 @@ func (s *Service) notLastAdmin(ctx context.Context, id string, p Person) error {
 	return ruled("the last admin", "%s is the last admin: make someone else an admin first.", p.DisplayName)
 }
 
+// ownRefusal is the refusal of a change of one's own account: otherwise, which
+// sends to another admin, where there is one.
+func (s *Service) ownRefusal(ctx context.Context, p Person, otherwise error) error {
+	if p.Role != RoleAdmin || !p.Enabled {
+		return otherwise
+	}
+	var last *Refused
+	switch err := s.notLastAdmin(ctx, p.ID, p); {
+	case errors.As(err, &last):
+		return ruled("the last admin", "You are the last admin: make someone else an admin first.")
+	case err != nil:
+		return err
+	}
+	return otherwise
+}
+
 func keycloakManaged(p Person) error {
 	return ruled("an administrator of the identity provider", "%s administers Keycloak itself: change this account in Keycloak's admin console.", p.DisplayName)
 }
@@ -929,7 +945,7 @@ func (s *Service) CanDelete(ctx context.Context, caller, id string) (Person, err
 	case a.keycloakAdmin():
 		return p, keycloakManaged(p)
 	case p.ID == caller:
-		return p, refused("You cannot delete your own account here: another admin can, or you delete it from the apps.")
+		return p, s.ownRefusal(ctx, p, refused("You cannot delete your own account here: another admin can, or you delete it from the apps."))
 	case p.Role == RoleAdmin && p.Enabled:
 		if err := s.notLastAdmin(ctx, p.ID, p); err != nil {
 			return p, err

@@ -275,6 +275,36 @@ func TestTheLastAdminInOtherLetters(t *testing.T) {
 	}
 }
 
+// #116: a refusal of one's own account sends nobody to another admin where
+// there is none.
+func TestTheRefusalsOfOnesOwnAccountAreTrueForTheLastAdmin(t *testing.T) {
+	s, kc := service(t)
+	ctx := context.Background()
+	lena := kc.Add(kctest.Seed{ID: "user-lena", Username: "lena", FirstName: "Lena", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	says := func(what string, err error, sentence string) {
+		t.Helper()
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.Message != sentence {
+			t.Errorf("%s: %v, want %q", what, err, sentence)
+		}
+	}
+	all := func(change, remove string) {
+		t.Helper()
+		_, err := s.Update(ctx, lena, lena, Change{Role: ptr(RoleUser)})
+		says("demoting yourself", err, change)
+		_, err = s.Update(ctx, lena, lena, Change{Enabled: ptr(false)})
+		says("switching yourself off", err, change)
+		_, err = s.CanDelete(ctx, lena, lena)
+		says("deleting yourself", err, remove)
+	}
+
+	const last = "You are the last admin: make someone else an admin first."
+	all(last, last)
+	kc.Add(kctest.Seed{Username: "noah", FirstName: "Noah", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	all("You cannot change your own role or switch yourself off: another admin can.",
+		"You cannot delete your own account here: another admin can, or you delete it from the apps.")
+}
+
 // #46: while the id of realm-management can't be learned, a page of people
 // is refused after one walk of the users, not one for every person.
 func TestAPageWithoutTheClientsIDWalksTheUsersOnce(t *testing.T) {

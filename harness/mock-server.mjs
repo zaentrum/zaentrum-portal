@@ -1069,7 +1069,9 @@ async function servePeople(req, res, pathname) {
     if (named && b.libraries.some((l) => !known.some((k) => k.id === l) && !p.libraries?.includes(l))) {
       return text(res, 400, 'The catalog has no library with that id.'), true;
     }
-    if (self && (role !== p.role || enabled !== p.enabled)) return text(res, 409, 'You cannot change your own role or switch yourself off: another admin can.'), true;
+    const onlyAdmin = p.role === 'admin' && p.enabled && enabledAdmins(p.id) === 0;
+    const youAreLast = 'You are the last admin: make someone else an admin first.';
+    if (self && (role !== p.role || enabled !== p.enabled)) return text(res, 409, onlyAdmin ? youAreLast : 'You cannot change your own role or switch yourself off: another admin can.'), true;
     if (p.role === 'admin' && p.enabled && (role !== 'admin' || !enabled) && enabledAdmins(p.id) === 0) {
       return text(res, 409, `${p.displayName} is the last admin: make someone else an admin first.`), true;
     }
@@ -1088,7 +1090,7 @@ async function servePeople(req, res, pathname) {
     return json(res, 200, view(p)), true;
   }
   if (!part && req.method === 'DELETE') {
-    if (self) return text(res, 409, 'You cannot delete your own account here: another admin can, or you delete it from the apps.'), true;
+    if (self) return text(res, 409, p.role === 'admin' && p.enabled && enabledAdmins(p.id) === 0 ? 'You are the last admin: make someone else an admin first.' : 'You cannot delete your own account here: another admin can, or you delete it from the apps.'), true;
     if (p.role === 'admin' && p.enabled && enabledAdmins(p.id) === 0) return text(res, 409, `${p.displayName} is the last admin: make someone else an admin first.`), true;
     people.splice(people.indexOf(p), 1);
     for (const [t, i] of invites) if (i.personId === p.id) invites.delete(t);
