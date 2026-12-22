@@ -116,9 +116,10 @@ export function sizeText(bytes: number): string {
 const sizeOr = (bytes: number | null | undefined, otherwise: string) => (bytes === null || bytes === undefined ? otherwise : sizeText(bytes));
 
 // percentOf is part of whole in whole percent, rounded down, so that a share
-// never reads as a threshold it has not reached; null without a whole.
+// never reads as a threshold it has not reached, and 100 at most: what is
+// recorded may be more than the disk has used. null without a whole.
 export function percentOf(part: number, whole: number | null): number | null {
-  return whole === null || whole <= 0 ? null : Math.floor((part * 100) / whole);
+  return whole === null || whole <= 0 ? null : Math.min(100, Math.floor((part * 100) / whole));
 }
 
 // usedOf is what is used of a disk, its size less what is free; null where it

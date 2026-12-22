@@ -48,6 +48,13 @@ test('R.C21 a share is rounded down, so none reads as a threshold it has not rea
   assert.equal(percentOf(1, null), null);
 });
 
+test('R.C21 a share never reads above 100 %', () => {
+  // More recorded than the disk has used: sizes of files that take less room, or on another disk.
+  assert.equal(percentOf(1500, 1000), 100);
+  const rows = libraryRows(doc({ library: { packagesBytes: 3000e9, originalsBytes: 600e9, extrasBytes: 0, titles: 61, unsized: 0 } }));
+  assert.equal(rows[0].share, '100 %');
+});
+
 test('R.C21 a disk is critical at the platform’s threshold and a warning from 10 points below it', () => {
   assert.deepEqual([790, 800, 899, 900, 1000].map((used) => fullness(used, 1000, 90)), ['neutral', 'warning', 'warning', 'error', 'error']);
   assert.equal(fullness(699, 1000, 80), 'neutral');
