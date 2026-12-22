@@ -19,9 +19,17 @@ func with(claims map[string]any, more map[string]any) map[string]any {
 	return out
 }
 
-// forThePlatform is claims in a token made for the platform's audience, as
-// the clients that map a person's limits make them.
+// forThePlatform is claims in a token as the clients that map a person's
+// limits make them: for the platform's audience, with the time of the
+// sign-in, which the realm Job maps after every limit.
 func forThePlatform(claims map[string]any) map[string]any {
+	return with(halfMapped(claims), map[string]any{"auth_time": 1_800_000_000})
+}
+
+// halfMapped is claims in a token of a client that has the platform's
+// audience from an older realm, while the realm Job has not mapped every
+// limit yet, or stopped on the way.
+func halfMapped(claims map[string]any) map[string]any {
 	return with(claims, map[string]any{"aud": []string{"chino", "account"}})
 }
 
@@ -52,7 +60,7 @@ func (e *tokenEnv) limitsNamed(bearer string) string {
 // An addon tells three states apart by the pass alone: the person is limited,
 // and to what, in the form their own token has it; they have no limit; or
 // that is not known. A claim the token leaves out is no limit only where the
-// token was made for the platform's audience.
+// token was made for the platform's audience and carries auth_time.
 func TestAPassNamesThePersonsLimits(t *testing.T) {
 	const (
 		notKnown = `{}`
@@ -81,10 +89,18 @@ func TestAPassNamesThePersonsLimits(t *testing.T) {
 
 		// A token that doesn't say.
 		"no audience":                 {viewerMedia, notKnown},
-		"another audience":            {with(viewerMedia, map[string]any{"aud": "account"}), notKnown},
+		"another audience":            {with(forThePlatform(viewerMedia), map[string]any{"aud": "account"}), notKnown},
 		"an admin without audience":   {adminMedia, notKnown},
 		"one limit, without audience": {with(viewerMedia, kids), notKnown},
 		"both, without audience":      {with(with(viewerMedia, kids), twelve), `{"libraries":["kids","shows"],"limited":true,"max_rating":12}`},
+
+		// A realm whose Job has not come to its end: the audience is there
+		// from before, and a limit the person has may not be mapped yet.
+		"a half-finished realm":                    {halfMapped(viewerMedia), notKnown},
+		"a half-finished realm, the age mapped":    {with(halfMapped(viewerMedia), twelve), notKnown},
+		"a half-finished realm, an admin":          {halfMapped(adminPortal), notKnown},
+		"a half-finished realm, both limits there": {with(with(halfMapped(viewerMedia), kids), twelve), `{"libraries":["kids","shows"],"limited":true,"max_rating":12}`},
+		"a time of the sign-in that is null":       {with(halfMapped(viewerMedia), map[string]any{"auth_time": nil}), notKnown},
 
 		// The pass's own words in a token are no claim of the realm's.
 		"a foreign claim":              {with(viewerMedia, map[string]any{"limited": false}), notKnown},

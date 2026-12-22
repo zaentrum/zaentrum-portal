@@ -284,9 +284,11 @@ service:
 | `false` | left out | has no limit |
 | left out | left out | may have limits: they are not known |
 
-- a claim the token leaves out is no limit only in a token made for the platform's audience
-  (`OIDC_AUDIENCE`, `chino`): the clients with that audience are those that map a person's
-  limits. any other token leaves the limits not known, unless it carries both claims.
+- a claim the token leaves out is no limit only in a token that is made for the platform's
+  audience (`OIDC_AUDIENCE`, `chino`) and carries `auth_time`, the time of the sign-in: the
+  realm job maps that one last, after every limit, so a realm it has not finished doesn't
+  read as "no limit". any other token leaves the limits not known, unless it carries both
+  claims.
 - a claim that is not what the realm puts there is the strictest value, as in chino-api: no
   library, the age 0.
 - a picture's pass never says them: its address holds for a day, and is asked for without a

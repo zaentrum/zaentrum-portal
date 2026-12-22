@@ -26,18 +26,22 @@ type Limits struct {
 // nil where they are not known.
 //
 // The realm leaves out the claim of a limit a person doesn't have, and so
-// does a token of a client that maps no limits. What tells the two apart is
-// the platform's audience: the clients that make their tokens for it are the
-// ones that map a person's limits, and the realm Job gives a client the
-// audience only after the limits. So a claim left out is no limit in a token
-// for that audience (mapped), and says nothing in any other.
-func limitsOf(read func(any) error, mapped bool) *Limits {
+// does a token of a client that maps no limits. Two things together tell them
+// apart: the token is made for the platform's audience (platform), as those
+// of the clients that map a person's limits are, and it carries auth_time,
+// which the realm Job maps last, after every limit. The audience alone
+// doesn't: a client of an older realm has it before the Job maps the limits,
+// and keeps it where the Job stops half way. In a token with both, a claim
+// left out is no limit; in any other it says nothing.
+func limitsOf(read func(any) error, platform bool) *Limits {
 	var c map[string]json.RawMessage
 	if read(&c) != nil {
 		return nil
 	}
 	libraries, listed := c["libraries"]
 	age, capped := c["max_rating"]
+	signedIn, timed := c["auth_time"]
+	mapped := platform && timed && string(signedIn) != "null"
 	if !mapped && !(listed && capped) {
 		return nil
 	}

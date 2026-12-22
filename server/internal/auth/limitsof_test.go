@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,8 @@ func TestLimitsOfAToken(t *testing.T) {
 		`{"max_rating":1e999999999}`:         `{"Libraries":null,"MaxRating":0}`,
 		`{"max_rating":4294967296}`:          `{"Libraries":null,"MaxRating":0}`,
 	} {
-		got, _ := json.Marshal(limitsOf(func(v any) error { return json.Unmarshal([]byte(payload), v) }, true))
+		token := strings.Replace(`{"auth_time":1800000000,`+payload[1:], ",}", "}", 1)
+		got, _ := json.Marshal(limitsOf(func(v any) error { return json.Unmarshal([]byte(token), v) }, true))
 		if string(got) != want {
 			t.Errorf("%s: %s, want %s", payload, got, want)
 		}
@@ -40,7 +42,7 @@ func TestLimitsOfAToken(t *testing.T) {
 // Without the platform's audience set, no token is taken to say that its
 // person has no limit.
 func TestWithoutAnAudienceNoLimitIsNotKnown(t *testing.T) {
-	read := func(v any) error { return json.Unmarshal([]byte(`{}`), v) }
+	read := func(v any) error { return json.Unmarshal([]byte(`{"auth_time":1800000000}`), v) }
 	if l := (&JWTVerifier{}).limits(read, []string{""}); l != nil {
 		t.Errorf("no audience is set: %+v", l)
 	}
