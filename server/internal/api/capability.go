@@ -98,6 +98,10 @@ type Command struct {
 	Page    json.RawMessage `json:"page,omitempty"`
 	Wait    json.RawMessage `json:"wait,omitempty"`
 	Timeout json.RawMessage `json:"timeout,omitempty"`
+	// NeedsOption says whether a CLI refuses a line that gives none of the
+	// command's options: true, false, and left out are three things, so it is
+	// passed on as the service says it.
+	NeedsOption *bool `json:"needsOption,omitempty"`
 }
 
 // Param is one input of a command of version 2.
@@ -131,6 +135,7 @@ func (d *Descriptor) asVersion1() {
 	for i := range d.Commands {
 		c := &d.Commands[i]
 		c.Params, c.Body, c.Confirm, c.Output, c.Page, c.Wait, c.Timeout = nil, nil, nil, nil, nil, nil, nil
+		c.NeedsOption = nil
 	}
 	for i := range d.Checks {
 		d.Checks[i].Role = ""
