@@ -134,9 +134,9 @@ document.cookie = `mock-me=${params.get('me') ?? ''}; path=/; SameSite=Lax`;
 // testfail|forbidden|down: where mail stands on the mail page (not set up by
 // default).
 document.cookie = `mock-mail=${params.get('mail') ?? ''}; path=/; SameSite=Lax`;
-// ?backups=none|failed|old|disk|off|running|restore-failed|restore-refused|
-// external|unmanaged|forbidden: where the platform stands on the backups page
-// (mock-backups.mjs).
+// ?backups=none|failed|old|disk|off|no-volume|running|restore-asked|
+// restore-failed|restore-refused|external|unmanaged|forbidden: where the
+// platform stands on the backups page (mock-backups.mjs).
 document.cookie = `mock-backups=${params.get('backups') ?? ''}; path=/; SameSite=Lax`;
 
 createRoot(document.getElementById('root')!).render(
