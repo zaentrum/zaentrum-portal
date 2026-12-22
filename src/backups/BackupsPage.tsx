@@ -314,7 +314,10 @@ export function BackupsPage() {
       </Worklist>
 
       {restore && (
+        // Each backup's dialog is its own: nothing typed, ticked or refused
+        // carries over to another.
         <RestoreDialog
+          key={restore.name}
           doc={d}
           set={restore}
           onClose={() => setRestore(null)}
@@ -442,6 +445,9 @@ function RestoreDialog({ doc, set, onClose, onAccepted }: { doc: BackupsDoc; set
     e?.preventDefault();
     if (sent.current || !may) return;
     sent.current = true;
+    // The button pressed goes off and would drop the focus, and Tab would then
+    // leave the dialog: it is in the field before that.
+    input.current?.focus();
     setBusy(true);
     setProblem(null);
     try {
@@ -514,6 +520,7 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const sent = useRef(false);
+  const fields = useRef<HTMLFormElement>(null);
   const patch = settingsPatch(base, form);
   const dirty = Object.keys(patch).length > 0;
   const set = (next: Partial<SettingsForm>) => {
@@ -531,6 +538,8 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
       return;
     }
     sent.current = true;
+    // save goes off with the focus on it: the dialog takes it.
+    fields.current?.closest<HTMLElement>('[role=dialog]')?.focus();
     setBusy(true);
     setProblem(null);
     try {
@@ -560,7 +569,7 @@ function SettingsDialog({ doc, onClose, onSaved }: { doc: BackupsDoc; onClose: (
         </>
       }
     >
-      <form className="bkp__dialog" noValidate onSubmit={(e) => void save(e)}>
+      <form ref={fields} className="bkp__dialog" noValidate onSubmit={(e) => void save(e)}>
         <Switch label={w.enabled} checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
         <Field label={w.howOften}>
           <Select value={form.every} onChange={(e) => set({ every: e.target.value as Every })} options={EVERY.map((value) => ({ value, label: w.every[value] }))} />
