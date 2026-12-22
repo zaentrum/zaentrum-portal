@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Banner, Button, Field, Input, Modal, Select } from '@nalet/design-system';
+import { Banner, Button, Field, Input, Modal, Select, Switch } from '@nalet/design-system';
 import { flushSync } from 'react-dom';
-import { addProblems, addressRefusal, createBody, emptyNewPerson, errorText, type NewPerson } from '../lib/people';
-import { addWords, emailWords } from '../lib/peopleWords';
+import { addProblems, addressRefusal, createBody, emptyNewPerson, errorText, offersMail, type MailReach, type NewPerson } from '../lib/people';
+import { addWords, emailWords, linkWords } from '../lib/peopleWords';
 
 // add person: a name, a username, an address if they have one, a role and, for
 // a user, a cap, so that a child's account is capped before its invite link
 // exists. It runs at once.
-export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (body: ReturnType<typeof createBody>) => Promise<void> }) {
+export function AddPerson({ reach, onClose, onAdd }: { reach: MailReach; onClose: () => void; onAdd: (body: ReturnType<typeof createBody>) => Promise<void> }) {
   const [draft, setDraft] = useState<NewPerson>(emptyNewPerson);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,7 +37,7 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
     setBusy(true);
     setError(null);
     setRefused(null);
-    const body = createBody(draft);
+    const body = createBody(draft, reach);
     try {
       await onAdd(body);
     } catch (err) {
@@ -80,6 +80,7 @@ export function AddPerson({ onClose, onAdd }: { onClose: () => void; onAdd: (bod
         <Field label={emailWords.label} hint={emailWords.hint} error={emailProblem}>
           <Input ref={email} value={draft.email} inputMode="email" spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ email: e.target.value })} />
         </Field>
+        {offersMail(reach, draft.email) && <Switch label={linkWords.byMail} checked={draft.send} onChange={(e) => set({ send: e.target.checked })} />}
         <Field label={addWords.role}>
           <Select
             value={draft.role}

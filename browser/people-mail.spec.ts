@@ -32,6 +32,74 @@ function sent(page: Page, method: 'POST' | 'PATCH') {
   return bodies;
 }
 
+const SWITCH = 'send the link by mail';
+const byMail = (page: Page) => dialog(page).getByRole('switch', { name: SWITCH });
+
+test('R.C4 send the link by mail: in add person once an address is typed, on at first, and only where mail is ready', async ({ page }) => {
+  const posts = sent(page, 'POST');
+  await page.goto(`${console_}&mail=ready`);
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Ida');
+  await dialog(page).getByLabel('Username', { exact: true }).fill('ida');
+  await expect(byMail(page)).toHaveCount(0);
+  await dialog(page).getByLabel('email', { exact: true }).fill('ida@example.org');
+  await expect(byMail(page)).toBeChecked();
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  await expect(toast(page, 'Ida added')).toBeVisible();
+  expect(posts.at(-1)).toMatchObject({ email: 'ida@example.org', sendInvite: true });
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+
+  // Switched off, nothing is asked to be mailed.
+  await page.goto(`${console_}&mail=ready`);
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('Ole');
+  await dialog(page).getByLabel('Username', { exact: true }).fill('ole');
+  await dialog(page).getByLabel('email', { exact: true }).fill('ole@example.org');
+  // The switch itself is drawn over its input: pressed by its name.
+  await dialog(page).getByText(SWITCH, { exact: true }).click();
+  await expect(byMail(page)).not.toBeChecked();
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+  await expect(toast(page, 'Ole added')).toBeVisible();
+  expect(posts.at(-1)).not.toHaveProperty('sendInvite');
+
+  // Not set up, and saved but not applied yet: no switch.
+  for (const mail of ['', '&mail=applying']) {
+    await page.goto(`${console_}${mail}`);
+    const read = page.waitForResponse((r) => r.url().endsWith('/api/portal/mail'));
+    await button(page, 'add person').click();
+    await read;
+    await dialog(page).getByLabel('email', { exact: true }).fill('kai@example.org');
+    await expect(byMail(page), mail).toHaveCount(0);
+  }
+});
+
+test('R.C4 the question for a new invite link has the switch where the person has an address', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'uma', 'Uma', { email: 'uma@example.org' });
+  const bare = await add(request, mock, 'ben', 'Ben');
+  const posts = sent(page, 'POST');
+  const ask = async (who: string) => {
+    await page.goto(at(who, '&mail=ready'));
+    const read = page.waitForResponse((r) => r.url().endsWith('/api/portal/mail'));
+    await page.locator('.ppl-head__actions').getByRole('button', { name: 'new invite link' }).click();
+    await read;
+  };
+  await ask(id);
+  await expect(byMail(page)).toBeChecked();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await expect(dialog(page).getByRole('textbox')).toHaveValue(/\/portal\/invite\//);
+  expect(posts.at(-1)).toEqual({ send: true });
+
+  await ask(id);
+  await dialog(page).getByText(SWITCH, { exact: true }).click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await expect(dialog(page).getByRole('textbox')).toBeVisible();
+  expect(posts.at(-1)).toEqual({});
+
+  await ask(bare);
+  await expect(dialog(page).getByRole('button', { name: 'make link' })).toBeVisible();
+  await expect(byMail(page)).toHaveCount(0);
+});
+
 test('R.C4 add person has the field email: a taken address and one that is none are said at the field, and nobody is added', async ({ page }) => {
   const posts = sent(page, 'POST');
   await page.goto(console_);

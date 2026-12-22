@@ -6,8 +6,8 @@ import { useHref, useMatch, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePortalApi } from '../lib/api';
 import type { Confirmation } from '../lib/confirm';
-import { consoleViews, errorText, type createBody, type Filters, type InviteLink, type Person } from '../lib/people';
-import { addWords, consoleWords, toastWords } from '../lib/peopleWords';
+import { consoleViews, errorText, offersMail, type createBody, type Filters, type InviteLink, type Person } from '../lib/people';
+import { addWords, consoleWords, linkWords, toastWords } from '../lib/peopleWords';
 import { windowTitle } from '../lib/spaces';
 import { PRODUCT } from '../lib/topBar';
 import { AddPerson } from './AddPerson';
@@ -15,11 +15,13 @@ import { usePeopleData } from './data';
 import { dropLink, forget, keepLink, linkAsked, useLink } from './drafts';
 import { InviteLinkDialog } from './InviteLinkDialog';
 import { PeopleList, personPath } from './PeopleList';
-import { PersonPage, type ShowLink } from './PersonPage';
+import { PersonPage, type Ask, type ShowLink } from './PersonPage';
+import { useMailReach } from './useMailReach';
 import './people.css';
 
-// A question waiting for its answer.
-type Pending = { confirmation: Confirmation; run: () => Promise<unknown> };
+// A question waiting for its answer. mailTo: the address the person has, where
+// the question is one for a link that could be mailed to it.
+type Pending = { confirmation: Confirmation; run: (send: boolean) => Promise<unknown>; mailTo?: string };
 
 // The people console: the view people, a list of everyone with a filter bar,
 // and each person's page. It runs inside the shell at /people; portal-api
@@ -128,12 +130,15 @@ export function PeopleConsole() {
     heading?.focus();
   }, [dialogUp]);
 
+  const reach = useMailReach(adding || !!pending);
+
   // A refused question stays open, under portal-api's sentence.
-  const ask = (confirmation: Confirmation, run: () => Promise<unknown>) =>
+  const ask: Ask = (confirmation, run, mailTo) =>
     setPending({
       confirmation,
-      run: () =>
-        run().catch((e) => {
+      mailTo,
+      run: (send) =>
+        run(send).catch((e) => {
           throw new Error(errorText(e));
         }),
     });
@@ -186,10 +191,15 @@ export function PeopleConsole() {
         </div>
       </AppLayout>
 
-      {adding && <AddPerson onClose={() => setAdding(false)} onAdd={add} />}
+      {adding && <AddPerson reach={reach} onClose={() => setAdding(false)} onAdd={add} />}
       {pending && (
         // An answer that comes after its question was left closes no other one.
-        <ConfirmDialog confirmation={pending.confirmation} onConfirm={pending.run} onClose={() => setPending((cur) => (cur === pending ? null : cur))} />
+        <ConfirmDialog
+          confirmation={pending.confirmation}
+          option={offersMail(reach, pending.mailTo) ? linkWords.byMail : undefined}
+          onConfirm={pending.run}
+          onClose={() => setPending((cur) => (cur === pending ? null : cur))}
+        />
       )}
       {/* After a question has closed, so that the focus stays in this one. */}
       {offered && !pending && (

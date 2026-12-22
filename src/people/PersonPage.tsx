@@ -43,7 +43,8 @@ import { formsOf, linkAsked, setForms, useForms, type FormState } from './drafts
 import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
 
-export type Ask = (confirmation: Confirmation, run: () => Promise<unknown>) => void;
+// mailTo: the person's address, where the question offers to mail a link to it.
+export type Ask = (confirmation: Confirmation, run: (send: boolean) => Promise<unknown>, mailTo?: string) => void;
 export type ShowLink = (shown: { id: string; name: string; link: InviteLink }) => void;
 
 type Tab = 'account' | 'rights' | 'security';
@@ -161,12 +162,16 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   }
 
   function onInvite() {
-    ask(inviteQuestion(p, inviteDays), async () => {
-      const stillTheirs = linkAsked(who);
-      const link = await api<InviteLink>(`${path}/invite`, { method: 'POST' });
-      if (stillTheirs(p.id)) showLink({ id: p.id, name: p.displayName, link });
-      void data.reload();
-    });
+    ask(
+      inviteQuestion(p, inviteDays),
+      async (send) => {
+        const stillTheirs = linkAsked(who);
+        const link = await api<InviteLink>(`${path}/invite`, { method: 'POST', ...(send ? { body: JSON.stringify({ send }) } : {}) });
+        if (stillTheirs(p.id)) showLink({ id: p.id, name: p.displayName, link });
+        void data.reload();
+      },
+      p.email,
+    );
   }
 
   const reasons = {

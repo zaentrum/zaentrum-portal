@@ -923,6 +923,17 @@ const view = (p) => ({ ...p, invite: latestInvite(p.id), self: p.id === 'user-ha
 // An address is one account's (the page itself refuses one that is none).
 const takenAddress = (email, except) => !!email && people.some((p) => p.id !== except && p.email?.toLowerCase() === email.toLowerCase());
 const ADDRESS_TAKEN = { error: 'address_taken', message: 'Another account already has this address.' };
+// What became of an invite's mail, as ?mail= has mail: not set up by default
+// and with external-off, refused by the server with sendfail, sent else.
+const mailed = (req, p) => {
+  const mode = mailMode(req);
+  if (mode === '' || mode === 'external-off') return { mail: 'not-set-up' };
+  if (!p.email) return { mail: 'no-address' };
+  if (mode === 'sendfail') {
+    return { mail: 'failed', mailError: { error: 'mail_server_unreachable', message: "Can't reach the mail server. Check its name and its port." } };
+  }
+  return { mail: 'sent' };
+};
 const enabledAdmins = (except) => people.filter((p) => p.id !== except && p.role === 'admin' && p.enabled).length;
 const issue = (p) => {
   for (const i of invites.values()) if (i.personId === p.id && !i.usedAt && !i.revokedAt) i.revokedAt = new Date().toISOString();
@@ -979,7 +990,7 @@ async function servePeople(req, res, pathname) {
     people.push(p);
     const link = issue(p);
     console.log(`mock: added ${username}`);
-    return json(res, 201, { person: view(p), invite: link }), true;
+    return json(res, 201, { person: view(p), invite: link, ...(b.sendInvite ? mailed(req, p) : {}) }), true;
   }
   const p = people.find((x) => x.id === id);
   if (!p) return text(res, 404, 'No such person.'), true;
@@ -989,7 +1000,8 @@ async function servePeople(req, res, pathname) {
     if (self) return text(res, 409, 'You are signed in already: change your own password in your account settings.'), true;
     if (!p.enabled) return text(res, 409, `${p.displayName} is switched off: switch them on first, or the invite leads nowhere.`), true;
     console.log(`mock: invited ${p.username} again`);
-    return json(res, 201, issue(p)), true;
+    const { send } = (await readBody(req)) ?? {};
+    return json(res, 201, { ...issue(p), ...(send ? { ...mailed(req, p), email: p.email } : {}) }), true;
   }
   if (req.method === 'PATCH') {
     const b = (await readBody(req)) ?? {};

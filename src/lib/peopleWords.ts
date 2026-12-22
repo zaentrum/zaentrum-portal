@@ -165,6 +165,7 @@ export const linkWords = {
   copied: 'copied',
   works: (days: number, until: string) => `Works once, for ${count(days, 'day', 'days')}, until ${until}. It is shown only now; a new one replaces it.`,
   done: 'done',
+  byMail: 'send the link by mail',
 } as const;
 
 export const toastWords = {

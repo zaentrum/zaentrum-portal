@@ -11,6 +11,8 @@ import {
   addProblems,
   addressRefusal,
   emailProblem,
+  offersMail,
+  reachOf,
   type NewPerson,
   consoleViews,
   createBody,
@@ -252,6 +254,22 @@ test('R.C4 the address is optional, and one that is not an address is said at it
   assert.deepEqual(addProblems({ ...mia, email: 'mia' }), { email: 'This is not an e-mail address.' });
   assert.deepEqual(createBody({ ...mia, email: ' mia@example.org ' }), { username: 'mia', displayName: 'Mia', role: 'user', email: 'mia@example.org' });
   assert.equal('email' in createBody({ ...mia, email: ' ' }), false, 'no address, no key');
+});
+
+test('R.C4 send the link by mail is offered where mail is ready and the person has an address, and is on at first', () => {
+  assert.equal(reachOf({ setUp: true, ready: true }), 'ready');
+  assert.equal(reachOf({ setUp: false, ready: false }), 'off');
+  assert.equal(reachOf({ setUp: true, ready: false }), 'pending', 'saved and not applied yet');
+  assert.equal(offersMail('ready', 'mia@example.org'), true);
+  for (const reach of ['off', 'pending', null] as const) assert.equal(offersMail(reach, 'mia@example.org'), false, String(reach));
+  for (const none of [undefined, '', '  ', 'mia', 'mia@zaentrum.local']) assert.equal(offersMail('ready', none), false, String(none));
+
+  const mia = { ...emptyNewPerson(), username: 'mia', displayName: 'Mia', email: 'mia@example.org' };
+  assert.equal(mia.send, true);
+  assert.equal(createBody(mia, 'ready').sendInvite, true);
+  assert.equal('sendInvite' in createBody({ ...mia, send: false }, 'ready'), false);
+  assert.equal('sendInvite' in createBody(mia, 'off'), false, 'no switch, nothing asked');
+  assert.equal('sendInvite' in createBody({ ...mia, email: '' }, 'ready'), false);
 });
 
 test('R.C4 portal-api’s refusal of an address is the field’s, in the chapter’s words, and no other refusal is', () => {

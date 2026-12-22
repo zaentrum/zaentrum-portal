@@ -323,6 +323,20 @@ export function addressRefusal(e: unknown): string | null {
   }
 }
 
+// ─── the invite by mail ──────────────────────────────────────────────────────
+
+// Where mail stands, of GET /mail: ready to send, not set up, or set up and not
+// ready yet; null while it isn't known.
+export type MailReach = 'ready' | 'off' | 'pending' | null;
+
+export const reachOf = (doc: { setUp: boolean; ready: boolean }): MailReach => (doc.ready ? 'ready' : doc.setUp ? 'pending' : 'off');
+
+// offersMail: the switch send the link by mail is shown where mail is ready and
+// the person has an address.
+export function offersMail(reach: MailReach, email: string | undefined): boolean {
+  return reach === 'ready' && !!email?.trim() && emailProblem(email) === null;
+}
+
 // add person.
 
 export interface NewPerson {
@@ -330,12 +344,14 @@ export interface NewPerson {
   displayName: string;
   // email as typed: '' for none.
   email: string;
+  // send: the switch send the link by mail, on at first.
+  send: boolean;
   role: Role;
   // maxRating as typed: '' for no cap.
   maxRating: string;
 }
 
-export const emptyNewPerson = (): NewPerson => ({ username: '', displayName: '', email: '', role: 'user', maxRating: '' });
+export const emptyNewPerson = (): NewPerson => ({ username: '', displayName: '', email: '', send: true, role: 'user', maxRating: '' });
 
 // addProblems is what each field of add person lacks; nothing where it can be
 // sent. A cap is a user's.
@@ -349,8 +365,12 @@ export function addProblems(d: NewPerson): Partial<Record<'username' | 'displayN
   return Object.fromEntries(Object.entries(found).filter(([, problem]) => problem !== null));
 }
 
-// createBody is POST /people's body.
-export function createBody(d: NewPerson): { username: string; displayName: string; role: Role; email?: string; maxRating?: number } {
+// createBody is POST /people's body. sendInvite only where the switch is shown
+// and on.
+export function createBody(
+  d: NewPerson,
+  reach: MailReach = null,
+): { username: string; displayName: string; role: Role; email?: string; maxRating?: number; sendInvite?: true } {
   const cap = d.role === 'user' ? ratingOf(d.maxRating).cap : null;
   const email = d.email.trim();
   return {
@@ -359,6 +379,7 @@ export function createBody(d: NewPerson): { username: string; displayName: strin
     role: d.role,
     ...(email ? { email } : {}),
     ...(cap === null ? {} : { maxRating: cap }),
+    ...(d.send && offersMail(reach, email) ? { sendInvite: true as const } : {}),
   };
 }
 

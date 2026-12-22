@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, KeepCase, Modal, Text } from '@nalet/design-system';
+import { Button, KeepCase, Modal, Switch, Text } from '@nalet/design-system';
 import type { Confirmation } from '../lib/confirm';
 import './confirm.css';
 
@@ -9,18 +9,22 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // a Confirmation (src/lib/confirm.ts). Confirming runs onConfirm and closes on
 // success; a refusal stays on screen, in the server's words. A blocked
 // confirmation says why the platform will not do it, and offers nothing to
-// confirm.
+// confirm. With option, the question has a switch of that name, on at first,
+// and onConfirm is told how it stands; without one it is told false.
 export function ConfirmDialog({
   confirmation,
+  option,
   onConfirm,
   onClose,
 }: {
   confirmation: Confirmation;
-  onConfirm: () => Promise<unknown>;
+  option?: string;
+  onConfirm: (option: boolean) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [on, setOn] = useState(true);
   const c = confirmation;
 
   // The title is lowercased; a name in it keeps its case.
@@ -39,7 +43,7 @@ export function ConfirmDialog({
     setBusy(true);
     setErr(null);
     try {
-      await onConfirm();
+      await onConfirm(!!option && on);
       onClose();
     } catch (e) {
       setErr(errText(e));
@@ -81,6 +85,7 @@ export function ConfirmDialog({
             ))}
           </ul>
         )}
+        {option && !c.blocked && <Switch label={option} checked={on} disabled={busy} onChange={(e) => setOn(e.target.checked)} />}
         {err && (
           <span className="confirm__err" role="alert">
             {err}
