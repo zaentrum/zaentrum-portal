@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Card, Button, Checkbox, Text, Heading, Badge } from '@nalet/design-system';
+import { Card, Button, Checkbox, Facts, Text, Heading, Badge } from '@nalet/design-system';
+import { debugWords as words } from '../lib/debugWords';
 import { Download, ShieldCheck } from 'lucide-react';
 import { usePortalApi, useMe } from '../lib/api';
 import './export.css';
@@ -7,12 +8,12 @@ import './export.css';
 type SectionKey = 'logs' | 'instances' | 'kafka' | 'registry' | 'config' | 'client';
 
 const SECTIONS: { key: SectionKey; label: string; hint: string }[] = [
-  { key: 'logs', label: 'Container logs', hint: 'recent log lines from every pod — secrets redacted' },
+  { key: 'logs', label: 'Container logs', hint: 'recent log lines from every pod' },
   { key: 'instances', label: 'Deployment & operator state', hint: 'running instances, replicas, images, operator status' },
   { key: 'kafka', label: 'Kafka topology', hint: 'topics, partitions, consumer groups, observed activity' },
   { key: 'registry', label: 'Registry', hint: 'launchpad apps, spaces & tiles' },
   { key: 'config', label: 'Runtime config', hint: 'non-secret settings (issuer, roles, brokers)' },
-  { key: 'client', label: 'Browser / client state', hint: 'user agent, screen, identity roles, storage key names (never values)' },
+  { key: 'client', label: 'Browser / client state', hint: 'user agent, screen, identity roles, storage key names' },
 ];
 
 // The support-bundle export: assembles a single JSON diagnostic file from the
@@ -105,19 +106,18 @@ export function ExportConsole() {
         <Heading level={1} chevron>
           export
         </Heading>
-        <Text variant="muted">support bundle · secrets removed</Text>
+        <Facts items={[{ name: words.contents, value: words.bundle }]} />
       </div>
 
       <Card>
         <div className="exp__privacy">
           <ShieldCheck size={18} />
-          <div>
-            <Text variant="ui">passwords, tokens, API keys & database credentials are removed automatically</Text>
-            <Text variant="dim">
-              Every section is scrubbed server-side (twice). The browser section includes storage key names only —
-              never their values. Uncheck anything you'd rather not share before downloading.
-            </Text>
-          </div>
+          <Facts
+            items={[
+              { name: words.removed, value: words.removedList },
+              { name: words.storage, value: words.keyNames },
+            ]}
+          />
         </div>
 
         <div className="exp__sections">

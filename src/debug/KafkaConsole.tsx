@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, Badge, Button, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { Card, Badge, Button, DataTable, Facts, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { debugWords as words } from '../lib/debugWords';
 import { RefreshCw, Play, Pause, ChevronRight } from 'lucide-react';
 import {
   usePortalApi,
@@ -114,7 +115,12 @@ export function KafkaConsole() {
         <Heading level={1} chevron>
           events
         </Heading>
-        <Text variant="muted">kafka topology · live tail · secrets redacted</Text>
+        <Facts
+          items={[
+            { name: words.source, value: words.kafka },
+            { name: words.secrets, value: words.redacted },
+          ]}
+        />
       </div>
 
       {unavailable && (
@@ -130,10 +136,13 @@ export function KafkaConsole() {
         <div className="kaf__section">
           <Text variant="ui">topology</Text>
           {topo?.brokers?.length ? (
-            <Text variant="dim">
-              {topo.brokers.join(', ')} · {topo.topics?.length ?? 0} topics ·{' '}
-              {topo.groups?.length ?? 0} groups
-            </Text>
+            <Facts
+              items={[
+                { name: words.brokers, value: topo.brokers.join(', ') },
+                { name: words.topics, value: topo.topics?.length ?? 0 },
+                { name: words.groups, value: topo.groups?.length ?? 0 },
+              ]}
+            />
           ) : (
             <span className="kaf__spin">
               <Spinner /> <Text variant="muted">loading…</Text>
@@ -142,36 +151,34 @@ export function KafkaConsole() {
         </div>
 
         {topo?.topics?.length ? (
-          <div className="kaf__topics">
-            <div className="kaf__trow kaf__trow--head">
-              <span>topic</span>
-              <span>part.</span>
-              <span>consumers</span>
-              <span>seen</span>
-              <span>last</span>
-            </div>
-            {topo.topics.map((t) => (
-              <div className="kaf__trow" key={t.topic}>
-                <span className="kaf__topic" title={t.topic}>
-                  {shortTopic(t.topic)}
-                </span>
-                <span>{t.partitions}</span>
-                <span className="kaf__consumers">
-                  {t.consumers?.length ? (
-                    t.consumers.map((c) => (
-                      <Badge key={c} tone="blue">
-                        {c}
-                      </Badge>
-                    ))
-                  ) : (
-                    <Text variant="dim">—</Text>
-                  )}
-                </span>
-                <span>{t.seen > 0 ? <Badge tone="green">{t.seen}</Badge> : <Text variant="dim">0</Text>}</span>
-                <span className="kaf__rel">{relTime(t.lastEvent)}</span>
-              </div>
-            ))}
-          </div>
+          <DataTable
+            aria-label={words.topics}
+            rows={topo.topics}
+            rowKey={(t) => t.topic}
+            dense
+            stickyHeader={false}
+            columns={[
+              { id: 'topic', header: 'topic', cell: (t) => <span className="kaf__topic" title={t.topic}>{shortTopic(t.topic)}</span> },
+              { id: 'partitions', header: 'partitions', align: 'right', importance: 'medium', cell: (t) => t.partitions },
+              {
+                id: 'consumers',
+                header: 'consumers',
+                importance: 'medium',
+                cell: (t) =>
+                  t.consumers?.length ? (
+                    <span className="kaf__consumers">
+                      {t.consumers.map((c) => (
+                        <Badge key={c} tone="blue">
+                          {c}
+                        </Badge>
+                      ))}
+                    </span>
+                  ) : null,
+              },
+              { id: 'seen', header: 'seen', align: 'right', importance: 'medium', cell: (t) => t.seen },
+              { id: 'last', header: 'last', importance: 'low', cell: (t) => (t.lastEvent ? relTime(t.lastEvent) : null) },
+            ]}
+          />
         ) : (
           topo?.available && (
             <div className="kaf__empty">
@@ -266,7 +273,12 @@ export function KafkaConsole() {
                     {e.type ? <Badge tone="blue">{e.type}</Badge> : null}
                     {e.itemId ? <span className="kaf__item">{e.itemId}</span> : null}
                     <span className="kaf__off">
-                      p{e.partition}·{e.offset}
+                      <span>
+                        {words.partition} {e.partition}
+                      </span>
+                      <span>
+                        {words.offset} {e.offset}
+                      </span>
                     </span>
                   </button>
                   {open && <pre className="kaf__payload">{e.payload}</pre>}

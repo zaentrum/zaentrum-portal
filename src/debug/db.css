@@ -50,8 +50,11 @@
   padding: var(--s-2, 8px) var(--s-4, 16px);
   min-height: 20px;
   flex-wrap: wrap;
+  flex-wrap: wrap;
 }
 .db__pager {
+  flex-wrap: wrap;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: var(--s-2, 8px);

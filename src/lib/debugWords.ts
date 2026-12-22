@@ -1,0 +1,25 @@
+// The names of the diagnostics consoles' facts, and their values. Each is
+// written once.
+export const debugWords = {
+  source: 'source',
+  secrets: 'secrets',
+  access: 'access',
+  contents: 'contents',
+  removed: 'removed',
+  redacted: 'redacted',
+  masked: 'masked',
+  readOnly: 'read only',
+  kafka: 'kafka',
+  containers: 'containers',
+  bundle: 'support bundle',
+  brokers: 'brokers',
+  topics: 'topics',
+  groups: 'consumer groups',
+  partition: 'partition',
+  offset: 'offset',
+  rows: 'rows',
+  matching: 'matching',
+  storage: 'browser storage',
+  keyNames: 'key names only, no values',
+  removedList: 'passwords, tokens, API keys, database credentials',
+} as const;

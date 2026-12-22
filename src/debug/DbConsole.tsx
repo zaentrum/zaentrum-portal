@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, Badge, Button, IconButton, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { Card, Badge, Button, Facts, IconButton, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { debugWords as words } from '../lib/debugWords';
 import { RefreshCw, ChevronLeft, ChevronRight, Database } from 'lucide-react';
 import { usePortalApi, type DbTable, type DbPage } from '../lib/api';
 import './db.css';
@@ -78,7 +79,12 @@ export function DbConsole() {
         <Heading level={1} chevron>
           database
         </Heading>
-        <Text variant="muted">curated · read-only · secrets masked</Text>
+        <Facts
+          items={[
+            { name: words.access, value: words.readOnly },
+            { name: words.secrets, value: words.masked },
+          ]}
+        />
       </div>
 
       <Card>
@@ -131,10 +137,12 @@ export function DbConsole() {
             </>
           )}
           <span className="db__pager">
-            <Text variant="dim">
-              {from}–{to} of {total}
-              {filter.trim() ? ` · ${shownRows.length} match` : ''}
-            </Text>
+            <Facts
+              items={[
+                { name: words.rows, value: `${from}–${to} of ${total}` },
+                ...(filter.trim() ? [{ name: words.matching, value: shownRows.length }] : []),
+              ]}
+            />
             <IconButton label="previous page" size="sm" disabled={!canPrev} onClick={() => setOffset(Math.max(0, offset - limit))}>
               <ChevronLeft size={14} />
             </IconButton>

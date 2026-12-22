@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, Badge, Button, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { Card, Badge, Button, Facts, Select, Spinner, Text, Heading, Input } from '@nalet/design-system';
+import { debugWords as words } from '../lib/debugWords';
 import { RefreshCw, Download, Play, Pause } from 'lucide-react';
 import { usePortalApi, usePortalText, type DebugPod } from '../lib/api';
 import './logs.css';
@@ -126,7 +127,12 @@ export function LogsConsole() {
         <Heading level={1} chevron>
           logs
         </Heading>
-        <Text variant="muted">container logs · secrets redacted</Text>
+        <Facts
+          items={[
+            { name: words.source, value: words.containers },
+            { name: words.secrets, value: words.redacted },
+          ]}
+        />
       </div>
 
       <Card>

@@ -24,10 +24,8 @@
   border-bottom: 1px solid var(--border, #1f2633);
   color: var(--signal-green, #3fb950);
 }
-.exp__privacy > div {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-1, 4px);
+.exp__privacy .nc-facts {
+  flex: 1;
 }
 
 .exp__sections {
@@ -51,6 +49,10 @@
   gap: 2px;
 }
 
+.exp__foot .nc-btn {
+  max-width: 100%;
+  white-space: normal;
+}
 .exp__foot {
   display: flex;
   align-items: center;
