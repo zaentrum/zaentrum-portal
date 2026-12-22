@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-const VERSION = '0.5.0';
+const VERSION = '0.11.6';
 const NAME = '@nalet/design-system';
 const TARBALL = `vendor/nalet-design-system-${VERSION}.tgz`;
 
@@ -41,7 +41,7 @@ function imported(): { parts: Set<string>; types: Set<string> } {
   return { parts, types };
 }
 
-test('H.C1 the portal builds on design system 0.5.0, from the tarball in vendor/', () => {
+test(`H.C1 the portal builds on design system ${VERSION}, from the tarball in vendor/`, () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.dependencies[NAME], `file:${TARBALL}`);
   // One version in vendor/: the Dockerfile copies the whole folder.
@@ -76,7 +76,7 @@ test('H.C1 every part the portal takes from the design system is that version’
     assert.ok(!parts.has(gone) && !types.has(gone));
   }
 
-  // The parts are 0.5.0's own: its loader is a still frame with a snake
+  // The parts are that version's own: its loader is a still frame with a snake
   // running round it, and a badge's text has an element of its own.
   const { Spinner, Badge } = await import('@nalet/design-system');
   assert.match(renderToStaticMarkup(createElement(Spinner)), /class="nc-spinner__snake"/);
@@ -84,8 +84,9 @@ test('H.C1 every part the portal takes from the design system is that version’
 });
 
 test('H.C1 a field’s label is shown as it is written, and none is written in title case', () => {
-  // 0.5.0 sets a field's label in the body face and leaves its letters alone;
-  // 0.3.0 lowercased it, so "Password Again" read "password again".
+  // The design system sets a field's label in the body face and leaves its
+  // letters alone; 0.3.0 lowercased it, so "Password Again" read "password
+  // again".
   const styles = readFileSync(require.resolve(`${NAME}/styles.css`), 'utf8');
   const rule = /\.nc-field__label\{([^}]*)\}/.exec(styles);
   assert.ok(rule, 'the stylesheet has no rule for a field’s label');
