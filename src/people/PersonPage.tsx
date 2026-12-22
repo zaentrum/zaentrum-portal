@@ -136,7 +136,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   useFocusBack(switching, switchButton);
   function onSwitch() {
     if (p.enabled) {
-      ask(switchOffQuestion(p, last), () => setEnabled(false));
+      ask(switchOffQuestion(p), () => setEnabled(false));
       return;
     }
     setSwitching(true);
@@ -156,7 +156,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   }, []);
 
   function onDelete() {
-    ask(deleteQuestion(p, doc.deletesData, last), async () => {
+    ask(deleteQuestion(p, doc.deletesData), async () => {
       try {
         await api(path, { method: 'DELETE' });
       } catch (e) {
@@ -185,28 +185,24 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   }
 
   const reasons = {
-    invite: offReason(p, 'invite'),
-    switch: offReason(p, 'switch'),
-    delete: offReason(p, 'delete'),
+    invite: offReason(p, 'invite', last),
+    switch: offReason(p, 'switch', last),
+    delete: offReason(p, 'delete', last),
   };
-  const bannerId = `${ids}-identity`;
   const reasonId = (action: 'invite' | 'switch' | 'delete') => `${ids}-off-${action}`;
-  // What describes a button that is off: the banner for an account of the
-  // identity provider's, else the reason under the actions.
-  const describedBy = (action: 'invite' | 'switch' | 'delete') => (!reasons[action] ? undefined : managed ? bannerId : reasonId(action));
+  // What describes a button that is off: its reason.
+  const describedBy = (action: 'invite' | 'switch' | 'delete') => (reasons[action] ? reasonId(action) : undefined);
   const switchLabel = p.enabled ? personWords.switchOff : personWords.switchOn;
-  const off = !managed
-    ? (
-        [
-          ['invite', personWords.newInvite],
-          ['switch', switchLabel],
-          ['delete', personWords.delete],
-        ] as const
-      ).filter(([action]) => reasons[action])
-    : [];
+  const off = (
+    [
+      ['invite', personWords.newInvite],
+      ['switch', switchLabel],
+      ['delete', personWords.delete],
+    ] as const
+  ).filter(([action]) => reasons[action]);
 
-  const invite = (
-    <Button disabled={!!reasons.invite} aria-describedby={describedBy('invite')} onClick={onInvite}>
+  const invite = (reason: string | undefined) => (
+    <Button disabled={!!reasons.invite} aria-describedby={reason} onClick={onInvite}>
       {personWords.newInvite}
     </Button>
   );
@@ -223,7 +219,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
           <EnabledStatus p={p} />
         </div>
         <div className="ppl-head__actions">
-          {invite}
+          {invite(describedBy('invite'))}
           <Button ref={switchButton} disabled={!!reasons.switch} loading={switching} aria-describedby={describedBy('switch')} onClick={onSwitch}>
             {switchLabel}
           </Button>
@@ -240,7 +236,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
       </header>
 
       {managed && (
-        <Banner state="information" id={bannerId}>
+        <Banner state="information">
           {stateWords.identityAdmin}
         </Banner>
       )}
@@ -260,7 +256,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         {tab === 'rights' && (
           <RightsForm p={p} libraries={doc.libraries} askAgain={data.reload} form={rights} busy={!!account.sent} choosingAdmin={p.role !== 'admin' && account.draft.role === 'admin'} />
         )}
-        {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} invite={invite} />}
+        {tab === 'security' && <SecurityTab p={p} path={path} reload={data.reload} ask={ask} invite={invite} inviteOff={reasons.invite} />}
       </div>
     </div>
   );

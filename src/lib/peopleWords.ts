@@ -143,9 +143,6 @@ export const securityWords = {
     'recovery-authn-codes': 'recovery codes',
   } as Record<string, string>,
   removeSecondFactor: 'remove second factor',
-  // Why that button is off.
-  ownAccount: 'own account',
-  identityAdmin: 'administers the identity provider',
   password: 'password',
   couldnt: "couldn't load security",
 } as const;
@@ -185,17 +182,15 @@ export const questionWords = {
     confirm: 'remove second factor',
     line: (name: string) => `${name} signs in with the password alone until ${name} adds a second factor again.`,
   },
-  lastAdmin: (name: string) => `${name} is the last admin: make someone else an admin first.`,
 } as const;
 
-// Why an action or a field is off.
+// Why an action, or the role, is off: a value beside its name.
 export const offWords = {
-  keycloak: "Administers Keycloak itself: changed in Keycloak's admin console.",
-  invite: 'You are signed in: change your password in your account settings.',
-  switchSelf: 'You cannot switch yourself off: another admin can.',
-  deleteSelf: 'You cannot delete yourself here: another admin can, or you delete your account from the apps.',
-  switchedOff: 'Switched off: switch them on first.',
-  roleSelf: 'You cannot change your own role or switch yourself off: another admin can.',
+  ownAccount: 'own account',
+  lastAdmin: 'last admin',
+  identityAdmin: 'administers the identity provider',
+  // As the status says it.
+  disabled: cellWords.disabled,
 } as const;
 
 export const linkWords = {

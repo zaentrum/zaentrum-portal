@@ -261,19 +261,11 @@ export function tokenMinutes(token: string | undefined): number | null {
 export type Action = 'role' | 'invite' | 'switch' | 'delete';
 
 // offReason says why an action or the role is off for a person, or null.
-export function offReason(p: Person, action: Action): string | null {
-  if (p.managed === 'keycloak') return offWords.keycloak;
-  if (!p.self) return action === 'invite' && !p.enabled ? offWords.switchedOff : null;
-  switch (action) {
-    case 'role':
-      return offWords.roleSelf;
-    case 'invite':
-      return offWords.invite;
-    case 'switch':
-      return offWords.switchSelf;
-    case 'delete':
-      return offWords.deleteSelf;
-  }
+export function offReason(p: Person, action: Action, last = false): string | null {
+  if (p.managed === 'keycloak') return offWords.identityAdmin;
+  if (p.self) return offWords.ownAccount;
+  if (last && (action === 'switch' || action === 'delete')) return offWords.lastAdmin;
+  return action === 'invite' && !p.enabled ? offWords.disabled : null;
 }
 
 // lastAdmin: p is the only enabled admin.
@@ -306,8 +298,8 @@ export function secondFactorText(factor: Security['secondFactor']): string {
 // secondFactorStays is why a person's second factor is not removed here, or
 // null.
 export function secondFactorStays(p: Person): string | null {
-  if (p.managed === 'keycloak') return securityWords.identityAdmin;
-  return p.self ? securityWords.ownAccount : null;
+  if (p.managed === 'keycloak') return offWords.identityAdmin;
+  return p.self ? offWords.ownAccount : null;
 }
 
 // ─── the forms ───────────────────────────────────────────────────────────────
@@ -707,11 +699,8 @@ export const NO_LIMITS: RightsDraft = { libraries: [], maxRating: '', downloads:
 
 // ─── the questions ───────────────────────────────────────────────────────────
 
-// A question before what can't be undone. blocked where the platform will not
-// do it: the person is the last admin.
-const blockedFor = (p: Person, last: boolean) => (last ? { blocked: questionWords.lastAdmin(p.displayName) } : {});
-
-export function switchOffQuestion(p: Person, last: boolean): Confirmation {
+// A question before what can't be undone.
+export function switchOffQuestion(p: Person): Confirmation {
   const words = questionWords.switchOff;
   return {
     title: words.title(p.displayName),
@@ -719,11 +708,10 @@ export function switchOffQuestion(p: Person, last: boolean): Confirmation {
     lines: [...words.lines, ...(p.invite?.status === 'pending' ? [words.openInvite] : [])],
     confirm: words.confirm,
     danger: true,
-    ...blockedFor(p, last),
   };
 }
 
-export function deleteQuestion(p: Person, deletesData: boolean, last: boolean): Confirmation {
+export function deleteQuestion(p: Person, deletesData: boolean): Confirmation {
   const words = questionWords.delete;
   return {
     title: words.title(p.displayName),
@@ -731,7 +719,6 @@ export function deleteQuestion(p: Person, deletesData: boolean, last: boolean): 
     lines: [words.account(p.username), deletesData ? words.data : words.dataKept, words.undone],
     confirm: words.confirm,
     danger: true,
-    ...blockedFor(p, last),
   };
 }
 

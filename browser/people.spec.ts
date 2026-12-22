@@ -7,7 +7,7 @@
 import type { Locator } from '@playwright/test';
 import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { externalWords } from '../src/lib/peopleWords';
-import { expect, test, type APIRequestContext, type Page } from './test';
+import { expect, outlasting, test, type APIRequestContext, type Page } from './test';
 
 const console_ = '/?view=shell&at=%2Fpeople';
 const at = (id: string, more = '') => `/?view=shell&at=%2Fpeople%2F${id}${more}`;
@@ -739,7 +739,7 @@ test('P.C3 switch off asks first, switch on runs at once', async ({ page, reques
   await expect(toast(page, 'Emil switched off')).toBeVisible();
   await expect(page.locator('.ppl-head__facts')).toContainText('disabled');
   await expect(button(page, 'new invite link').first()).toBeDisabled();
-  await expect(button(page, 'new invite link').first()).toHaveAccessibleDescription('Switched off: switch them on first.');
+  await expect(button(page, 'new invite link').first()).toHaveAccessibleDescription('disabled');
 
   await button(page, 'switch on').click();
   await expect(toast(page, 'Emil switched on')).toBeVisible();
@@ -778,23 +778,90 @@ test('P.C3 delete asks first, and leads back to the list', async ({ page, reques
   await expect(row(page, 'Leo')).toHaveCount(1);
 });
 
-test('P.C3 one’s own page: role, switch off and delete are off, each with its reason', async ({ page }) => {
+// The reasons beside the actions that are off, as name and value, and no other.
+async function offBecause(page: Page, ...facts: [string, string][]) {
+  const off = page.locator('.ppl-head .ppl-off');
+  await expect(off.getByRole('term')).toHaveText(facts.map(([name]) => name));
+  await expect(off.getByRole('definition')).toHaveText(facts.map(([, value]) => value));
+  for (const [name, value] of facts) {
+    await expect(page.locator('.ppl-head__actions').getByRole('button', { name, exact: true })).toBeDisabled();
+    await expect(page.locator('.ppl-head__actions').getByRole('button', { name, exact: true })).toHaveAccessibleDescription(value);
+  }
+}
+
+// The new invite link of the security tab has its reason beside it, not the
+// one at the top.
+async function securityInviteOff(page: Page, reason: string) {
+  await tab(page, 'security').click();
+  const password = page.getByRole('region', { name: 'password', exact: true });
+  const link = password.getByRole('button', { name: 'new invite link' });
+  await expect(link).toBeDisabled();
+  await expect(link).toHaveAccessibleDescription(reason);
+  await expect(password.locator('.ppl-off').getByRole('term')).toHaveText(['new invite link']);
+  await expect(password.locator('.ppl-off').getByRole('definition')).toHaveText([reason]);
+  const described = (await link.getAttribute('aria-describedby'))!;
+  expect(await password.locator(`[id="${described}"]`).count(), 'the reason is the one beside it').toBe(1);
+}
+
+const OWN = 'own account';
+const IDP = 'administers the identity provider';
+
+test('#116 one’s own page: the three actions are off, each with “own account”', async ({ page }) => {
   await page.goto(at('user-harness'));
   await expect(h1(page)).toHaveText('Anna');
-  await expect(button(page, 'switch off')).toBeDisabled();
-  await expect(button(page, 'switch off')).toHaveAccessibleDescription('You cannot switch yourself off: another admin can.');
-  await expect(button(page, 'delete')).toBeDisabled();
-  await expect(button(page, 'delete')).toHaveAccessibleDescription('You cannot delete yourself here: another admin can, or you delete your account from the apps.');
-  await expect(button(page, 'new invite link')).toBeDisabled();
+  await offBecause(page, ['new invite link', OWN], ['switch off', OWN], ['delete', OWN]);
   await expect(field(page, 'Role')).toBeDisabled();
-  await expect(field(page, 'Role')).toHaveAccessibleDescription('You cannot change your own role or switch yourself off: another admin can.');
+  await expect(field(page, 'Role')).toHaveAccessibleDescription(OWN);
   await expect(field(page, 'Name')).toBeEnabled();
+  await securityInviteOff(page, OWN);
 });
+
+// Everyone but lukas a user: the list the page reads then has one admin, who
+// is not the one signed in.
+test('#116 the last admin’s switch off and delete are off with “last admin”, and a link can be sent', async ({ page, request, mock }) => {
+  const doc = await (await request.get(`${mock}/api/portal/people`)).json();
+  const lukas: string = doc.people.find((p: { username: string }) => p.username === 'lukas').id;
+  await page.route(
+    '**/api/portal/people',
+    outlasting(async (route) => {
+      const response = await route.fetch();
+      const list = await response.json();
+      const people = list.people.map((p: { id: string }) => ({ ...p, role: p.id === lukas ? 'admin' : 'user' }));
+      await route.fulfill({ response, json: { ...list, people } });
+    }),
+  );
+  await page.goto(at(lukas));
+  await expect(h1(page)).toHaveText('Lukas');
+  await offBecause(page, ['switch off', 'last admin'], ['delete', 'last admin']);
+  await expect(button(page, 'new invite link')).toBeEnabled();
+});
+
+// The longest reason, on a phone and with the text twice as large.
+for (const width of [390, 1280]) {
+  for (const text of ['100%', '200%']) {
+    test(`#116 the longest reason fits at ${width}px, text at ${text}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(at('user-owner', '%3Ftab%3Dsecurity'));
+      await expect(page.getByRole('region', { name: 'password', exact: true }).locator('.ppl-off')).toBeVisible();
+      await page.addStyleTag({ content: `html { font-size: ${text}; }` });
+      const reasons = page.locator('.ppl-off').getByText(IDP, { exact: true });
+      await expect(reasons).not.toHaveCount(0);
+      for (const reason of await reasons.all()) {
+        const box = (await reason.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(await reason.evaluate((e) => e.parentElement!.scrollWidth <= e.parentElement!.clientWidth + 1)).toBe(true);
+      }
+      await noSidewaysScroll(page);
+    });
+  }
+}
 
 test('P.C3 an account of the identity provider’s is shown and not changed, under a banner', async ({ page }) => {
   await page.goto(at('user-owner'));
   const banner = 'This account administers the identity provider itself. Change it in the identity provider\'s admin console.';
   await expect(page.getByText(banner)).toBeVisible();
+  await offBecause(page, ['new invite link', IDP], ['switch off', IDP], ['delete', IDP]);
   for (const name of ['new invite link', 'switch off', 'delete']) await expect(button(page, name)).toBeDisabled();
   for (const label of ['Name', 'Username', 'Role']) await expect(field(page, label)).toBeDisabled();
 });

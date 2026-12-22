@@ -12,7 +12,7 @@ import {
   type Person,
   type Security,
 } from '../lib/people';
-import { securityWords, stateWords, toastWords } from '../lib/peopleWords';
+import { personWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
 import type { Ask } from './PersonPage';
 import { CouldntLoad, Loading } from './parts';
@@ -28,13 +28,16 @@ export function SecurityTab({
   reload,
   ask,
   invite,
+  inviteOff,
 }: {
   p: Person;
   path: string;
   reload: PeopleData['reload'];
   ask: Ask;
-  // The button new invite link, as the page's actions have it.
-  invite: ReactNode;
+  // The button new invite link, as the page's actions have it, described by
+  // what is named, and why it is off.
+  invite: (reason: string | undefined) => ReactNode;
+  inviteOff: string | null;
 }) {
   const api = usePortalApi();
   const ids = useId();
@@ -162,7 +165,8 @@ export function SecurityTab({
       <section {...section('password')}>
         <h2 {...title('password')}>{securityWords.password}</h2>
         {(security || failure) && <Facts items={[{ name: securityWords.status, value: setText(security?.password) }]} />}
-        <div>{invite}</div>
+        <div>{invite(inviteOff ? `${ids}-invite-off` : undefined)}</div>
+        {inviteOff && <Facts className="ppl-off" items={[{ name: personWords.newInvite, value: <span id={`${ids}-invite-off`}>{inviteOff}</span> }]} />}
       </section>
     </>
   );

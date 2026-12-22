@@ -61,7 +61,7 @@ import {
   type PasswordPolicy,
   type Person,
 } from './people.ts';
-import { questionWords, rightsWords } from './peopleWords.ts';
+import { rightsWords } from './peopleWords.ts';
 
 const now = Date.parse('2026-10-04T08:00:00Z');
 const inDays = (d: number) => new Date(now + d * 24 * 60 * 60 * 1000).toISOString();
@@ -252,16 +252,21 @@ test('P.C3 the list is searched over name, username and address, and narrowed by
   assert.deepEqual(ids('mia', 'admin'), []);
 });
 
-test('P.C3 an action that is off says why', () => {
+test('P.C3 an action that is off says why, as a value', () => {
+  const all = ['role', 'invite', 'switch', 'delete'] as const;
   const owner = person({ role: 'admin', managed: 'keycloak' });
-  for (const a of ['role', 'invite', 'switch', 'delete'] as const) assert.match(offReason(owner, a)!, /Keycloak's admin console/);
+  for (const a of all) assert.equal(offReason(owner, a, true), 'administers the identity provider', a);
+  // One's own account before the last admin's: an only admin's own page says so.
   const me = person({ id: 'u-me', role: 'admin', self: true });
-  assert.equal(offReason(me, 'role'), 'You cannot change your own role or switch yourself off: another admin can.');
-  assert.equal(offReason(me, 'switch'), 'You cannot switch yourself off: another admin can.');
-  assert.match(offReason(me, 'delete')!, /You cannot delete yourself here/);
-  assert.equal(offReason(me, 'invite'), 'You are signed in: change your password in your account settings.');
-  assert.equal(offReason(person({ enabled: false }), 'invite'), 'Switched off: switch them on first.');
-  for (const a of ['role', 'invite', 'switch', 'delete'] as const) assert.equal(offReason(person(), a), null, a);
+  for (const a of all) assert.equal(offReason(me, a, true), 'own account', a);
+  const last = person({ role: 'admin' });
+  assert.equal(offReason(last, 'switch', true), 'last admin');
+  assert.equal(offReason(last, 'delete', true), 'last admin');
+  assert.equal(offReason(last, 'invite', true), null, 'the last admin can be sent a link');
+  assert.equal(offReason(last, 'role', true), null);
+  assert.equal(offReason(person({ enabled: false }), 'invite'), 'disabled');
+  assert.equal(offReason(person({ enabled: false }), 'switch'), null);
+  for (const a of all) assert.equal(offReason(person(), a), null, a);
 });
 
 test('the last enabled admin is the only one', () => {
@@ -436,25 +441,22 @@ test('R.C4 the account form sends the address only where it was changed, and a c
 
 test('P.C3 a question names the action and the person, its lines are sentences, its button the action', () => {
   const mia = person({ invite: { status: 'pending', createdAt: inDays(-1), expiresAt: inDays(6) } });
-  const off = switchOffQuestion(mia, false);
+  const off = switchOffQuestion(mia);
   assert.deepEqual([off.title, off.confirm, off.danger, off.name], ['switch Mia off?', 'switch off', true, 'Mia']);
   assert.deepEqual(off.lines, [
     'They cannot sign in any more; where they are signed in, the apps stop within five minutes.',
     'Their account, history and lists stay: switch them on again any time.',
     'Their open invite link stops working.',
   ]);
-  assert.equal(switchOffQuestion(person(), false).lines.length, 2);
-  const del = deleteQuestion(mia, true, false);
+  assert.equal(switchOffQuestion(person()).lines.length, 2);
+  const del = deleteQuestion(mia, true);
   assert.deepEqual([del.title, del.confirm, del.danger], ['delete Mia?', 'delete', true]);
   assert.ok(del.lines.includes('Their watch history, progress, lists and likes go with it.'));
-  assert.ok(deleteQuestion(mia, false, false).lines.some((l) => l.includes('stay on the server')));
+  assert.ok(deleteQuestion(mia, false).lines.some((l) => l.includes('stay on the server')));
   const invite = inviteQuestion(mia, 7);
   assert.deepEqual([invite.title, invite.confirm, invite.danger], ['new invite link for Mia?', 'make link', undefined]);
   assert.ok(invite.lines.includes('The link you sent before stops working.'));
   for (const line of [...off.lines, ...del.lines, ...invite.lines]) assert.match(line, /^[A-Z].*\.$/, line);
-  // The last admin is neither switched off nor deleted: the question says why.
-  assert.equal(switchOffQuestion(mia, true).blocked, questionWords.lastAdmin('Mia'));
-  assert.equal(deleteQuestion(mia, true, true).blocked, questionWords.lastAdmin('Mia'));
 });
 
 test('P.C3 the rights tab says how long a change takes, from the admin’s own token', () => {
