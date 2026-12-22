@@ -305,11 +305,11 @@ func (a *API) createPerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	log.Printf("people: %s added %s (%s%s)", requester(r), p.Username, p.Role, ratingNote(p.MaxRating))
+	log.Printf("people: %s added the account %s (%s%s)", caller(r), p.ID, p.Role, ratingNote(p.MaxRating))
 	out := map[string]any{"person": personView{Person: shown(p)}, "invite": nil}
 	link, err := a.issueInvite(r, p.ID)
 	if err != nil {
-		log.Printf("people: no invite for %s: %v", p.Username, err)
+		log.Printf("people: no invite for the account %s: %v", p.ID, err)
 		out["note"] = "The person is added, but no invite could be made: send one from the list."
 	} else {
 		out["invite"] = link
@@ -455,7 +455,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if a.chino != nil {
 		deletion, err = a.chino.DeleteData(r.Context(), r.Header.Get("Authorization"), id)
 		if err != nil {
-			log.Printf("people: chino-api did not delete the data of %s: %v", p.Username, err)
+			log.Printf("people: chino-api did not delete the data of the account %s: %v", id, err)
 			http.Error(w, fmt.Sprintf("chino-api did not delete %s's watch history and lists, so nothing was deleted. Try again.", p.DisplayName),
 				http.StatusBadGateway)
 			return
@@ -464,7 +464,7 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.people.Delete(r.Context(), id); err != nil {
 		if data == "deleted" {
-			a.undoDataDeletion(r, id, p.Username, deletion)
+			a.undoDataDeletion(r, id, deletion)
 		}
 		peopleFailure(w, err)
 		return
@@ -474,8 +474,8 @@ func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
 	if err := a.invites.DeleteInvites(ctx, id); err != nil {
 		log.Printf("people: the invites of the account %s stay: %v", id, err)
 	}
-	a.dropNotices(ctx, id, p.Username)
-	log.Printf("people: %s deleted %s (chino's data: %s)", requester(r), p.Username, data)
+	a.dropNotices(ctx, id, "the account "+id)
+	log.Printf("people: %s deleted the account %s (chino's data: %s)", caller(r), id, data)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "data": data})
 }
 
@@ -499,9 +499,9 @@ const (
 // keeps the deletion, and a bearer of the account still valid writes nothing.
 // It logs what became of the look and the undo; the admin's answer is the
 // failure either way.
-func (a *API) undoDataDeletion(r *http.Request, id, username, deletion string) {
+func (a *API) undoDataDeletion(r *http.Request, id, deletion string) {
 	if deletion == "" {
-		log.Printf("people: chino-api named no deletion of the data of %s: nothing to undo", username)
+		log.Printf("people: chino-api named no deletion of the data of the account %s: nothing to undo", id)
 		return
 	}
 	detached := context.WithoutCancel(r.Context())
@@ -510,10 +510,10 @@ func (a *API) undoDataDeletion(r *http.Request, id, username, deletion string) {
 	cancel()
 	switch {
 	case errors.Is(err, keycloak.ErrNotFound):
-		log.Printf("people: the account of %s is gone after all: chino-api keeps its deletion of their data", username)
+		log.Printf("people: the account %s is gone after all: chino-api keeps its deletion of their data", id)
 		return
 	case err != nil:
-		log.Printf("people: could not tell whether the account of %s is gone (%v): chino-api keeps its deletion of their data, and an account that stays cannot write there for up to an hour", username, err)
+		log.Printf("people: could not tell whether the account %s is gone (%v): chino-api keeps its deletion of their data, and an account that stays cannot write there for up to an hour", id, err)
 		return
 	}
 	undo, cancel := context.WithTimeout(detached, undoTimeout)
@@ -521,11 +521,11 @@ func (a *API) undoDataDeletion(r *http.Request, id, username, deletion string) {
 	err = a.chino.ForgetDeletion(undo, r.Header.Get("Authorization"), id, deletion)
 	switch {
 	case err == nil:
-		log.Printf("people: chino-api undid its deletion of the data of %s: they write again, and their data stays deleted", username)
+		log.Printf("people: chino-api undid its deletion of the data of the account %s: they write again, and their data stays deleted", id)
 	case errors.Is(err, chino.ErrNotKept):
-		log.Printf("people: chino-api keeps no id of its deletion of the data of %s: nothing to undo", username)
+		log.Printf("people: chino-api keeps no id of its deletion of the data of the account %s: nothing to undo", id)
 	default:
-		log.Printf("people: chino-api did not undo its deletion of the data of %s (%v): they cannot write there for up to an hour", username, err)
+		log.Printf("people: chino-api did not undo its deletion of the data of the account %s (%v): they cannot write there for up to an hour", id, err)
 	}
 }
 
@@ -555,7 +555,7 @@ func (a *API) invitePerson(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	log.Printf("people: %s invited %s again", requester(r), p.Username)
+	log.Printf("people: %s invited the account %s again", caller(r), id)
 	out := invited{inviteLink: link}
 	if body.Send {
 		out.mailedInvite = a.mailInvite(r, p, link, true)
@@ -766,7 +766,7 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		unavailableInvite(w, err)
 	default:
-		log.Printf("people: %s chose a password with their invite", who.Username)
+		log.Printf("people: the account %s chose a password with their invite", who.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"username": who.Username, "signIn": "/portal/"})
 	}
 }
@@ -784,7 +784,7 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	got := r.Header.Get(chino.DeletionHeader)
 	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		log.Printf("people: an account deletion without the deletion token was refused (%s)", requester(r))
+		log.Printf("people: an account deletion without the deletion token was refused (%s)", caller(r))
 		http.Error(w, "forbidden: an account is deleted through chino-api's DELETE /api/v1/me, which deletes its data first",
 			http.StatusForbidden)
 		return
@@ -797,7 +797,7 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	if !a.peopleReady(w) {
 		return
 	}
-	who, err := a.people.CanDeleteOwn(r.Context(), p.Subject)
+	_, err := a.people.CanDeleteOwn(r.Context(), p.Subject)
 	if errors.Is(err, people.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"account": "gone"})
 		return
@@ -815,8 +815,8 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	if err := a.invites.DeleteInvites(ctx, p.Subject); err != nil {
 		log.Printf("people: the invites of the account %s stay: %v", p.Subject, err)
 	}
-	a.dropNotices(ctx, p.Subject, who.Username)
-	log.Printf("people: %s deleted their own account", who.Username)
+	a.dropNotices(ctx, p.Subject, "the account "+p.Subject)
+	log.Printf("people: %s deleted their own account", p.Subject)
 	w.WriteHeader(http.StatusNoContent)
 }
 

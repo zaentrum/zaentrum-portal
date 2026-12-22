@@ -556,6 +556,55 @@ func TestPC2AStoppedChangeByAnotherSpelling(t *testing.T) {
 	}
 }
 
+// Adding, inviting, an accepted invite and a deletion are logged by the ids of
+// the account and of who asked, without a username, where they fail too.
+func TestPC2TheLogNamesAccountsByID(t *testing.T) {
+	e := newPeopleEnv(t)
+	logged := captureLog(t)
+	made := e.add(map[string]any{"username": "leopold", "displayName": "Leopold", "role": "user"})
+	id := made.Person.ID
+	again := e.do(adminPortal, http.MethodPost, "/api/portal/people/"+id+"/invite", nil)
+	link := decodeAs[inviteLink](t, again)
+	if rec := e.public("192.0.2.10", http.MethodPost, "/api/portal/invites/"+link.Token, map[string]any{"password": "a-long-enough-one"}); rec.Code != http.StatusOK {
+		t.Fatalf("the invite: %d %s", rec.Code, rec.Body)
+	}
+	e.chino.status = http.StatusInternalServerError
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id, nil); rec.Code != http.StatusBadGateway {
+		t.Fatalf("the deletion without the data's: %d %s", rec.Code, rec.Body)
+	}
+	e.chino.status = http.StatusOK
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id, nil); rec.Code != http.StatusOK {
+		t.Fatalf("the deletion: %d %s", rec.Code, rec.Body)
+	}
+	// An account half made that can't be removed again.
+	e.interceptAll(func(w http.ResponseWriter, r *http.Request) bool {
+		if !isRoleChange(r) && r.Method != http.MethodDelete {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	if rec := e.do(adminPortal, http.MethodPost, "/api/portal/people", map[string]any{"username": "leopoldine", "displayName": "Leopoldine", "role": "user"}); rec.Code != http.StatusBadGateway {
+		t.Fatalf("an account half made: %d %s", rec.Code, rec.Body)
+	}
+	said := logged.String()
+	for _, want := range []string{
+		"people: user-admin added the account " + id + " (user)",
+		"people: user-admin invited the account " + id + " again",
+		"people: the account " + id + " chose a password with their invite",
+		"people: chino-api did not delete the data of the account " + id,
+		"people: user-admin deleted the account " + id + " (chino's data: deleted)",
+		"could not be removed again",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in the log: %s", want, said)
+		}
+	}
+	if strings.Contains(strings.ToLower(said), "leopold") || strings.Contains(said, "people: admin ") {
+		t.Errorf("a username in the log: %s", said)
+	}
+}
+
 // Where people are not changed here, a change asked is in the log too; an
 // invite that stays open is named by its account.
 func TestPC2TheLogOfWhatDidNotHappen(t *testing.T) {

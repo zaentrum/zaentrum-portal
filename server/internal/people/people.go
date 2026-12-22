@@ -513,7 +513,7 @@ func (s *Service) Create(ctx context.Context, np NewPerson) (Person, error) {
 	// left behind.
 	undo := func(cause error) (Person, error) {
 		if derr := s.kc.Delete(context.WithoutCancel(ctx), id); derr != nil && !errors.Is(derr, keycloak.ErrNotFound) {
-			return Person{}, fmt.Errorf("%w (and %s could not be removed again: %v)", cause, username, derr)
+			return Person{}, fmt.Errorf("%w (and the account %s could not be removed again: %v)", cause, id, derr)
 		}
 		return Person{}, cause
 	}

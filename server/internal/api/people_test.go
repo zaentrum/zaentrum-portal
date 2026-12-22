@@ -764,7 +764,7 @@ func TestAFailedDeletionUndoesChinosDeletion(t *testing.T) {
 		t.Fatalf("%d calls to chino-api", len(e.chino.calls))
 	}
 	checkUndo(t, e.chino.calls[1], e.chino.calls[0], id)
-	if !strings.Contains(logged.String(), "chino-api undid its deletion of the data of mia") {
+	if !strings.Contains(logged.String(), "chino-api undid its deletion of the data of the account "+id) {
 		t.Errorf("log: %s", logged)
 	}
 
@@ -834,7 +834,7 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 		log    string
 		gone   bool
 	}{
-		{name: "the account is still there", undos: 1, log: "chino-api undid its deletion of the data of mia",
+		{name: "the account is still there", undos: 1, log: "chino-api undid its deletion of the data of the account {id}",
 			answer: func(_ *peopleEnv, _ *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
 				return func(w http.ResponseWriter, r *http.Request) bool {
 					if r.Method != http.MethodDelete {
@@ -844,7 +844,7 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 					return true
 				}
 			}},
-		{name: "the account is gone", log: "the account of mia is gone after all: chino-api keeps its deletion", gone: true,
+		{name: "the account is gone", log: "the account {id} is gone after all: chino-api keeps its deletion", gone: true,
 			answer: func(e *peopleEnv, _ *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
 				return func(w http.ResponseWriter, r *http.Request) bool {
 					if r.Method != http.MethodDelete {
@@ -855,7 +855,7 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 					return true
 				}
 			}},
-		{name: "the look fails", log: "could not tell whether the account of mia is gone (keycloak answered 503): chino-api keeps its deletion",
+		{name: "the look fails", log: "could not tell whether the account {id} is gone (keycloak answered 503): chino-api keeps its deletion",
 			answer: func(_ *peopleEnv, deleted *atomic.Bool) func(w http.ResponseWriter, r *http.Request) bool {
 				return func(w http.ResponseWriter, r *http.Request) bool {
 					switch {
@@ -890,7 +890,7 @@ func TestTheLookAtTheAccountDecidesTheUndo(t *testing.T) {
 			if c.undos == 1 {
 				checkUndo(t, undos[0], e.chino.calls[0], id)
 			}
-			if !strings.Contains(logged.String(), c.log) {
+			if !strings.Contains(logged.String(), strings.ReplaceAll(c.log, "{id}", id)) {
 				t.Errorf("log: %s", logged)
 			}
 		})
@@ -907,11 +907,11 @@ func TestTheUndosAnswerIsLogged(t *testing.T) {
 		body         string
 		want, unwant string
 	}{
-		{"undone", http.StatusNoContent, "", "chino-api undid its deletion of the data of mia", "did not undo"},
+		{"undone", http.StatusNoContent, "", "chino-api undid its deletion of the data of the account {id}", "did not undo"},
 		{"nothing to undo", http.StatusConflict,
 			`{"error":"deletion_not_kept","detail":"no id of this deletion is kept: nothing of its own to undo"}`,
-			"chino-api keeps no id of its deletion of the data of mia: nothing to undo", "did not undo"},
-		{"another answer", http.StatusInternalServerError, "", "did not undo its deletion of the data of mia (chino-api answered 500)", "undid"},
+			"chino-api keeps no id of its deletion of the data of the account {id}: nothing to undo", "did not undo"},
+		{"another answer", http.StatusInternalServerError, "", "did not undo its deletion of the data of the account {id} (chino-api answered 500)", "undid"},
 		{"a conflict of another kind", http.StatusConflict, `{"error":"something_else"}`, "(chino-api answered 409)", "nothing to undo"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -926,7 +926,7 @@ func TestTheUndosAnswerIsLogged(t *testing.T) {
 			if len(e.chino.undos()) != 1 {
 				t.Fatalf("%d undos", len(e.chino.undos()))
 			}
-			if !strings.Contains(logged.String(), c.want) || strings.Contains(logged.String(), c.unwant) {
+			if !strings.Contains(logged.String(), strings.ReplaceAll(c.want, "{id}", id)) || strings.Contains(logged.String(), c.unwant) {
 				t.Errorf("log: %s", logged)
 			}
 		})
