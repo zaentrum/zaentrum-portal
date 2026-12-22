@@ -302,7 +302,8 @@ addon, with a pass, and answers the template's fields.
 | `GET /api/portal/contributions/chino/{addon}/pictures/{seal}` | anyone with the address | a picture the content named, fetched at the addon with a pass for whom the seal was made |
 
 - **who is answered what.** a signed-in person, not a client's service account; nothing to
-  an account with a rating cap (the `max_rating` claim, whatever its value). only what
+  an account with a rating cap (the `max_rating` claim, whatever its value) or limited to
+  some libraries (the `libraries` claim, whatever its value). only what
   `model.Answerable` holds for, of an addon installed and switched on, and to admins alone
   what is for them (the admin role, whichever app). of all addons an app is answered two
   groups in search, three sections on a title's page and four pages, those of the addons

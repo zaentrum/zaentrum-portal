@@ -52,6 +52,9 @@ type Principal struct {
 	// RatingCapped: the token carries a rating cap, the max_rating claim,
 	// whatever its value; a token without it is not capped.
 	RatingCapped bool
+	// LibraryLimited: the token carries a list of libraries, the libraries
+	// claim, whatever its value; a token without it sees every library.
+	LibraryLimited bool
 }
 
 // HasRole reports whether the principal carries the named realm role.
@@ -94,14 +97,33 @@ type claims struct {
 	RealmAccess struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`
-	// MaxRating is the rating cap, kept raw: its presence is what counts,
-	// and one that is no whole number caps all the same.
+	limitClaims
+}
+
+// limitClaims are the claims that limit which titles a person is served: the
+// rating cap and the list of libraries. Each is kept raw: its presence is
+// what counts, and one that is not what the realm puts there limits all the
+// same.
+type limitClaims struct {
 	MaxRating json.RawMessage `json:"max_rating"`
+	Libraries json.RawMessage `json:"libraries"`
+}
+
+// limitsAlone reads the limits of a token whose claims did not decode as a
+// whole, with read. Where they can't be read either, the account counts as
+// limited.
+func limitsAlone(read func(any) error) (capped, listed bool) {
+	var l limitClaims
+	if err := read(&l); err != nil {
+		return true, true
+	}
+	return len(l.MaxRating) > 0, len(l.Libraries) > 0
 }
 
 // principalOf reads a verified token's claims.
 func principalOf(subject string, c claims) *Principal {
-	p := &Principal{Subject: subject, Username: c.PreferredUsername, Roles: c.RealmAccess.Roles, RatingCapped: len(c.MaxRating) > 0}
+	p := &Principal{Subject: subject, Username: c.PreferredUsername, Roles: c.RealmAccess.Roles,
+		RatingCapped: len(c.MaxRating) > 0, LibraryLimited: len(c.Libraries) > 0}
 	p.Client = strings.TrimSpace(c.AuthorizedParty)
 	if p.Client == "" {
 		p.Client = strings.TrimSpace(c.ClientID)
@@ -246,13 +268,11 @@ func (j *JWTVerifier) verifyBearer(ctx context.Context, r *http.Request) (*Princ
 	}
 	var c claims
 	if err := tok.Claims(&c); err != nil {
-		// A cap is read on its own: claims gone wrong show less, never
-		// more.
-		var capped struct {
-			MaxRating json.RawMessage `json:"max_rating"`
-		}
-		_ = tok.Claims(&capped)
-		return &Principal{Subject: tok.Subject, Expiry: tok.Expiry, RatingCapped: len(capped.MaxRating) > 0}, true
+		// The limits are read on their own: claims gone wrong show less,
+		// never more.
+		p := &Principal{Subject: tok.Subject, Expiry: tok.Expiry}
+		p.RatingCapped, p.LibraryLimited = limitsAlone(tok.Claims)
+		return p, true
 	}
 	p := principalOf(tok.Subject, c)
 	p.Expiry = tok.Expiry

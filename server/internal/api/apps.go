@@ -39,7 +39,8 @@ import (
 // call, with a pass (pass.go), within its bounds (appscall.go), and maps the
 // answer onto the template's fields (appsshow.go). Only what is approved and
 // on, of an addon installed and switched on, is answered, and to whom its
-// role says; an account with a rating cap is answered nothing.
+// role says; an account with a rating cap or limited to some libraries is
+// answered nothing.
 
 // slotOrder is the order of the slots in the list; showLimit how many
 // contributions to a slot an app shows of all addons, those of the addons
@@ -64,12 +65,13 @@ type appsPerson struct {
 }
 
 // person is who r is signed in as, where the routes answer them anything: a
-// signed-in person, not a client's service account, without a rating cap —
-// the catalog can't rate an addon's titles — while portal-api has a key to
-// sign a pass with.
+// signed-in person, not a client's service account, without a rating cap and
+// not limited to some libraries — an addon's titles have no rating and are in
+// no library, and its pass names no limit — while portal-api has a key to
+// sign a pass with. Both limits are read from the token of the request.
 func (a *API) person(r *http.Request) (appsPerson, bool) {
 	p, _ := auth.PrincipalFrom(r.Context())
-	if p == nil || p.Subject == "" || auth.IsServiceAccount(p) || p.RatingCapped {
+	if p == nil || p.Subject == "" || auth.IsServiceAccount(p) || p.RatingCapped || p.LibraryLimited {
 		return appsPerson{}, false
 	}
 	if a.pass == nil || !a.pass.Has() {
