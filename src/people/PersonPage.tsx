@@ -402,9 +402,9 @@ function RightsForm({ p, libraries, form, choosingAdmin }: { p: Person; librarie
   const offered = (limit: LimitName) => !leftOut.includes(limit);
   const admin = p.role === 'admin' || choosingAdmin;
   const off = admin || p.managed === 'keycloak';
-  // Fields that are off show what is kept, not what was typed before; an admin
-  // being made has none of it.
-  const values = choosingAdmin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
+  // An admin, and one being made, has no limits to show. Fields that are off
+  // show what is kept, not what was typed before.
+  const values = admin ? NO_LIMITS : off ? rightsOf(p) : { ...rightsOf(p), ...form.draft };
   const problem = form.tried && !off ? ratingOf(values.maxRating).problem : null;
   const rating = useRef<HTMLInputElement>(null);
 

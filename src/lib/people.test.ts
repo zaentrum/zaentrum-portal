@@ -66,6 +66,10 @@ test('P.C3 the limits column says what the rights tab limits, in its order', () 
   );
 });
 
+test('P.C3 an admin has no limits: none is said, whatever the account still holds', () => {
+  assert.equal(limitsOf(limited({ role: 'admin' }), []), 'none');
+});
+
 test('P.C3 a limit nothing holds a person to yet is not said', () => {
   const others = ['libraries', 'downloads', 'maxHeight', 'maxStreams'] as const;
   assert.equal(limitsOf(limited(), others), 'up to 12');

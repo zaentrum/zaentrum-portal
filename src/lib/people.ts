@@ -122,11 +122,13 @@ export const NOT_HELD_YET: readonly LimitName[] = [
   'maxStreams', // P.C8
 ];
 
-// limitsOf is the limits column: what the rights tab limits, in its order.
+// limitsOf is the limits column: what the rights tab limits, in its order. An
+// admin has none, whatever the account still holds.
 export function limitsOf(
-  p: Pick<Person, 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>,
+  p: Pick<Person, 'role' | 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>,
   leftOut: readonly LimitName[] = NOT_HELD_YET,
 ): string {
+  if (p.role === 'admin') return cellWords.none;
   const said: Record<LimitName, string | null> = {
     libraries: p.libraries === null ? null : cellWords.libraries(p.libraries.length),
     maxRating: p.maxRating === null ? null : cellWords.upTo(p.maxRating),

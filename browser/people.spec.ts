@@ -369,6 +369,20 @@ test('P.C3 a change that stopped part way shows what stands now and is sent agai
   expect(sent).toEqual([{ role: 'admin', maxRating: null }, { maxRating: null }]);
 });
 
+test('P.C3 an admin who still holds a cap is said to have no limits, in the list and on the rights tab', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'dora', 'Dora', { maxRating: 12 });
+  // A promotion that stopped part way leaves such an account.
+  await page.goto(`${at(id)}&change=stops`);
+  await field(page, 'Role').selectOption('admin');
+  await save(page).click();
+  await expect(panelAlert(page)).toBeVisible();
+  await tab(page, 'rights').click();
+  await expect(field(page, 'Rating cap')).toHaveValue('');
+  await expect(field(page, 'Rating cap')).toBeDisabled();
+  await views(page).click();
+  await expect(row(page, 'Dora').getByRole('gridcell').nth(2)).toHaveText('none');
+});
+
 test('P.C3 switch off asks first, switch on runs at once', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'emil', 'Emil');
   await page.goto(at(id));
