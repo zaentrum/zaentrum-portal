@@ -1,15 +1,17 @@
 import type { BadgeTone } from '@nalet/design-system';
 import type { Confirmation } from './confirm';
+import { causeOf, couldntLoadWords, failureOf } from './couldntLoad.ts';
+import { cellWords, consoleWords, hintWords, linkWords, offWords, questionWords } from './peopleWords.ts';
 
-// The People page and the invite page, worded.
+// The people console and the invite page: what they read of portal-api's
+// answers, what they send, and what they say.
 //
-// One account per person. An admin adds people, gives a child a rating cap,
-// and sends each an invite link, on which the person chooses their own
-// password. portal-api does the work (GET/POST/PATCH/DELETE /api/portal/people,
+// One account per person. An admin adds people, sets what a user may do, and
+// sends each an invite link, on which the person chooses their own password.
+// portal-api does the work (GET/POST/PATCH/DELETE /api/portal/people,
 // /api/portal/invites/{token}) and keeps the rules — never the last admin,
-// never your own role or switch, never an administrator of Keycloak itself.
-// What is here is the reading: chips, sentences, what each change asks first,
-// and the checks the forms make before anything is sent. Pure, so npm test
+// never your own role or switch, never an administrator of Keycloak itself,
+// no limits for an admin. The words are in peopleWords.ts. Pure, so npm test
 // runs it under node.
 
 // ─── the documents (mirror server/internal/api/people.go) ───────────────────
@@ -31,8 +33,14 @@ export interface Person {
   email?: string;
   enabled: boolean;
   role: Role;
-  // maxRating: the rating cap, an age; null for none.
+  // The five limits of a user. maxRating: the rating cap, an age; null for
+  // none. libraries: null for every library. maxHeight and maxStreams: null
+  // for no limit.
   maxRating: number | null;
+  libraries: string[] | null;
+  downloads: boolean;
+  maxHeight: number | null;
+  maxStreams: number | null;
   // createdAt: null for an account Keycloak keeps no time of.
   createdAt: string | null;
   // managed: "keycloak" for an administrator of Keycloak itself, which is
@@ -44,11 +52,18 @@ export interface Person {
 
 export type PeopleMode = 'bundled' | 'external' | 'unavailable';
 
+export interface Library {
+  id: string;
+  name: string;
+}
+
 export interface PeopleDoc {
   mode: PeopleMode;
   manageUrl?: string;
   note?: string;
   people: Person[];
+  // libraries: the catalog's; null where it did not say.
+  libraries: Library[] | null;
   // deletesData: deleting a person takes chino's data of them too.
   deletesData: boolean;
   inviteDays: number;
@@ -83,21 +98,25 @@ export interface Invite {
   passwordPolicy: PasswordPolicy;
 }
 
+// ─── the console's views ────────────────────────────────────────────────────
+
+// The views of the console's navigation, each with its own address. A view is
+// listed only once it has a page.
+export const consoleViews = [{ name: consoleWords.people, path: '/people' }] as const;
+
 // ─── reading ─────────────────────────────────────────────────────────────────
 
 export const MAX_RATING = 21;
-// Common caps, offered as suggestions: ages most rating systems use.
-export const RATING_PRESETS = [0, 6, 12, 16, 18];
 
-export const roleLabel = (r: Role) => (r === 'admin' ? 'Admin' : 'User');
-
-export function roleChip(p: Pick<Person, 'role'>): { label: string; tone: BadgeTone } {
-  return p.role === 'admin' ? { label: 'Admin', tone: 'blue' } : { label: 'User', tone: 'neutral' };
-}
-
-// ratingLabel is the cap as the table says it.
-export function ratingLabel(maxRating: number | null): string {
-  return maxRating === null ? 'No Cap' : `Up to ${maxRating}`;
+// limitsOf is the limits column: what the rights tab limits, in its order.
+export function limitsOf(p: Pick<Person, 'libraries' | 'maxRating' | 'downloads' | 'maxHeight' | 'maxStreams'>): string {
+  const out: string[] = [];
+  if (p.libraries !== null) out.push(cellWords.libraries(p.libraries.length));
+  if (p.maxRating !== null) out.push(cellWords.upTo(p.maxRating));
+  if (!p.downloads) out.push(cellWords.noDownloads);
+  if (p.maxHeight !== null) out.push(cellWords.quality[p.maxHeight] ?? `${p.maxHeight}p`);
+  if (p.maxStreams !== null) out.push(cellWords.streams(p.maxStreams));
+  return out.length ? out.join(cellWords.join) : cellWords.none;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -111,34 +130,70 @@ export function daysLeft(at: string, now: number): number {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-// inviteChip is the invite column: what became of the person's newest invite
-// at now. null when there is none to speak of — never sent from here.
-export function inviteChip(p: Pick<Person, 'invite' | 'managed'>, now: number): { label: string; tone: BadgeTone; hint: string } | null {
+// inviteOf is the invite column: what became of the person's newest invite at
+// now, with its hint. null when there is none to speak of: never sent from
+// here, or an account of the identity provider's.
+export function inviteOf(p: Pick<Person, 'invite' | 'managed'>, now: number): { text: string; tone: BadgeTone; hint: string } | null {
   const i = p.invite;
   if (!i || p.managed === 'keycloak') return null;
   const status = i.status === 'pending' && daysLeft(i.expiresAt, now) === 0 ? 'expired' : i.status;
   switch (status) {
-    case 'pending': {
-      const left = daysLeft(i.expiresAt, now);
-      return { label: 'Invited', tone: 'amber', hint: `The link works for ${plural(left, 'more day', 'more days')}.` };
-    }
+    case 'pending':
+      return { text: cellWords.invited, tone: 'amber', hint: hintWords.invited(daysLeft(i.expiresAt, now)) };
     case 'used':
-      return { label: 'Joined', tone: 'green', hint: 'They chose their password with the link.' };
+      return { text: cellWords.joined, tone: 'green', hint: hintWords.joined };
     case 'revoked':
-      return { label: 'Link Revoked', tone: 'neutral', hint: 'The link stopped working: send a new one.' };
+      return { text: cellWords.linkRevoked, tone: 'neutral', hint: hintWords.revoked };
     default:
-      return { label: 'Link Expired', tone: 'neutral', hint: 'The link expired before it was used: send a new one.' };
+      return { text: cellWords.linkExpired, tone: 'neutral', hint: hintWords.expired };
   }
 }
 
-// expiryText says until when a new link works, in days and as a date.
+export interface Filters {
+  search: string;
+  role: '' | Role;
+  status: '' | 'enabled' | 'disabled';
+}
+
+// filterPeople is the list as the filter bar narrows it: the search over name,
+// username and address, and the two selects.
+export function filterPeople(people: Person[], f: Filters): Person[] {
+  const q = f.search.trim().toLowerCase();
+  return people.filter(
+    (p) =>
+      (!q || [p.displayName, p.username, p.email ?? ''].some((v) => v.toLowerCase().includes(q))) &&
+      (!f.role || p.role === f.role) &&
+      (!f.status || p.enabled === (f.status === 'enabled')),
+  );
+}
+
+// errorText is a refused request in portal-api's sentence, and one with no
+// answer by its cause.
+export function errorText(e: unknown): string {
+  const failure = failureOf(e);
+  if (failure.status === null) {
+    return causeOf(failure) === 'unreachable' ? couldntLoadWords.reasons.unreachable : couldntLoadWords.reasons.problem;
+  }
+  const text = (e as Error).message;
+  // Some refusals come as {error, message}.
+  if (text.startsWith('{')) {
+    try {
+      const message: unknown = JSON.parse(text).message;
+      if (typeof message === 'string') return message;
+    } catch {
+      // Not JSON after all: the text as it came.
+    }
+  }
+  return text;
+}
+
+// expiryText says how long a new link works and until when.
 export function expiryText(expiresAt: string, now: number): string {
   const d = new Date(expiresAt);
   const date = Number.isNaN(d.getTime())
     ? expiresAt
     : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const left = daysLeft(expiresAt, now);
-  return `Works once, for ${plural(left, 'day', 'days')} — until ${date}.`;
+  return linkWords.works(daysLeft(expiresAt, now), date);
 }
 
 // inviteUrl is the link to share: portal-api's, else this origin's.
@@ -146,26 +201,37 @@ export function inviteUrl(link: Pick<InviteLink, 'url' | 'path'>, origin: string
   return link.url || `${origin}${link.path}`;
 }
 
-// ─── what a change may be ────────────────────────────────────────────────────
-
-export type Action = 'edit' | 'invite' | 'switch' | 'delete';
-
-// blockedReason says why an action is not offered for a person, or null.
-export function blockedReason(p: Person, action: Action): string | null {
-  if (p.managed === 'keycloak') return "Administers Keycloak itself: changed in Keycloak's admin console.";
-  if (!p.self) {
-    if (action === 'invite' && !p.enabled) return 'Switched off: switch them on first.';
+// tokenMinutes is how long an access token lives, rounded up to whole minutes:
+// how long a change of rights takes to apply. null where it can't be read.
+export function tokenMinutes(token: string | undefined): number | null {
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { iat?: unknown; exp?: unknown };
+    if (typeof claims.iat !== 'number' || typeof claims.exp !== 'number' || claims.exp <= claims.iat) return null;
+    return Math.ceil((claims.exp - claims.iat) / 60);
+  } catch {
     return null;
   }
+}
+
+// ─── what a change may be ────────────────────────────────────────────────────
+
+export type Action = 'role' | 'invite' | 'switch' | 'delete';
+
+// offReason says why an action or the role is off for a person, or null.
+export function offReason(p: Person, action: Action): string | null {
+  if (p.managed === 'keycloak') return offWords.keycloak;
+  if (!p.self) return action === 'invite' && !p.enabled ? offWords.switchedOff : null;
   switch (action) {
+    case 'role':
+      return offWords.roleSelf;
     case 'invite':
-      return 'You are signed in: change your password in your account settings.';
+      return offWords.invite;
     case 'switch':
-      return 'You cannot switch yourself off: another admin can.';
+      return offWords.switchSelf;
     case 'delete':
-      return 'You cannot delete yourself here: another admin can, or you delete your account from the apps.';
-    default:
-      return null;
+      return offWords.deleteSelf;
   }
 }
 
@@ -175,20 +241,6 @@ export function lastAdmin(people: Person[], p: Person): boolean {
 }
 
 // ─── the forms ───────────────────────────────────────────────────────────────
-
-export interface Draft {
-  username: string;
-  displayName: string;
-  role: Role;
-  // maxRating as typed: '' for no cap.
-  maxRating: string;
-}
-
-export const emptyDraft = (): Draft => ({ username: '', displayName: '', role: 'user', maxRating: '' });
-
-export function draftOf(p: Person): Draft {
-  return { username: p.username, displayName: p.displayName, role: p.role, maxRating: p.maxRating === null ? '' : String(p.maxRating) };
-}
 
 // usernameProblem is why a username is not one portal-api takes, or null:
 // letters a to z, digits, and . _ - between them, 3 to 64.
@@ -221,24 +273,32 @@ export function ratingOf(raw: string): { cap: number | null; problem: string | n
   return { cap: n, problem: null };
 }
 
-// draftProblem is the first thing a draft lacks, or null. A cap is for a
-// user: an admin can change every cap, their own too.
-export function draftProblem(d: Draft, isNew: boolean): string | null {
-  if (isNew) {
-    const u = usernameProblem(d.username);
-    if (u) return u;
-  }
-  const n = nameProblem(d.displayName);
-  if (n) return n;
-  const r = ratingOf(d.maxRating);
-  if (r.problem) return r.problem;
-  if (d.role === 'admin' && r.cap !== null) return 'An admin can change every rating cap, their own too: a cap is for a user.';
-  return null;
+// add person.
+
+export interface NewPerson {
+  username: string;
+  displayName: string;
+  role: Role;
+  // maxRating as typed: '' for no cap.
+  maxRating: string;
+}
+
+export const emptyNewPerson = (): NewPerson => ({ username: '', displayName: '', role: 'user', maxRating: '' });
+
+// addProblems is what each field of add person lacks; nothing where it can be
+// sent. A cap is a user's.
+export function addProblems(d: NewPerson): Partial<Record<'username' | 'displayName' | 'maxRating', string>> {
+  const found = {
+    username: usernameProblem(d.username),
+    displayName: nameProblem(d.displayName),
+    maxRating: d.role === 'user' ? ratingOf(d.maxRating).problem : null,
+  };
+  return Object.fromEntries(Object.entries(found).filter(([, problem]) => problem !== null));
 }
 
 // createBody is POST /people's body.
-export function createBody(d: Draft): { username: string; displayName: string; role: Role; maxRating?: number } {
-  const cap = ratingOf(d.maxRating).cap;
+export function createBody(d: NewPerson): { username: string; displayName: string; role: Role; maxRating?: number } {
+  const cap = d.role === 'user' ? ratingOf(d.maxRating).cap : null;
   return {
     username: d.username.trim().toLowerCase(),
     displayName: d.displayName.trim(),
@@ -247,101 +307,126 @@ export function createBody(d: Draft): { username: string; displayName: string; r
   };
 }
 
+// The account and rights tabs.
+
+export interface AccountDraft {
+  displayName: string;
+  role: Role;
+}
+
+export interface RightsDraft {
+  libraries: string[];
+  // '' for none, in the three that follow.
+  maxRating: string;
+  downloads: boolean;
+  maxHeight: string;
+  maxStreams: string;
+}
+
+export const accountOf = (p: Person): AccountDraft => ({ displayName: p.displayName, role: p.role });
+
+export const rightsOf = (p: Person): RightsDraft => ({
+  libraries: p.libraries ?? [],
+  maxRating: p.maxRating === null ? '' : String(p.maxRating),
+  downloads: p.downloads,
+  maxHeight: p.maxHeight === null ? '' : String(p.maxHeight),
+  maxStreams: p.maxStreams === null ? '' : String(p.maxStreams),
+});
+
 export interface Patch {
   displayName?: string;
   role?: Role;
-  maxRating?: number | null;
   enabled?: boolean;
+  maxRating?: number | null;
+  libraries?: string[] | null;
+  downloads?: boolean;
+  maxHeight?: number | null;
+  maxStreams?: number | null;
 }
 
-// changes is PATCH /people/{id}'s body: what the draft changes, nothing else;
-// empty when it changes nothing.
-export function changes(p: Person, d: Draft): Patch {
+// noLimits takes away each limit the person holds.
+function noLimits(p: Person): Patch {
+  return {
+    ...(p.maxRating === null ? {} : { maxRating: null }),
+    ...(p.libraries === null ? {} : { libraries: null }),
+    ...(p.downloads ? {} : { downloads: true }),
+    ...(p.maxHeight === null ? {} : { maxHeight: null }),
+    ...(p.maxStreams === null ? {} : { maxStreams: null }),
+  };
+}
+
+// accountPatch is what the account tab sends: what the draft changes, nothing
+// else. An admin has no limits, so choosing admin takes them in the same
+// change; after a change that stopped part way, sending it again does.
+export function accountPatch(p: Person, d: Partial<AccountDraft>): Patch {
   const out: Patch = {};
-  const name = d.displayName.trim();
-  if (name !== p.displayName) out.displayName = name;
-  if (d.role !== p.role) out.role = d.role;
-  const cap = ratingOf(d.maxRating).cap;
-  if (cap !== p.maxRating) out.maxRating = cap;
+  const name = d.displayName?.trim();
+  if (name !== undefined && name !== p.displayName) out.displayName = name;
+  if (d.role !== undefined && d.role !== p.role) out.role = d.role;
+  return d.role === 'admin' ? { ...out, ...noLimits(p) } : out;
+}
+
+const sameSet = (a: string[] | null, b: string[] | null) =>
+  a === null || b === null ? a === b : a.length === b.length && a.every((v) => b.includes(v));
+
+const numberOrNone = (raw: string) => (raw === '' ? null : Number(raw));
+
+// rightsPatch is what the rights tab sends: what the draft changes, null for a
+// limit taken away. A cap that is not an age changes nothing here: the form
+// says what is wrong with it.
+export function rightsPatch(p: Person, d: Partial<RightsDraft>): Patch {
+  const out: Patch = {};
+  if (d.libraries !== undefined) {
+    const libraries = d.libraries.length ? d.libraries : null;
+    if (!sameSet(libraries, p.libraries)) out.libraries = libraries;
+  }
+  if (d.maxRating !== undefined) {
+    const { cap, problem } = ratingOf(d.maxRating);
+    if (!problem && cap !== p.maxRating) out.maxRating = cap;
+  }
+  if (d.downloads !== undefined && d.downloads !== p.downloads) out.downloads = d.downloads;
+  if (d.maxHeight !== undefined && numberOrNone(d.maxHeight) !== p.maxHeight) out.maxHeight = numberOrNone(d.maxHeight);
+  if (d.maxStreams !== undefined && numberOrNone(d.maxStreams) !== p.maxStreams) out.maxStreams = numberOrNone(d.maxStreams);
   return out;
 }
 
-// ─── what each change asks first ─────────────────────────────────────────────
+// ─── the questions ───────────────────────────────────────────────────────────
 
-const capLine = (cap: number | null, name: string) =>
-  cap === null
-    ? `${name} sees every title: no rating cap.`
-    : `${name} sees titles rated up to ${cap} — on every app, from their next sign-in or within five minutes.`;
+// A question before what can't be undone. blocked where the platform will not
+// do it: the person is the last admin.
+const blockedFor = (p: Person, last: boolean) => (last ? { blocked: questionWords.lastAdmin(p.displayName) } : {});
 
-export function addConfirmation(d: Draft, inviteDays: number): Confirmation {
-  const b = createBody(d);
-  const cap = b.maxRating ?? null;
+export function switchOffQuestion(p: Person, last: boolean): Confirmation {
+  const words = questionWords.switchOff;
   return {
-    title: `Add ${b.displayName}?`,
-    lines: [
-      `an account ${b.username}, ${b.role === 'admin' ? 'an admin: they manage the server and its people' : 'a user'}.`,
-      capLine(cap, b.displayName),
-      `you get an invite link to send them: it works once, for ${plural(inviteDays, 'day', 'days')}, and they choose their own password with it.`,
-    ],
-    confirm: 'Add',
-  };
-}
-
-export function editConfirmation(p: Person, patch: Patch): Confirmation | null {
-  const lines: string[] = [];
-  if (patch.displayName !== undefined) lines.push(`the apps call them ${patch.displayName}.`);
-  if (patch.role === 'admin') lines.push('they become an admin: they manage the server and its people.');
-  if (patch.role === 'user') lines.push('they become a user: the consoles and the People page close to them.');
-  if (patch.maxRating !== undefined) lines.push(capLine(patch.maxRating, patch.displayName ?? p.displayName));
-  if (!lines.length) return null;
-  return { title: `Change ${p.displayName}?`, lines, confirm: 'Save' };
-}
-
-export function switchConfirmation(p: Person, enabled: boolean): Confirmation {
-  if (enabled) {
-    return {
-      title: `Switch ${p.displayName} On?`,
-      lines: ['they can sign in again, with the password they had.', 'an invite link sent before they were switched off stays revoked: send a new one if they never chose a password.'],
-      confirm: 'Switch On',
-    };
-  }
-  return {
-    title: `Switch ${p.displayName} Off?`,
-    lines: [
-      'they cannot sign in any more; where they are signed in, the apps stop within five minutes.',
-      'their account, history and lists stay: switch them on again any time.',
-      ...(p.invite?.status === 'pending' ? ['their open invite link stops working.'] : []),
-    ],
-    confirm: 'Switch Off',
+    title: words.title(p.displayName),
+    name: p.displayName,
+    lines: [...words.lines, ...(p.invite?.status === 'pending' ? [words.openInvite] : [])],
+    confirm: words.confirm,
     danger: true,
+    ...blockedFor(p, last),
   };
 }
 
-export function deleteConfirmation(p: Person, deletesData: boolean): Confirmation {
+export function deleteQuestion(p: Person, deletesData: boolean, last: boolean): Confirmation {
+  const words = questionWords.delete;
   return {
-    title: `Delete ${p.displayName}?`,
-    lines: [
-      `the account ${p.username} goes: they cannot sign in any more.`,
-      deletesData
-        ? 'their watch history, progress, lists and likes go with it.'
-        : 'their watch history and lists stay on the server: chino-api is not set up to remove them.',
-      'this cannot be undone; switching them off can.',
-    ],
-    confirm: 'Delete',
+    title: words.title(p.displayName),
+    name: p.displayName,
+    lines: [words.account(p.username), deletesData ? words.data : words.dataKept, words.undone],
+    confirm: words.confirm,
     danger: true,
+    ...blockedFor(p, last),
   };
 }
 
-export function inviteConfirmation(p: Person, inviteDays: number): Confirmation {
-  const open = p.invite?.status === 'pending';
+export function inviteQuestion(p: Person, inviteDays: number): Confirmation {
+  const words = questionWords.invite;
   return {
-    title: `New Invite Link for ${p.displayName}?`,
-    lines: [
-      `a new link that works once, for ${plural(inviteDays, 'day', 'days')}: with it they choose a new password.`,
-      open ? 'the link you sent before stops working.' : 'any link sent before stays revoked.',
-      'their current password works until they use the new link.',
-    ],
-    confirm: 'Make Link',
+    title: words.title(p.displayName),
+    name: p.displayName,
+    lines: [words.works(inviteDays), p.invite?.status === 'pending' ? words.open : words.older, words.password],
+    confirm: words.confirm,
   };
 }
 

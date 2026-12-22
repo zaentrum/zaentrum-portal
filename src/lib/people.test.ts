@@ -1,97 +1,142 @@
-// node --test (type stripping, Node >= 22.18): the People page's and the
-// invite page's reading of what portal-api answers. Excluded from the app's
-// tsc program.
+// node --test (type stripping, Node >= 22.18): what the people console and the
+// invite page read of portal-api's answers, what they send, and what they say.
+// Excluded from the app's tsc program.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addConfirmation,
-  blockedReason,
-  changes,
+  accountPatch,
+  addProblems,
+  consoleViews,
   createBody,
   daysLeft,
-  deleteConfirmation,
-  draftOf,
-  draftProblem,
-  editConfirmation,
-  emptyDraft,
+  deleteQuestion,
+  emptyNewPerson,
+  errorText,
   expiryText,
-  inviteChip,
-  inviteConfirmation,
+  filterPeople,
+  inviteOf,
+  inviteQuestion,
   inviteUrl,
   isInvitePath,
   lastAdmin,
+  limitsOf,
   nameProblem,
+  offReason,
   passwordProblem,
   peopleStepText,
-  ratingLabel,
   ratingOf,
-  roleChip,
-  switchConfirmation,
+  rightsPatch,
+  switchOffQuestion,
+  tokenMinutes,
   tokenOfPath,
   usernameProblem,
   type InviteStatus,
   type PasswordPolicy,
   type Person,
 } from './people.ts';
+import { questionWords, rightsWords } from './peopleWords.ts';
 
 const now = Date.parse('2026-10-04T08:00:00Z');
 const inDays = (d: number) => new Date(now + d * 24 * 60 * 60 * 1000).toISOString();
 
 const person = (over: Partial<Person> = {}): Person => ({
-  id: 'u-mia', username: 'mia', displayName: 'Mia', enabled: true, role: 'user', maxRating: 12,
+  id: 'u-mia', username: 'mia', displayName: 'Mia', enabled: true, role: 'user', maxRating: null,
+  libraries: null, downloads: true, maxHeight: null, maxStreams: null,
   createdAt: '2026-10-01T08:00:00Z', invite: null, self: false, ...over,
 });
+// Someone with every limit there is.
+const held = { maxRating: 12, libraries: ['kids', 'shows'], downloads: false, maxHeight: 1080, maxStreams: 2 } as const;
+const limited = (over: Partial<Person> = {}) => person({ ...held, libraries: [...held.libraries], ...over });
 
-test('roles and caps read as the table says them', () => {
-  assert.deepEqual(roleChip({ role: 'admin' }), { label: 'Admin', tone: 'blue' });
-  assert.deepEqual(roleChip({ role: 'user' }), { label: 'User', tone: 'neutral' });
-  assert.equal(ratingLabel(null), 'No Cap');
-  assert.equal(ratingLabel(12), 'Up to 12');
-  assert.equal(ratingLabel(0), 'Up to 0');
+test('P.C3 the limits column says what the rights tab limits, in its order', () => {
+  assert.equal(limitsOf(person()), 'none');
+  assert.equal(limitsOf(limited()), '2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
+  assert.equal(limitsOf(person({ libraries: ['kids'], maxStreams: 1 })), '1 library · 1 stream');
+  assert.equal(limitsOf(person({ maxRating: 0 })), 'up to 0', 'a cap of 0 is a cap');
+  assert.deepEqual(
+    [2160, 1080, 720, 480].map((maxHeight) => limitsOf(person({ maxHeight }))),
+    ['Ultra (2160p)', 'High (1080p)', 'Medium (720p)', 'Low (480p)'],
+  );
 });
 
-test('an invite reads as what became of it', () => {
-  const inv = (status: InviteStatus, expiresAt: string) => ({ status, createdAt: inDays(-1), expiresAt });
-  assert.equal(inviteChip(person({ invite: inv('pending', inDays(6.5)) }), now)?.label, 'Invited');
-  assert.match(inviteChip(person({ invite: inv('pending', inDays(6.5)) }), now)!.hint, /7 more days/);
-  assert.match(inviteChip(person({ invite: inv('pending', inDays(0.5)) }), now)!.hint, /1 more day\./);
+test('P.C3 an invite reads as what became of it, with its hint', () => {
+  const inv = (status: InviteStatus, expiresAt: string) => person({ invite: { status, createdAt: inDays(-1), expiresAt } });
+  assert.deepEqual(inviteOf(inv('pending', inDays(2.5)), now), { text: 'invited', tone: 'amber', hint: 'The link works for 3 more days.' });
+  assert.equal(inviteOf(inv('pending', inDays(0.5)), now)!.hint, 'The link works for 1 more day.');
   // Pending in the store, past its time on this clock: expired.
-  assert.equal(inviteChip(person({ invite: inv('pending', inDays(-0.1)) }), now)?.label, 'Link Expired');
-  assert.equal(inviteChip(person({ invite: inv('expired', inDays(-1)) }), now)?.label, 'Link Expired');
-  assert.equal(inviteChip(person({ invite: inv('used', inDays(3)) }), now)?.label, 'Joined');
-  assert.equal(inviteChip(person({ invite: inv('revoked', inDays(3)) }), now)?.label, 'Link Revoked');
-  assert.equal(inviteChip(person(), now), null, 'never invited from here');
-  assert.equal(inviteChip(person({ managed: 'keycloak', invite: inv('used', inDays(1)) }), now), null);
+  assert.equal(inviteOf(inv('pending', inDays(-0.1)), now)!.text, 'link expired');
+  assert.equal(inviteOf(inv('expired', inDays(-1)), now)!.hint, 'The link expired before it was used: send a new one.');
+  assert.deepEqual(inviteOf(inv('used', inDays(3)), now), { text: 'joined', tone: 'green', hint: 'They chose their password with the link.' });
+  assert.equal(inviteOf(inv('revoked', inDays(3)), now)!.text, 'link revoked');
+  assert.equal(inviteOf(person(), now), null, 'never invited from here');
+  assert.equal(inviteOf({ ...inv('used', inDays(1)), managed: 'keycloak' }, now), null);
   assert.equal(daysLeft('not a date', now), 0);
-  assert.match(expiryText(inDays(7), now), /^Works once, for 7 days — until /);
 });
 
-test('the link to share is portal-api’s, else this origin’s', () => {
-  assert.equal(inviteUrl({ url: 'https://media.example.org/portal/invite/t', path: '/portal/invite/t' }, 'https://x.example'), 'https://media.example.org/portal/invite/t');
-  assert.equal(inviteUrl({ url: '', path: '/portal/invite/t' }, 'https://x.example'), 'https://x.example/portal/invite/t');
+test('P.C3 the list is searched over name, username and address, and narrowed by role and status', () => {
+  const all = [
+    person({ id: '1', displayName: 'Mia Urban', username: 'mia', email: 'mia@example.org' }),
+    person({ id: '2', displayName: 'Alex', username: 'au', email: 'alex.urban@example.org', role: 'admin' }),
+    person({ id: '3', displayName: 'Gast', username: 'guest', enabled: false }),
+  ];
+  const ids = (search: string, role: '' | 'admin' | 'user' = '', status: '' | 'enabled' | 'disabled' = '') =>
+    filterPeople(all, { search, role, status }).map((p) => p.id);
+  assert.deepEqual(ids(''), ['1', '2', '3']);
+  assert.deepEqual(ids('  URBAN '), ['1', '2'], 'a name or an address, in any case');
+  assert.deepEqual(ids('gue'), ['3'], 'a username');
+  assert.deepEqual(ids('', 'admin'), ['2']);
+  assert.deepEqual(ids('', 'user', 'disabled'), ['3']);
+  assert.deepEqual(ids('mia', 'admin'), []);
 });
 
-test('what is not offered says why', () => {
-  const owner = person({ id: 'u-owner', role: 'admin', maxRating: null, managed: 'keycloak' });
-  for (const a of ['edit', 'invite', 'switch', 'delete'] as const) {
-    assert.match(blockedReason(owner, a) ?? '', /Keycloak's admin console/);
-  }
-  const me = person({ id: 'u-me', role: 'admin', maxRating: null, self: true });
-  assert.equal(blockedReason(me, 'edit'), null, 'your own name and cap are yours to change');
-  assert.ok(blockedReason(me, 'switch'));
-  assert.ok(blockedReason(me, 'delete'));
-  assert.ok(blockedReason(me, 'invite'));
-  assert.equal(blockedReason(person({ enabled: false }), 'invite'), 'Switched off: switch them on first.');
-  assert.equal(blockedReason(person(), 'delete'), null);
+test('P.C3 an action that is off says why', () => {
+  const owner = person({ role: 'admin', managed: 'keycloak' });
+  for (const a of ['role', 'invite', 'switch', 'delete'] as const) assert.match(offReason(owner, a)!, /Keycloak's admin console/);
+  const me = person({ id: 'u-me', role: 'admin', self: true });
+  assert.equal(offReason(me, 'role'), 'You cannot change your own role or switch yourself off: another admin can.');
+  assert.equal(offReason(me, 'switch'), 'You cannot switch yourself off: another admin can.');
+  assert.match(offReason(me, 'delete')!, /You cannot delete yourself here/);
+  assert.equal(offReason(me, 'invite'), 'You are signed in: change your password in your account settings.');
+  assert.equal(offReason(person({ enabled: false }), 'invite'), 'Switched off: switch them on first.');
+  for (const a of ['role', 'invite', 'switch', 'delete'] as const) assert.equal(offReason(person(), a), null, a);
 });
 
 test('the last enabled admin is the only one', () => {
-  const a = person({ id: 'a', role: 'admin', maxRating: null });
-  const b = person({ id: 'b', role: 'admin', maxRating: null });
-  const off = person({ id: 'c', role: 'admin', maxRating: null, enabled: false });
+  const a = person({ id: 'a', role: 'admin' });
+  const b = person({ id: 'b', role: 'admin' });
+  const off = person({ id: 'c', role: 'admin', enabled: false });
   assert.equal(lastAdmin([a, b], a), false);
   assert.equal(lastAdmin([a, off], a), true, 'one switched off does not count');
   assert.equal(lastAdmin([a, person()], person()), false, 'a user is no admin');
+});
+
+test('P.C3 the account form sends what was changed, and no field that was not', () => {
+  const mia = limited();
+  assert.deepEqual(accountPatch(mia, {}), {});
+  assert.deepEqual(accountPatch(mia, { displayName: ' Mia ', role: 'user' }), {}, 'typed back to what is kept');
+  assert.deepEqual(accountPatch(mia, { displayName: 'Mia Sophie' }), { displayName: 'Mia Sophie' });
+});
+
+test('P.C3 choosing the role admin empties the rights in the same change', () => {
+  assert.deepEqual(accountPatch(limited(), { role: 'admin' }), { role: 'admin', maxRating: null, libraries: null, downloads: true, maxHeight: null, maxStreams: null });
+  assert.deepEqual(accountPatch(person({ maxRating: 6 }), { role: 'admin' }), { role: 'admin', maxRating: null }, 'only what is held');
+  // A change that stopped after the role was granted: the admin still holds
+  // limits, and sending it again takes them.
+  assert.deepEqual(accountPatch(person({ role: 'admin', maxRating: 12 }), { role: 'admin' }), { maxRating: null });
+  // An admin with a limit from elsewhere is renamed without touching it.
+  assert.deepEqual(accountPatch(person({ role: 'admin', maxRating: 12 }), { displayName: 'Mo' }), { displayName: 'Mo' });
+});
+
+test('P.C3 the rights form sends what was changed, null for a limit taken away', () => {
+  const mia = limited();
+  assert.deepEqual(rightsPatch(mia, {}), {});
+  assert.deepEqual(rightsPatch(mia, { libraries: ['shows', 'kids'], maxRating: '12', downloads: false, maxHeight: '1080', maxStreams: '2' }), {});
+  assert.deepEqual(rightsPatch(mia, { libraries: [], maxRating: '', downloads: true, maxHeight: '', maxStreams: '' }), {
+    libraries: null, maxRating: null, downloads: true, maxHeight: null, maxStreams: null,
+  });
+  assert.deepEqual(rightsPatch(person(), { libraries: ['kids'], maxRating: '0', downloads: false, maxHeight: '480', maxStreams: '10' }), {
+    libraries: ['kids'], maxRating: 0, downloads: false, maxHeight: 480, maxStreams: 10,
+  });
 });
 
 test('usernames, names and caps are checked as portal-api checks them', () => {
@@ -103,41 +148,63 @@ test('usernames, names and caps are checked as portal-api checks them', () => {
   assert.deepEqual(ratingOf(' 12 '), { cap: 12, problem: null });
   assert.deepEqual(ratingOf('0'), { cap: 0, problem: null });
   for (const bad of ['22', '-1', '12.5', 'twelve']) assert.ok(ratingOf(bad).problem, bad);
-  assert.equal(draftProblem({ ...emptyDraft(), username: 'mia', displayName: 'Mia', maxRating: '12' }, true), null);
-  assert.match(draftProblem({ username: 'boss', displayName: 'Boss', role: 'admin', maxRating: '16' }, true) ?? '', /cap is for a user/);
-  assert.equal(draftProblem({ username: '', displayName: 'Mia', role: 'user', maxRating: '' }, false), null, 'an edit keeps the username');
 });
 
-test('a form sends what it says, an edit only what changed', () => {
-  assert.deepEqual(createBody({ username: ' Mia ', displayName: ' Mia ', role: 'user', maxRating: '12' }),
-    { username: 'mia', displayName: 'Mia', role: 'user', maxRating: 12 });
-  assert.deepEqual(createBody({ username: 'leo', displayName: 'Leo', role: 'admin', maxRating: '' }),
-    { username: 'leo', displayName: 'Leo', role: 'admin' });
-  const mia = person();
-  assert.deepEqual(changes(mia, draftOf(mia)), {});
-  assert.deepEqual(changes(mia, { ...draftOf(mia), maxRating: '' }), { maxRating: null }, 'cleared is null: no cap');
-  assert.deepEqual(changes(mia, { ...draftOf(mia), displayName: 'Mia Sophie', maxRating: '16' }), { displayName: 'Mia Sophie', maxRating: 16 });
-  assert.deepEqual(changes(mia, { ...draftOf(mia), role: 'admin', maxRating: '' }), { role: 'admin', maxRating: null });
+test('P.C3 add person checks its fields, and sends a cap for a user alone', () => {
+  assert.deepEqual(Object.keys(addProblems(emptyNewPerson())).sort(), ['displayName', 'username']);
+  assert.deepEqual(addProblems({ username: 'mia', displayName: 'Mia', role: 'user', maxRating: '12' }), {});
+  assert.deepEqual(Object.keys(addProblems({ username: 'mia', displayName: 'Mia', role: 'user', maxRating: '40' })), ['maxRating']);
+  assert.deepEqual(createBody({ username: ' Mia ', displayName: ' Mia ', role: 'user', maxRating: '12' }), { username: 'mia', displayName: 'Mia', role: 'user', maxRating: 12 });
+  assert.deepEqual(createBody({ username: 'leo', displayName: 'Leo', role: 'admin', maxRating: '' }), { username: 'leo', displayName: 'Leo', role: 'admin' });
 });
 
-test('every change asks first, and says what it does', () => {
-  const add = addConfirmation({ username: 'mia', displayName: 'Mia', role: 'user', maxRating: '12' }, 7);
-  assert.equal(add.title, 'Add Mia?');
-  assert.ok(add.lines.some((l) => l.includes('rated up to 12')));
-  assert.ok(add.lines.some((l) => l.includes('7 days')));
-  assert.equal(add.danger, undefined);
+test('P.C3 a question names the action and the person, its lines are sentences, its button the action', () => {
   const mia = person({ invite: { status: 'pending', createdAt: inDays(-1), expiresAt: inDays(6) } });
-  assert.equal(editConfirmation(mia, {}), null, 'nothing changed, nothing to ask');
-  assert.ok(editConfirmation(mia, { maxRating: null })!.lines.some((l) => l.includes('no rating cap')));
-  const off = switchConfirmation(mia, false);
-  assert.equal(off.danger, true);
-  assert.ok(off.lines.some((l) => l.includes('open invite link stops working')));
-  assert.equal(switchConfirmation(mia, true).danger, undefined);
-  const del = deleteConfirmation(mia, true);
-  assert.equal(del.danger, true);
-  assert.ok(del.lines.some((l) => l.includes('watch history, progress, lists and likes go')));
-  assert.ok(deleteConfirmation(mia, false).lines.some((l) => l.includes('stay on the server')));
-  assert.ok(inviteConfirmation(mia, 7).lines.some((l) => l.includes('the link you sent before stops working')));
+  const off = switchOffQuestion(mia, false);
+  assert.deepEqual([off.title, off.confirm, off.danger, off.name], ['switch Mia off?', 'switch off', true, 'Mia']);
+  assert.deepEqual(off.lines, [
+    'They cannot sign in any more; where they are signed in, the apps stop within five minutes.',
+    'Their account, history and lists stay: switch them on again any time.',
+    'Their open invite link stops working.',
+  ]);
+  assert.equal(switchOffQuestion(person(), false).lines.length, 2);
+  const del = deleteQuestion(mia, true, false);
+  assert.deepEqual([del.title, del.confirm, del.danger], ['delete Mia?', 'delete', true]);
+  assert.ok(del.lines.includes('Their watch history, progress, lists and likes go with it.'));
+  assert.ok(deleteQuestion(mia, false, false).lines.some((l) => l.includes('stay on the server')));
+  const invite = inviteQuestion(mia, 7);
+  assert.deepEqual([invite.title, invite.confirm, invite.danger], ['new invite link for Mia?', 'make link', undefined]);
+  assert.ok(invite.lines.includes('The link you sent before stops working.'));
+  for (const line of [...off.lines, ...del.lines, ...invite.lines]) assert.match(line, /^[A-Z].*\.$/, line);
+  // The last admin is neither switched off nor deleted: the question says why.
+  assert.equal(switchOffQuestion(mia, true).blocked, questionWords.lastAdmin('Mia'));
+  assert.equal(deleteQuestion(mia, true, true).blocked, questionWords.lastAdmin('Mia'));
+});
+
+test('P.C3 the rights tab says how long a change takes, from the admin’s own token', () => {
+  const token = (claims: unknown) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+  assert.equal(tokenMinutes(token({ iat: 1000, exp: 1300 })), 5);
+  assert.equal(tokenMinutes(token({ iat: 1000, exp: 1301 })), 6, 'rounded up');
+  for (const none of [undefined, '', 'opaque', 'a.b.c', token({ exp: 1300 }), token({ iat: 1300, exp: 1000 })]) assert.equal(tokenMinutes(none), null, String(none));
+  assert.match(rightsWords.change(5), /within 5 minutes\./);
+  assert.match(rightsWords.change(1), /within 1 minute\./);
+  assert.doesNotMatch(rightsWords.change(null), /within/);
+});
+
+test('P.C3 a view is listed only once it has a page: people, and not yet watching now', () => {
+  assert.deepEqual(consoleViews.map((v) => [v.name, v.path]), [['people', '/people']]);
+});
+
+test('P.C3 a refused request reads in portal-api’s sentence, one with no answer by its cause', () => {
+  assert.equal(errorText(Object.assign(new Error('That username is taken: choose another.'), { status: 409 })), 'That username is taken: choose another.');
+  assert.equal(errorText(new TypeError('Failed to fetch')), "Can't reach the server.");
+  assert.equal(errorText(Object.assign(new Error('{"error":"not-an-address","message":"That is not an address."}'), { status: 400 })), 'That is not an address.');
+});
+
+test('the link to share is portal-api’s, else this origin’s, and says until when', () => {
+  assert.equal(inviteUrl({ url: 'https://media.example.org/portal/invite/t', path: '/portal/invite/t' }, 'https://x.example'), 'https://media.example.org/portal/invite/t');
+  assert.equal(inviteUrl({ url: '', path: '/portal/invite/t' }, 'https://x.example'), 'https://x.example/portal/invite/t');
+  assert.match(expiryText(inDays(7), now), /^Works once, for 7 days, until .+\. It is shown only now; a new one replaces it\.$/);
 });
 
 test('the invite page checks a password as the realm’s policy does', () => {

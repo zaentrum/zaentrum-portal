@@ -1,0 +1,445 @@
+// P.C3: the people console as the chapter "People and what they may do" has
+// it (section The person's page): the view people, a worklist whose row opens
+// a person's page; that page's account, rights and security tabs; add person;
+// the questions before what can't be undone; and the states. Against the
+// harness's mock, whose seeded people other tests only read; a test that
+// changes someone adds that person first.
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+const mock = `http://localhost:${Number(process.env.BROWSER_MOCK_PORT) || 8891}`;
+const console_ = '/?view=shell&at=%2Fpeople';
+const at = (id: string, more = '') => `/?view=shell&at=%2Fpeople%2F${id}${more}`;
+
+const grid = (page: Page) => page.getByRole('grid', { name: 'people' });
+const row = (page: Page, name: string) => grid(page).getByRole('row').filter({ has: page.getByRole('rowheader').getByText(name, { exact: true }) });
+const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
+const dialog = (page: Page) => page.getByRole('dialog');
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const toast = (page: Page, text: string) => page.getByRole('region', { name: 'notifications' }).getByText(text, { exact: true });
+const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+const field = (page: Page, label: string) => page.getByRole('tabpanel').getByLabel(label, { exact: true });
+const save = (page: Page) => button(page, 'save changes');
+const unsaved = (page: Page) => page.getByRole('tabpanel').getByText('unsaved changes', { exact: true });
+
+async function add(request: APIRequestContext, username: string, displayName: string, rest: { role?: string; maxRating?: number; [right: string]: unknown } = {}) {
+  const { role = 'user', maxRating, ...rights } = rest;
+  const made = await request.post(`${mock}/api/portal/people`, { data: { username, displayName, role, maxRating } });
+  expect(made.status()).toBe(201);
+  const id: string = (await made.json()).person.id;
+  if (Object.keys(rights).length > 0) expect((await request.patch(`${mock}/api/portal/people/${id}`, { data: rights })).ok()).toBe(true);
+  return id;
+}
+
+async function noSidewaysScroll(page: Page) {
+  const wide = await page.evaluate(() => {
+    const boxes = [document.documentElement, ...document.querySelectorAll<HTMLElement>('.nc-applayout__content')];
+    const found = boxes.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => `${b.tagName}.${b.className} ${b.scrollWidth} > ${b.clientWidth}`);
+    if (found.length === 0) return found;
+    // What sticks out, at either side.
+    const out = [...document.querySelectorAll<HTMLElement>('.nc-applayout__content *')].filter((e) => {
+      const box = e.getBoundingClientRect();
+      return box.width > 0 && (box.right > window.innerWidth + 1 || box.left < -1);
+    });
+    return [...found, ...out.slice(0, 8).map((e) => `  ${e.tagName}.${e.getAttribute('class')} "${(e.textContent ?? '').slice(0, 30)}"`)];
+  });
+  // Soft: every page that runs sideways is named, not the first alone.
+  expect.soft(wide, `${new URL(page.url()).search} ${await page.evaluate(() => document.documentElement.dir || 'ltr')}`).toEqual([]);
+}
+
+test('P.C3 the view people is a worklist in the console’s own navigation, with its six columns', async ({ page }) => {
+  await page.goto(console_);
+  await expect(h1(page)).toHaveText('people');
+  await expect(page).toHaveTitle('people · zaentrum');
+  // Its navigation lists the views that have a page.
+  const views = page.getByRole('navigation', { name: 'views' }).getByRole('link');
+  await expect(views).toHaveText(['people']);
+  await expect(views.first()).toHaveAttribute('aria-current', 'page');
+  await expect(views.first()).toHaveAttribute('href', '/portal/people');
+
+  await expect(grid(page).getByRole('columnheader')).toHaveText(['name', 'username', 'role', 'limits', 'status', 'invite']);
+  await expect(button(page, 'add person')).toBeVisible();
+
+  const mia = row(page, 'Mia');
+  await expect(mia.getByRole('gridcell')).toHaveText(['mia', 'user', /^2 libraries · up to 12 · no downloads · High \(1080p\) · 2 streams$/, /enabled/, /invited/]);
+  await expect(mia.getByRole('rowheader')).toContainText('mia@example.org');
+  await expect(row(page, 'Anna').getByRole('rowheader')).toContainText('you');
+  await expect(row(page, 'Anna').getByRole('gridcell')).toHaveText(['harness', 'admin', 'none', /enabled/, '—']);
+  await expect(row(page, 'Zaentrum Administrator').getByRole('gridcell').nth(1)).toContainText('identity provider');
+  await expect(row(page, 'Gast').getByRole('gridcell')).toHaveText(['gast', 'user', 'none', /disabled/, /link revoked/]);
+
+  // The invite's hint is there on focus, by the keyboard too.
+  await expect(mia.getByRole('gridcell').nth(4)).toContainText('invited');
+  await expect(page.getByRole('tooltip').filter({ hasText: 'The link works for' })).toBeHidden();
+  await mia.locator('[tabindex]').filter({ hasText: 'invited' }).last().focus();
+  await expect(mia.getByRole('tooltip')).toBeVisible();
+  await expect(mia.getByRole('tooltip')).toHaveText('The link works for 6 more days.');
+
+  // The rows have no buttons of their own.
+  await expect(grid(page).locator('tbody').getByRole('button')).toHaveCount(0);
+});
+
+test('P.C3 a row opens the person’s page, by a press and by the keyboard, and the view leads back', async ({ page }) => {
+  await page.goto(console_);
+  await row(page, 'Leo').getByRole('gridcell').first().click();
+  await expect(h1(page)).toHaveText('Leo');
+  await expect(page).toHaveTitle('Leo · zaentrum');
+  await expect(tab(page, 'account')).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('navigation', { name: 'views' }).getByRole('link', { name: 'people' }).click();
+  await expect(h1(page)).toHaveText('people');
+  await row(page, 'Leo').focus();
+  await page.keyboard.press('Enter');
+  await expect(h1(page)).toHaveText('Leo');
+});
+
+test('P.C3 the filter bar searches name, username and email, and narrows by role and status', async ({ page }) => {
+  await page.goto(console_);
+  const search = page.getByRole('searchbox', { name: 'search people…' });
+  const names = grid(page).getByRole('rowheader');
+  await search.fill('mia@example');
+  await expect(names).toHaveCount(1);
+  await expect(names).toContainText(['Mia']);
+  await search.fill('nobody at all');
+  await expect(grid(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'no people match' })).toBeVisible();
+  await expect(page.getByText('Change the search or the filters.', { exact: true })).toBeVisible();
+
+  await search.fill('');
+  await page.getByRole('combobox', { name: 'status' }).selectOption({ label: 'disabled' });
+  await expect(row(page, 'Gast')).toHaveCount(1);
+  await expect(row(page, 'Leo')).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'role' }).selectOption({ label: 'admin' });
+  await expect(page.getByRole('heading', { name: 'no people match' })).toBeVisible();
+  await button(page, 'clear all').click();
+  await expect(row(page, 'Leo')).toHaveCount(1);
+});
+
+test('P.C3 add person asks name, username, role and cap, runs at once, and opens their page with the link', async ({ page }) => {
+  await page.goto(console_);
+  await button(page, 'add person').click();
+  const form = dialog(page);
+  await expect(form.getByRole('heading', { name: 'add person' })).toBeVisible();
+  await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
+  await expect(form.getByRole('combobox', { name: 'Role' }).locator('option')).toHaveText(['user: watches', 'admin: runs the server and its people']);
+  await expect(form.getByText('An age from 0 to 21. Titles rated above it are hidden, in every app. Empty: no cap.', { exact: true })).toBeVisible();
+
+  // Nothing is sent while a field is not one that is taken.
+  await form.getByRole('button', { name: 'add person' }).click();
+  await expect(form.getByLabel('Name', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await expect(form.getByLabel('Username', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+
+  // What the server refuses is said in the dialog, which stays as typed.
+  await form.getByLabel('Name', { exact: true }).fill('Nora');
+  await form.getByLabel('Username', { exact: true }).fill('mia');
+  await form.getByLabel('Rating cap', { exact: true }).fill('12');
+  await form.getByRole('button', { name: 'add person' }).click();
+  await expect(form.getByRole('alert')).toContainText('That username is taken: choose another.');
+  await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Nora');
+
+  await form.getByLabel('Username', { exact: true }).fill('nora');
+  await form.getByLabel('Username', { exact: true }).press('Enter');
+  await expect(toast(page, 'Nora added')).toBeVisible();
+  const link = dialog(page);
+  await expect(link.getByRole('heading', { name: 'invite link for Nora' })).toHaveText('invite link for Nora');
+  await expect(link.getByText('Send Nora this link. With it they choose their own password, then sign in on any app with their username.', { exact: true })).toBeVisible();
+  await expect(link.getByText(/^Works once, for 7 days, until .+\. It is shown only now; a new one replaces it\.$/)).toBeVisible();
+  await expect(link.getByRole('textbox')).toHaveValue(/\/portal\/invite\//);
+  // The focus is in the dialog, and stays.
+  expect(await link.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  await link.getByRole('button', { name: 'done' }).click();
+  await expect(h1(page)).toHaveText('Nora');
+  // The button that opened the dialogs is gone: the focus is on the page's heading.
+  await expect(h1(page)).toBeFocused();
+  await expect(page.locator('.ppl-head__facts')).toContainText('nora');
+});
+
+test('P.C3 the account form: unsaved changes, cancel, and a save that asks nothing', async ({ page, request }) => {
+  const id = await add(request, 'ada', 'Ada');
+  await page.goto(at(id));
+  await expect(h1(page)).toHaveText('Ada');
+  await expect(field(page, 'Username')).toHaveValue('ada');
+  await expect(field(page, 'Username')).toHaveAttribute('readonly', '');
+  await expect(field(page, 'Role').locator('option')).toHaveText(['user', 'admin']);
+  await expect(unsaved(page)).toHaveCount(0);
+
+  // Save can always be pressed, and says where there is nothing to save.
+  await save(page).click();
+  await expect(toast(page, 'No changes to save')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await field(page, 'Name').fill('Ada King');
+  await expect(unsaved(page)).toBeVisible();
+  await button(page, 'cancel').click();
+  await expect(field(page, 'Name')).toHaveValue('Ada');
+  await expect(unsaved(page)).toHaveCount(0);
+
+  await field(page, 'Name').fill('Ada King');
+  // What is typed on a tab is there after a look at another.
+  await tab(page, 'rights').click();
+  await tab(page, 'account').click();
+  await expect(field(page, 'Name')).toHaveValue('Ada King');
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(h1(page)).toHaveText('Ada King');
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test('P.C3 the rights form sets the five limits, the libraries with the pointer, and the list says them', async ({ page, request }) => {
+  const id = await add(request, 'ben', 'Ben');
+  await page.goto(at(id, '%3Ftab%3Drights'));
+  await expect(tab(page, 'rights')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('None chosen: every library, and each one added later.', { exact: true })).toBeVisible();
+  await expect(page.getByText('A change applies to what this account starts next, within 5 minutes. A title that is playing plays on.', { exact: true })).toBeVisible();
+
+  const libraries = page.getByRole('group', { name: 'Libraries' });
+  await expect(libraries.getByRole('button').first()).toContainText('every library');
+  await libraries.getByRole('button').first().click();
+  // A press on an option's words ticks it.
+  await page.getByText('Kids', { exact: true }).click();
+  await page.getByText('Shows', { exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Kids' })).toBeChecked();
+  await page.keyboard.press('Escape');
+
+  await field(page, 'Rating cap').fill('30');
+  await save(page).click();
+  await expect(field(page, 'Rating cap')).toHaveAttribute('aria-invalid', 'true');
+  await field(page, 'Rating cap').fill('12');
+  await expect(field(page, 'Downloads')).toBeChecked();
+  await field(page, 'Downloads').click();
+  await field(page, 'Highest quality').selectOption({ label: 'High (1080p)' });
+  await field(page, 'Streams at once').selectOption({ label: '2' });
+  await expect(unsaved(page)).toBeVisible();
+
+  const sent = page.waitForRequest((r) => r.method() === 'PATCH');
+  await save(page).click();
+  expect((await sent).postDataJSON()).toEqual({ libraries: ['kids', 'shows'], maxRating: 12, downloads: false, maxHeight: 1080, maxStreams: 2 });
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(unsaved(page)).toHaveCount(0);
+
+  await page.getByRole('navigation', { name: 'views' }).getByRole('link', { name: 'people' }).click();
+  await expect(row(page, 'Ben').getByRole('gridcell').nth(2)).toHaveText('2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
+});
+
+test('P.C3 an admin has no limits: the five fields are off under a banner', async ({ page }) => {
+  await page.goto(at('p-3', '%3Ftab%3Drights'));
+  // A banner reads its state's name before the sentence.
+  await expect(page.getByText('An admin has no limits. Make this account a user to set some.')).toBeVisible();
+  for (const label of ['Rating cap', 'Downloads', 'Highest quality', 'Streams at once']) await expect(field(page, label)).toBeDisabled();
+  await expect(page.getByRole('group', { name: 'Libraries' }).getByRole('button').first()).toBeDisabled();
+  await save(page).click();
+  await expect(toast(page, 'No changes to save')).toBeVisible();
+});
+
+test('P.C3 libraries are not shown while the catalog has one, or none yet', async ({ page, request }) => {
+  const id = await add(request, 'cleo', 'Cleo');
+  for (const some of ['one', 'none']) {
+    await page.goto(`${at(id, '%3Ftab%3Drights')}&libraries=${some}`);
+    await expect(field(page, 'Rating cap')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Libraries' })).toHaveCount(0);
+  }
+});
+
+test('P.C3 a change that stopped part way shows what stands now and is sent again', async ({ page, request }) => {
+  const id = await add(request, 'dora', 'Dora', { maxRating: 12 });
+  await page.goto(`${at(id)}&change=stops`);
+  await expect(h1(page)).toHaveText('Dora');
+  await field(page, 'Role').selectOption('admin');
+  const sent: unknown[] = [];
+  page.on('request', (r) => r.method() === 'PATCH' && sent.push(r.postDataJSON()));
+
+  await save(page).click();
+  await expect(page.getByRole('tabpanel').getByRole('alert')).toContainText('The change did not finish: Dora is an admin with limits now. Send the change again.');
+  // What stands now is what the page shows: the role was granted.
+  await expect(page.locator('.ppl-head__facts')).toContainText('admin');
+  // What was typed stays, and is still to be sent.
+  await expect(field(page, 'Role')).toHaveValue('admin');
+  await expect(unsaved(page)).toBeVisible();
+
+  await save(page).click();
+  await expect(toast(page, 'Changes saved')).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('alert')).toHaveCount(0);
+  await expect(unsaved(page)).toHaveCount(0);
+  expect(sent).toEqual([{ role: 'admin', maxRating: null }, { maxRating: null }]);
+});
+
+test('P.C3 switch off asks first, switch on runs at once', async ({ page, request }) => {
+  const id = await add(request, 'emil', 'Emil');
+  await page.goto(at(id));
+  await button(page, 'switch off').click();
+  const question = dialog(page);
+  await expect(question.getByRole('heading')).toHaveText('switch Emil off?');
+  await expect(question.getByRole('listitem')).toHaveText([
+    'They cannot sign in any more; where they are signed in, the apps stop within five minutes.',
+    'Their account, history and lists stay: switch them on again any time.',
+    'Their open invite link stops working.',
+  ]);
+  await question.getByRole('button', { name: 'cancel' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.locator('.ppl-head__facts')).toContainText('enabled');
+
+  await button(page, 'switch off').click();
+  await dialog(page).getByRole('button', { name: 'switch off' }).click();
+  await expect(toast(page, 'Emil switched off')).toBeVisible();
+  await expect(page.locator('.ppl-head__facts')).toContainText('disabled');
+  await expect(button(page, 'new invite link').first()).toBeDisabled();
+  await expect(button(page, 'new invite link').first()).toHaveAccessibleDescription('Switched off: switch them on first.');
+
+  await button(page, 'switch on').click();
+  await expect(toast(page, 'Emil switched on')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.locator('.ppl-head__facts')).toContainText('enabled');
+});
+
+test('P.C3 new invite link asks first and shows the link, from the actions and from the security tab', async ({ page, request }) => {
+  const id = await add(request, 'fina', 'Fina');
+  await page.goto(at(id, '%3Ftab%3Dsecurity'));
+  await expect(page.getByRole('heading', { level: 2, name: 'password' })).toBeVisible();
+  await expect(page.getByText('A new invite link lets Fina choose a new password. The old one works until then.', { exact: true })).toBeVisible();
+  for (const from of [page.locator('.ppl-head__actions'), page.getByRole('tabpanel')]) {
+    await from.getByRole('button', { name: 'new invite link' }).click();
+    await expect(dialog(page).getByRole('heading')).toHaveText('new invite link for Fina?');
+    await dialog(page).getByRole('button', { name: 'make link' }).click();
+    await expect(dialog(page).getByRole('heading')).toHaveText('invite link for Fina');
+    await expect(dialog(page).getByRole('textbox')).toHaveValue(/\/portal\/invite\//);
+    expect(await dialog(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    await dialog(page).getByRole('button', { name: 'done' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  }
+});
+
+test('P.C3 delete asks first, and leads back to the list', async ({ page, request }) => {
+  const id = await add(request, 'gus', 'Gus');
+  await page.goto(at(id));
+  await button(page, 'delete').click();
+  await expect(dialog(page).getByRole('heading')).toHaveText('delete Gus?');
+  await expect(dialog(page).getByRole('listitem').first()).toHaveText('The account gus goes: they cannot sign in any more.');
+  await dialog(page).getByRole('button', { name: 'delete' }).click();
+  await expect(toast(page, 'Gus deleted')).toBeVisible();
+  await expect(h1(page)).toHaveText('people');
+  await expect(h1(page)).toBeFocused();
+  await expect(row(page, 'Gus')).toHaveCount(0);
+  await expect(row(page, 'Leo')).toHaveCount(1);
+});
+
+test('P.C3 one’s own page: role, switch off and delete are off, each with its reason', async ({ page }) => {
+  await page.goto(at('user-harness'));
+  await expect(h1(page)).toHaveText('Anna');
+  await expect(button(page, 'switch off')).toBeDisabled();
+  await expect(button(page, 'switch off')).toHaveAccessibleDescription('You cannot switch yourself off: another admin can.');
+  await expect(button(page, 'delete')).toBeDisabled();
+  await expect(button(page, 'delete')).toHaveAccessibleDescription('You cannot delete yourself here: another admin can, or you delete your account from the apps.');
+  await expect(button(page, 'new invite link')).toBeDisabled();
+  await expect(field(page, 'Role')).toBeDisabled();
+  await expect(field(page, 'Role')).toHaveAccessibleDescription('You cannot change your own role or switch yourself off: another admin can.');
+  await expect(field(page, 'Name')).toBeEnabled();
+});
+
+test('P.C3 an account of the identity provider’s is shown and not changed, under a banner', async ({ page }) => {
+  await page.goto(at('user-owner'));
+  const banner = 'This account administers the identity provider itself. Change it in the identity provider\'s admin console.';
+  await expect(page.getByText(banner)).toBeVisible();
+  for (const name of ['new invite link', 'switch off', 'delete']) await expect(button(page, name)).toBeDisabled();
+  for (const label of ['Name', 'Username', 'Role']) await expect(field(page, label)).toBeDisabled();
+});
+
+test('P.C3 an account that is gone: this person isn’t here anymore, and back', async ({ page }) => {
+  await page.goto(at('nobody-here'));
+  await expect(page.getByRole('heading', { name: "this person isn't here anymore" })).toBeVisible();
+  await button(page, 'back').click();
+  await expect(h1(page)).toHaveText('people');
+});
+
+test('P.C3 an outside identity provider: no table, where people live and the claims to map', async ({ page }) => {
+  await page.goto(`${console_}&people=external`);
+  await expect(page.getByText('People sign in with your identity provider. Add them, change them and give them their roles there.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'open identity provider' })).toHaveAttribute('href', 'https://sso.example.org/admin/household/console/');
+  await expect(page.locator('.ppl-claims li')).toHaveText([
+    'libraries, a list of library ids',
+    'max_rating, an age',
+    'downloads, false to switch them off',
+    'max_height, 480, 720, 1080 or 2160',
+    'max_streams, a whole number',
+  ]);
+  await expect(grid(page)).toHaveCount(0);
+  await expect(button(page, 'add person')).toHaveCount(0);
+  // There is no person's page there.
+  await page.goto(`${at('p-4')}&people=external`);
+  await expect(h1(page)).toHaveText('people');
+});
+
+test('P.C3 a people client without its secret: no table, portal-api’s sentence', async ({ page }) => {
+  await page.goto(`${console_}&people=unavailable`);
+  await expect(page.getByText(/it needs Secret zaentrum-people/)).toBeVisible();
+  await expect(grid(page)).toHaveCount(0);
+  await expect(button(page, 'add person')).toHaveCount(0);
+});
+
+test('P.C3 loading: nothing for 0.4 seconds, then grey blocks; couldn’t load: why, try again, the status', async ({ page }) => {
+  let answer: () => void = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  let fails = true;
+  await page.route('**/api/portal/people', async (route) => {
+    await held;
+    if (!fails) return route.fallback();
+    return route.fulfill({ status: 500, body: 'something' });
+  });
+  await page.clock.install();
+  await page.goto(console_);
+  await expect(h1(page)).toHaveText('people');
+  await page.clock.runFor(300);
+  await expect(page.locator('.ppl-loading__blocks')).toHaveCount(0);
+  await page.clock.runFor(200);
+  await expect(page.locator('.ppl-loading__blocks')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Loading the people' })).toHaveCount(1);
+
+  answer();
+  await expect(page.getByRole('heading', { name: "couldn't load the people" })).toBeVisible();
+  await expect(page.getByText('The server ran into a problem.', { exact: true })).toBeVisible();
+  await button(page, 'details').click();
+  await expect(page.getByText('HTTP 500 Internal Server Error', { exact: true })).toBeVisible();
+  fails = false;
+  await button(page, 'try again').click();
+  await expect(row(page, 'Leo')).toHaveCount(1);
+});
+
+test('P.C3 on a phone each person is a card with the same facts, which opens their page', async ({ page }) => {
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(console_);
+    const card = page.getByRole('list', { name: 'people' }).getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Mia', exact: true }) });
+    await expect(card.locator('dt')).toHaveText(['username', 'role', 'limits', 'status', 'invite']);
+    await expect(card.locator('dd').nth(2)).toHaveText('2 libraries · up to 12 · no downloads · High (1080p) · 2 streams');
+    await expect(grid(page)).toHaveCount(0);
+    await noSidewaysScroll(page);
+    // A press anywhere on the card opens the page.
+    await card.click({ position: { x: 20, y: 80 } });
+    await expect(h1(page)).toHaveText('Mia');
+    for (const name of ['account', 'rights', 'security']) {
+      await tab(page, name).click();
+      await noSidewaysScroll(page);
+    }
+  }
+});
+
+test('P.C3 at the largest text and right to left nothing runs sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pages = [
+    console_,
+    `${console_}&people=external`,
+    at('p-4'),
+    at('p-4', '%3Ftab%3Drights'),
+    at('p-4', '%3Ftab%3Dsecurity'),
+    at('p-3', '%3Ftab%3Drights'),
+    at('user-harness'),
+    at('user-owner'),
+  ];
+  for (const url of pages) {
+    await page.goto(url);
+    await expect(page.getByRole('main').first()).toBeVisible();
+    await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+    await noSidewaysScroll(page);
+    await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+    await noSidewaysScroll(page);
+  }
+});

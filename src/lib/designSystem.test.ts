@@ -99,10 +99,10 @@ test('H.C1 a field’s label is shown as it is written, and none is written in t
     if (!/import\s+\{[^}]*\bField\b[^}]*\}\s+from\s+'@nalet\/design-system'/.test(text)) continue;
     for (const m of text.matchAll(/<Field(?:Label)?\s[^>]*?\b(?:label|text)="([^"]+)"/g)) labels.push({ file, label: m[1] });
   }
-  // The search reads a label on the field's own line, one on a line after it,
-  // and one written through the People page's own label.
+  // The search reads a label on the field's own line and one on a line after
+  // it. (The people console's labels come from its word list.)
   const found = labels.map((l) => l.label);
-  for (const known of ['Password', 'add an addon by its address', 'Username']) {
+  for (const known of ['Password', 'add an addon by its address']) {
     assert.ok(found.includes(known), `the source’s field labels were not found: ${known}`);
   }
   // Title case: two words or more, each with a capital. A label in sentence

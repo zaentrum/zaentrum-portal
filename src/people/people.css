@@ -1,109 +1,87 @@
-/* the People page and its dialogs. reads design-system tokens. */
+/* The people console: its list and a person's page. Reads design-system
+   tokens; sizes are in rem so that they follow the reader's text size, and
+   sides are named by the line's start and end. */
+
+/* In the shell the console fills the area under the top bar, from edge to
+   edge, as an app in the app layout does: the side navigation and the content
+   each scroll by themselves. */
+.sh:has(.ppl) {
+  height: 100vh;
+  height: 100dvh;
+}
+.sh__main:has(> .ppl) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
 .ppl {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  flex: 1;
+  min-height: 0;
 }
-.ppl__head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ppl__sub {
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 13px;
-  color: var(--fg-dim, #6E7787);
+.ppl-content {
+  box-sizing: border-box;
+  max-width: 1200px;
+  padding: var(--s-5) var(--s-5) var(--s-7);
 }
 
-.ppl__toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+/* A badge and a button break their words where a large text leaves them no
+   room. */
+.ppl-badges .nc-badge,
+.ppl-who .nc-badge,
+.ppl .nc-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.ppl__ok {
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 12px;
-  color: var(--cloud-blue, #58A6FF);
-}
-.ppl__err {
-  display: block;
-  color: var(--signal-red, #F85149);
-  font-size: 13px;
-}
-.ppl__state {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 24px 0;
-}
-.ppl__note {
-  max-width: 720px;
-}
-.ppl__note p {
-  margin: 0 0 12px;
-}
-
-/* a link that reads like the kit's buttons: mono, lower case. */
-.ppl__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: lowercase;
-  color: var(--cloud-blue, #58A6FF);
-  text-decoration: none;
-}
-.ppl__link:hover,
-.ppl__link:focus-visible {
-  text-decoration: underline;
-}
-
-.ppl__name {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.ppl-libraries .nc-multiselect {
+  max-width: 100%;
   min-width: 0;
 }
-.ppl__who {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.ppl-libraries .nc-multiselect__trigger {
   flex-wrap: wrap;
+  min-width: 0;
 }
-.ppl__email,
-.ppl__small {
-  font-size: 12px;
-  color: var(--fg-dim, #6E7787);
+.ppl-badges {
+  min-width: 0;
+  max-width: 100%;
 }
-.ppl__mono {
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 12px;
-  color: var(--fg-2, #c9d1d9);
-}
-.ppl__dim {
-  color: var(--fg-dim, #6E7787);
-}
-.ppl__role,
-.ppl__invite,
-.ppl__label {
+.ppl-badges,
+.ppl-who {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-2);
 }
-.ppl__hint {
-  display: inline-flex;
-  color: var(--fg-dim, #6E7787);
-  cursor: help;
+.ppl-name {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.ppl__hint:focus-visible {
-  outline: 1px solid var(--cloud-cyan, #00A4DC);
+.ppl-email {
+  font-size: 0.75rem;
+  color: var(--fg-dim);
 }
-/* The kit's tooltip bubble is hidden by visibility, so a hidden one still
-   takes room — a long hint near the edge widened a phone's page to fit it.
-   Hidden here, it takes none; shown, it wraps. */
+.ppl-mono {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.ppl-dim {
+  color: var(--fg-dim);
+}
+.ppl-table tbody tr {
+  cursor: pointer;
+}
+/* A hint wraps, and takes no room while it is hidden. */
 .ppl .nc-tooltip__bubble {
   display: none;
   white-space: normal;
@@ -111,99 +89,233 @@
   max-width: min(15rem, 70vw);
 }
 .ppl .nc-tooltip__trigger:hover + .nc-tooltip__bubble,
-.ppl .nc-tooltip__trigger:focus-visible + .nc-tooltip__bubble,
-.ppl .nc-tooltip__trigger:focus-within + .nc-tooltip__bubble {
+.ppl .nc-tooltip__trigger:focus-visible + .nc-tooltip__bubble {
   display: block;
 }
-.ppl__actions {
-  display: inline-flex;
-  gap: 2px;
-  align-items: center;
-}
 
-/* the form */
-.ppl__form {
+/* On a phone each person is a card, and the card opens their page: the name's
+   link is stretched over it. */
+.ppl-cards {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-/* the link, shown once */
-.ppl__shown {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.ppl__shown p {
-  margin: 0;
-}
-.ppl__copy {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-}
-.ppl__copy .nc-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* the list: a table, and on a phone a card per person */
-.ppl__cards {
-  display: none;
+  gap: var(--s-3);
   list-style: none;
   margin: 0;
   padding: 0;
-  flex-direction: column;
-  gap: 10px;
 }
-.ppl__card {
+.ppl-card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border, #1F2633);
-  background: var(--surface, #11161F);
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  background: var(--surface);
 }
-.ppl__card-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--fg-muted, #AEB8C2);
+.ppl-card__link {
+  color: var(--fg);
+  font-weight: 700;
+  text-decoration: none;
 }
-.ppl__facts {
+.ppl-card__link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.ppl-card__link:focus-visible {
+  outline: none;
+}
+.ppl-card__link:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+}
+.ppl-card .ppl-hint {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+}
+.ppl-card .nc-tooltip__bubble--top {
+  left: auto;
+  right: auto;
+  inset-inline-start: 0;
+  transform: none;
+}
+.ppl-facts {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: 6px 12px;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
-.ppl__facts dt {
-  font-family: var(--ff-mono, ui-monospace, monospace);
-  font-size: 11px;
-  color: var(--fg-dim, #6E7787);
-  text-transform: lowercase;
+.ppl-facts dt {
+  font-family: var(--ff-mono);
+  font-size: 0.6875rem;
+  color: var(--fg-dim);
   align-self: center;
 }
-.ppl__facts dd {
+.ppl-facts dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+/* the person's page */
+.ppl-person {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  max-width: 45rem;
+}
+.ppl-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.ppl-head__name {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ppl-head__facts,
+.ppl-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ppl-off {
+  font-size: 0.8125rem;
+}
+/* Where the text is large on a phone, the tabs take a second line. */
+.ppl-tabs .nc-tabs__list {
+  flex-wrap: wrap;
+}
+.ppl-panel,
+.ppl-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.ppl-section__title {
+  margin: 0;
+  font-family: var(--ff-mono);
+  font-size: 1rem;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+.ppl-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ppl-hinttext {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--fg-dim);
+}
+.ppl-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  max-width: 32rem;
+}
+.ppl-libraries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
+}
+/* The form's footer stays in view while a long form scrolls. */
+.ppl-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.ppl-footer__unsaved {
+  font-family: var(--ff-mono);
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+}
+
+/* outside identity provider */
+.ppl-external {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  max-width: 45rem;
+}
+.ppl-external p {
+  margin: 0;
+}
+.ppl-claims {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+/* loading: grey blocks in the shape of what is coming, which hold still */
+.ppl-loading__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.ppl-loading__head,
+.ppl-loading__row,
+.ppl-loading__heading,
+.ppl-loading__facts,
+.ppl-loading__field {
+  background: var(--surface-2);
+}
+.ppl-loading__head {
+  block-size: 2rem;
+}
+.ppl-loading__row {
+  block-size: 3rem;
+}
+.ppl-loading__heading {
+  block-size: 2rem;
+  inline-size: 12rem;
+}
+.ppl-loading__facts {
+  block-size: 1.25rem;
+  inline-size: 16rem;
+}
+.ppl-loading__field {
+  block-size: 2.625rem;
+  inline-size: min(32rem, 100%);
+}
+
+/* the dialogs */
+.ppl-form--dialog {
+  max-width: none;
+}
+.ppl-shown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.ppl-copy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: stretch;
+}
+.ppl-copy .nc-input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
 @media (max-width: 720px) {
-  .ppl__table {
-    display: none;
-  }
-  /* On a phone a hint opens towards the middle, never past the edge. */
-  .ppl__card .nc-tooltip__bubble--top {
-    left: auto;
-    right: 0;
-    transform: none;
-  }
-  .ppl__cards {
-    display: flex;
-  }
-  .ppl__copy {
-    flex-direction: column;
+  .ppl-content {
+    padding: var(--s-4) var(--s-3) var(--s-6);
   }
 }

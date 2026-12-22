@@ -12,7 +12,7 @@ import { LogsConsole } from './debug/LogsConsole';
 import { KafkaConsole } from './debug/KafkaConsole';
 import { DbConsole } from './debug/DbConsole';
 import { ExportConsole } from './debug/ExportConsole';
-import { PeoplePage } from './people/PeoplePage';
+import { PeopleConsole } from './people/PeopleConsole';
 import { MailPage, forgetOthersEdits } from './mail/MailPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
@@ -113,7 +113,7 @@ function AuthedApp() {
           path="people/*"
           element={
             <RequireAdmin me={me}>
-              <PeoplePage />
+              <PeopleConsole />
             </RequireAdmin>
           }
         />

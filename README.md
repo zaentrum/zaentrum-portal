@@ -27,10 +27,11 @@ authenticating against any OIDC issuer it discovers at runtime.
 
 ## people
 
-one account per person. an admin adds the people who use the server on the **People**
-page (`/portal/people`), gives a child a rating cap, and sends each an invite link — by
-hand, or by mail to the person's address where mail is ready; the person opens it — no
-sign-in, they have nothing to sign in with yet — chooses their own password, and signs in
+one account per person. an admin adds the people who use the server in the **people**
+console (`/portal/people`) — a list, and a page for each person with the tabs account,
+rights and security — gives a child a rating cap, and sends each an invite link by
+hand (portal-api can also mail it to the person's address where mail is ready); the person
+opens it — no sign-in, they have nothing to sign in with yet — chooses their own password, and signs in
 on every app with their username. portal-api does it through the
 platform realm's `zaentrum-people` client, which may view, query and manage the realm's
 users and nothing else (the platform chart's realm Job keeps it so). with an external

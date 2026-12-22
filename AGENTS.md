@@ -101,10 +101,10 @@ remote's bundle.
 
 ## What the tests leave unchecked
 
-- The views: the front end's tests cover the functions in `src/lib`; the settings and operator
-  consoles, the launchpad, the shell, the People page and the invite page are looked at in
-  the harness, by hand; the logs, events, database and export consoles (`src/debug/`) have
-  no harness view.
+- The views: the front end's tests cover the functions in `src/lib`, and the browser tests in
+  `browser/` the shell, the launchpad and the people console against the harness's mock; the
+  settings and operator consoles and the invite page are otherwise looked at in the harness,
+  by hand; the logs, events, database and export consoles (`src/debug/`) have no harness view.
 - Sign-in: no test in the workflow meets a real sign-in service. `TestAgainstARealKeycloak`
   (`server/internal/people`) runs only with `PORTAL_TEST_KEYCLOAK_URL` and
   `PORTAL_TEST_KEYCLOAK_SECRET`; the workflow runs its rules against the fake in

@@ -148,18 +148,22 @@ and **show setup again** reopens it:
 `setup=filled` has a key and a library, `setup=https` a public host over
 https; `gpu=1` gives the cluster a GPU node, so the transcoder runs.
 
-The People page reads seven people as portal-api answers them: you (Anna, an
-admin), the first admin — Keycloak's, so it offers no change — another admin,
-a child capped at 12 with an open invite, one capped at 6 who joined, one whose
-link expired and one switched off whose link was revoked. Every change asks
-first and plays out as the server answers it, refusals included: add a person
-(the link is shown once, Copy Invite Link copies it), change a name or a cap,
-switch someone off or on, make a new link, delete. The mock logs the token of
-the seeded open invite at start; `?view=invite&token=…` opens it, and a link
-made on the People page works there too — once:
+The people console reads seven people as portal-api answers them: you (Anna, an
+admin), the first admin — Keycloak's, so nothing of it changes here — another
+admin, a child with every limit set and an open invite, one capped at 6 who
+joined, one whose link expired and one switched off whose link was revoked. A
+row opens the person's page, with the tabs account, rights and security. A save
+asks nothing; new invite link, switch off and delete ask first; each plays out
+as the server answers it, refusals included, and a link is shown once. The mock
+logs the token of the seeded open invite at start; `?view=invite&token=…` opens
+it, and a link made in the console works there too — once:
 
     http://localhost:8792/?view=people&people=external     # people in an identity provider
-    http://localhost:8792/?view=people&people=unavailable  # a People page without its client's secret
+    http://localhost:8792/?view=people&people=unavailable  # no secret for the people client
+    http://localhost:8792/?view=people&libraries=one       # a catalog with one library
+    http://localhost:8792/?view=people&libraries=none      # a catalog that did not say
+    http://localhost:8792/?view=shell&at=/people/p-4       # Mia's page
+    http://localhost:8792/?view=shell&at=/people&change=stops  # a promotion stops part way
 
 The mail page is inside the shell, at `at=/mail`. `mail=` picks where mail
 stands: not set up without it, `ready`, `applying`, `missing` (the password's

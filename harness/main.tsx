@@ -7,7 +7,7 @@ import { App } from '../src/App';
 import { OperatorConsole } from '../src/operator/OperatorConsole';
 import { SettingsConsole } from '../src/settings/SettingsConsole';
 import { Launchpad } from '../src/Launchpad';
-import { PeoplePage } from '../src/people/PeoplePage';
+import { PeopleConsole } from '../src/people/PeopleConsole';
 import { MailPage } from '../src/mail/MailPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
@@ -16,7 +16,7 @@ import { useConsoleSheet } from '../src/apps/consoleSheet';
 import { LaunchpadProvider } from '../src/lib/launchpad';
 
 // ?view=settings renders the registry console instead, ?view=launchpad the
-// launchpad with its setup checklist, ?view=people the People page,
+// launchpad with its setup checklist, ?view=people the people console,
 // ?view=shell the launchpad inside the shell — its top bar, the notices bell,
 // the user menu — ?view=app the app as built, with its sign-in states
 // (&signin=unreachable), ?view=invite&token=… the invite page a link opens
@@ -46,7 +46,7 @@ const InShell = () => {
         </Route>
         <Route path="settings/*" element={<SettingsConsole />} />
         <Route path="operator/*" element={<OperatorConsole />} />
-        <Route path="people/*" element={<PeoplePage />} />
+        <Route path="people/*" element={<PeopleConsole />} />
         <Route path="mail/*" element={<MailPage />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
@@ -64,7 +64,12 @@ const View =
           </LaunchpadProvider>
         )
       : view === 'people'
-        ? PeoplePage
+        ? // Alone, the console takes the window's height, as the shell gives it.
+          () => (
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+              <PeopleConsole />
+            </div>
+          )
         : OperatorConsole;
 
 // ?charts=off plays an older portal-api without chart addons, ?charts=nocrd a
@@ -85,8 +90,11 @@ document.cookie = `mock-verification=${params.get('verification') ?? ''}; path=/
 document.cookie = `mock-setup=${params.get('setup') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-gpu=${params.get('gpu') ?? ''}; path=/; SameSite=Lax`;
 // ?people=external|unavailable: people in an identity provider, or a People
-// page without its client's secret.
+// page without its client's secret. ?libraries=one|none: a catalog with one
+// library, or one that does not say. ?change=stops: a promotion stops part way.
 document.cookie = `mock-people=${params.get('people') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-libraries=${params.get('libraries') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-change=${params.get('change') ?? ''}; path=/; SameSite=Lax`;
 // ?notices=none|old|down|space: no notices yet, a portal-api without notices (no
 // bell), one that does not answer, or one more notice that links to the space
 // at /portal/spaces/extra and one to another page inside the shell.
