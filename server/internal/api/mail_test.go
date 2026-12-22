@@ -446,8 +446,8 @@ func TestRC2PutMail(t *testing.T) {
 				b := body("password-for-tests")
 				b[c.field] = c.value
 				rec := e.do(adminPortal, http.MethodPut, "/api/portal/mail", b)
-				if got := refused(t, rec, http.StatusBadRequest, c.code, c.say); got.Values != nil || got.Detail != "" {
-					t.Errorf("a refusal of save names nothing more: %+v", got)
+				if got := refused(t, rec, http.StatusBadRequest, c.code, c.say); got.Values != nil && (len(got.Values) != 1 || got.Values["field"] != c.field) || got.Detail != "" {
+					t.Errorf("a refusal of save names its field and nothing more: %+v", got)
 				}
 				if len(e.writes()) != 0 || len(e.kube.SecretNames()) != 0 {
 					t.Errorf("a refused PUT wrote %v", e.writes())

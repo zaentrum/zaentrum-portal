@@ -40,9 +40,9 @@ var (
 	refuseBackupsClusterRefused   = refusal{Error: "backups_write_refused", Message: "The cluster refused the change."}
 	refuseBackupsBusy             = refusal{Error: "backups_resource_busy", Message: "The platform's settings changed meanwhile. Try again."}
 
-	refuseBackupSchedule  = refusal{Error: "backups_schedule_invalid", Message: "This is not a cron schedule."}
-	refuseBackupRetention = refusal{Error: "backups_retention_invalid", Values: map[string]any{"least": backupsKeptLeast, "most": backupsKeptMost}, Message: "A number from 1 to 365."}
-	refuseBackupClaim     = refusal{Error: "backups_claim_invalid", Message: "This is not a name a claim can have."}
+	refuseBackupSchedule  = refusal{Error: "backups_schedule_invalid", Values: map[string]any{"field": "schedule"}, Message: "This is not a cron schedule."}
+	refuseBackupRetention = refusal{Error: "backups_retention_invalid", Values: map[string]any{"field": "retention", "least": backupsKeptLeast, "most": backupsKeptMost}, Message: "A number from 1 to 365."}
+	refuseBackupClaim     = refusal{Error: "backups_claim_invalid", Values: map[string]any{"field": "claimName"}, Message: "This is not a name a claim can have."}
 
 	refuseBackupsOff      = refusal{Error: "backups_off", Message: "Backups are off. No new backup is made."}
 	refuseBackupsNoVolume = refusal{Error: "backups_no_volume", Message: "The databases are not on a volume of their own yet. Backups start once they are."}

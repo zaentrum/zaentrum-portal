@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -126,6 +127,15 @@ func refuseValueKind(field string) refusal {
 // with is the refusal with what the cluster said under details.
 func (f refusal) with(detail string) refusal {
 	f.Detail = detail
+	return f
+}
+
+// of is the refusal of one field, which values names beside what it holds.
+func (f refusal) of(field string) refusal {
+	values := map[string]any{}
+	maps.Copy(values, f.Values)
+	values["field"] = field
+	f.Values = values
 	return f
 }
 
@@ -530,22 +540,22 @@ func (b mailBody) clean() (mailInput, refusal) {
 	var in mailInput
 	host, ok := textField(b.Host)
 	if !ok {
-		return in, refuseNotAServer
+		return in, refuseNotAServer.of("host")
 	}
 	if in.port, ok = portField(b.Port); !ok {
-		return in, refusePort
+		return in, refusePort.of("port")
 	}
 	encryption, ok := textField(b.Encryption)
 	if !ok {
-		return in, refuseEncryption
+		return in, refuseEncryption.of("encryption")
 	}
 	from, ok := textField(b.From)
 	if !ok {
-		return in, refuseSender
+		return in, refuseSender.of("from")
 	}
 	fromName, ok := textField(b.FromName)
 	if !ok {
-		return in, refuseSenderName
+		return in, refuseSenderName.of("fromName")
 	}
 	user, ok := textField(b.User)
 	if !ok {
@@ -556,52 +566,67 @@ func (b mailBody) clean() (mailInput, refusal) {
 	}
 	further, ok := listField(b.AlertsTo)
 	if !ok {
-		return in, refuseFurther
+		return in, refuseFurther.of("alertsTo")
 	}
 	// What is written: the settings trimmed, the password as it is typed.
 	host, encryption, from, fromName, in.user = strings.TrimSpace(host), strings.TrimSpace(encryption),
 		strings.TrimSpace(from), strings.TrimSpace(fromName), strings.TrimSpace(user)
-	if control(host) || control(encryption) || control(from) || control(fromName) || control(in.user) || control(in.password) ||
-		slices.ContainsFunc(further, func(s string) bool { return control(strings.TrimSpace(s)) }) {
+	var held []string // the fields that hold a control character
+	for _, f := range []struct {
+		name string
+		held bool
+	}{
+		{"host", control(host)}, {"encryption", control(encryption)}, {"from", control(from)}, {"fromName", control(fromName)},
+		{"user", control(in.user)}, {"password", control(in.password)},
+		{"alertsTo", slices.ContainsFunc(further, func(s string) bool { return control(strings.TrimSpace(s)) })},
+	} {
+		if f.held {
+			held = append(held, f.name)
+		}
+	}
+	switch {
+	case len(held) == 1:
+		return in, refuseControl.of(held[0])
+	case len(held) > 1:
 		return in, refuseControl
 	}
 
 	if host == "" {
-		return in, refuseNoServer
+		return in, refuseNoServer.of("host")
 	}
 	if in.host, ok = mailHost(host); !ok {
-		return in, refuseNotAServer
+		return in, refuseNotAServer.of("host")
 	}
 	if in.encryption = strings.ToLower(encryption); in.encryption != "" && !mail.KnownEncryption(in.encryption) {
-		return in, refuseEncryption
+		return in, refuseEncryption.of("encryption")
 	}
 	if from == "" {
-		return in, refuseNoSender
+		return in, refuseNoSender.of("from")
 	}
 	var err error
 	if in.from, err = mail.ReadAddress(from); err != nil {
-		return in, addressRefusal(err, refuseSender)
+		return in, addressRefusal(err, refuseSender).of("from")
 	}
 	if placeholder(in.from) {
-		return in, refusePlaceholder
+		return in, refusePlaceholder.of("from")
 	}
 	if in.fromName = fromName; utf8.RuneCountInString(in.fromName) > mail.MaxFromName {
-		return in, refuseSenderName
+		return in, refuseSenderName.of("fromName")
 	}
 	for _, raw := range further {
 		addr, err := mail.ReadAddress(raw)
 		if err != nil {
-			return in, addressRefusal(err, refuseFurther)
+			return in, addressRefusal(err, refuseFurther).of("alertsTo")
 		}
 		if placeholder(addr) {
-			return in, refusePlaceholder
+			return in, refusePlaceholder.of("alertsTo")
 		}
 		if !slices.ContainsFunc(in.alertsTo, func(s string) bool { return strings.EqualFold(s, addr) }) {
 			in.alertsTo = append(in.alertsTo, addr)
 		}
 	}
 	if len(in.alertsTo) > mail.MaxAlertsTo {
-		return in, refuseFurtherLimit
+		return in, refuseFurtherLimit.of("alertsTo")
 	}
 	return in, refusal{}
 }
