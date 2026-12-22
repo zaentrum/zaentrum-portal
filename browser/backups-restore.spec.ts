@@ -3,10 +3,10 @@
 // page. In a real browser against the mock portal-api (harness/mock-backups.mjs);
 // where a test says how the platform stands, it answers the page's requests
 // itself.
+import { platform, tick } from './asked';
 import { expect, test, type APIRequestContext, type Page, type Route } from './test';
 
 const PLATFORM = 'media.example.org';
-const DOC = '**/api/portal/backups';
 const RESTORE = '**/api/portal/backups/*/restore';
 const DISCOVERY = '**/auth/realms/zaentrum/.well-known/openid-configuration';
 
@@ -25,29 +25,9 @@ const inDialog = (page: Page) => page.evaluate(() => !!document.activeElement?.c
 
 const documentOf = async (request: APIRequestContext, mock: string) => (await request.get(`${mock}/api/portal/backups`)).json();
 
-// platform answers the page's questions as the test says the platform stands,
-// and counts them. Until the test says otherwise, the mock answers.
-async function platform(page: Page) {
-  const state = { asked: 0, stands: (route: Route): Promise<unknown> => route.fallback() };
-  await page.route(DOC, (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    state.asked++;
-    return state.stands(route);
-  });
-  return state;
-}
-
 const down = (route: Route) => route.fulfill({ status: 503, body: 'Service Unavailable' });
 const unsigned = (route: Route) => route.fulfill({ status: 401, body: '' });
 const says = (doc: unknown) => (route: Route) => route.fulfill({ json: doc });
-
-async function tick(page: Page, state: { asked: number }) {
-  const before = state.asked;
-  await expect(async () => {
-    await page.clock.runFor(10_000);
-    expect(state.asked).toBeGreaterThan(before);
-  }).toPass({ timeout: 10_000, intervals: [100] });
-}
 
 async function fill(page: Page, row = 1) {
   await restoreOf(page, row).click();

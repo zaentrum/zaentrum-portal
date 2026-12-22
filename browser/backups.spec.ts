@@ -1,11 +1,11 @@
 // R.C15, the backups page, in a real browser: the harness's shell and app
 // against the mock portal-api (harness/mock-backups.mjs). Where a test says how
 // the platform stands while it restores, it answers the page's requests itself.
+import { platform, tick } from './asked';
 import { expect, test, type APIRequestContext, type Page, type Route } from './test';
 
 const PLATFORM = 'media.example.org';
 const DISCOVERY = '**/auth/realms/zaentrum/.well-known/openid-configuration';
-const DOC = '**/api/portal/backups';
 const RESTORE = '**/api/portal/backups/*/restore';
 
 const open = (page: Page, query = '', view = 'shell') => page.goto(`/?view=${view}&at=%2Fbackups${query}`);
@@ -23,31 +23,10 @@ const banner = (page: Page) => main(page).locator('.nc-strip');
 // The document as the mock answers it, for a test that changes it.
 const documentOf = async (request: APIRequestContext, mock: string) => (await request.get(`${mock}/api/portal/backups`)).json();
 
-// platform answers the page's questions as the test says the platform stands,
-// and counts them. Until the test says otherwise, the mock answers.
-async function platform(page: Page) {
-  const state = { asked: 0, stands: (route: Route): Promise<unknown> => route.fallback() };
-  await page.route(DOC, (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    state.asked++;
-    return state.stands(route);
-  });
-  return state;
-}
-
 const down = (route: Route) => route.fulfill({ status: 503, body: 'Service Unavailable' });
 const gone = (route: Route) => route.abort();
 const unsigned = (route: Route) => route.fulfill({ status: 401, body: '' });
 const says = (doc: unknown) => (route: Route) => route.fulfill({ json: doc });
-
-// tick moves the page's clock on until the page has asked once more.
-async function tick(page: Page, state: { asked: number }) {
-  const before = state.asked;
-  await expect(async () => {
-    await page.clock.runFor(10_000);
-    expect(state.asked).toBeGreaterThan(before);
-  }).toPass({ timeout: 10_000, intervals: [100] });
-}
 
 // restore asks for a restore of the set at row, and answers the value the
 // request was taken with.
