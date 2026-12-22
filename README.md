@@ -42,7 +42,7 @@ routes:
 | `DELETE` of the same | as `PATCH` | removes the row |
 | `GET /api/portal/notices` | admin | each addon's notices, counted; `?addon=` one addon's |
 
-a slot row's address is `--link` to `zae portal slots add` and `slots set`, sent as the row's
+A slot row's address is `--link` to `zae portal slots add` and `slots set`, sent as the row's
 `url`: `--url` is the instance's address to `zae`.
 
 ## people
