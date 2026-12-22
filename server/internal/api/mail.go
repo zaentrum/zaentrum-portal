@@ -47,9 +47,11 @@ import (
 // The user is spec.mail.user. The password alone is kept in a Secret
 // portal-api creates and never reads, changes or deletes, the way an addon's
 // secret values are kept (operator/mail.go): a new password goes into a new
-// Secret, which the resource then names, and a change of the user keeps the
-// password that is there. The operator gives portal-api the name of the
-// Secret its password comes from, which tells a password that changed.
+// Secret, which the resource then names. The password kept is the one of the
+// server, the port and the user it was typed for: a write that changes one of
+// them, or weakens the encryption, brings the password again, so that it goes
+// to no other server (passwordStays). The operator gives portal-api the name
+// of the Secret its password comes from, which tells a password that changed.
 
 // mailTestSent is the test mail's answer, as the chapter's Words have it.
 const mailTestSent = "A test mail was sent to %s."
@@ -85,6 +87,7 @@ var (
 	refuseFurtherLimit   = refusal{Error: "mail_further_address_limit", Message: "There are more than 10 further addresses. Keep up to 10."}
 	refuseUserNoPassword = refusal{Error: "mail_user_needs_password", Message: "Type the password of this user."}
 	refuseControl        = refusal{Error: "mail_control_character", Message: "The mail settings hold a character that cannot be used."}
+	refusePasswordNeeded = refusal{Error: "mail_password_needed", Message: "password: needed for a new server"}
 
 	// An address with accented or non-Latin letters: the sender's, a further
 	// one, the test mail's, and a person's on the people page.
@@ -631,15 +634,54 @@ func (in mailInput) spec() map[string]any {
 	return spec
 }
 
+// passwordStays reports whether the password kept with cur is still the one for
+// what in writes: the same server — its name without case and a last dot — the
+// same port and user, and an encryption no weaker. Where in has no user,
+// nothing signs in and no password goes anywhere.
+func passwordStays(cur operator.MailSpec, in mailInput) bool {
+	if in.user == "" {
+		return true
+	}
+	server := func(host string) string {
+		host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+		return strings.ToLower(strings.TrimSuffix(host, "."))
+	}
+	encryption := func(e string) string {
+		if e = strings.ToLower(strings.TrimSpace(e)); e == "" {
+			return mail.StartTLS
+		}
+		return e
+	}
+	// none, then STARTTLS, then TLS from the start; one portal-api doesn't
+	// know counts as the strongest.
+	strength := func(e string) int {
+		switch encryption(e) {
+		case mail.None:
+			return 0
+		case mail.StartTLS:
+			return 1
+		}
+		return 2
+	}
+	port := func(p int, e string) int {
+		if p == 0 {
+			return mail.DefaultPort(encryption(e))
+		}
+		return p
+	}
+	return server(cur.Host) == server(in.host) && port(cur.Port, cur.Encryption) == port(in.port, in.encryption) &&
+		strings.TrimSpace(cur.User) == in.user && strength(in.encryption) >= strength(cur.Encryption)
+}
+
 // putMail handles PUT /mail {host, port, encryption, from, fromName, user,
 // password, alertsTo}: spec.mail as the page has it, and the generation that
 // write made.
 //
 // The user is written into spec.mail. A new password goes, alone, into a new
 // Secret, which spec.mail.secretName then names; a password left out keeps
-// the one there, so a change of the user keeps the password. A user is
-// refused where no password is kept and none is given: the Secret is needed
-// when a user is set.
+// the one there, and is refused where the one kept was typed for another
+// server (passwordStays). A user is refused where no password is kept and none
+// is given: the Secret is needed when a user is set.
 //
 // The write is checked by the apiserver in a dry run first, validated
 // strictly as the write itself is (operator.SetMail): a refused write — a
@@ -710,6 +752,9 @@ func (a *API) writeMail(w http.ResponseWriter, r *http.Request, cur *operator.Ma
 		spec["secretName"] = operator.MailPendingSecret
 	case in.user != "" && cur.Spec.SecretName == "":
 		refuse(w, http.StatusBadRequest, refuseUserNoPassword)
+		return
+	case cur.Spec.SecretName != "" && !passwordStays(cur.Spec, in):
+		refuse(w, http.StatusBadRequest, refusePasswordNeeded)
 		return
 	}
 	// A password left out: secretName is left out of the patch, and the

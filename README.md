@@ -301,7 +301,7 @@ mail of a kind was sent or refused, never an address and never the text.
 | route | who | what |
 |---|---|---|
 | `GET /api/portal/mail` | admin | the settings without the password, `passwordSet`, `setUp`, `ready`, `secretMissing` (the condition `Mail` says the password's Secret is missing), `runByOperator` (false where the operator does not run the platform), `identity` (bundled or external), `alertMail`, and `recipients`: each admin's name and address, and the further addresses |
-| `PUT /api/portal/mail` | admin | `{host, port, encryption, from, fromName, user, password, alertsTo}` into `spec.mail`, a password left out keeping the one kept and a port left out the encryption's default; checked first in a dry run, and written, with strict field validation (`fieldValidation=Strict`), so that a cluster that does not know `spec.mail` refuses it; answers `{generation}` |
+| `PUT /api/portal/mail` | admin | `{host, port, encryption, from, fromName, user, password, alertsTo}` into `spec.mail`, a password left out keeping the one kept (refused for another server, see below) and a port left out the encryption's default; checked first in a dry run, and written, with strict field validation (`fieldValidation=Strict`), so that a cluster that does not know `spec.mail` refuses it; answers `{generation}` |
 | `PATCH /api/portal/mail` | admin | the fields of `PUT`, each optional: a field left out keeps what the resource holds, a port never set included; `port` `null` goes back to the encryption's own, an empty `user` or `fromName` and `alertsTo` `[]` empty them, and a password left out, `null` or empty keeps the one kept; the result is checked, refused and written as `PUT`'s |
 | `DELETE /api/portal/mail` | admin | `spec.mail` removed; answers `{generation}` |
 | `POST /api/portal/mail/test` | admin | `{to}`: the test mail, sent while the admin waits; answers `{to, message}` |
@@ -313,6 +313,12 @@ the portal takes it from its message catalogue, and `detail` what the cluster sa
 page's details and never its message. `values` and `detail` are there only where there is
 something in them. a code the mail page words its own way starts with `mail_`; one worded
 the same on every page is shared. `PATCH` refuses with whatever `PUT` refuses with.
+
+the password kept goes to no other server than the one it was typed for: while one is
+kept, a `PUT` or `PATCH` without a password is refused with `mail_password_needed` where the
+server's name (case and a last dot aside), the port in use or the user would change, or the
+encryption would become weaker (`tls`, then `starttls`, then `none`). a request whose
+result has no user needs none.
 
 from a terminal the routes are `zae portal mail`, `mail set` (which calls `PATCH`),
 `mail test <address>` and `mail remove`: portal-api declares them in its capability
@@ -330,6 +336,7 @@ descriptor (`server/internal/api/mailcommands.go`).
 | `mail_further_address_invalid` | 400 | `PUT` | a further address that is no address, or `alertsTo` that is no list of text |
 | `mail_further_address_limit` | 400 | `PUT` | more than 10 further addresses |
 | `mail_user_needs_password` | 400 | `PUT` | a user, and no password typed or kept |
+| `mail_password_needed` | 400 | `PUT` | a password kept, none given, and another server, port or user, or a weaker encryption |
 | `mail_value_invalid` | 400 | `PUT` | a value of the wrong kind in a field with no code of its own, `user` or `password`, in `values.field` |
 | `mail_control_character` | 400 | `PUT` | a control character in the server, the sender, the sender's name, the user, the password or a further address |
 | `address_unsupported` | 400 | `PUT`, test | an address with accented or non-Latin letters: the sender, a further address, `to` |

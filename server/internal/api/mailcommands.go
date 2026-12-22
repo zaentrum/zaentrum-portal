@@ -13,7 +13,7 @@ func mailCommands() []Command {
 	}
 	port := in("port", "int", "the server's port; none for the encryption's own")
 	port.Clear = raw(`"none"`)
-	password := in("password", "string", "the user's password, asked for when the flag is given; left out, the one kept stays")
+	password := in("password", "string", "the user's password, asked for when the flag is given; left out, the one kept stays; needed for another server, port or user, or a weaker encryption")
 	password.Secret = true
 	return []Command{
 		{

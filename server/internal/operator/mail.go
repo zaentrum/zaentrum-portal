@@ -22,8 +22,9 @@ import (
 // in a Secret that spec.mail.secretName names. Like an addon's secret values,
 // that Secret is create-only for portal-api: each new password goes into a
 // new immutable Secret labelled MailSecretLabel, which the resource then
-// names, so a change of the user keeps the password that is there. portal-api
-// never reads, changes or deletes a Secret; the operator removes one with the
+// names; a write without a password leaves the name, and the password, as it
+// is (the mail routes say when they refuse one). portal-api never reads,
+// changes or deletes a Secret; the operator removes one with the
 // label that the resource has not named for 10 minutes, and gives portal-api
 // the name of the one it runs with (PORTAL_MAIL_SECRET).
 

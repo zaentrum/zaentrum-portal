@@ -348,16 +348,22 @@ func TestRC2PutMail(t *testing.T) {
 			t.Errorf("the rest of the spec changed: %v", obj)
 		}
 	})
+	// kept is a resource with the settings of body and a password kept.
+	kept := func() map[string]any {
+		m := body(nil)
+		m["secretName"] = "zaentrum-mail-kept1"
+		return m
+	}
 	t.Run("R.C2 a password left out: the one kept stays", func(t *testing.T) {
 		e := newMailEnv(t, true, mailtest.Options{})
-		e.ready(zmail.StartTLS)
+		e.putPlatform(kept(), operator.MailConfigured)
 		for _, password := range []any{nil, ""} {
 			b := body(password)
-			b["host"] = "smtp2.example.org"
+			b["fromName"] = "Another name"
 			if rec := e.do(adminPortal, http.MethodPut, "/api/portal/mail", b); rec.Code != http.StatusOK {
 				t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
 			}
-			if spec := e.mailSpec(); spec["secretName"] != "zaentrum-mail-kept1" || spec["host"] != "smtp2.example.org" {
+			if spec := e.mailSpec(); spec["secretName"] != "zaentrum-mail-kept1" || spec["fromName"] != "Another name" {
 				t.Errorf("spec.mail = %v", spec)
 			}
 		}
@@ -365,25 +371,23 @@ func TestRC2PutMail(t *testing.T) {
 			t.Errorf("a password left out made Secrets %v", names)
 		}
 	})
-	t.Run("R.C2 a change of the user keeps the password", func(t *testing.T) {
+	t.Run("R.C2 without a user the password kept stays", func(t *testing.T) {
 		e := newMailEnv(t, true, mailtest.Options{})
-		e.ready(zmail.StartTLS)
-		for _, user := range []string{"another@example.org", ""} {
-			b := body(nil)
-			b["user"] = user
-			if rec := e.do(adminPortal, http.MethodPut, "/api/portal/mail", b); rec.Code != http.StatusOK {
-				t.Fatalf("user %q: PUT = %d %s", user, rec.Code, rec.Body)
-			}
-			spec := e.mailSpec()
-			if got, _ := spec["user"].(string); got != user || spec["secretName"] != "zaentrum-mail-kept1" {
-				t.Errorf("user %q: spec.mail = %v", user, spec)
-			}
-			if d := e.getMail(); d.User != user || !d.PasswordSet {
-				t.Errorf("user %q: GET = %+v", user, d)
-			}
+		e.putPlatform(kept(), operator.MailConfigured)
+		removed := body(nil)
+		removed["user"] = ""
+		if rec := e.do(adminPortal, http.MethodPut, "/api/portal/mail", removed); rec.Code != http.StatusOK {
+			t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+		}
+		spec := e.mailSpec()
+		if spec["user"] != nil || spec["secretName"] != "zaentrum-mail-kept1" {
+			t.Errorf("spec.mail = %v", spec)
+		}
+		if d := e.getMail(); d.User != "" || !d.PasswordSet {
+			t.Errorf("GET = %+v", d)
 		}
 		if names := e.kube.SecretNames(); len(names) != 0 {
-			t.Errorf("a change of the user made Secrets %v", names)
+			t.Errorf("removing the user made Secrets %v", names)
 		}
 		// A password typed with no user is a new password all the same.
 		b := body("password-for-tests")
