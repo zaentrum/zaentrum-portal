@@ -23,7 +23,9 @@ import (
 // account has a code and since when, DELETE clears it, 204 also when there is
 // none. It keeps the codes' days by account, records every call as it came,
 // and answers status in place of either where status is set; hang holds
-// every call until its request is given up.
+// every call until its request is given up. Beside them it answers chino-api's
+// public configuration, GET /api/config, or config in its place; those reads
+// are kept apart from the calls.
 type fakeLock struct {
 	*httptest.Server
 	mu     sync.Mutex
@@ -32,7 +34,20 @@ type fakeLock struct {
 	body   string
 	hang   bool
 	calls  []lockCall
+
+	config  *configAnswer
+	configs []http.Header
 }
+
+// configAnswer is what the stand-in answers in place of its configuration.
+type configAnswer struct {
+	status int
+	body   string
+}
+
+// chinoConfig is chino-api's configuration as its first release sends it.
+const chinoConfig = `{"product":"chino","apiBase":"https://media.test/api","oidcIssuer":"https://media.test/auth/realms/zaentrum",` +
+	`"oidcAudience":"","oidcEnabled":true,"oidcClientId":{"tv":"chino-tv","mobile":"chino-mobile","web":"chino-web"}}`
 
 // lockCall is one call as chino-api saw it.
 type lockCall struct {
@@ -47,6 +62,17 @@ func newFakeLock(t *testing.T) *fakeLock {
 	f := &fakeLock{set: map[string]time.Time{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		if r.URL.Path == "/api/config" {
+			f.configs = append(f.configs, r.Header.Clone())
+			say := configAnswer{http.StatusOK, chinoConfig}
+			if f.config != nil {
+				say = *f.config
+			}
+			f.mu.Unlock()
+			w.WriteHeader(say.status)
+			_, _ = w.Write([]byte(say.body))
+			return
+		}
 		f.calls = append(f.calls, lockCall{method: r.Method, path: r.URL.EscapedPath(), header: r.Header.Clone()})
 		hang, status, body := f.hang, f.status, f.body
 		f.mu.Unlock()
@@ -110,6 +136,19 @@ func (f *fakeLock) answer(status int, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.status, f.body = status, body
+}
+
+func (f *fakeLock) answerConfig(status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.config = &configAnswer{status, body}
+}
+
+// configReads are the reads of the configuration, as they came.
+func (f *fakeLock) configReads() []http.Header {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.configs)
 }
 
 // lockEnv is the people's portal-api with chino-api's lock routes faked, and

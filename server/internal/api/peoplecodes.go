@@ -86,7 +86,7 @@ func (a *API) codeGoes(r *http.Request, id string) {
 			log.Printf("people: the account %s is not kept as one whose code is to be cleared: %v", id, err)
 			c = model.CodeToClear{AccountID: id}
 		}
-		done, _ := a.clearGone(ctx, authorization, c)
+		done, _ := a.clearGone(ctx, authorization, c, new(bool))
 		a.endTry(ctx, c, done)
 	})
 }
@@ -136,8 +136,9 @@ func (a *API) clearOpen(ctx context.Context, authorization string) {
 		return
 	}
 	var stay []model.CodeToClear
+	answers := false // chino-api has answered for itself in this run
 	for i, c := range open {
-		done, goOn := a.clearGone(ctx, authorization, c)
+		done, goOn := a.clearGone(ctx, authorization, c, &answers)
 		if done {
 			a.endTry(ctx, c, true)
 		} else {
@@ -158,8 +159,9 @@ func (a *API) clearOpen(ctx context.Context, authorization string) {
 
 // clearGone has chino-api clear the code of one account, where the identity
 // provider no longer has it. done says that nothing is left to do for the id,
-// goOn that another is worth trying now.
-func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeToClear) (done, goOn bool) {
+// goOn that another is worth trying now. answers is whether chino-api has
+// answered for itself, which one look of a run does.
+func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeToClear, answers *bool) (done, goOn bool) {
 	look, cancel := context.WithTimeout(ctx, accountLookTimeout)
 	there, err := a.people.Keycloak().Has(look, c.AccountID)
 	cancel()
@@ -181,6 +183,14 @@ func (a *API) clearGone(ctx context.Context, authorization string, c model.CodeT
 	case err == nil:
 		log.Printf("people: chino-api cleared the code of the deleted account %s", c.AccountID)
 	case errors.Is(err, chino.ErrNoLock):
+		// A 404 is chino-api's only where chino-api answers at that address.
+		if !*answers {
+			if err := a.lock.Answers(ctx); err != nil {
+				log.Printf("people: chino-api's lock route answered 404 and its configuration did not answer (%v): the code of the deleted account %s is not cleared yet", err, c.AccountID)
+				return false, false
+			}
+			*answers = true
+		}
 		log.Printf("people: chino-api keeps no codes: nothing to clear of the deleted account %s", c.AccountID)
 	default:
 		log.Printf("people: chino-api did not clear the code of the deleted account %s (%v): tried again when an admin next opens or changes people", c.AccountID, err)

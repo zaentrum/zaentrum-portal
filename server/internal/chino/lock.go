@@ -23,7 +23,8 @@ import (
 // calls delete nothing but it.
 
 // ErrNoLock: chino-api answered 404 on its lock route, as a chino-api from
-// before the account lock does: it keeps no codes.
+// before the account lock does: it keeps no codes. What stands at a wrong
+// address answers 404 too: who acts on a code being none asks Answers as well.
 var ErrNoLock = errors.New("chino-api keeps no account codes")
 
 // Lock is what chino-api says of an account's code: whether one is set, and
@@ -105,14 +106,43 @@ func (c *LockClient) ClearLock(ctx context.Context, authorization, sub string) e
 	return nil
 }
 
-// send makes one call with the admin's authorization and no other credential,
-// and answers the status and the start of the body.
+// configPath is chino-api's public configuration, which every chino-api has,
+// also one from before the account lock.
+const configPath = "/api/config"
+
+// Answers says whether chino-api itself answers at the address: nil where GET
+// /api/config is 200 with chino-api's configuration. It tells a 404 of
+// chino-api's own from one of a wrong address, or of whatever stands in front
+// of it. It is asked without a sign-in, as anyone may.
+func (c *LockClient) Answers(ctx context.Context) error {
+	status, raw, err := c.send(ctx, http.MethodGet, "", configPath)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return &Refused{Status: status}
+	}
+	var doc struct {
+		Product     string `json:"product"`
+		APIBase     string `json:"apiBase"`
+		OIDCEnabled *bool  `json:"oidcEnabled"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Product != "chino" || doc.APIBase == "" || doc.OIDCEnabled == nil {
+		return fmt.Errorf("%w: an answer of %s that is not its configuration", ErrUnreachable, configPath)
+	}
+	return nil
+}
+
+// send makes one call with the admin's authorization, none for "", and no
+// other credential, and answers the status and the start of the body.
 func (c *LockClient) send(ctx context.Context, method, authorization, path string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, nil)
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header.Set("Authorization", authorization)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
