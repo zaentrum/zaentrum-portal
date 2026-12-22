@@ -727,6 +727,148 @@ test('R.C3 another user signs in without a reload: what was typed is gone', asyn
   expect(asked).toBe('');
 });
 
+// Whether the browser asks before the page is loaded anew.
+async function reloadAsks(page: Page) {
+  let asked = false;
+  page.once('dialog', (d) => {
+    asked = d.type() === 'beforeunload';
+    void d.accept();
+  });
+  await page.reload();
+  return asked;
+}
+
+const unsaved = (page: Page) => page.getByText('unsaved changes', { exact: true });
+
+test('R.C3 a save that ends on another page of the portal leaves nothing to ask about', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await open(page);
+  const put = await hold(page, null, 'PUT');
+  await field(page, 'name').fill('home');
+  await button(page, 'save').click();
+  await put.asked;
+  await goHome(page);
+  await taken(page, put.release);
+  expect(await reloadAsks(page)).toBe(false);
+});
+
+test('R.C3 back on the page while its save is on the way: saved once it ends, and read again', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await open(page);
+  const put = await hold(page, null, 'PUT');
+  await field(page, 'name').fill('home');
+  await button(page, 'save').click();
+  await put.asked;
+  await goHome(page);
+  await comeBack(page);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(unsaved(page)).toBeVisible();
+  put.release();
+  await expect(unsaved(page)).toHaveCount(0);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(button(page, 'save')).toBeDisabled();
+  // Read again: the platform applies the settings.
+  await expect(state(page)).toHaveText('Applying the settings…');
+  expect(await reloadAsks(page)).toBe(false);
+});
+
+test('R.C3 mail alerts switched elsewhere leaves what was typed', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await open(page);
+  await field(page, 'name').fill('home');
+  await field(page, 'further addresses').fill('ops@example.org');
+  await goHome(page);
+  s.doc = { ...s.doc, alertMail: false };
+  await comeBack(page);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(field(page, 'further addresses')).toHaveValue('ops@example.org');
+  await expect(page.getByRole('switch', { name: 'mail alerts' }).or(page.getByRole('checkbox', { name: 'mail alerts' }))).not.toBeChecked();
+});
+
+test('R.C3 after a save the focus is on the line under the form, after a removal on the heading', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await page.route('**/api/portal/mail', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    s.doc = { ...s.doc, host: '', from: '', user: '', passwordSet: false, setUp: false };
+    return route.fulfill({ json: { generation: 3 } });
+  });
+  await open(page);
+  await field(page, 'name').fill('home');
+  await button(page, 'save').focus();
+  await page.keyboard.press('Enter');
+  await expect(state(page)).toHaveText('Applying the settings…');
+  await expect(state(page)).toBeFocused();
+
+  await button(page, 'remove mail settings').focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').getByRole('button', { name: 'remove', exact: true }).click();
+  await expect(banner(page, NOT_SET_UP)).toBeVisible();
+  await expect(h1(page)).toBeFocused();
+});
+
+test('R.C3 a refused save gives the focus back to save', async ({ page }) => {
+  await server(page);
+  await page.route('**/api/portal/mail', (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 502, json: { error: 'cluster_unexpected_answer', message: 'The cluster did not answer as expected.' } })
+      : route.fallback(),
+  );
+  await open(page);
+  await field(page, 'server').fill('smtp.example.org');
+  await field(page, 'address').fill('zaentrum@example.org');
+  await button(page, 'save').focus();
+  await page.keyboard.press('Enter');
+  await expect(banner(page, 'The cluster did not answer as expected.')).toBeVisible();
+  await expect(button(page, 'save')).toBeFocused();
+});
+
+test('R.C3 a server or a port that is wrong is not also a new server', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await open(page);
+  const needed = page.getByText(NEEDED, { exact: true });
+  for (const [name, wrong] of [
+    ['port', '58x'],
+    ['server', 'smtp example org'],
+  ]) {
+    const own = await field(page, name).inputValue();
+    await field(page, name).fill(wrong);
+    await expect(needed, name).toHaveCount(0);
+    await button(page, 'save').click();
+    await expect(field(page, name)).toHaveAttribute('aria-invalid', 'true');
+    await expect(needed, name).toHaveCount(0);
+    await field(page, name).fill(own);
+  }
+});
+
+test('R.C3 the line under the form is there before it says anything', async ({ page }) => {
+  await open(page);
+  await expect(field(page, 'server')).toBeVisible();
+  await expect(state(page)).toHaveText('');
+  // A line that isn't drawn isn't heard when its first words come.
+  expect(await state(page).evaluate((line) => getComputedStyle(line).display)).not.toBe('none');
+});
+
+test('R.C3 an older answer that comes late doesn’t replace a newer one', async ({ page }) => {
+  await stoppedClock(page);
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP, ready: false };
+  await open(page);
+  await expect(state(page)).toHaveText('Applying the settings…');
+  const older = await hold(page, s, 'GET');
+  await page.clock.fastForward(3500);
+  await older.asked;
+  s.doc = { ...s.doc, fromName: 'home' };
+  await page.clock.fastForward(3500);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await taken(page, older.release);
+  await expect(field(page, 'name')).toHaveValue('home');
+});
+
 test.describe('R.C3 on a phone', () => {
   test.use({ viewport: { width: 360, height: 780 }, hasTouch: true });
 

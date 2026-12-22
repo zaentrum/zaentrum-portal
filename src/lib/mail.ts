@@ -233,6 +233,19 @@ export function changed(base: Form, form: Form): boolean {
   return mailChanged(base, form) || base.alerts !== form.alerts;
 }
 
+// keptOver is what was edited over the settings was, laid over the settings as
+// they are now: null where the mail settings are others by now. The switch
+// mail alerts is its own setting: where it wasn't touched, it is what it is
+// now.
+export function keptOver(was: Form, edited: Form, now: Form): Form | null {
+  // A port and a sender's name left empty are the defaults the answer fills
+  // in.
+  const filled = (f: Form) =>
+    JSON.stringify(settingsOf({ ...f, port: f.port.trim() || String(DEFAULT_PORT[f.encryption]), fromName: f.fromName.trim() || DEFAULT_FROM_NAME }));
+  if (filled(was) !== filled(now)) return null;
+  return edited.alerts === was.alerts ? { ...edited, alerts: now.alerts } : edited;
+}
+
 // ─── whose password is kept ─────────────────────────────────────────────────
 
 // The password kept belongs to the server it was typed for, so that pointing
@@ -244,9 +257,12 @@ const serverName = (host: string) => host.trim().replace(/^\[(.*)\]$/, '$1').rep
 const portOf = (form: Form) => Number(form.port.trim() || DEFAULT_PORT[form.encryption]);
 
 // passwordNeeded: a password is kept, a user signs in with it, and form names
-// another server, port or user than base, or a weaker encryption.
+// another server, port or user than base, or a weaker encryption. A server or
+// a port that is wrong in itself is told of under its own field, not as a new
+// one.
 export function passwordNeeded(base: Form, form: Form, passwordKept: boolean): boolean {
   if (!passwordKept || !form.user.trim()) return false;
+  if (!isServer(form.host.trim()) || !isPort(form.port.trim())) return false;
   return (
     serverName(form.host) !== serverName(base.host) ||
     portOf(form) !== portOf(base) ||
@@ -296,6 +312,9 @@ function isServer(host: string): boolean {
   return bare.length <= 253 && HOST_NAME.test(bare);
 }
 
+// A port as typed: none, or a number from 1 to 65535.
+const isPort = (port: string) => !port || (/^[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535);
+
 export type FieldName = 'host' | 'port' | 'from' | 'fromName' | 'password' | 'further';
 export type Problems = Partial<Record<FieldName, string>>;
 
@@ -310,7 +329,7 @@ export function problemsOf(form: Form, passwordKept: boolean, base?: Form): Prob
   else if (!isServer(host)) problems.host = w.notAServer;
 
   const port = form.port.trim();
-  if (port && !(/^[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) problems.port = w.port;
+  if (!isPort(port)) problems.port = w.port;
 
   const from = form.from.trim();
   if (!from) problems.from = w.noSender;

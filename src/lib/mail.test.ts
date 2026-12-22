@@ -11,6 +11,7 @@ import {
   changed,
   formOf,
   furtherOf,
+  keptOver,
   mailChanged,
   nobodyHasAnAddress,
   passwordNeeded,
@@ -134,11 +135,28 @@ test('the refusals of save, each under its field, in the chapter’s words', () 
   assert.deepEqual(problemsOf(form({ user: '' }), false), {});
 });
 
+test('what was edited stays while the mail settings are the same, the switch of its own', () => {
+  const was = { host: 'smtp.example.org', port: '587', encryption: 'starttls', from: 'zaentrum@example.org', fromName: 'zaentrum', user: 'mailer', password: '', further: '', alerts: true } as const;
+  const edited = { ...was, further: 'ops@example.org' };
+  assert.deepEqual(keptOver(was, edited, was), edited);
+  // The switch was changed elsewhere, and not here.
+  assert.deepEqual(keptOver(was, edited, { ...was, alerts: false }), { ...edited, alerts: false });
+  // Switched here: that stays.
+  assert.equal(keptOver(was, { ...edited, alerts: false }, was)?.alerts, false);
+  assert.equal(keptOver(was, edited, { ...was, host: 'mail.example.org' }), null);
+  // A port and a name left empty are what the answer fills in.
+  assert.deepEqual(keptOver({ ...was, port: '', fromName: '' }, edited, was), edited);
+  // A server or a port that is wrong in itself is no new server.
+  for (const wrong of [{ port: '58x' }, { port: '0' }, { host: 'smtp example org' }, { host: '' }]) {
+    assert.equal(passwordNeeded(was, { ...was, ...wrong }, true), false, JSON.stringify(wrong));
+  }
+});
+
 test('a kept password is needed again for another server, port or user, or a weaker encryption', () => {
   const base = form({ encryption: 'tls', port: '465' });
   const needed = (over: Partial<Form>) => passwordNeeded(base, { ...base, ...over }, true);
   for (const over of [
-    { host: 'mail.example.org' }, { host: '' }, { port: '587' }, { user: 'other' }, { user: 'Mailer' },
+    { host: 'mail.example.org' }, { port: '587' }, { user: 'other' }, { user: 'Mailer' },
     { encryption: 'starttls' as const }, { encryption: 'none' as const },
   ]) {
     assert.equal(needed(over), true, JSON.stringify(over));

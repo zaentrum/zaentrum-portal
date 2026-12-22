@@ -15,6 +15,7 @@ import {
   bodyOf,
   changed,
   formOf,
+  keptOver,
   mailChanged,
   mailWords as words,
   nobodyHasAnAddress,
@@ -63,6 +64,21 @@ export function forgetOthersEdits(who: string | undefined) {
   if (kept && who !== undefined && kept.who !== who) keep(null);
 }
 
+// A save ends on whatever page is open by then, which may not be the one that
+// sent it. sent is the form that went, base the settings saved now.
+type Landed = (sent: Form, base: Form, mail: boolean) => Promise<void>;
+const pages = new Set<Landed>();
+
+async function landed(who: string, sent: Form, base: Form, mail: boolean) {
+  // What is kept for later, over the settings as they are now: nothing, where
+  // it is what was sent and all of it was saved.
+  if (kept && kept.who === who) {
+    const form = JSON.stringify(kept.form) === JSON.stringify({ ...sent, password: '' }) ? { ...sent, password: '' } : kept.form;
+    keep(changed(base, form) ? { who, base, form } : null);
+  }
+  await Promise.all([...pages].map((page) => page(sent, base, mail)));
+}
+
 // The saved settings and the form over them.
 interface Edit {
   base: Form;
@@ -94,8 +110,16 @@ function Mail({ who }: { who: string }) {
   const formRef = useRef<HTMLFormElement>(null);
   const problemRef = useRef<HTMLDivElement>(null);
   const tried = useRef(false);
-  // How many saves and removals portal-api has answered.
+  // How many saves and removals portal-api has answered, and of the reads the
+  // one asked last and the newest one taken.
   const writes = useRef(0);
+  const reads = useRef(0);
+  const taken = useRef(0);
+  // Where the focus goes once a save or a removal is over, its button gone
+  // dead under it.
+  const landing = useRef<'state' | 'save' | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const stateRef = useRef<HTMLParagraphElement>(null);
 
   const dirty = !!edit && changed(edit.base, edit.form);
 
@@ -108,20 +132,24 @@ function Mail({ who }: { who: string }) {
       setDoc(next);
       setEdit((cur) => {
         if (cur && (changed(cur.base, cur.form) || JSON.stringify(cur.base) === JSON.stringify(base))) return cur;
-        const back = kept && kept.who === who && JSON.stringify(kept.base) === JSON.stringify(base) ? kept.form : base;
-        return { base, form: back };
+        const back = kept && kept.who === who ? keptOver(kept.base, kept.form, base) : null;
+        return { base, form: back ?? base };
       });
     },
     [who],
   );
 
   // ask reads the settings. An answer asked for before a save or a removal
-  // that has been answered since may tell of the settings from before: it is
+  // that has been answered since may tell of the settings from before, and one
+  // that comes after a later read's is older than what the page has: both are
   // none.
   const ask = useCallback(async () => {
     const asked = writes.current;
+    const nth = ++reads.current;
     const next = await api<MailDoc>('/mail');
-    return asked === writes.current ? next : null;
+    if (asked !== writes.current || nth < taken.current) return null;
+    taken.current = nth;
+    return next;
   }, [api]);
 
   const load = useCallback(async () => {
@@ -136,6 +164,32 @@ function Mail({ who }: { who: string }) {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // What a save leaves on this page: the settings saved, the password field
+  // empty, what was typed while the save was on its way still there — but the
+  // password that went with it — and the settings read again.
+  useEffect(() => {
+    const take: Landed = async (sent, base, mail) => {
+      writes.current++;
+      const form = { ...sent, password: '' };
+      setEdit(
+        (cur) =>
+          cur && {
+            base,
+            form:
+              cur.form === sent || JSON.stringify(cur.form) === JSON.stringify(form)
+                ? form
+                : { ...cur.form, password: cur.form.password === sent.password ? '' : cur.form.password },
+          },
+      );
+      setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
+      // While portal-api starts again it may not answer: the page asks until
+      // it does.
+      await load();
+    };
+    pages.add(take);
+    return () => void pages.delete(take);
   }, [load]);
 
   // Ask again until mail is ready. While portal-api starts again it may not
@@ -172,6 +226,21 @@ function Mail({ who }: { who: string }) {
     window.addEventListener('beforeunload', askDirty);
     return () => window.removeEventListener('beforeunload', askDirty);
   }, [dirty]);
+
+  // After a save or a removal the focus is not left on the page's body: a
+  // refused save gives it back to save, and else it goes to the line under the
+  // form, or to the heading where that says nothing.
+  useEffect(() => {
+    const to = landing.current;
+    if (!to || busy || removing) return;
+    landing.current = null;
+    const at = document.activeElement;
+    if (at && at !== document.body && !(at as HTMLButtonElement).disabled) return;
+    const line = stateRef.current;
+    const next =
+      to === 'save' ? formRef.current?.querySelector<HTMLElement>('button[type="submit"]') : line?.textContent ? line : pageRef.current?.querySelector<HTMLElement>('h1');
+    next?.focus();
+  });
 
   // A save that the page refused puts the focus on the first such field.
   useEffect(() => {
@@ -245,6 +314,7 @@ function Mail({ who }: { who: string }) {
       setProblem(problemOf(err));
       if (!mailSaved) {
         writes.current++;
+        landing.current = 'save';
         setBusy(false);
         return;
       }
@@ -252,24 +322,11 @@ function Mail({ who }: { who: string }) {
       // still to be saved.
       failed = true;
     }
-    writes.current++;
     if (!failed) toast(words.saved, { state: 'success' });
-    // What was sent is what is saved, and the password field empties. What was
-    // typed while the save was on its way stays, but the password that went
-    // with it doesn't.
+    // What was sent is what is saved.
     const form = { ...sent, password: '' };
-    const base = failed ? { ...form, alerts: edit.base.alerts } : form;
-    setEdit((cur) => ({
-      base,
-      form: !cur || cur.form === sent ? form : { ...cur.form, password: cur.form.password === sent.password ? '' : cur.form.password },
-    }));
-    setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
-    try {
-      const next = await ask();
-      if (next) show(next);
-    } catch {
-      // portal-api is starting again: the page asks until it answers.
-    }
+    await landed(who, sent, failed ? { ...form, alerts: edit.base.alerts } : form, mail);
+    landing.current = 'state';
     setBusy(false);
   }
 
@@ -296,6 +353,7 @@ function Mail({ who }: { who: string }) {
       return;
     }
     writes.current++;
+    landing.current = 'state';
     keep(null);
     const gone = removedDoc(doc!);
     setDoc(gone);
@@ -309,8 +367,8 @@ function Mail({ who }: { who: string }) {
   }
 
   return (
-    <div className="mail">
-      <Heading level={1} chevron>
+    <div className="mail" ref={pageRef}>
+      <Heading level={1} chevron tabIndex={-1}>
         {words.title}
       </Heading>
 
@@ -413,7 +471,7 @@ function Mail({ who }: { who: string }) {
         </section>
 
         <div className="mail__foot">
-          <p className="mail__state" role="status">
+          <p className="mail__state" role="status" ref={stateRef} tabIndex={-1}>
             {isApplying ? words.applying : doc.setUp && doc.ready ? words.ready : ''}
           </p>
           {problem && (

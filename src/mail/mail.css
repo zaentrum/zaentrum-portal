@@ -93,8 +93,10 @@
   font-size: 13px;
   color: var(--cloud-blue);
 }
+/* empty, it stays drawn, so that its first words are heard, and takes no room:
+   the gap after it is taken back */
 .mail__state:empty {
-  display: none;
+  margin-bottom: -12px;
 }
 .mail__buttons {
   display: flex;
