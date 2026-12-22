@@ -113,15 +113,13 @@ function Storage() {
     setMoreProblem(null);
     const read = reads.current;
     const offset = shown.titles.length;
+    // The focus comes back to the button, whether the page is answered or
+    // refused.
+    firstNew.current = offset;
+    landing.current = 'more';
     try {
       const next = await api<StorageDoc>(`/storage?offset=${offset}&limit=${PAGE}`);
       if (read !== reads.current) return;
-      if (next.libraryError) {
-        setMoreProblem({ message: next.libraryError });
-        return;
-      }
-      firstNew.current = offset;
-      landing.current = 'more';
       setShown((cur) => ({ titles: moreTitles(cur.titles, next.largest), lastPage: next.largest.length }));
     } catch (e) {
       if (read === reads.current) setMoreProblem(problemOf(e));

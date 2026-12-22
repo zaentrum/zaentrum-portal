@@ -246,6 +246,69 @@ test('R.C21 another user starts from an empty page, and an answer for the one be
   await expect(button(page, 'show more')).toBeEnabled();
 });
 
+test('R.C21 a renewed sign-in alone does not read the page again', async ({ page }) => {
+  await open(page);
+  await expect(rows(page, 'largest titles')).toHaveCount(50);
+  const sent = reads(page);
+  // The same person with a new token. show more's read comes after whatever
+  // the renewal asked for.
+  await signInAs(page, 'harness');
+  await button(page, 'show more').click();
+  await expect(rows(page, 'largest titles')).toHaveCount(61);
+  expect(sent).toEqual(['?offset=50&limit=50']);
+});
+
+test('R.C21 a later read the catalog does not answer keeps the library and the titles under the banner', async ({ page }) => {
+  await open(page, 'partial');
+  await button(page, 'show more').click();
+  await expect(rows(page, 'largest titles')).toHaveCount(61);
+  await page.route('**/api/portal/storage', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, library: null, largest: [], otherBytes: null, libraryError: NO_CATALOG } });
+  });
+  // Once measured, everything is read again.
+  await button(page, 'measure now').click();
+  await expect(banner(page, NO_CATALOG)).toBeVisible({ timeout: 15_000 });
+  await expect(h2s(page)).toHaveText(['volumes', 'library', 'databases', 'largest titles']);
+  await expect(rows(page, 'library')).toHaveCount(4);
+  await expect(rows(page, 'library').nth(3)).not.toContainText('not measured');
+  await expect(part(page, 'library').getByText('partial')).toBeVisible();
+  await expect(rows(page, 'largest titles')).toHaveCount(61);
+});
+
+test('R.C21 a further page that is refused says why and keeps the titles', async ({ page }) => {
+  await open(page);
+  await expect(rows(page, 'largest titles')).toHaveCount(50);
+  await page.route(/\/api\/portal\/storage\?offset=50&limit=50$/, (route) =>
+    route.fulfill({ status: 502, json: { error: 'storage_catalog_unanswered', message: NO_CATALOG } }),
+  );
+  await button(page, 'show more').click();
+  await expect(banner(page, NO_CATALOG)).toBeVisible();
+  await expect(rows(page, 'largest titles')).toHaveCount(50);
+  await expect(button(page, 'show more')).toBeEnabled();
+  await expect(button(page, 'show more')).toBeFocused();
+});
+
+test('R.C21 the first load’s try again turns to a loader while it asks', async ({ page }) => {
+  await open(page, 'down');
+  await expect(main(page)).toContainText("couldn't load storage");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/portal/storage', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await button(page, 'try again').click();
+  // A loader stands in for the button's words.
+  const again = main(page).locator('.nc-illu .nc-btn');
+  await expect(again).toHaveAttribute('aria-busy', 'true');
+  await expect(main(page)).toContainText('The call to the cluster failed.');
+  release();
+  await expect(again).not.toHaveAttribute('aria-busy', 'true');
+  await expect(again).toBeFocused();
+});
+
 // Nothing reaches past the page's right edge, the table's own box included.
 const overflow = (page: Page) =>
   page.evaluate(() => {
