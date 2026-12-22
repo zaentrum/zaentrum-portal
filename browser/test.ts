@@ -22,7 +22,7 @@ export const outlasting = (handler: (route: Route) => unknown) => async (route: 
   try {
     await handler(route);
   } catch (error) {
-    if (!/Test ended|has been closed|context disposed/.test(String(error))) throw error;
+    if (!/Test ended|has been closed|context disposed|response has been disposed/.test(String(error))) throw error;
   }
 };
 
