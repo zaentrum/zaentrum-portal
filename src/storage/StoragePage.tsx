@@ -52,7 +52,13 @@ interface Waiting {
 
 function Storage() {
   const api = usePortalApi();
-  const [doc, setDoc] = useState<StorageDoc | null>(null);
+  // The sign-in's token is renewed while the page is open, and the fetch with
+  // it: the page reads with the newest, and doesn't read again for that alone.
+  const latest = useRef(api);
+  useEffect(() => {
+    latest.current = api;
+  }, [api]);
+  const [doc,setDoc] = useState<StorageDoc | null>(null);
   const [shown, setShown] = useState<Shown>({ titles: [], lastPage: 0 });
   const [loadProblem, setLoadProblem] = useState<Problem | null>(null);
   const [measureProblem, setMeasureProblem] = useState<Problem | null>(null);
@@ -71,7 +77,7 @@ function Storage() {
   const load = useCallback(async () => {
     const nth = ++reads.current;
     try {
-      const next = await api<StorageDoc>('/storage');
+      const next = await latest.current<StorageDoc>('/storage');
       if (nth !== reads.current) return;
       setLoadProblem(null);
       setMoreProblem(null);
@@ -85,7 +91,7 @@ function Storage() {
     } catch (e) {
       if (nth === reads.current) setLoadProblem(problemOf(e));
     }
-  }, [api]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -150,7 +156,7 @@ function Storage() {
     };
     const ask = async () => {
       try {
-        const next = await api<StorageDoc>('/storage?library=no', { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+        const next = await latest.current<StorageDoc>('/storage?library=no', { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
         if (!live) return;
         if (next.request === waiting.request) return void done();
       } catch {
@@ -164,7 +170,7 @@ function Storage() {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [api, load, waiting]);
+  }, [load, waiting]);
 
   // The focus is not left on the page's body once a button is over: it goes
   // back to measure now; after show more to the button, or where the last page
