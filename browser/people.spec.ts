@@ -1191,6 +1191,39 @@ test('P.C3 another user signs in without a reload: what was typed is let go, and
   await expect(nameOf(page)).toHaveValue('Ada');
 });
 
+test('P.C3 a value typed over one the list has since read anew is let go, on the page and where the list is still being read as it opens', async ({ page, request, mock }) => {
+  const id = await add(request, mock, 'ada', 'Ada', { maxRating: 12 });
+  const change = (data: Record<string, unknown>) => request.patch(`${mock}/api/portal/people/${id}`, { data });
+  await page.goto(console_);
+  await openRow(page, 'Ada');
+  await nameOf(page).fill('Ada King');
+  await tab(page, 'rights').click();
+  await field(page, 'Rating cap').fill('6');
+  await change({ displayName: 'Ada Other', maxRating: 16 });
+  // Anything that reads the list again: a new invite link does.
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await expect(h1(page)).toHaveText('Ada Other');
+  await expect(field(page, 'Rating cap')).toHaveValue('16');
+  await expect(unsaved(page)).toHaveCount(0);
+  await tab(page, 'account').click();
+  await expect(nameOf(page)).toHaveValue('Ada Other');
+  await expect(unsaved(page)).toHaveCount(0);
+
+  // Back on the list, and the person opened again before it is read.
+  await nameOf(page).fill('Ada Queen');
+  const release = await holdAt(page, 'GET', '**/api/portal/people');
+  await views(page).click();
+  await openRow(page, 'Ada Other');
+  await expect(nameOf(page)).toHaveValue('Ada Queen');
+  await change({ displayName: 'Ada Third' });
+  await release();
+  await expect(h1(page)).toHaveText('Ada Third');
+  await expect(nameOf(page)).toHaveValue('Ada Third');
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
 test('P.C6 highest quality is offered: the field in the chapter’s words, the limits column, the claim, and save sends it', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'ada', 'Ada');
   await page.goto(at(id, '%3Ftab%3Drights'));

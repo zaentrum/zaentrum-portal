@@ -91,8 +91,8 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
   const account = useForm(who, p, 'account', save, data.reload);
   const rights = useForm(who, p, 'rights', save, data.reload);
 
-  // What is kept may have changed: the drafts keep their differences from it.
-  // As the page comes back, only what was typed over what still stands.
+  // What is kept may have changed: the drafts keep their differences from it,
+  // where they were typed over values that still stand.
   const back = useRef(true);
   useEffect(() => {
     account.settle(back.current);
@@ -300,7 +300,9 @@ function useForm<N extends keyof Drafts>(who: string, p: Person, name: N, save: 
     },
     settle(back: boolean) {
       const cur = now();
-      const draft = back && !cur.sent ? stillOver(kept(p), cur.draft, cur.over) : cur.draft;
+      // A value typed over one that has since been read anew is let go, unless a
+      // save of the form is under way.
+      const draft = cur.sent ? cur.draft : stillOver(kept(p), cur.draft, cur.over);
       const next = beside(p, draft, cur.sent);
       set({ ...next, ...(back && Object.keys(next.draft).length === 0 ? { error: null, tried: false } : {}) }, p);
     },
