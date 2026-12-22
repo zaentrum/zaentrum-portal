@@ -189,7 +189,7 @@ function Storage() {
         ? find('.storage__measure')
         : to === 'more'
           ? (find('.storage__more') ?? pageRef.current?.querySelectorAll<HTMLElement>('.storage__title')[firstNew.current])
-          : (find('.storage__retry') ?? find('.storage__library h2'));
+          : (find('.storage__retry') ?? find('.storage__again') ?? find('.storage__library h2'));
     next?.focus();
   });
 
@@ -204,7 +204,11 @@ function Storage() {
             illustration="error"
             title={words.couldntLoad}
             description={loadProblem.message}
-            actions={<Button onClick={() => void load()}>{words.tryAgain}</Button>}
+            actions={
+              <Button className="storage__again" loading={retrying} onClick={() => void retry()}>
+                {words.tryAgain}
+              </Button>
+            }
             details={loadProblem.detail}
           />
         ) : (
