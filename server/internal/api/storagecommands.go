@@ -32,7 +32,7 @@ func storageCommands() []Command {
 						{"heading": "size", "path": "listedBytes", "format": "bytes"},
 						{"heading": "free", "path": "freeBytes", "format": "bytes"},
 						{"heading": "measured", "path": "measured"}]},
-				{"when": {"path": "libraryError", "set": false}, "lines": [
+				{"when": {"path": "library", "set": true}, "lines": [
 					{"text": "library: packages {library.packagesBytes|bytes} · originals kept {library.originalsBytes|bytes} · extras {library.extrasBytes|bytes} · everything else {otherBytes|bytes}",
 						"when": {"path": "available", "is": [true]}, "values": {"otherBytes": {"null": "not measured"}}},
 					{"text": "library: packages {library.packagesBytes|bytes} · originals kept {library.originalsBytes|bytes} · extras {library.extrasBytes|bytes}",
@@ -43,7 +43,7 @@ func storageCommands() []Command {
 					"columns": [
 						{"heading": "database", "path": "label"},
 						{"heading": "size", "path": "bytes", "format": "bytes"}]},
-				{"when": {"path": "libraryError", "set": false}, "items": "largest",
+				{"when": {"path": "largest", "set": true}, "items": "largest",
 					"columns": [
 						{"heading": "title", "path": "title"},
 						{"heading": "kind", "path": "type", "values": {"series": "show"}},
@@ -53,7 +53,9 @@ func storageCommands() []Command {
 			Name: "storage measure", Summary: "has the operator measure the volumes at once",
 			Method: http.MethodPost, Path: "/storage/measure", Role: "admin",
 			Output: raw(`{"lines": [{"text": "the volumes are being measured"}]}`),
-			Wait: raw(`{"read": {"path": "/storage?limit=10"}, "until": {"path": "request", "is": "{answer.request}"},
+			// The wait asks after the volumes alone: the catalog adds nothing
+			// up for it, every 5 seconds.
+			Wait: raw(`{"read": {"path": "/storage?library=no"},"until": {"path": "request", "is": "{answer.request}"},
 				"failed": {"path": "measuringError", "set": true}, "as": "storage", "limit": "2m"}`),
 		},
 	}

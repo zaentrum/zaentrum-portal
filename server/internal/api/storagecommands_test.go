@@ -44,7 +44,7 @@ func TestRC21PortalDeclaresTheStorageCommands(t *testing.T) {
 		t.Errorf("storage takes %v, want %v", inputs, want)
 	}
 	w := waitOf(t, measure)
-	if w.Read.Path != "/storage?limit=10" || w.Until.Path != "request" || w.Until.Is != "{answer.request}" ||
+	if w.Read.Path != "/storage?library=no" || w.Until.Path != "request" || w.Until.Is != "{answer.request}" ||
 		w.Failed == nil || w.Failed.Path != "measuringError" || w.As != "storage" || w.Limit != "2m" || w.Output != nil {
 		t.Errorf("measure waits 2 minutes for request and prints what storage prints: %+v", w)
 	}
@@ -158,6 +158,68 @@ func TestRC21StorageReadsWhatTheRouteAnswers(t *testing.T) {
 	gone.withCatalog()
 	if got := gone.storage(""); got["reason"] != "no-operator" {
 		t.Errorf("without a resource: %v", got)
+	}
+}
+
+// A part is printed only of an answer that holds it: what `storage measure`
+// reads while it waits, and a further page, name no sums, and the first no
+// titles either.
+func TestRC21EachPartIsPrintedWhereItIsAnswered(t *testing.T) {
+	e := newOpEnv(t)
+	e.putStorage(nil)
+	c := e.withCatalog()
+	wait := waitOf(t, declaredStorage(t)["storage measure"])
+	output := outputOf(t, declaredStorage(t)["storage"])
+
+	// printed names the lines and tables zae prints of an answer: those whose
+	// when holds, by is and set.
+	printed := func(path string) (out []string) {
+		t.Helper()
+		answer := e.decodeBody(e.do(http.MethodGet, "/api/portal"+path, nil))
+		holds := func(w *declaredOutputWhen) bool {
+			if w == nil {
+				return true
+			}
+			v, _ := pathIn(answer, w.Path)
+			if w.Set != nil {
+				list, isList := v.([]any)
+				set := v != nil && v != false && v != "" && v != 0.0 && (!isList || len(list) > 0)
+				return set == *w.Set
+			}
+			raw, _ := json.Marshal(v)
+			return slices.ContainsFunc(w.Is, func(is json.RawMessage) bool { return string(is) == string(raw) })
+		}
+		for _, s := range output.Sections {
+			if !holds(s.When) {
+				continue
+			}
+			for _, l := range s.Lines {
+				if holds(l.When) {
+					out = append(out, strings.Fields(l.Text)[0])
+				}
+			}
+			if s.Items != "" {
+				out = append(out, s.Items)
+			}
+		}
+		return out
+	}
+	for _, want := range []struct {
+		path string
+		out  []string
+	}{
+		{"/storage?limit=10", []string{"volumes", "library:", "sums:", "databases", "largest"}},
+		{wait.Read.Path, []string{"volumes", "databases"}},
+		{"/storage?limit=10&offset=50", []string{"volumes", "databases", "largest"}},
+	} {
+		if have := printed(want.path); !slices.Equal(have, want.out) {
+			t.Errorf("%s prints %q, want %q", want.path, have, want.out)
+		}
+	}
+	asked := len(c.queries)
+	e.do(http.MethodGet, "/api/portal"+wait.Read.Path, nil)
+	if len(c.queries) != asked {
+		t.Errorf("the wait's read asks the catalog: %v", c.queries[asked:])
 	}
 }
 
