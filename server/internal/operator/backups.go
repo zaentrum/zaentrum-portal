@@ -187,9 +187,12 @@ type Restore struct {
 type Backups struct {
 	// Platform is the name the platform is reached at, which a restore takes
 	// as typed.
-	Platform  string         `json:"platform"`
-	Version   string         `json:"version"`
-	Enabled   bool           `json:"enabled"`
+	Platform string `json:"platform"`
+	Version  string `json:"version"`
+	Enabled  bool   `json:"enabled"`
+	// NoVolume: no backup is made, and not because it was switched off: the
+	// databases are not on a volume of their own.
+	NoVolume  bool           `json:"noVolume"`
 	Schedule  string         `json:"schedule"`
 	Retention int            `json:"retention"`
 	Claim     BackupClaim    `json:"claim"`
@@ -198,6 +201,9 @@ type Backups struct {
 	Failure   *BackupFailure `json:"failure"`
 	Backups   []BackupSet    `json:"backups"`
 	Restore   *Restore       `json:"restore"`
+	// RestoreAsked is the restore asked for that the operator has not taken up:
+	// its value, which restore.request holds once it has; "" for none.
+	RestoreAsked string `json:"restoreAsked"`
 	// Request is the backup asked for that was answered last.
 	Request string `json:"request"`
 }
@@ -382,14 +388,31 @@ func (cr *backupCR) restoring() error {
 	if cr.Status.Phase == "Restoring" || r != nil && (r.Result == "Stopping" || r.Result == "Running") {
 		return ErrRestoreRunning
 	}
-	answered := ""
-	if r != nil {
-		answered = r.Request
-	}
-	if cr.waits(AnnotationRestoreRequest, answered) {
+	if cr.restoreAsked() != "" {
 		return ErrRestoreWaiting
 	}
 	return nil
+}
+
+// restoreAsked is the value of a restore asked for that the status has not
+// answered, "" for none.
+func (cr *backupCR) restoreAsked() string {
+	answered := ""
+	if r := cr.Status.Backup.Restore; r != nil {
+		answered = r.Request
+	}
+	if !cr.waits(AnnotationRestoreRequest, answered) {
+		return ""
+	}
+	return strings.TrimSpace(cr.Metadata.Annotations[AnnotationRestoreRequest])
+}
+
+// noVolume says that the operator makes no backup because the databases are
+// not on a volume of their own: the condition Backup says Disabled for that
+// and for backups switched off alike, and only the latter has spec.backup say
+// so. The alerts read it the same way (package alerts, backupsNow).
+func (cr *backupCR) noVolume() bool {
+	return cr.Spec.Backup.Enabled == nil && !cr.settings().Enabled
 }
 
 // waits says whether the annotation asks for something the status has not
@@ -402,8 +425,8 @@ func (cr *backupCR) waits(annotation, answered string) bool {
 func (cr *backupCR) backups(now time.Time) *Backups {
 	set, b := cr.settings(), cr.Status.Backup
 	out := &Backups{Platform: cr.platform(), Version: cr.Status.CurrentVersion,
-		Enabled: set.Enabled, Schedule: set.Schedule, Retention: set.Retention,
-		Claim: cr.claim(), Backups: cr.sets(), Restore: cr.restore(), Request: b.Request}
+		Enabled: set.Enabled, NoVolume: cr.noVolume(), Schedule: set.Schedule, Retention: set.Retention,
+		Claim: cr.claim(), Backups: cr.sets(), Restore: cr.restore(), RestoreAsked: cr.restoreAsked(), Request: b.Request}
 	if b.LastSuccess != nil {
 		out.Last = &LastBackup{Name: b.LastDump, At: *b.LastSuccess}
 		for _, s := range out.Backups {
@@ -582,7 +605,7 @@ func (s *Service) RequestBackup(ctx context.Context) (string, error) {
 			return "", nil, err
 		}
 		switch b := cr.Status.Backup; {
-		case !cr.settings().Enabled && cr.Spec.Backup.Enabled == nil:
+		case cr.noVolume():
 			return "", nil, ErrBackupsNoVolume
 		case !cr.settings().Enabled:
 			return "", nil, ErrBackupsOff
