@@ -435,6 +435,13 @@ operator's jobs cannot sign in to the identity provider afterwards.
 | `POST /api/portal/backups/look` | admin | the claims are read again (`zaentrum.io/storage-request`); 202 `{request}`, answered once `claim.request` is that value |
 | `POST /api/portal/backups/{name}/restore` | admin | `{confirm, anyVersion}`: the restore of that set (`zaentrum.io/restore-request`), with `anyVersion` true also of one whose version cannot be compared (`zaentrum.io/restore-any-version`, removed otherwise); 202 `{request}`, which `restore.request` is once the operator has taken it |
 
+from a terminal these are `zae portal backups`, `backups look`, `backups now` and
+`backups set` (`--enabled`, `--schedule`, `--keep`, `--claim`, which asks first): portal-api
+declares them in its capability descriptor (`server/internal/api/backupcommands.go`). with
+`--wait`, `look` waits two minutes at most for the reading and `now` for the backup's end,
+exit 1 where it failed; both then print what `backups` prints. a restore is `zae`'s own
+command and is not declared.
+
 | code | status | route | the case |
 |---|---|---|---|
 | `backups_schedule_invalid` | 400 | `PATCH` | a schedule the cluster would not take: neither five cron fields nor one of its words, such as `@daily` |
