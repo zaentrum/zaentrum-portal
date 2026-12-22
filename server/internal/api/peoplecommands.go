@@ -35,12 +35,27 @@ func peopleCommands() []Command {
 	newEmail := email
 	newEmail.Summary += "; empty takes it off"
 
-	// The column rating cap, as the page's cell limits writes a cap.
+	libraries := in("libraries", "list", "a library's id the person sees, once for each; empty for every library")
+	downloads := in("downloads", "bool", "false switches downloads off")
+	height := in("maxHeight", "int", "the highest quality: 480, 720, 1080 or 2160; none for no limit")
+	height.Clear = raw(`"none"`)
+	streams := in("maxStreams", "int", fmt.Sprintf("streams at once, from 1 to %d; none for no limit", people.MaxStreams))
+	streams.Clear = raw(`"none"`)
+
+	// A rating cap and the streams at once, as the words of the question
+	// write them.
 	caps := []string{`"null": "none"`}
 	for age := 0; age <= people.MaxRating; age++ {
 		caps = append(caps, fmt.Sprintf(`"%d": "up to %d"`, age, age))
 	}
-	ratingCap := `{"heading": "rating cap", "path": "maxRating", "values": {` + strings.Join(caps, ", ") + `}}`
+	heights := []string{`"null": "no limit"`}
+	for _, h := range people.Heights {
+		heights = append(heights, fmt.Sprintf(`"%d": "%s"`, h, qualityWords[h]))
+	}
+	atOnce := []string{`"null": "no limit"`}
+	for n := 1; n <= people.MaxStreams; n++ {
+		atOnce = append(atOnce, fmt.Sprintf(`"%d": "%s"`, n, countWords(n, "stream", "streams")))
+	}
 	const (
 		roleColumn = `{"heading": "role", "path": "role"}`
 		enabled    = `{"true": "enabled", "false": "disabled"}`
@@ -54,7 +69,7 @@ func peopleCommands() []Command {
 			Output: raw(`{"sections": [
 				{"when": {"path": "mode", "is": ["bundled"]}, "items": "people", "columns": [
 					{"heading": "name", "path": "displayName"}, {"heading": "username", "path": "username"},
-					{"heading": "email", "path": "email"}, ` + roleColumn + `, ` + ratingCap + `,
+					{"heading": "email", "path": "email"}, ` + roleColumn + `, {"heading": "limits", "path": "limits"},
 					{"heading": "status", "path": "enabled", "values": ` + enabled + `},
 					{"heading": "invite", "path": "invite.status", "values": {"pending": "invited", "used": "joined",
 						"expired": "link expired", "revoked": "link revoked"}}]},
@@ -81,13 +96,19 @@ func peopleCommands() []Command {
 		{
 			Name: "people set", Summary: "changes what it is given of a person",
 			Method: http.MethodPatch, Path: one, Role: "admin",
-			Params: []Param{username, name, role, newRating, newEmail, in("enabled", "bool", "false switches the account off")},
+			Params: []Param{username, name, role, newRating, newEmail, in("enabled", "bool", "false switches the account off"),
+				libraries, downloads, height, streams},
 			Body: raw(`{"displayName": "{name}", "role": "{role}", "maxRating": "{ratingCap}", "email": "{email}",
-				"enabled": "{enabled}"}`),
+				"enabled": "{enabled}", "onlyLibraries": "{libraries}", "downloads": "{downloads}",
+				"maxHeight": "{maxHeight}", "maxStreams": "{maxStreams}"}`),
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"sections": [{"title": "now", "fields": [
 				{"label": "name", "path": "displayName"}, {"label": "role", "path": "role"},
 				{"label": "rating cap", "path": "maxRating", "values": {` + strings.Join(caps, ", ") + `}},
-				{"label": "status", "path": "enabled", "values": ` + enabled + `}]}]}}}`),
+				{"label": "status", "path": "enabled", "values": ` + enabled + `},
+				{"label": "libraries", "path": "librariesText"},
+				{"label": "downloads", "path": "downloads", "values": {"true": "on", "false": "no downloads"}},
+				{"label": "highest quality", "path": "maxHeight", "values": {` + strings.Join(heights, ", ") + `}},
+				{"label": "streams at once", "path": "maxStreams", "values": {` + strings.Join(atOnce, ", ") + `}}]}]}}}`),
 			Output: raw(`{"lines": [{"text": "Changes saved"}]}`),
 		},
 		{

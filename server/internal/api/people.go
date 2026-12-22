@@ -243,6 +243,16 @@ type personView struct {
 	Invite *inviteView `json:"invite"`
 	// Self: the person is the caller.
 	Self bool `json:"self"`
+	// Limits and LibrariesText are what limits the person, in the words
+	// `zae` prints (P.C17, peoplewords.go).
+	Limits        string `json:"limits"`
+	LibrariesText string `json:"librariesText"`
+}
+
+// viewPerson is person p as an answer has them; self: the caller.
+func viewPerson(p people.Person, self bool) personView {
+	p = shown(p)
+	return personView{Person: p, Self: self, Limits: limitsOf(p), LibrariesText: librariesText(p.Libraries)}
 }
 
 type inviteView struct {
@@ -321,7 +331,7 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 		if role != "" && p.Role != role || status != "" && p.Enabled != (status == statusEnabled) {
 			continue
 		}
-		v := personView{Person: shown(p), Self: p.ID == me}
+		v := viewPerson(p, p.ID == me)
 		if inv, ok := invites[p.ID]; ok {
 			v.Invite = viewInvite(inv, now)
 		}
@@ -366,14 +376,16 @@ func (a *API) createPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("people: %s added the account %s (%s%s)", caller(r), p.ID, p.Role, ratingNote(p.MaxRating))
-	out := map[string]any{"person": personView{Person: shown(p)}, "invite": nil}
+	out := map[string]any{"person": viewPerson(p, false), "invite": nil}
 	link, err := a.issueInvite(r, p.ID)
 	if err != nil {
 		log.Printf("people: no invite for the account %s: %v", p.ID, err)
 		out["note"] = "The person is added, but no invite could be made: send one from the list."
 	} else {
 		out["invite"] = link
-		out["person"] = personView{Person: shown(p), Invite: &inviteView{Status: model.InvitePending, CreatedAt: a.clock(), ExpiresAt: link.ExpiresAt}}
+		added := viewPerson(p, false)
+		added.Invite = &inviteView{Status: model.InvitePending, CreatedAt: a.clock(), ExpiresAt: link.ExpiresAt}
+		out["person"] = added
 		if body.SendInvite {
 			mailed := a.mailInvite(r, p, link, false)
 			out["mail"] = mailed.Mail
@@ -393,7 +405,7 @@ func ratingNote(n *int) string {
 }
 
 // patchPerson handles PATCH /people/{id} {displayName, email, role,
-// maxRating, libraries, downloads, maxHeight, maxStreams, enabled}: what is
+// maxRating, libraries (or onlyLibraries), downloads, maxHeight, maxStreams, enabled}: what is
 // sent changes, an empty email removes the address, null removes the cap or
 // another limit. Nothing else of the account can be named. Each change, made,
 // refused or stopped part way, is logged (rights.go).
@@ -474,7 +486,7 @@ func (a *API) patchPerson(w http.ResponseWriter, r *http.Request) {
 		a.revokeInvites(r, p.ID)
 	}
 	log.Printf("people: %s changed the account %s: %s", caller(r), p.ID, changedFields(ch))
-	v := personView{Person: shown(p), Self: p.ID == caller(r)}
+	v := viewPerson(p, p.ID == caller(r))
 	if invites, err := a.invites.LatestInvites(r.Context()); err == nil {
 		if inv, ok := invites[p.ID]; ok {
 			v.Invite = viewInvite(inv, a.clock())
