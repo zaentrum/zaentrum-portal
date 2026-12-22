@@ -10,8 +10,10 @@
 .bkp__summary {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px 24px;
+  /* each as wide as what it says, so that a date and a size stay on a line */
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  gap: 12px 40px;
   inline-size: 100%;
   font-family: var(--ff-mono);
 }
@@ -91,7 +93,10 @@
   color: var(--fg-muted);
 }
 
-/* the dialogs */
+/* the dialogs; the restore's title holds a date, which keeps its case */
+.bkp__modal .nc-modal__title {
+  text-transform: none;
+}
 .bkp__dialog {
   display: flex;
   flex-direction: column;
@@ -135,9 +140,14 @@
 .bkp__block--row {
   block-size: 2rem;
 }
+/* blocks say nothing, so they share the width */
+.bkp__loading .bkp__summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 
 @media (max-width: 720px) {
-  .bkp__summary {
+  .bkp__summary,
+  .bkp__loading .bkp__summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bkp .bkp__table th,

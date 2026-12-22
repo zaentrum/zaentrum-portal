@@ -281,6 +281,8 @@ test.describe('R.C15 the restore dialog', () => {
     await open(page);
     await restoreOf(page, 1).click();
     await expect(dialog(page)).toContainText(/restore from \d{1,2} \w+ \d{4}, \d{2}:\d{2}\?/);
+    // A date keeps its case where the design system lowercases a title.
+    await expect(dialog(page).locator('.nc-modal__title')).toHaveCSS('text-transform', 'none');
     await expect(dialog(page).locator('.bkp__lines p')).toHaveText([
       'The platform goes down for a few minutes.',
       "Its databases are set back to this backup: the accounts, the watch history, the lists, the catalog and the portal's settings as they were then. Everything written since is lost.",

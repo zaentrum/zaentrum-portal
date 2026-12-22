@@ -441,6 +441,7 @@ function RestoreDialog({ doc, set, onClose, onAccepted }: { doc: BackupsDoc; set
     <Modal
       open
       width={560}
+      className="bkp__modal"
       onClose={() => !busy && onClose()}
       title={text.title}
       footer={
