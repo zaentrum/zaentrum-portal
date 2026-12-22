@@ -62,6 +62,20 @@ test.describe('R.C15 the page', () => {
     await expect(banner(page)).toHaveCount(0);
   });
 
+  test('R.C15 on a computer no field of the summary breaks', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page);
+    await expect(summary(page)).toHaveCount(4);
+    const lines = await summary(page).evaluateAll((values) =>
+      values.map((value) => {
+        const text = document.createRange();
+        text.selectNodeContents(value);
+        return new Set([...text.getClientRects()].map((part) => Math.round(part.top))).size;
+      }),
+    );
+    expect(lines).toEqual([1, 1, 1, 1]);
+  });
+
   test('R.C15 no backup yet: an empty state that says when the first one runs, and how to move in', async ({ page }) => {
     await open(page, '&backups=none');
     await expect(page.getByText('no backups yet', { exact: true })).toBeVisible();

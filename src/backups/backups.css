@@ -9,10 +9,10 @@
 /* the summary: four fields, each a name and its value */
 .bkp__summary {
   margin: 0;
-  display: grid;
-  /* each as wide as what it says, so that a date and a size stay on a line */
-  grid-template-columns: repeat(4, auto);
-  justify-content: start;
+  /* each as wide as what it says, and on the next row where one row is too
+     narrow for all four: a date and a size stay on a line */
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px 40px;
   inline-size: 100%;
   font-family: var(--ff-mono);
@@ -171,12 +171,14 @@
 }
 /* blocks say nothing, so they share the width */
 .bkp__loading .bkp__summary {
+  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 @media (max-width: 720px) {
   .bkp__summary,
   .bkp__loading .bkp__summary {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bkp__table {
