@@ -133,7 +133,7 @@ func TestPC17PortalDeclaresThePeopleCommands(t *testing.T) {
 		{"people", "GET", "/people", "role status", false},
 		{"people add", "POST", "/people", "username name role rating-cap email send", true},
 		{"people invite", "POST", "/people/username:{username}/invite", "username send", true},
-		{"people set", "PATCH", "/people/username:{username}", "username name role rating-cap email enabled", true},
+		{"people set", "PATCH", "/people/username:{username}", "username name role rating-cap email enabled libraries downloads max-height max-streams", true},
 		{"people remove", "DELETE", "/people/username:{username}", "username", true},
 	} {
 		c, ok := declared[want.name]
@@ -269,5 +269,161 @@ func TestPC17ARefusedChangeByUsernameIsLoggedByTheId(t *testing.T) {
 	}
 	if strings.Contains(got, "username:mia") || strings.Contains(got, "alex") {
 		t.Errorf("a username is logged:\n%s", got)
+	}
+}
+
+// P.C17: each person is answered with what limits them in the words of the
+// column limits, and their libraries in the words of the question.
+func TestPC17PeopleCarryTheirLimitsInWords(t *testing.T) {
+	e, _, id := newRightsEnv(t)
+	both := func(who string) (limits, libraries string) {
+		t.Helper()
+		var one struct {
+			Limits        string `json:"limits"`
+			LibrariesText string `json:"librariesText"`
+		}
+		rec := e.do(adminPortal, http.MethodGet, "/api/portal/people/"+who, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		var list struct {
+			People []struct {
+				ID     string `json:"id"`
+				Limits string `json:"limits"`
+			} `json:"people"`
+		}
+		_ = json.Unmarshal(e.do(adminPortal, http.MethodGet, "/api/portal/people", nil).Body.Bytes(), &list)
+		for _, p := range list.People {
+			if p.ID == who && p.Limits != one.Limits {
+				t.Errorf("listed %q, alone %q", p.Limits, one.Limits)
+			}
+		}
+		return one.Limits, one.LibrariesText
+	}
+	for _, c := range []struct {
+		body              map[string]any
+		limits, libraries string
+	}{
+		{map[string]any{}, "up to 12", "every library"},
+		{map[string]any{"maxRating": nil}, "none", "every library"},
+		{map[string]any{"libraries": []string{"kids"}, "maxStreams": 1, "maxHeight": 480},
+			"1 library · Low (480p) · 1 stream", "1 library"},
+		{map[string]any{"libraries": []string{"kids", "shows"}, "maxRating": 12, "downloads": false, "maxHeight": 1080, "maxStreams": 2},
+			"2 libraries · up to 12 · no downloads · High (1080p) · 2 streams", "2 libraries"},
+	} {
+		rec := e.patch(adminPortal, id, c.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%v: %d %s", c.body, rec.Code, rec.Body)
+		}
+		if limits, libraries := both(id); limits != c.limits || libraries != c.libraries {
+			t.Errorf("%v: limits %q, libraries %q, want %q, %q", c.body, limits, libraries, c.limits, c.libraries)
+		}
+		if !strings.Contains(rec.Body.String(), `"limits":"`+c.limits+`"`) {
+			t.Errorf("the change answers them too: %s", rec.Body)
+		}
+	}
+	// An admin has none, whatever the account still holds.
+	admin := e.kc.Add(kctest.Seed{Username: "lukas", FirstName: "Lukas", MaxRating: "12", Roles: []string{kctest.AdminRole, kctest.UserRole}})
+	if limits, _ := both(admin); limits != "none" {
+		t.Errorf("an admin: %q", limits)
+	}
+}
+
+// P.C17: `people set` takes the four rights, sends them to PATCH and shows
+// the person's own in its question; `people` has them in the column limits.
+func TestPC17PeopleSetTakesTheRights(t *testing.T) {
+	declared := map[string]Command{}
+	for _, c := range ownDescriptor().Commands {
+		declared[c.Name] = c
+	}
+	set := declared["people set"]
+	params := map[string]string{}
+	for _, p := range set.Params {
+		params[p.Name] = p.Type + " " + string(p.Clear)
+	}
+	for name, want := range map[string]string{"libraries": "list ", "downloads": "bool ", "maxHeight": `int "none"`, "maxStreams": `int "none"`} {
+		if params[name] != want {
+			t.Errorf("%s is %q, want %q", name, params[name], want)
+		}
+	}
+	var body map[string]string
+	if err := json.Unmarshal(set.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]string{"onlyLibraries": "{libraries}", "downloads": "{downloads}", "maxHeight": "{maxHeight}", "maxStreams": "{maxStreams}"} {
+		if body[field] != want {
+			t.Errorf("the body's %s = %q, want %q", field, body[field], want)
+		}
+	}
+	var confirm struct {
+		Plan struct {
+			Output struct {
+				Sections []struct {
+					Fields []struct {
+						Label  string            `json:"label"`
+						Path   string            `json:"path"`
+						Values map[string]string `json:"values"`
+					} `json:"fields"`
+				} `json:"sections"`
+			} `json:"output"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal(set.Confirm, &confirm); err != nil {
+		t.Fatal(err)
+	}
+	fields := confirm.Plan.Output.Sections[0].Fields
+	var labels []string
+	for _, f := range fields {
+		labels = append(labels, f.Label)
+	}
+	if got := strings.Join(labels, ", "); got != "name, role, rating cap, status, libraries, downloads, highest quality, streams at once" {
+		t.Fatalf("the question's fields: %s", got)
+	}
+	if fields[4].Path != "librariesText" {
+		t.Errorf("libraries read %q", fields[4].Path)
+	}
+	for i, want := range map[int]map[string]string{
+		5: {"true": "on", "false": "no downloads"},
+		6: {"null": "no limit", "2160": "Ultra (2160p)", "1080": "High (1080p)", "720": "Medium (720p)", "480": "Low (480p)"},
+		7: {"null": "no limit", "1": "1 stream", "2": "2 streams", "10": "10 streams"},
+	} {
+		for k, v := range want {
+			if fields[i].Values[k] != v {
+				t.Errorf("%s writes %s as %q, want %q", fields[i].Label, k, fields[i].Values[k], v)
+			}
+		}
+	}
+	if out := string(declared["people"].Output); !strings.Contains(out, `{"heading":"limits","path":"limits"}`) || strings.Contains(out, `"heading":"rating cap"`) {
+		t.Errorf("the column limits, as the page has it: %s", out)
+	}
+}
+
+// P.C17: `--libraries` given empty is every library. zae sends an empty list
+// for it, which `libraries` refuses (P.C2), so the command sends
+// onlyLibraries, where an empty list takes the limit off.
+func TestPC17LibrariesGivenEmptyAreEveryLibrary(t *testing.T) {
+	e, _, id := newRightsEnv(t)
+	patch := func(body map[string]any) (int, string) {
+		rec := e.patch(adminPortal, id, body)
+		if rec.Code != http.StatusOK {
+			return rec.Code, rec.Body.String()
+		}
+		return rec.Code, rightsOf(t, rec.Body.Bytes())
+	}
+	if code, got := patch(map[string]any{"onlyLibraries": []string{"kids"}}); got != `["kids"] true null null` {
+		t.Errorf("one library: %d %s", code, got)
+	}
+	if code, got := patch(map[string]any{"onlyLibraries": []string{}}); got != "null true null null" {
+		t.Errorf("given empty: %d %s", code, got)
+	}
+	for name, body := range map[string]map[string]any{
+		"of no catalog": {"onlyLibraries": []string{"attic"}},
+		"not a list":    {"onlyLibraries": "kids"},
+		"null":          {"onlyLibraries": nil},
+		"both":          {"onlyLibraries": []string{}, "libraries": []string{"kids"}},
+	} {
+		if code, got := patch(body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, code, got)
+		}
 	}
 }

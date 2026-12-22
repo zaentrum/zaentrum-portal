@@ -70,7 +70,7 @@ func (a *API) getPerson(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	doc := personDoc{personView: personView{Person: shown(p), Self: p.ID == caller(r)}, Security: securityView{SecondFactor: sf}}
+	doc := personDoc{personView: viewPerson(p, p.ID == caller(r)), Security: securityView{SecondFactor: sf}}
 	invites, err := a.invites.LatestInvites(r.Context())
 	if err != nil {
 		serverError(w, err)

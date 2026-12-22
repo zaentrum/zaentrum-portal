@@ -90,6 +90,10 @@ type rightsBody struct {
 	Downloads  json.RawMessage `json:"downloads"`
 	MaxHeight  json.RawMessage `json:"maxHeight"`
 	MaxStreams json.RawMessage `json:"maxStreams"`
+	// OnlyLibraries is libraries as `zae portal people set` sends it (P.C17):
+	// given empty it is every library, where libraries takes null for that and
+	// refuses an empty list. A declared command's list can't be sent as null.
+	OnlyLibraries json.RawMessage `json:"onlyLibraries"`
 }
 
 // change reads the rights sent; an *people.Invalid where one is not of its
@@ -100,6 +104,16 @@ func (b rightsBody) change() (people.RightsChange, error) {
 		var ids []string
 		if json.Unmarshal(b.Libraries, &ids) != nil {
 			return ch, &people.Invalid{Message: "libraries is a list of library ids, or null for every library"}
+		}
+		ch.Libraries = &ids
+	}
+	if len(b.OnlyLibraries) > 0 {
+		var ids []string
+		if len(b.Libraries) > 0 || json.Unmarshal(b.OnlyLibraries, &ids) != nil || ids == nil {
+			return ch, &people.Invalid{Message: "onlyLibraries is a list of library ids, empty for every library, and goes without libraries"}
+		}
+		if len(ids) == 0 {
+			ids = nil
 		}
 		ch.Libraries = &ids
 	}
