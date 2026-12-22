@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"reflect"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -88,6 +90,42 @@ type alertWatch struct {
 		known    bool
 	}
 	kick chan struct{}
+	// unread is that it was said that a route could not read the resource.
+	unread bool
+}
+
+// routeRead notes how a route's read of the platform's resource went. That
+// it could not be read is said once while it is so: the page and the bell of
+// every admin ask each minute.
+func (w *alertWatch) routeRead(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		// Whoever asked is gone: that says nothing of the cluster.
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	failed := err != nil && !errors.Is(err, operator.ErrNoResource)
+	if failed && !w.unread {
+		log.Printf("alerts: the platform's resource could not be read: %s", clusterWords(err))
+	}
+	w.unread = failed
+}
+
+// clusterWords are the words of a failed read for the log, without the
+// cluster's address, which a call that got no answer names.
+func clusterWords(err error) string {
+	var call net.Error
+	if !errors.As(err, &call) {
+		return err.Error()
+	}
+	var no syscall.Errno
+	switch {
+	case call.Timeout():
+		return "no answer in time"
+	case errors.As(err, &no):
+		return no.Error()
+	}
+	return "no answer"
 }
 
 // once logs line where it is not the line said last; "" forgets it.
@@ -204,7 +242,7 @@ func (a *API) runAlertMail(ctx context.Context) {
 // lock.
 type statusUnread struct{ err error }
 
-func (e *statusUnread) Error() string { return e.err.Error() }
+func (e *statusUnread) Error() string { return clusterWords(e.err) }
 
 // checkAlerts makes one check: once it holds the check's lock it reads the
 // status, and starts, ends and writes again the alerts as the rules say,
@@ -249,7 +287,7 @@ func (a *API) checkAlerts(ctx context.Context) {
 	case errors.As(err, &unread):
 		if ctx.Err() == nil {
 			a.alertWatch.once("")
-			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", unread.err)
+			log.Printf("alerts: the platform's resource could not be read, so no alert starts or ends: %v", unread)
 		}
 		return
 	case errors.Is(err, store.ErrAlertsUnread):
@@ -464,11 +502,11 @@ func (a *API) alertStatus(w http.ResponseWriter, r *http.Request, write bool) (*
 		return nil, false
 	}
 	st, err := a.op.AlertStatus(r.Context())
+	a.alertWatch.routeRead(r.Context(), err)
 	switch {
 	case errors.Is(err, operator.ErrNoResource):
 		a.notRunByOperator(w, write)
 	case err != nil:
-		log.Printf("alerts: the platform's resource could not be read: %v", err)
 		status, f := unreadable(err)
 		refuse(w, status, f)
 	default:
@@ -497,12 +535,12 @@ func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, sub := r.Context(), caller(r)
 	st, err := a.op.AlertStatus(ctx)
+	a.alertWatch.routeRead(ctx, err)
 	switch {
 	case errors.Is(err, operator.ErrNoResource):
 		a.notRunByOperator(w, false)
 		return
 	case err != nil:
-		log.Printf("alerts: the platform's resource could not be read: %v", err)
 		st = nil
 	}
 	now := a.clock()

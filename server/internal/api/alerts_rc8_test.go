@@ -3,20 +3,26 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/k8s"
 	"github.com/zaentrum/zaentrum-portal/server/internal/k8s/k8sfake"
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak/kctest"
 	zmail "github.com/zaentrum/zaentrum-portal/server/internal/mail"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail/mailtest"
+	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -1122,6 +1128,79 @@ func TestRC8NoCheckForFiveMinutesIsSaidOnce(t *testing.T) {
 	doc := decodeAs[alertsDoc](t, rec)
 	if rec.Code != http.StatusOK || !doc.Available || len(doc.Watched) != 5 || doc.Watched[0].Now.State != "status-unreadable" || doc.Watched[0].Setting != nil {
 		t.Errorf("GET = %d %+v", rec.Code, doc)
+	}
+}
+
+// Every admin's page and bell ask each minute: that the cluster can't be read
+// is in the log once while it is so, and again after it could be read.
+func TestRC9ARouteSaysOnceThatTheClusterCannotBeRead(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	logs := captureLog(t)
+	e.status(nil, e.allReady())
+	said := func(want int, when string) {
+		t.Helper()
+		if n := strings.Count(logs.String(), "alerts: the platform's resource could not be read: "); n != want {
+			t.Errorf("%s: said %d times, not %d: %s", when, n, want, logs)
+		}
+	}
+	for outage := 1; outage <= 2; outage++ {
+		e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+			return http.StatusServiceUnavailable, "unavailable", c.Method == http.MethodGet
+		}
+		for i := 0; i < 3; i++ {
+			e.list()
+			if rec := e.do(adminPortal, http.MethodPatch, "/api/portal/alerts/settings", map[string]any{"volumeFullPercent": 80}); rec.Code < 500 {
+				t.Fatalf("PATCH = %d", rec.Code)
+			}
+		}
+		said(outage, "while it lasts")
+		e.kube.Fail = nil
+		e.list()
+	}
+
+	// A request whose caller has gone says nothing of the cluster.
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.api.alertWatch.routeRead(gone, context.Canceled)
+	said(2, "after a caller who has gone")
+}
+
+// The log's words for a cluster that gives no answer hold no address, neither
+// the route's nor the check's.
+func TestRC9TheLogHasNoAddressOfTheCluster(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	logs := captureLog(t)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	at := strings.TrimPrefix(closed.URL, "http://")
+	closed.Close()
+	e.api.op = operator.New(k8s.NewAt(closed.URL, "zaentrum", "token", nil), e.api.cfg)
+	e.list()
+	for i := 0; i < 6; i++ {
+		e.pass(time.Minute)
+		e.api.checkAlerts(context.Background())
+	}
+	for _, line := range []string{
+		"alerts: the platform's resource could not be read: connection refused",
+		"so no alert starts or ends: connection refused",
+		"alerts: no check has run for 5 minutes; the last stopped at: connection refused",
+	} {
+		if !strings.Contains(logs.String(), line) {
+			t.Errorf("not said: %s", line)
+		}
+	}
+	if strings.Contains(logs.String(), at) || strings.Contains(logs.String(), "127.0.0.1") {
+		t.Errorf("an address in the log: %s", logs)
+	}
+
+	for want, err := range map[string]error{
+		"no answer in time":                &url.Error{Op: "Get", URL: "https://192.0.2.1/apis", Err: context.DeadlineExceeded},
+		"no answer":                        &url.Error{Op: "Get", URL: "https://192.0.2.1/apis", Err: errors.New("certificate is valid for 192.0.2.2")},
+		"connection reset by peer":         &net.OpError{Op: "read", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1)}, Err: syscall.ECONNRESET},
+		"k8s 503 Unavailable: unavailable": &k8s.APIError{Code: 503, Reason: "Unavailable", Message: "unavailable"},
+	} {
+		if got := clusterWords(fmt.Errorf("read: %w", err)); !strings.HasSuffix(got, want) || strings.Contains(got, "192.0.2") {
+			t.Errorf("%v = %q, not %q", err, got, want)
+		}
 	}
 }
 
