@@ -103,7 +103,7 @@ test('there is something to save only where a setting, the password or the switc
 
 test('an address is one bare address in ASCII letters, and no placeholder', () => {
   for (const ok of ['a@example.org', "o'brien+x@mail.example.co"]) assert.equal(addressProblem(ok), null, ok);
-  for (const no of ['', 'a', 'a@b', 'a@@example.org', 'Anna <a@example.org>', 'a b@example.org', '.a@example.org', 'a@-x.org', 'a@10.0.0.1', `${'a'.repeat(250)}@example.org`]) {
+  for (const no of ['', 'a', 'a@b', 'a@@example.org', 'Anna <a@example.org>', 'a b@example.org', '.a@example.org', 'a@-x.example.org', 'a@192.0.2.1',`${'a'.repeat(250)}@example.org`]) {
     assert.equal(addressProblem(no), 'not', no);
   }
   assert.equal(addressProblem('jürg@example.org'), 'letters');
