@@ -8,12 +8,15 @@ import './couldntLoad.css';
 // in the space's place and without the spaces bar. Its title says what
 // couldn't load, the sentence under it why, by the answer's status; try again
 // asks once more, and details, closed at first, holds the status and its
-// reason phrase. try again has the focus each time the state appears, after a
-// try again that failed too: the way out gets the focus first, and the state
-// is in no live region, so the focus is what tells a screen reader.
+// reason phrase. try again takes the focus each time the state appears, after
+// a try again that failed too, unless something else has it: the way out gets
+// the focus first, and the state is in no live region, so the focus is what
+// tells a screen reader.
 export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onTryAgain: () => void }) {
   const tryAgain = useRef<HTMLButtonElement>(null);
-  useEffect(() => tryAgain.current?.focus(), []);
+  useEffect(() => {
+    if (document.activeElement === document.body) tryAgain.current?.focus();
+  }, []);
   return (
     <div className="lp-couldnt">
       <EmptyState

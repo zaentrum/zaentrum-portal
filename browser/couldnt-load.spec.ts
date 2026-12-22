@@ -90,6 +90,21 @@ test('H.C15 try again has the focus when the state shows, and again after a try 
   await expect(tryAgain(page)).toBeFocused();
 });
 
+test('H.C15 the state takes the focus from nothing else: what the person went to while the page asked keeps it', async ({ page }) => {
+  let release = () => {};
+  const waiting = new Promise<void>((r) => (release = r));
+  await page.route(LAUNCHPAD, async (route) => {
+    await waiting;
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/?view=shell');
+  const home = page.getByRole('link', { name: 'zaentrum, home' });
+  await home.focus();
+  release();
+  await expect(title(page)).toBeVisible();
+  await expect(home).toBeFocused();
+});
+
 // The console's lines: the harness says when the page signs in again and
 // where it comes back to; a script here says when the couldn't-load state is
 // drawn, so the order of the two shows whether it was drawn first.
