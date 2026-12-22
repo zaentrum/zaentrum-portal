@@ -32,7 +32,8 @@ address the page asked to return to, as a sign-in that succeeds does; with
 `?signin=unreachable` it fails as the library's does where the sign-in service
 can't be reached, until `window.harnessSignIn` is set to `'reachable'`; with
 `?signin=away` the sign-in page is never answered, and the promise resolves on
-`pageshow`, as after the browser's Back.
+`pageshow`, as after the browser's Back. `window.harnessSignInAs('…')` signs in
+another user without the page loading anew.
 `federation-stub.ts` stands in for the federation plugin in `?view=app`.
 The component, its CSS and the design system are all the real ones.
 

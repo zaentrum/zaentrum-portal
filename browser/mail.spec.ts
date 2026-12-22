@@ -432,8 +432,316 @@ test('R.C3 Enter in a field saves', async ({ page }) => {
   await expect.poll(() => sent.map((s) => s.method)).toEqual(['PUT']);
 });
 
+// A server set up and ready, or still being applied, as server() holds it.
+const SET_UP = {
+  host: 'smtp.example.org', from: 'zaentrum@example.org', user: 'mailer', passwordSet: true, setUp: true, ready: true,
+};
+
+// A wait a test ends when it wants to.
+function gate() {
+  let open = () => {};
+  const passed = new Promise<void>((resolve) => (open = resolve));
+  return { open, passed };
+}
+
+// Holds the answer to the next request of a method until it is let go. A GET
+// answers what stood when it was asked.
+async function hold(page: Page, s: Awaited<ReturnType<typeof server>> | null, method: string, path = '**/api/portal/mail') {
+  const answer = gate();
+  const asked = gate();
+  let taken = false;
+  await page.route(path, async (route) => {
+    if (taken || route.request().method() !== method) return route.fallback();
+    taken = true;
+    const stood = s?.doc;
+    asked.open();
+    await answer.passed;
+    return method === 'GET' ? route.fulfill({ json: stood }) : route.fallback();
+  });
+  return { asked: asked.passed, release: answer.open };
+}
+
+// A clock that stands still: the page asks again only when a test moves it on.
+async function stoppedClock(page: Page) {
+  const start = new Date('2026-12-13T09:00:00Z');
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 1000));
+}
+
+// Lets a held answer go, and waits until the page has had it: the whole
+// answer, then a moment for the page to draw what it made of it. (The page's
+// own clock may be stopped, so the moment is the test's.)
+async function taken(page: Page, release: () => void) {
+  const answer = page.waitForResponse('**/api/portal/mail');
+  release();
+  await (await answer).finished();
+  await page.waitForTimeout(500);
+}
+
+// Another page of the portal, and back.
+const goHome = async (page: Page) => {
+  await page.getByRole('link', { name: 'zaentrum, home' }).click();
+  await expect(h1(page)).toHaveText('apps');
+};
+const comeBack = async (page: Page) => {
+  await page.getByRole('navigation', { name: 'spaces' }).getByRole('link', { name: 'settings', exact: true }).click();
+  await page.getByRole('main').locator('[data-nc-tile]').filter({ has: page.getByText('mail', { exact: true }) }).click();
+};
+
+const KEPT = 'A password is kept. Type a new one to replace it.';
+const NEEDED = 'needed for a new server';
+
+test('R.C3 a password typed and saved is not sent again where another field was edited before the answer', async ({ page }) => {
+  await server(page);
+  const sent = writes(page);
+  await open(page);
+  const put = await hold(page, null, 'PUT');
+  await field(page, 'server').fill('smtp.example.org');
+  await field(page, 'address').fill('zaentrum@example.org');
+  await field(page, 'user').fill('mailer');
+  await field(page, 'password').fill('Kept-Out-Of-Sight-9');
+  await button(page, 'save').click();
+  await put.asked;
+  await field(page, 'name').fill('home');
+  put.release();
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+  await expect(field(page, 'password')).toHaveValue('');
+  await expect(field(page, 'name')).toHaveValue('home');
+  await button(page, 'save').click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].body).not.toHaveProperty('password');
+});
+
+test('R.C3 the settings saved and the switch refused: mail is set up, what was typed meanwhile stays, and the next save goes', async ({ page }) => {
+  await page.clock.install();
+  const s = await server(page);
+  let refuse = true;
+  await page.route('**/api/portal/alerts/settings', (route) =>
+    refuse ? route.fulfill({ status: 502, json: { error: 'cluster_unexpected_answer', message: 'The cluster did not answer as expected.' } }) : route.fulfill({ json: {} }),
+  );
+  const sent = writes(page);
+  await open(page);
+  const patch = await hold(page, s, 'PATCH', '**/api/portal/alerts/settings');
+  await field(page, 'server').fill('smtp.example.org');
+  await field(page, 'address').fill('zaentrum@example.org');
+  await field(page, 'user').fill('mailer');
+  await field(page, 'password').fill('Kept-Out-Of-Sight-9');
+  await page.getByRole('switch', { name: 'mail alerts' }).or(page.getByRole('checkbox', { name: 'mail alerts' })).press('Space');
+  await button(page, 'save').click();
+  await patch.asked;
+  await field(page, 'name').fill('home');
+  patch.release();
+
+  await expect(banner(page, 'The cluster did not answer as expected.')).toBeVisible();
+  await expect(banner(page, NOT_SET_UP)).toHaveCount(0);
+  await expect(state(page)).toHaveText('Applying the settings…');
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(field(page, 'password')).toHaveValue('');
+
+  s.doc = { ...s.doc, ready: true };
+  await page.clock.fastForward(4000);
+  await expect(state(page)).toHaveText('Mail is ready.');
+  refuse = false;
+  await button(page, 'save').click();
+  await expect.poll(() => sent.map((w) => w.method)).toEqual(['PUT', 'PATCH', 'PUT', 'PATCH']);
+  expect(sent[2].body).not.toHaveProperty('password');
+  expect(sent[3].body).toEqual({ mail: false });
+});
+
+test('R.C3 another server, port or user, or a weaker encryption: the password is needed, not kept', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP, encryption: 'tls', port: 465 };
+  const sent = writes(page);
+  await open(page);
+  const needed = page.getByText(NEEDED, { exact: true });
+  const kept = page.getByText(KEPT, { exact: true });
+  await expect(kept).toBeVisible();
+  for (const [name, other, own] of [
+    ['server', 'mail.example.org', 'SMTP.Example.org.'],
+    ['port', '2525', '465'],
+    ['user', 'other', 'mailer'],
+  ]) {
+    await field(page, name).fill(other);
+    await expect(needed, name).toBeVisible();
+    await expect(kept, name).toHaveCount(0);
+    await field(page, name).fill(own);
+    await expect(kept, name).toBeVisible();
+  }
+  await field(page, 'port').fill('2525');
+  await field(page, 'encryption').selectOption('starttls');
+  await field(page, 'port').fill('465');
+  await expect(needed).toBeVisible();
+  // Without a user nobody signs in: no password is needed.
+  await field(page, 'user').fill('');
+  await expect(needed).toHaveCount(0);
+  await field(page, 'user').fill('mailer');
+
+  await button(page, 'save').click();
+  await expect(field(page, 'password')).toHaveAttribute('aria-invalid', 'true');
+  await expect(field(page, 'password')).toBeFocused();
+  await expect(needed).toHaveCount(1);
+  expect(sent).toEqual([]);
+  await field(page, 'password').fill('typed');
+  await button(page, 'save').click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0].body!.password).toBe('typed');
+});
+
+test('R.C3 back from another page of the portal with a new server, the password is needed', async ({ page }) => {
+  const sent = writes(page);
+  await open(page, 'ready');
+  await field(page, 'server').fill('mail.example.org');
+  await field(page, 'password').fill('typed');
+  await goHome(page);
+  await comeBack(page);
+  await expect(field(page, 'server')).toHaveValue('mail.example.org');
+  await expect(field(page, 'password')).toHaveValue('');
+  await expect(page.getByText(NEEDED, { exact: true })).toBeVisible();
+  await expect(page.getByText(KEPT, { exact: true })).toHaveCount(0);
+  await button(page, 'save').click();
+  await expect(field(page, 'password')).toHaveAttribute('aria-invalid', 'true');
+  expect(sent).toEqual([]);
+});
+
+test('R.C3 while the settings apply, asking again leaves a typed space and a typed Enter', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'applying');
+  await expect(state(page)).toHaveText('Applying the settings…');
+  // Two answers: the first is surely taken by the time the second arrives.
+  const askedTwice = async () => {
+    for (let i = 0; i < 2; i++) {
+      const answered = page.waitForResponse('**/api/portal/mail');
+      await page.clock.fastForward(3500);
+      await answered;
+    }
+  };
+  await field(page, 'name').press('End');
+  await field(page, 'name').press('Space');
+  await field(page, 'further addresses').press('ControlOrMeta+a');
+  await field(page, 'further addresses').press('ArrowRight');
+  await field(page, 'further addresses').press('Enter');
+  await askedTwice();
+  await expect(field(page, 'name')).toHaveValue('zaentrum ');
+  await expect(field(page, 'further addresses')).toHaveValue('ops@example.org\n');
+});
+
+test('R.C3 an answer that was asked before a save doesn’t undo it', async ({ page }) => {
+  await stoppedClock(page);
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP, ready: false };
+  await open(page);
+  await expect(state(page)).toHaveText('Applying the settings…');
+  const older = await hold(page, s, 'GET');
+  await page.clock.fastForward(3500);
+  await older.asked;
+  await field(page, 'name').fill('home');
+  await button(page, 'save').click();
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+  await expect(button(page, 'remove mail settings')).toBeEnabled();
+  await taken(page, older.release);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(page.getByText('unsaved changes', { exact: true })).toHaveCount(0);
+});
+
+test('R.C3 an answer that was asked before a removal doesn’t bring the settings back', async ({ page }) => {
+  await stoppedClock(page);
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP, ready: false };
+  await page.route('**/api/portal/mail', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    s.doc = { ...s.doc, host: '', from: '', user: '', passwordSet: false, setUp: false };
+    return route.fulfill({ json: { generation: 3 } });
+  });
+  await open(page);
+  await expect(state(page)).toHaveText('Applying the settings…');
+  const older = await hold(page, s, 'GET');
+  await page.clock.fastForward(3500);
+  await older.asked;
+  await button(page, 'remove mail settings').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'remove', exact: true }).click();
+  await expect(banner(page, NOT_SET_UP)).toBeVisible();
+  await taken(page, older.release);
+  await expect(banner(page, NOT_SET_UP)).toBeVisible();
+  await expect(field(page, 'server')).toHaveValue('');
+});
+
+test('R.C3 a reload from another page of the portal asks first while something is not saved', async ({ page }) => {
+  await open(page, 'ready');
+  await field(page, 'name').fill('home');
+  await goHome(page);
+  let asked = '';
+  page.on('dialog', (d) => {
+    asked = d.type();
+    void d.accept();
+  });
+  await page.reload();
+  expect(asked).toBe('beforeunload');
+
+  // Taken back, nothing is left to ask about.
+  await field(page, 'name').fill('home');
+  await field(page, 'name').fill('zaentrum');
+  await goHome(page);
+  asked = '';
+  await page.reload();
+  await expect(field(page, 'name')).toHaveValue('zaentrum');
+  expect(asked).toBe('');
+});
+
+test('R.C3 the test mail’s dialog is filled with the admin’s own address every time', async ({ page }) => {
+  await open(page, 'ready');
+  await button(page, 'send test mail').click();
+  const to = page.getByRole('dialog').getByLabel('to', { exact: true });
+  await to.fill('other@example.org');
+  await page.getByRole('dialog').getByRole('button', { name: 'send', exact: true }).click();
+  await expect(page.getByText('A test mail was sent to other@example.org.', { exact: true })).toBeVisible();
+  await button(page, 'send test mail').click();
+  await expect(to).toHaveValue('anna.urban@example.org');
+});
+
+// Another user signs in without the page loading anew.
+const signInAs = (page: Page, sub: string) =>
+  page.evaluate((who) => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs(who), sub);
+
+test('R.C3 another user signs in without a reload: what was typed is gone', async ({ page }) => {
+  await page.goto('/?view=app&at=%2Fmail&mail=ready');
+  await field(page, 'name').fill('home');
+  await field(page, 'password').fill('typed');
+  await signInAs(page, 'another-admin');
+  await expect(field(page, 'name')).toHaveValue('zaentrum');
+  await expect(field(page, 'password')).toHaveValue('');
+
+  // And what was kept while the admin was on another page.
+  await field(page, 'name').fill('home');
+  await goHome(page);
+  await signInAs(page, 'a-third-admin');
+  let asked = '';
+  page.on('dialog', (d) => {
+    asked = d.type();
+    void d.accept();
+  });
+  await comeBack(page);
+  await expect(field(page, 'name')).toHaveValue('zaentrum');
+  await goHome(page);
+  await page.reload();
+  expect(asked).toBe('');
+});
+
 test.describe('R.C3 on a phone', () => {
   test.use({ viewport: { width: 360, height: 780 }, hasTouch: true });
+
+  test('R.C3 a long unbroken address in a refusal wraps', async ({ page }) => {
+    const address = `${'a'.repeat(64)}@${'b'.repeat(60)}.example.org`;
+    await page.route('**/api/portal/mail/test', (route) =>
+      route.fulfill({ status: 502, json: { error: 'mail_address_refused', message: `The mail server refused the address ${address}.` } }),
+    );
+    await open(page, 'ready');
+    await button(page, 'send test mail').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'send', exact: true }).click();
+    const refused = banner(page, address);
+    await expect(refused).toBeVisible();
+    expect(await refused.evaluate((b) => Math.max(b.scrollWidth - b.clientWidth, b.getBoundingClientRect().right - document.documentElement.clientWidth))).toBeLessThanOrEqual(0);
+    expect(await page.getByRole('main').evaluate((m) => m.scrollWidth - m.clientWidth)).toBeLessThanOrEqual(0);
+  });
 
   test('R.C3 nothing scrolls sideways, and a long address wraps in the table', async ({ page }) => {
     await page.route('**/api/portal/mail', (route) =>

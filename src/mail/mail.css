@@ -22,6 +22,11 @@
 .mail__part > p {
   margin: 0;
 }
+/* a refusal may carry a long address with nowhere to break */
+.mail .nc-strip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .mail__port .nc-input {
   max-width: 8rem;
 }

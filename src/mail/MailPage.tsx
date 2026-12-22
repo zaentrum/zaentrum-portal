@@ -18,6 +18,7 @@ import {
   mailChanged,
   mailWords as words,
   nobodyHasAnAddress,
+  passwordNeeded,
   problemOf,
   problemsOf,
   recipientsOf,
@@ -40,9 +41,27 @@ export const APPLY_POLL_MS = 3000;
 
 // What was edited and not saved, kept while the admin is on another page of
 // the portal: coming back shows it again, as long as the saved settings are
-// still the ones it was typed over. The password is never kept, and a reload
-// or a sign-out forgets all of it.
-let kept: { base: Form; form: Form } | null = null;
+// still the ones it was typed over. The password is never kept, a reload or a
+// sign-out forgets all of it, and nobody else who signs in gets it.
+let kept: { who: string; base: Form; form: Form } | null = null;
+
+// While edits are kept the browser asks before a reload or a close, from
+// whatever page of the portal it comes.
+function askKept(e: BeforeUnloadEvent) {
+  e.preventDefault();
+  e.returnValue = '';
+}
+
+function keep(next: typeof kept) {
+  kept = next;
+  if (next) window.addEventListener('beforeunload', askKept);
+  else window.removeEventListener('beforeunload', askKept);
+}
+
+// forgetOthersEdits drops what another user than who typed.
+export function forgetOthersEdits(who: string | undefined) {
+  if (kept && who !== undefined && kept.who !== who) keep(null);
+}
 
 // The saved settings and the form over them.
 interface Edit {
@@ -56,6 +75,12 @@ interface Edit {
 // again: until mail is ready the page asks again, and a request that fails
 // meanwhile changes nothing on the page.
 export function MailPage() {
+  // Another user starts from an empty page: nothing typed carries over.
+  const who = useAuth().user?.profile.sub ?? '';
+  return <Mail key={who} who={who} />;
+}
+
+function Mail({ who }: { who: string }) {
   const api = usePortalApi();
   const auth = useAuth();
   const [doc, setDoc] = useState<MailDoc | null>(null);
@@ -65,34 +90,49 @@ export function MailPage() {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
   const [testTo, setTestTo] = useState<string | null>(null);
-  const [lastTo, setLastTo] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const problemRef = useRef<HTMLDivElement>(null);
   const tried = useRef(false);
+  // How many saves and removals portal-api has answered.
+  const writes = useRef(0);
 
   const dirty = !!edit && changed(edit.base, edit.form);
 
   // show takes an answer: the settings saved, and the form over them, which
-  // keeps what was edited and not saved.
-  const show = useCallback((next: MailDoc) => {
-    const base = formOf(next);
-    setDoc(next);
-    setEdit((cur) => {
-      if (cur && changed(cur.base, cur.form)) return cur;
-      const back = kept && JSON.stringify(kept.base) === JSON.stringify(base) ? kept.form : base;
-      return { base, form: back };
-    });
-  }, []);
+  // keeps what was edited and not saved. A form that stands over these very
+  // settings stays as it is, spaces and empty lines too.
+  const show = useCallback(
+    (next: MailDoc) => {
+      const base = formOf(next);
+      setDoc(next);
+      setEdit((cur) => {
+        if (cur && (changed(cur.base, cur.form) || JSON.stringify(cur.base) === JSON.stringify(base))) return cur;
+        const back = kept && kept.who === who && JSON.stringify(kept.base) === JSON.stringify(base) ? kept.form : base;
+        return { base, form: back };
+      });
+    },
+    [who],
+  );
+
+  // ask reads the settings. An answer asked for before a save or a removal
+  // that has been answered since may tell of the settings from before: it is
+  // none.
+  const ask = useCallback(async () => {
+    const asked = writes.current;
+    const next = await api<MailDoc>('/mail');
+    return asked === writes.current ? next : null;
+  }, [api]);
 
   const load = useCallback(async () => {
     setLoadProblem(null);
     try {
-      show(await api<MailDoc>('/mail'));
+      const next = await ask();
+      if (next) show(next);
     } catch (e) {
       setLoadProblem(problemOf(e));
     }
-  }, [api, show]);
+  }, [ask, show]);
 
   useEffect(() => {
     void load();
@@ -105,31 +145,32 @@ export function MailPage() {
     if (!isApplying) return;
     let live = true;
     const timer = window.setInterval(() => {
-      void api<MailDoc>('/mail')
-        .then((next) => live && show(next))
+      void ask()
+        .then((next) => live && next && show(next))
         .catch(() => {});
     }, APPLY_POLL_MS);
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, [api, show, isApplying]);
+  }, [ask, show, isApplying]);
 
   useEffect(() => {
     if (!edit) return;
     const form = { ...edit.form, password: '' };
-    kept = changed(edit.base, form) ? { base: edit.base, form } : null;
-  }, [edit]);
+    keep(changed(edit.base, form) ? { who, base: edit.base, form } : null);
+  }, [edit, who]);
 
-  // The browser asks before a reload or a close loses what isn't saved.
+  // The browser asks before a reload or a close loses what isn't saved, a
+  // password typed too, which isn't kept.
   useEffect(() => {
     if (!dirty) return;
-    const ask = (e: BeforeUnloadEvent) => {
+    const askDirty = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
+    window.addEventListener('beforeunload', askDirty);
+    return () => window.removeEventListener('beforeunload', askDirty);
   }, [dirty]);
 
   // A save that the page refused puts the focus on the first such field.
@@ -186,13 +227,14 @@ export function MailPage() {
     const sent = edit.form;
     const mail = mailChanged(edit.base, sent);
     const alerts = sent.alerts !== edit.base.alerts;
-    const found = mail ? problemsOf(sent, passwordKept) : {};
+    const found = mail ? problemsOf(sent, passwordKept, edit.base) : {};
     tried.current = true;
     setProblems(found);
     setProblem(null);
     if (Object.keys(found).length) return;
     setBusy(true);
     let mailSaved = false;
+    let failed = false;
     try {
       if (mail) {
         await api('/mail', { method: 'PUT', body: JSON.stringify(bodyOf(sent)) });
@@ -201,20 +243,30 @@ export function MailPage() {
       if (alerts) await api('/alerts/settings', { method: 'PATCH', body: JSON.stringify({ mail: sent.alerts }) });
     } catch (err) {
       setProblem(problemOf(err));
+      if (!mailSaved) {
+        writes.current++;
+        setBusy(false);
+        return;
+      }
       // The settings were taken and the switch wasn't: the switch alone is
       // still to be saved.
-      if (mailSaved) setEdit({ base: { ...sent, password: '', alerts: edit.base.alerts }, form: { ...sent, password: '' } });
-      setBusy(false);
-      return;
+      failed = true;
     }
-    toast(words.saved, { state: 'success' });
+    writes.current++;
+    if (!failed) toast(words.saved, { state: 'success' });
     // What was sent is what is saved, and the password field empties. What was
-    // typed while the save was on its way stays.
-    const saved = { ...sent, password: '' };
-    setEdit((cur) => ({ base: saved, form: !cur || cur.form === sent ? saved : cur.form }));
+    // typed while the save was on its way stays, but the password that went
+    // with it doesn't.
+    const form = { ...sent, password: '' };
+    const base = failed ? { ...form, alerts: edit.base.alerts } : form;
+    setEdit((cur) => ({
+      base,
+      form: !cur || cur.form === sent ? form : { ...cur.form, password: cur.form.password === sent.password ? '' : cur.form.password },
+    }));
     setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
     try {
-      show(await api<MailDoc>('/mail'));
+      const next = await ask();
+      if (next) show(next);
     } catch {
       // portal-api is starting again: the page asks until it answers.
     }
@@ -224,7 +276,6 @@ export function MailPage() {
   async function sendTest(to: string) {
     setBusy(true);
     setProblem(null);
-    setLastTo(to);
     try {
       const res = await api<{ to: string }>('/mail/test', { method: 'POST', body: JSON.stringify({ to }) });
       toast(words.test.sent(res.to), { state: 'success' });
@@ -244,12 +295,14 @@ export function MailPage() {
       setProblem(problemOf(e));
       return;
     }
-    kept = null;
+    writes.current++;
+    keep(null);
     const gone = removedDoc(doc!);
     setDoc(gone);
     setEdit({ base: formOf(gone), form: formOf(gone) });
     try {
-      show(await api<MailDoc>('/mail'));
+      const next = await ask();
+      if (next) show(next);
     } catch {
       // portal-api is starting again: the form stands empty, as removed.
     }
@@ -271,16 +324,16 @@ export function MailPage() {
             {words.server}
           </Heading>
           <Field label={words.fields.host} hint={words.under.host} error={problems.host}>
-            <Input value={form.host} readOnly={readOnly} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ host: e.target.value }, 'host')} />
+            <Input value={form.host} readOnly={readOnly} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => set({ host: e.target.value }, 'host', 'password')} />
           </Field>
           <Field label={words.fields.port} error={problems.port} className="mail__port">
-            <Input value={form.port} readOnly={readOnly} inputMode="numeric" autoComplete="off" onChange={(e) => set({ port: e.target.value }, 'port')} />
+            <Input value={form.port} readOnly={readOnly} inputMode="numeric" autoComplete="off" onChange={(e) => set({ port: e.target.value }, 'port', 'password')} />
           </Field>
           <Field label={words.fields.encryption} hint={form.encryption === 'starttls' && !external ? words.underStartTls : undefined}>
             <Select
               value={form.encryption}
               disabled={readOnly}
-              onChange={(e) => set(withEncryption(form, e.target.value as Encryption), 'port')}
+              onChange={(e) => set(withEncryption(form, e.target.value as Encryption), 'port', 'password')}
               options={ENCRYPTIONS.map((value) => ({ value, label: words.encryption[value] }))}
             />
           </Field>
@@ -290,7 +343,7 @@ export function MailPage() {
           </Field>
           <Field
             label={words.fields.password}
-            hint={readOnly ? undefined : passwordKept ? words.under.passwordKept : words.under.password}
+            hint={readOnly ? undefined : !passwordKept ? words.under.password : passwordNeeded(edit.base, form, passwordKept) ? words.under.newServer : words.under.passwordKept}
             error={problems.password}
           >
             {/* new-password: a browser must not put the admin's own password
@@ -375,7 +428,7 @@ export function MailPage() {
               {words.save}
             </Button>
             {/* The test mail goes with the saved settings, so none goes while others stand in the form. */}
-            <Button type="button" disabled={!doc.setUp || !doc.ready || dirty || busy} onClick={() => setTestTo(lastTo ?? testAddress(auth.user?.profile.email))}>
+            <Button type="button" disabled={!doc.setUp || !doc.ready || dirty || busy} onClick={() => setTestTo(testAddress(auth.user?.profile.email))}>
               {words.sendTest}
             </Button>
             <Button type="button" variant="ghost" disabled={readOnly || busy || !(doc.setUp || doc.host || doc.passwordSet)} onClick={() => setRemoving(true)}>

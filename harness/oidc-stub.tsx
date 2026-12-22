@@ -35,14 +35,29 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+// Who holds the session. window.harnessSignInAs(sub) plays another user
+// signing in without the page loading anew, as a silent renewal does after a
+// sign-in in another tab.
+let user = { access_token: 'harness', profile: { ...profile, sub: 'harness' } };
+declare global {
+  interface Window {
+    harnessSignInAs?: (sub: string) => void;
+  }
+}
+window.harnessSignInAs = (sub) => {
+  user = { access_token: `harness-${sub}`, profile: { ...profile, sub } };
+  listeners.forEach((listener) => listener());
+};
+
 export function useAuth() {
   const error = useSyncExternalStore(subscribe, () => failure);
+  const signedIn = useSyncExternalStore(subscribe, () => user);
   return {
     isAuthenticated: true,
     isLoading: false,
     activeNavigator: undefined,
     error,
-    user: { access_token: 'harness', profile },
+    user: signedIn,
     // Said in the console, so a browser test can see the page sign in again;
     // like a sign-in that succeeds, it comes back to the address it is given
     // to return to, and the console says which. Its promise never resolves
