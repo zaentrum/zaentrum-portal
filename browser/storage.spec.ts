@@ -207,7 +207,10 @@ test('R.C21 couldn’t load: the reason, details and try again', async ({ page }
 });
 
 test('R.C21 loading: nothing for 0.4 seconds, then grey blocks', async ({ page }) => {
-  await page.clock.install();
+  // The clock stands still, and goes on only as far as it is told to: on a busy
+  // machine the page takes longer than the quiet time to be looked at.
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
   // An answer that does not come.
   await page.route('**/api/portal/storage', () => {});
   await open(page);
