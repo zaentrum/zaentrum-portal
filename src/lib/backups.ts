@@ -290,7 +290,7 @@ function timeOfDay(schedule: string): string {
 // it then.
 export function firstRunText(doc: BackupsDoc): string {
   const { times, zone } = timesOf(runsOf(doc), doc.timeZone);
-  const time =doc.state === 'none-yet' && !doc.nextRun ? timeOfDay(times) : '';
+  const time = doc.state === 'none-yet' && !doc.nextRun ? timeOfDay(times) : '';
   return time ? backupsWords.empty.first(inZone(time, zone)) : '';
 }
 
