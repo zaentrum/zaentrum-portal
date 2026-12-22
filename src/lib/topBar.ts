@@ -40,11 +40,37 @@ export function userMenuLabel(name: string): string {
 // (H.C3). The space is there for the people the menu offers settings to.
 export const settingsRoute = spaceAddress(SETTINGS_SPACE);
 
+// accountPageOf is the address of the account page of the person's identity
+// provider, where they see their devices and change how they sign in: the
+// `accountUrl` of GET /api/config (P.C15). Empty where the answer names none,
+// or something that is no web address.
+export function accountPageOf(config: unknown): string {
+  const address = text((config as { accountUrl?: unknown } | null | undefined)?.accountUrl);
+  if (!/^https?:\/\//i.test(address)) return '';
+  try {
+    new URL(address);
+  } catch {
+    return '';
+  }
+  return address;
+}
+
+// The account page is another service's: it opens beside the portal, and is
+// handed nothing of the portal's window or address.
+function openInNewTab(address: string): void {
+  window.open(address, '_blank', 'noopener,noreferrer');
+}
+
 // userMenuItems is what the menu holds between the person and sign out:
-// settings, for the people who may change the platform. The portal has no
-// account page and no help, so the menu offers neither.
-export function userMenuItems(isAdmin: boolean, openSettings: () => void): UserMenuItem[] {
-  return isAdmin ? [{ id: 'settings', label: 'settings', onSelect: openSettings }] : [];
+// settings, for the people who may change the platform, and sign-in and
+// security for everyone, where there is an account page to open (P.C15). It
+// is a button, not a link: the design system's link item can't open a new
+// tab. The portal has no help, so the menu offers none.
+export function userMenuItems(isAdmin: boolean, openSettings: () => void, accountPage = '', open: (address: string) => void = openInNewTab): UserMenuItem[] {
+  const items: UserMenuItem[] = [];
+  if (isAdmin) items.push({ id: 'settings', label: 'settings', onSelect: openSettings });
+  if (accountPage) items.push({ id: 'sign-in-and-security', label: 'sign-in and security', onSelect: () => open(accountPage) });
+  return items;
 }
 
 // ─── the open app ────────────────────────────────────────────────────────────

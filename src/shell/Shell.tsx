@@ -5,6 +5,7 @@ import { Language, TopBar, UserMenu } from '@nalet/design-system';
 import type { WordsOverride } from '@nalet/design-system';
 import { Outlet, useHref, useLinkClickHandler, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from 'react-oidc-context';
+import { accountPage } from '../auth/oidc';
 import { bellWords } from '../lib/notices';
 import { HOME } from '../lib/spaces';
 import { LaunchpadProvider, useLaunchpad } from '../lib/launchpad';
@@ -88,7 +89,7 @@ function Frame({ isAdmin }: { isAdmin: boolean }) {
                   name={person.name}
                   email={person.email}
                   label={userMenuLabel(person.name)}
-                  items={userMenuItems(isAdmin, () => navigate(settingsRoute, { replace: pathname === settingsRoute }))}
+                  items={userMenuItems(isAdmin, () => navigate(settingsRoute, { replace: pathname === settingsRoute }), accountPage)}
                   onSignOut={() => void auth.signoutRedirect()}
                   onOpenChange={(open) => open && bell.close()}
                 />

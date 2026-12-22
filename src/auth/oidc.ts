@@ -1,6 +1,7 @@
 import type { AuthProviderProps } from 'react-oidc-context';
 import { WebStorageStateStore } from 'oidc-client-ts';
 import { following } from '../lib/restoring';
+import { accountPageOf } from '../lib/topBar';
 
 const env = import.meta.env;
 
@@ -51,13 +52,18 @@ function buildConfig(): AuthProviderProps {
 // The last answer of /api/config, in the tab's storage.
 const CONFIG_KEPT = 'zaentrum.config';
 
-// adopt takes the issuer and the portal's client id an answer names, and says
-// whether it named either.
+// The account page the answer names, for the user menu (P.C15); empty where
+// it names none.
+export let accountPage = '';
+
+// adopt takes the issuer, the portal's client id and the account page an
+// answer names, and says whether it named either of the first two.
 function adopt(cfg: unknown): boolean {
   const { oidcIssuer: issuer, oidcClientId: ids } = (cfg ?? {}) as { oidcIssuer?: unknown; oidcClientId?: { portal?: unknown } };
   const id = ids?.portal;
   if (typeof issuer === 'string' && issuer) authority = issuer;
   if (typeof id === 'string' && id) clientId = id;
+  accountPage = accountPageOf(cfg);
   return !!(issuer || id);
 }
 

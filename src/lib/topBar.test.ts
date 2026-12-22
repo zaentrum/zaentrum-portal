@@ -12,7 +12,7 @@ import { Language, TopBar, UserMenu, english } from '@nalet/design-system';
 import { bellWords } from './notices.ts';
 import { HOME, routeOf, spaceAt, spacesOf } from './spaces.ts';
 import { SETTINGS_TILES } from './settingsTiles.ts';
-import { PRODUCT, appNameAt, hostedAppName, hostedKeyAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
+import { PRODUCT, accountPageOf, appNameAt, hostedAppName, hostedKeyAt, personOf, settingsRoute, userMenuItems, userMenuLabel } from './topBar.ts';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -135,8 +135,8 @@ test('H.C2 the user menu says who is signed in, offers settings to an admin only
   assert.deepEqual(menuItems(admin), ['settings', 'sign out']);
   assert.match(admin, /settings<\/span><\/button><div role="separator"/);
 
-  // Someone who may not change the platform: sign out alone, nothing to set
-  // it apart from. No account page and no help for anyone.
+  // Someone who may not change the platform, where the server names no account
+  // page: sign out alone, nothing to set it apart from. No help for anyone.
   const viewer = bar(t, { open: true });
   assert.deepEqual(menuItems(viewer), ['sign out']);
   assert.doesNotMatch(viewer, /role="separator"/);
@@ -149,6 +149,49 @@ test('H.C2 the user menu says who is signed in, offers settings to an admin only
 
   // “sign out” is the design system's own word for its last item.
   assert.equal(english.userMenu.signOut, 'sign out');
+});
+
+test('P.C15 the account page is the web address /api/config names, and nothing else', () => {
+  const page = 'https://id.example.org/realms/media/account/';
+  assert.equal(accountPageOf({ oidcIssuer: 'https://id.example.org/realms/media', accountUrl: page }), page);
+  assert.equal(accountPageOf({ accountUrl: `  ${page} ` }), page);
+  // An installation without TLS has its identity provider on http.
+  assert.equal(accountPageOf({ accountUrl: 'http://media.example.org/auth/realms/zaentrum/account/' }), 'http://media.example.org/auth/realms/zaentrum/account/');
+  // None named, an answer of an older server, or none at all.
+  for (const config of [{}, { accountUrl: '' }, { accountUrl: null }, { accountUrl: 7 }, { accountUrl: [page] }, null, undefined, 'x']) {
+    assert.equal(accountPageOf(config), '', JSON.stringify(config));
+  }
+  // What the menu would hand to the browser is a web address or nothing.
+  for (const accountUrl of ['javascript:alert(1)', 'data:text/html,x', '/account/', 'id.example.org/account', '//id.example.org/account', 'https://', 'https://exa mple.org/']) {
+    assert.equal(accountPageOf({ accountUrl }), '', accountUrl);
+  }
+});
+
+test('P.C15 the user menu holds sign-in and security for everyone, between settings and sign out, where there is an account page', (t) => {
+  const page = 'https://id.example.org/realms/media/account/';
+  const opened: string[] = [];
+  const items = userMenuItems(true, () => {}, page, (address) => opened.push(address));
+  assert.deepEqual(items.map((item) => item.label), ['settings', 'sign-in and security']);
+  // A button, not the design system's link item, which would leave the portal.
+  assert.equal(items[1].href, undefined);
+  items[1].onSelect?.();
+  assert.deepEqual(opened, [page]);
+  assert.deepEqual(userMenuItems(false, () => {}, page).map((item) => item.label), ['sign-in and security']);
+
+  // It opens beside the portal, and is handed neither its window nor its address.
+  const calls: unknown[][] = [];
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { open: (...args: unknown[]) => calls.push(args) } });
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'window', before);
+    else delete (globalThis as { window?: unknown }).window;
+  });
+  userMenuItems(false, () => {}, page)[0].onSelect?.();
+  assert.deepEqual(calls, [[page, '_blank', 'noopener,noreferrer']]);
+
+  // Without one the entry is left out.
+  assert.deepEqual(userMenuItems(true, () => {}, '').map((item) => item.label), ['settings']);
+  assert.deepEqual(userMenuItems(false, () => {}, ''), []);
 });
 
 test('H.C3 the user menu’s settings opens the settings space, and the product’s name the first space', () => {
