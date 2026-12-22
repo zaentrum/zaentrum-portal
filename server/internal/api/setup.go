@@ -62,12 +62,13 @@ type setupStore interface {
 	ReopenSetup(ctx context.Context) error
 }
 
-// katalogAPI is katalog-manager as the setup endpoints call it.
-// *katalog.Client implements it; nil when none is configured.
+// katalogAPI is katalog-manager as the setup and the storage endpoints call
+// it. *katalog.Client implements it; nil when none is configured.
 type katalogAPI interface {
 	Overview(ctx context.Context, bearer string) (katalog.Overview, error)
 	SetSecretSetting(ctx context.Context, bearer, key, value string) (katalog.Setting, error)
 	TriggerScan(ctx context.Context, bearer string) (katalog.ScanJob, error)
+	LibraryStorage(ctx context.Context, bearer string, limit, offset int, sums bool) (katalog.LibraryStorage, error)
 }
 
 // setupDoc is GET /api/portal/setup.

@@ -26,6 +26,7 @@ import (
 type opEnv struct {
 	t    *testing.T
 	kube *k8sfake.Server
+	api  *API
 	h    http.Handler
 }
 
@@ -53,7 +54,7 @@ func newOpEnvAs(t *testing.T, role string, protected ...string) *opEnv {
 	}
 	r := chi.NewRouter()
 	a.Register(r, auth.NewMiddleware(jwt, auth.Policy{AdminRole: cfg.AdminRole, AddonRole: "zaentrum-addon"}))
-	return &opEnv{t: t, kube: kube, h: r}
+	return &opEnv{t: t, kube: kube, api: a, h: r}
 }
 
 func (e *opEnv) do(method, target string, body any) *httptest.ResponseRecorder {

@@ -389,6 +389,11 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				ar.Post("/backups", a.backUpNow)
 				ar.Post("/backups/look", a.lookAtBackups)
 				ar.Post("/backups/{name}/restore", a.restoreBackup)
+
+				// Storage: the volumes the operator measured, what the
+				// library takes, and a measuring now (storage.go).
+				ar.Get("/storage", a.getStorage)
+				ar.Post("/storage/measure", a.measureStorage)
 			})
 
 			// UI extension registry — writable by a human admin OR an addon's
