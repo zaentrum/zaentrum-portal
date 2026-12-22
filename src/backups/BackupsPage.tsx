@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Banner, Button, Checkbox, EmptyState, Field, Heading, Input, Modal, Select, Spinner, Switch, Table, Text, Toaster, Worklist, toast } from '@nalet/design-system';
@@ -36,7 +36,7 @@ import {
   type SettingsForm,
   type Warning,
 } from '../lib/backups';
-import { follow, following, restoreEnded, stopFollowing, type Following } from '../lib/restoring';
+import { follow, following, onFollowing, restoreEnded, stopFollowing, type Following } from '../lib/restoring';
 import './backups.css';
 
 // How often the page asks while a restore is followed, while a backup runs or
@@ -74,7 +74,7 @@ export function BackupsPage() {
   const api = usePortalApi();
   const [answer, setAnswer] = useState<BackupsAnswer | null>(null);
   const [loadProblem, setLoadProblem] = useState<Problem | null>(null);
-  const [restoring, setRestoring] = useState<Following | null>(following);
+  const restoring = useSyncExternalStore(onFollowing, following);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [asked, setAsked] = useState<{ request: string; before: string } | null>(null);
   const [looking, setLooking] = useState<{ request: string | null } | null>(null);
@@ -101,7 +101,7 @@ export function BackupsPage() {
     setAsked(null);
     setLooking(null);
     setProblem(null);
-    setRestoring(follow(request));
+    follow(request);
   }, []);
 
   // show takes an answer. A restore that runs or waits, asked for here or
@@ -256,11 +256,10 @@ export function BackupsPage() {
     return (
       <Restoring
         following={restoring}
-        onEnded={() => setRestoring(restoreEnded())}
+        onEnded={restoreEnded}
         onRefused={(next) => {
-          stopFollowing();
-          setRestoring(null);
           setAnswer(next);
+          stopFollowing();
         }}
       />
     );
@@ -678,12 +677,25 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
   const auth = useAuth();
   const apiRef = useRef(api);
   apiRef.current = api;
-  const done = useRef({ onEnded, onRefused });
-  done.current = { onEnded, onRefused };
   const [signInFailed, setSignInFailed] = useState(false);
   const w = words.restoring;
   // A poll got no answer: the platform was away.
   const missed = useRef(false);
+
+  // Where signing in fails, the page stays and says so.
+  const signIn = () => {
+    setSignInFailed(false);
+    void auth.signinRedirect({ state: { returnTo: RETURN_TO } }).then((failed: unknown) => {
+      if (failed === null) setSignInFailed(true);
+    });
+  };
+  const done = useRef({ onEnded, onRefused, signIn, signInError: auth.error });
+  done.current = { onEnded, onRefused, signIn, signInError: auth.error };
+
+  // Left once it is over: nothing of it is followed any more.
+  useEffect(() => {
+    if (restore.ended) return () => stopFollowing();
+  }, [restore.ended]);
 
   useEffect(() => {
     if (restore.ended) return;
@@ -699,7 +711,13 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
       if (!live) return;
       const where = followed(restore.request, answer, missed.current);
       if (unanswered(answer)) missed.current = true;
-      if (where === 'refused' && 'doc' in answer) return done.current.onRefused(answer.doc);
+      if (where === 'refused' && 'doc' in answer) {
+        // A renewal that failed meanwhile is still the sign-in's error, which
+        // the app would show in the page's place: sign in again instead.
+        if (!done.current.signInError) return done.current.onRefused(answer.doc);
+        done.current.onEnded();
+        return done.current.signIn();
+      }
       if (where === 'ended' && (await signInAnswers())) {
         if (live) done.current.onEnded();
         return;
@@ -712,14 +730,6 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
       window.clearTimeout(timer);
     };
   }, [restore.request, restore.ended]);
-
-  // Where signing in fails, the page stays and says so.
-  const signIn = () => {
-    setSignInFailed(false);
-    void auth.signinRedirect({ state: { returnTo: RETURN_TO } }).then((failed: unknown) => {
-      if (failed === null) setSignInFailed(true);
-    });
-  };
 
   if (restore.ended) {
     return (

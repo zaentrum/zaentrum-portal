@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -18,7 +18,7 @@ import { BackupsPage } from './backups/BackupsPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
-import { keptWhileRestoring } from './lib/restoring';
+import { following, keptWhileRestoring, onFollowing } from './lib/restoring';
 import { saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
@@ -129,14 +129,7 @@ function AuthedApp() {
             </RequireAdmin>
           }
         />
-        <Route
-          path="backups/*"
-          element={
-            <RequireAdmin me={me}>
-              <BackupsPage />
-            </RequireAdmin>
-          }
-        />
+        <Route path="backups/*" element={<Backups me={me} />} />
         <Route
           path="export/*"
           element={
@@ -151,16 +144,31 @@ function AuthedApp() {
   );
 }
 
+// The backups page. While a restore is followed it shows whatever is known of
+// the caller: portal-api is away, so that a page loaded again could not learn
+// who they are, and the restoring page asks nothing an admin alone may have
+// that portal-api would not refuse them.
+function Backups({ me }: { me: ReturnType<typeof useMe> }) {
+  const restore = useSyncExternalStore(onFollowing, following);
+  return (
+    <RequireAdmin me={me} admit={restore !== null}>
+      <BackupsPage />
+    </RequireAdmin>
+  );
+}
+
 // RequireAdmin waits for the identity to resolve, then admits admins or bounces
 // everyone else home (settings is admin-only; the API also enforces this).
-function RequireAdmin({ me, children }: { me: ReturnType<typeof useMe>; children: ReactNode }) {
-  if (me === null) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '24px 0' }}>
-        <Spinner /> <Text variant="muted">checking access…</Text>
-      </div>
-    );
+function RequireAdmin({ me, admit = false, children }: { me: ReturnType<typeof useMe>; admit?: boolean; children: ReactNode }) {
+  if (!admit) {
+    if (me === null) {
+      return (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '24px 0' }}>
+          <Spinner /> <Text variant="muted">checking access…</Text>
+        </div>
+      );
+    }
+    if (!me.isAdmin) return <Navigate to="/" replace />;
   }
-  if (!me.isAdmin) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

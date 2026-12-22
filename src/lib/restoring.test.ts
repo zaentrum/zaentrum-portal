@@ -49,11 +49,13 @@ test('a failed renewal or sign-in leaves the app where it is only while a restor
   assert.equal(keptWhileRestoring({ isAuthenticated: true, error: { source: 'signinCallback' } }), false);
   assert.equal(keptWhileRestoring({ isAuthenticated: true }), false);
 
-  assert.equal(restoreEnded()?.ended, true);
+  restoreEnded();
+  assert.equal(following()?.ended, true);
   assert.equal(keptWhileRestoring(renewal), true);
 
   stopFollowing();
   assert.equal(following(), null);
-  assert.equal(restoreEnded(), null);
+  restoreEnded();
+  assert.equal(following(), null);
   assert.equal(keptWhileRestoring(renewal), false);
 });

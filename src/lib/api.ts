@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from 'react-oidc-context';
+import { failureOf } from './couldntLoad';
 import { following } from './restoring';
 
 // The portal-api (the launchpad registry) is published under /api/portal behind
@@ -554,6 +555,10 @@ export interface DbPage {
   offset: number;
 }
 
+// How long until /me is asked again, while a restore is followed and nothing is
+// known of the caller.
+const ME_AGAIN_MS = 10_000;
+
 // useMe resolves the caller's identity + admin flag from the portal-api. Where
 // portal-api answered with nothing, an empty body or null, the caller is nobody
 // and askAgain is set: the home page shows that as it does a launchpad with
@@ -564,6 +569,7 @@ export function useMe(): (Me & { askAgain?: () => void }) | null {
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
+    let again = 0;
     const nobody: Me = { username: '', roles: [], isAdmin: false };
     const askAgain = () => {
       setMe(null);
@@ -571,12 +577,18 @@ export function useMe(): (Me & { askAgain?: () => void }) | null {
     };
     api<Me | null | undefined>('/me')
       .then((m) => live && setMe(m || { ...nobody, askAgain }))
-      // While a restore is followed (R.C15) portal-api is away: a sign-in
-      // renewed meanwhile asks again, and no answer takes nobody's place from
-      // the person who asked for the restore, whose page would leave.
-      .catch(() => live && setMe((known) => (known && following() ? known : nobody)));
+      // While a restore is followed (R.C15) portal-api is away, and the sign-in
+      // may not be taken until the person signs in again: neither says that
+      // whoever asked for the restore is no admin. A 403 does.
+      .catch((e: unknown) => {
+        if (!live) return;
+        if (!following() || failureOf(e).status === 403) return setMe(nobody);
+        // What is known stays; where nothing is, as after a reload, ask on.
+        again = window.setTimeout(() => setRound((n) => n + 1), ME_AGAIN_MS);
+      });
     return () => {
       live = false;
+      window.clearTimeout(again);
     };
   }, [api, round]);
   return me;
