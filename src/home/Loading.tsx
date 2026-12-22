@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { couldntLoadWords } from '../lib/couldntLoad';
 import './loading.css';
 
 // How long the home page shows nothing while it loads, so that a quick answer
@@ -20,7 +21,7 @@ export function Loading() {
   return (
     <div className="lp-loading">
       <span className="nc-sr-only" role="status">
-        {shown ? 'Loading your apps' : ''}
+        {shown ? couldntLoadWords.loading : ''}
       </span>
       {shown && (
         <div className="lp-loading__blocks" aria-hidden="true">

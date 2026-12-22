@@ -55,6 +55,8 @@ export const couldntLoadWords = {
     refused: "The server didn't accept the request. Check for an app update.",
   },
   tryAgain: 'try again',
+  // Said to a screen reader alone, while the answer is on its way.
+  loading: 'Loading your apps',
 } as const;
 
 // reasonOf is the sentence under the title for a failure; null for one that

@@ -217,19 +217,53 @@ test('H.C15 a refresh that failed above a held answer: a warning banner, read ou
   await details(page).click();
   await expect(page.getByText('HTTP 503 Service Unavailable', { exact: true })).toBeVisible();
 
-  // try again asks once more; failed again, the banner is back with the focus.
+  // try again asks once more, and the banner stays while it does, its button
+  // off, with a status a screen reader is told.
+  const told = page.locator('.lp > [role="status"]');
+  await expect(told).toHaveText('');
   held = new Promise<void>((r) => (release = r));
   await tryAgain(page).click();
-  await expect(banner(page)).toHaveCount(0);
+  await expect(told).toHaveText('Loading your apps');
+  await expect(banner(page)).toHaveText(lineSays('The server ran into a problem.'));
+  await expect(tryAgain(page)).toBeDisabled();
   await expect(h1(page)).toHaveText('apps');
+  // Failed again: the banner's button is back on, with the focus, and the
+  // status says so.
   release();
-  await expect(banner(page)).toBeVisible();
+  await expect(tryAgain(page)).toBeEnabled();
   await expect(tryAgain(page)).toBeFocused();
+  await expect(told).toHaveText("couldn't load your apps");
 
-  // And a good answer ends it.
+  // And a good answer ends it, with the focus on the first tile.
   held = null;
   status = 200;
   await tryAgain(page).click();
   await expect(banner(page)).toHaveCount(0);
   await expect(h1(page)).toHaveText('apps');
+  await expect(page.locator('[data-nc-tile]').first()).toBeFocused();
+});
+
+test('H.C15 a good answer after the banner’s try again takes the focus from nothing else', async ({ page }) => {
+  let status = 200;
+  let release = () => {};
+  let held: Promise<void> | null = null;
+  await page.route(LAUNCHPAD, async (route) => {
+    if (held) await held;
+    return status === 200 ? route.fallback() : route.fulfill({ status });
+  });
+  await page.goto('/?view=shell');
+  await expect(h1(page)).toHaveText('apps');
+  status = 503;
+  await toConsole(page);
+  await home(page);
+  await expect(banner(page)).toBeVisible();
+
+  held = new Promise<void>((r) => (release = r));
+  status = 200;
+  await tryAgain(page).click();
+  const link = page.getByRole('link', { name: 'zaentrum, home' });
+  await link.focus();
+  release();
+  await expect(banner(page)).toHaveCount(0);
+  await expect(link).toBeFocused();
 });

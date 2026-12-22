@@ -9,7 +9,7 @@ import { useLaunchpad } from './lib/launchpad';
 import { CouldntLoad, CouldntLoadBanner } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
 import { NothingToOpen } from './home/NothingToOpen';
-import { causeOf, noConnection } from './lib/couldntLoad';
+import { causeOf, noConnection, type LoadFailure } from './lib/couldntLoad';
 import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
 import { resolveIcon } from './lib/icons';
@@ -105,19 +105,31 @@ export function Launchpad({
   }, [signedOut, signingIn, auth]);
   // retried: try again was pressed, and no good answer has come since.
   const retried = useRef(false);
+  // pressed: the failure the banner said when its try again was pressed, until
+  // a good answer.
+  const [pressed, setPressed] = useState<LoadFailure | null>(null);
   useEffect(() => {
     if (!answer || err) return;
     signedInAgain = false;
     retried.current = false;
     setSigningIn(false);
     setUnreached(false);
-  }, [answer, err]);
+    if (!pressed) return;
+    // The banner and its button are gone: the focus they had goes to the
+    // first tile, and it is taken from nothing else.
+    if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('[data-nc-tile]')?.focus();
+    setPressed(null);
+  }, [answer, err, pressed]);
   const shownFailure = unreached ? noConnection : signedOut ? null : failed;
   const couldntLoad = answer ? null : shownFailure;
-  // try again asks once more, and the page shows the loading state until the
-  // answer comes.
+  // While the banner's try again runs, the banner stays as it was.
+  const running = !!pressed && !shownFailure && !(answeredSince && !err);
+  const bannerFailure = answer ? (running ? pressed : shownFailure) : null;
+  // try again asks once more. With no answer held, the page shows the loading
+  // state until the answer comes.
   const tryAgain = () => {
     retried.current = true;
+    setPressed(answer ? shownFailure : null);
     setSigningIn(false);
     setUnreached(false);
     setAsked({ arrival, at: settled });
@@ -166,7 +178,7 @@ export function Launchpad({
       {/* Asking again failed with an answer held: the banner that says why is
           about every space, so it stands directly under the spaces bar, above
           the first space's checklist. */}
-      {shownFailure && answer && <CouldntLoadBanner failure={shownFailure} onTryAgain={tryAgain} refocus={retried} />}
+      {bannerFailure && <CouldntLoadBanner failure={bannerFailure} running={running} onTryAgain={tryAgain} refocus={retried} />}
 
       {/* The first-run checklist, above the first space's title and tiles, for
           an admin until one marks setup done. It renders nothing for anyone

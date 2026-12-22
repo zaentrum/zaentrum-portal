@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Banner, Button, EmptyState } from '@nalet/design-system';
 import { couldntLoadWords, detailsOf, reasonOf, type LoadFailure } from '../lib/couldntLoad';
 import './couldntLoad.css';
@@ -35,33 +35,49 @@ export function CouldntLoad({ failure, onTryAgain }: { failure: LoadFailure; onT
 // again failed: the design system's warning banner with the same words, the
 // title and the reason, try again, and the status under details. It is read
 // out as it appears. It takes no focus, except back onto try again where the
-// person pressed that (refocus): the button went while the page asked.
+// person pressed that (refocus) and nothing else has the focus. While that
+// try runs, the banner stays with its button off, and a status says so to a
+// screen reader; after one that failed, the status says what couldn't load,
+// as a banner that stayed isn't read out again.
 export function CouldntLoadBanner({
   failure,
+  running,
   onTryAgain,
   refocus,
 }: {
   failure: LoadFailure;
+  running: boolean;
   onTryAgain: () => void;
   refocus: MutableRefObject<boolean>;
 }) {
   const tryAgain = useRef<HTMLButtonElement>(null);
+  const [ran, setRan] = useState(false);
+  if (running && !ran) setRan(true);
   useEffect(() => {
-    if (!refocus.current) return;
+    if (running || !refocus.current) return;
     refocus.current = false;
-    tryAgain.current?.focus();
-  }, [refocus]);
+    if (document.activeElement === document.body) tryAgain.current?.focus();
+  }, [running, refocus]);
   return (
-    <Banner
-      state="warning"
-      // An alert is read out when it is put into the page; a polite region
-      // that arrives with its words often isn't.
-      live="assertive"
-      actions={<Button ref={tryAgain} variant="ghost" onClick={onTryAgain}>{couldntLoadWords.tryAgain}</Button>}
-      details={detailsOf(failure) ?? undefined}
-    >
-      {couldntLoadWords.title}. {reasonOrRefused(failure)}
-    </Banner>
+    <>
+      <Banner
+        state="warning"
+        // An alert is read out when it is put into the page; a polite region
+        // that arrives with its words often isn't.
+        live="assertive"
+        actions={
+          <Button ref={tryAgain} variant="ghost" disabled={running} onClick={onTryAgain}>
+            {couldntLoadWords.tryAgain}
+          </Button>
+        }
+        details={detailsOf(failure) ?? undefined}
+      >
+        {couldntLoadWords.title}. {reasonOrRefused(failure)}
+      </Banner>
+      <span className="nc-sr-only" role="status">
+        {running ? couldntLoadWords.loading : ran ? couldntLoadWords.title : ''}
+      </span>
+    </>
   );
 }
 
