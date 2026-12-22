@@ -1020,18 +1020,19 @@ func secondFactor(creds []keycloak.Credential) SecondFactor {
 	return out
 }
 
-// SecondFactor is the person id and their second factor; ErrNotFound for an
-// account that is no person's.
-func (s *Service) SecondFactor(ctx context.Context, id string) (Person, SecondFactor, error) {
+// SecondFactor is the person id, their second factor, and whether the account
+// has a password; ErrNotFound for an account that is no person's.
+func (s *Service) SecondFactor(ctx context.Context, id string) (Person, SecondFactor, bool, error) {
 	a, err := s.one(ctx, id)
 	if err != nil {
-		return Person{}, SecondFactor{}, err
+		return Person{}, SecondFactor{}, false, err
 	}
 	creds, err := s.kc.Credentials(ctx, a.user.ID())
 	if err != nil {
-		return Person{}, SecondFactor{}, err
+		return Person{}, SecondFactor{}, false, err
 	}
-	return s.person(a), secondFactor(creds), nil
+	password := slices.ContainsFunc(creds, func(c keycloak.Credential) bool { return c.Type == "password" })
+	return s.person(a), secondFactor(creds), password, nil
 }
 
 // RemoveSecondFactor removes every second factor of the person id, as caller
@@ -1054,7 +1055,7 @@ func (s *Service) RemoveSecondFactor(ctx context.Context, caller, id string) (Pe
 	case a.keycloakAdmin():
 		return p, nil, keycloakManaged(p)
 	case id == caller:
-		return p, nil, refused("You cannot remove your own second factor here: another admin can, or you change it under sign-in and security.")
+		return p, nil, refused("Your own second factor is changed under sign-in and security, not here.")
 	}
 	creds, err := s.kc.Credentials(ctx, id)
 	if err != nil {

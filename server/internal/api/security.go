@@ -54,6 +54,13 @@ type personDoc struct {
 type securityView struct {
 	Lock         *chino.Lock         `json:"lock"`
 	SecondFactor people.SecondFactor `json:"secondFactor"`
+	Password     passwordView        `json:"password"`
+}
+
+// passwordView says whether the account has a password, and nothing of it: a
+// person who has not used their invite link has none.
+type passwordView struct {
+	Set bool `json:"set"`
 }
 
 // getPerson handles GET /people/{id}.
@@ -65,12 +72,12 @@ func (a *API) getPerson(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, sf, err := a.people.SecondFactor(r.Context(), id)
+	p, sf, password, err := a.people.SecondFactor(r.Context(), id)
 	if err != nil {
 		peopleFailure(w, err)
 		return
 	}
-	doc := personDoc{personView: viewPerson(p, p.ID == caller(r)), Security: securityView{SecondFactor: sf}}
+	doc := personDoc{personView: viewPerson(p, p.ID == caller(r)), Security: securityView{SecondFactor: sf, Password: passwordView{password}}}
 	invites, err := a.invites.LatestInvites(r.Context())
 	if err != nil {
 		serverError(w, err)
@@ -146,6 +153,13 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, noChinoForLock, http.StatusServiceUnavailable)
 		return
 	}
+	// Where no code is set nothing is changed, and the answer says so. Where
+	// chino-api does not say, the clearing itself tells what it does.
+	if a.noCode(r, id) {
+		log.Printf("people: %s asked to clear the code of the account %s: it had none", caller(r), id)
+		writeJSON(w, http.StatusOK, codeCleared{ID: id})
+		return
+	}
 	err := a.lock.ClearLock(r.Context(), r.Header.Get("Authorization"), id)
 	switch {
 	case errors.Is(err, chino.ErrNoLock):
@@ -158,7 +172,30 @@ func (a *API) clearCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("people: %s cleared the code of the account %s", caller(r), id)
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, codeCleared{ID: id, Cleared: true})
+}
+
+// noCode: chino-api says that the account has no code.
+func (a *API) noCode(r *http.Request, id string) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), lockReadTimeout)
+	defer cancel()
+	l, err := a.lock.GetLock(ctx, r.Header.Get("Authorization"), id)
+	return err == nil && !l.Set
+}
+
+// codeCleared is what DELETE /people/{id}/lock answers: the account's id, and
+// whether there was a code to clear.
+type codeCleared struct {
+	ID      string `json:"id"`
+	Cleared bool   `json:"cleared"`
+}
+
+// factorRemoved is what DELETE /people/{id}/second-factor answers: the
+// account's id, whether it had a second factor, and the kinds that went.
+type factorRemoved struct {
+	ID      string   `json:"id"`
+	Removed bool     `json:"removed"`
+	Kinds   []string `json:"kinds"`
 }
 
 // removeSecondFactor handles DELETE /people/{id}/second-factor: every second
@@ -174,7 +211,7 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	p, removed, err := a.people.RemoveSecondFactor(r.Context(), caller(r), id)
 	if err != nil && len(removed) > 0 {
-		log.Printf("people: %s removed a part of the second factor of the account %s (%s)", caller(r), p.ID, kindsNote(removed))
+		log.Printf("people: %s removed a part of the second factor of the account %s (%s)", caller(r), p.ID, strings.Join(removed, ", "))
 	}
 	switch {
 	case errors.Is(err, people.ErrSecondFactorStays):
@@ -185,15 +222,12 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 		peopleFailure(w, err)
 		return
 	}
-	log.Printf("people: %s removed the second factor of the account %s (%s)", caller(r), p.ID, kindsNote(removed))
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func kindsNote(kinds []string) string {
-	if len(kinds) == 0 {
-		return "it had none"
+	if len(removed) > 0 {
+		log.Printf("people: %s removed the second factor of the account %s (%s)", caller(r), p.ID, strings.Join(removed, ", "))
+	} else {
+		log.Printf("people: %s asked to remove the second factor of the account %s: it had none", caller(r), p.ID)
 	}
-	return strings.Join(kinds, ", ")
+	writeJSON(w, http.StatusOK, factorRemoved{ID: p.ID, Removed: len(removed) > 0, Kinds: removed})
 }
 
 // validSubject is what an account's id, the subject of its tokens, may be

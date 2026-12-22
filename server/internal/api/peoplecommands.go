@@ -125,15 +125,22 @@ func peopleCommands() []Command {
 			Name: "people clear-code", Summary: "clears a person's account code",
 			Method: http.MethodDelete, Path: one + "/lock", Role: "admin", Params: []Param{username},
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
-				{"text": "{displayName}'s account opens without a code on a shared device until {displayName} sets a new one."}]}}}`),
-			Output: raw(`{"lines": [{"text": "Code cleared"}]}`),
+				{"text": "{displayName}'s account opens without a code on a shared device until {displayName} sets a new one.",
+					"when": {"path": "security.lock.set", "is": [true]}},
+				{"text": "code: not set", "when": {"path": "security.lock.set", "is": [false]}},
+				{"text": "code: unknown", "when": {"path": "security.lock", "set": false}}]}}}`),
+			Output: raw(`{"lines": [{"text": "{input.username}'s code cleared", "when": {"path": "cleared", "is": [true]}},
+				{"text": "code: not set", "when": {"path": "cleared", "is": [false]}}]}`),
 		},
 		{
 			Name: "people remove-second-factor", Summary: "removes a person's second factor, never the password",
 			Method: http.MethodDelete, Path: one + "/second-factor", Role: "admin", Params: []Param{username},
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
-				{"text": "{displayName} signs in with the password alone until {displayName} adds a second factor again."}]}}}`),
-			Output: raw(`{"lines": [{"text": "Second factor removed"}]}`),
+				{"text": "{displayName} signs in with the password alone until {displayName} adds a second factor again.",
+					"when": {"path": "security.secondFactor.set", "is": [true]}},
+				{"text": "second factor: off", "when": {"path": "security.secondFactor.set", "is": [false]}}]}}}`),
+			Output: raw(`{"lines": [{"text": "{input.username}'s second factor removed", "when": {"path": "removed", "is": [true]}},
+				{"text": "second factor: off", "when": {"path": "removed", "is": [false]}}]}`),
 		},
 	}
 }

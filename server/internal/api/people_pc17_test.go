@@ -42,7 +42,7 @@ func TestPC17PeopleRoutesTakeAUsername(t *testing.T) {
 		t.Errorf("the invite is the account's, by its id: %v", latest)
 	}
 	for _, path := range []string{byMia + "/lock", byMia + "/second-factor"} {
-		if rec := e.do(adminCLI, http.MethodDelete, path, nil); rec.Code != http.StatusNoContent {
+		if rec := e.do(adminCLI, http.MethodDelete, path, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), miaID) {
 			t.Errorf("DELETE %s = %d %s", path, rec.Code, rec.Body)
 		}
 	}

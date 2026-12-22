@@ -95,8 +95,8 @@ func TestAgainstARealKeycloak(t *testing.T) {
 	// P.C14: the people client reads the credentials — the password set
 	// above, no second factor — and removing a second factor leaves the
 	// password.
-	if _, sf, err := s.SecondFactor(ctx, mia.ID); err != nil || sf.Set {
-		t.Errorf("second factor: %+v, %v", sf, err)
+	if _, sf, password, err := s.SecondFactor(ctx, mia.ID); err != nil || sf.Set || !password {
+		t.Errorf("second factor: %+v, a password %v, %v", sf, password, err)
 	}
 	if _, removed, err := s.RemoveSecondFactor(ctx, owner.ID, mia.ID); err != nil || len(removed) != 0 {
 		t.Errorf("remove second factor: %v, %v", removed, err)

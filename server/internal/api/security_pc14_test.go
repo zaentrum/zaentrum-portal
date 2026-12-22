@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -132,6 +133,11 @@ func (f *fakeLock) seen() []lockCall {
 	return slices.Clone(f.calls)
 }
 
+// clears are the calls that clear a code, as they came.
+func (f *fakeLock) clears() []lockCall {
+	return slices.DeleteFunc(f.seen(), func(c lockCall) bool { return c.method != http.MethodDelete })
+}
+
 func (f *fakeLock) answer(status int, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -244,7 +250,7 @@ func TestPC14OnePersonWithTheirSecurity(t *testing.T) {
 	if sf["set"] != true || !slices.Equal(anyStrings(sf["kinds"]), []string{"otp"}) {
 		t.Errorf("second factor: %v", sf)
 	}
-	if body := rec.Body.String(); strings.Contains(body, otp) || strings.Contains(body, "password") || strings.Contains(body, "totp") {
+	if body := rec.Body.String(); strings.Contains(body, otp) || strings.Count(body, "password") != 1 || !strings.Contains(body, `"password":{"set":true}`) || strings.Contains(body, "totp") {
 		t.Errorf("the answer carries a credential's id or data: %s", body)
 	}
 	calls := e.lock.seen()
@@ -273,6 +279,9 @@ func TestPC14OnePersonWithTheirSecurity(t *testing.T) {
 	}
 	if sf["set"] != false || len(anyStrings(sf["kinds"])) != 0 || sf["kinds"] == nil {
 		t.Errorf("no second factor: %v", sf)
+	}
+	if pw, _ := doc["security"].(map[string]any)["password"].(map[string]any); pw["set"] != false {
+		t.Errorf("no password before the invite is used: %v", pw)
 	}
 
 	// Every kind of second factor is named, each once, in one order; a
@@ -353,14 +362,14 @@ func TestPC14AnAdminClearsACode(t *testing.T) {
 	req.Header.Set("Authorization", bearer)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"id":"user-mia","cleared":true}` {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if e.lock.hasCode(e.mia) {
 		t.Fatal("the code stays")
 	}
-	calls := e.lock.seen()
-	if len(calls) != 1 || calls[0].method != http.MethodDelete || calls[0].path != lockPrefix+e.mia+"/lock" {
+	calls := e.lock.clears()
+	if len(calls) != 1 || calls[0].path != lockPrefix+e.mia+"/lock" {
 		t.Fatalf("chino-api was asked %+v", calls)
 	}
 	h := calls[0].header
@@ -378,9 +387,13 @@ func TestPC14AnAdminClearsACode(t *testing.T) {
 	} else if lock, _ := security(t, doc); lock.(map[string]any)["set"] != false {
 		t.Errorf("after the clear: %v", lock)
 	}
-	// Again: a replay clears what is cleared already.
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusNoContent {
+	// Again: there is none, which the answer says, and nothing is cleared.
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusOK ||
+		strings.TrimSpace(rec.Body.String()) != `{"id":"user-mia","cleared":false}` {
 		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(e.lock.clears()); n != 1 || strings.Count(logged.String(), " cleared the code") != 1 {
+		t.Errorf("a code that was none was cleared: %d calls, log %s", n, logged)
 	}
 	if n := len(e.kc.CallsMatching("PUT")) + len(e.kc.CallsMatching("POST")) + len(e.kc.CallsMatching("DELETE")); n != 0 {
 		t.Errorf("clearing a code wrote to the identity provider: %d writes", n)
@@ -418,7 +431,7 @@ func TestPC14ClearingACodeChinoAPIDidNotClear(t *testing.T) {
 // P.C14: DELETE /people/{id}/second-factor removes every second factor of
 // the account — an authenticator app, a security key, a passkey, recovery
 // codes — and leaves its password and what is no second factor; it reads
-// them back. Asked again, it answers 204 with nothing to remove.
+// them back. Asked again, it answers that there was nothing to remove.
 func TestPC14AnAdminRemovesASecondFactor(t *testing.T) {
 	e := newLockEnv(t)
 	logged := captureLog(t)
@@ -426,7 +439,7 @@ func TestPC14AnAdminRemovesASecondFactor(t *testing.T) {
 		e.kc.AddCredential(e.mia, kind)
 	}
 	rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if got := e.kc.CredentialTypes(e.mia); !slices.Equal(got, []string{"password", "kerberos"}) {
@@ -442,8 +455,12 @@ func TestPC14AnAdminRemovesASecondFactor(t *testing.T) {
 	if _, sf := security(t, doc); sf["set"] != false {
 		t.Errorf("after: %v", sf)
 	}
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusNoContent {
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusOK ||
+		strings.TrimSpace(rec.Body.String()) != `{"id":"user-mia","removed":false,"kinds":[]}` {
 		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+	if strings.Count(logged.String(), " removed the second factor") != 1 {
+		t.Errorf("one that was none reads as removed: %s", logged)
 	}
 	if len(e.lock.seen()) != 1 {
 		t.Errorf("removing a second factor asked chino-api: %+v", e.lock.seen())
@@ -479,11 +496,25 @@ func TestPC18TheTwoClearingsAreDeclared(t *testing.T) {
 	e := newLockEnv(t)
 	e.lock.setCode(e.mia, time.Now())
 	e.kc.AddCredential(e.mia, "otp")
-	for _, want := range []struct{ name, path, asks, says string }{
+	// The plan is told of the person's document, the answer of the clearing's:
+	// each line shows for what its `when` names.
+	for _, want := range []struct {
+		name, path   string
+		asks, prints []string
+	}{
 		{"people clear-code", "/people/username:{username}/lock",
-			"{displayName}'s account opens without a code on a shared device until {displayName} sets a new one.", "Code cleared"},
+			[]string{
+				`security.lock.set is [true]: {displayName}'s account opens without a code on a shared device until {displayName} sets a new one.`,
+				`security.lock.set is [false]: code: not set`,
+				`security.lock unset: code: unknown`,
+			},
+			[]string{`cleared is [true]: {input.username}'s code cleared`, `cleared is [false]: code: not set`}},
 		{"people remove-second-factor", "/people/username:{username}/second-factor",
-			"{displayName} signs in with the password alone until {displayName} adds a second factor again.", "Second factor removed"},
+			[]string{
+				`security.secondFactor.set is [true]: {displayName} signs in with the password alone until {displayName} adds a second factor again.`,
+				`security.secondFactor.set is [false]: second factor: off`,
+			},
+			[]string{`removed is [true]: {input.username}'s second factor removed`, `removed is [false]: second factor: off`}},
 	} {
 		c := declared[want.name]
 		if c.Method != http.MethodDelete || c.Path != want.path || c.Role != "admin" || len(c.Params) != 1 || c.Params[0].Name != "username" {
@@ -493,26 +524,58 @@ func TestPC18TheTwoClearingsAreDeclared(t *testing.T) {
 		var confirm struct {
 			Plan struct {
 				Path   string
-				Output struct{ Lines []struct{ Text string } }
+				Output declaredLines
 			}
 		}
 		if err := json.Unmarshal(c.Confirm, &confirm); err != nil {
 			t.Fatal(err)
 		}
-		if p := confirm.Plan; p.Path != "/people/username:{username}" || len(p.Output.Lines) != 1 || p.Output.Lines[0].Text != want.asks {
-			t.Errorf("%q asks %+v", want.name, p)
+		if p := confirm.Plan; p.Path != "/people/username:{username}" || !slices.Equal(p.Output.told(), want.asks) {
+			t.Errorf("%q asks %q", want.name, p.Output.told())
 		}
-		if !strings.Contains(string(c.Output), want.says) {
-			t.Errorf("%q prints %s", want.name, c.Output)
+		var output declaredLines
+		if err := json.Unmarshal(c.Output, &output); err != nil {
+			t.Fatal(err)
 		}
+		if !slices.Equal(output.told(), want.prints) {
+			t.Errorf("%q prints %q", want.name, output.told())
+		}
+		// Twice: the second time nothing is set, which is no failure either.
 		path := "/api/portal" + strings.Replace(c.Path, "{username}", "mia", 1)
-		if rec := e.do(adminPortal, c.Method, path, nil); rec.Code != http.StatusNoContent {
-			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		for range 2 {
+			if rec := e.do(adminPortal, c.Method, path, nil); rec.Code != http.StatusOK {
+				t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+			}
 		}
 	}
 	if e.lock.hasCode(e.mia) || len(e.kc.CredentialTypes(e.mia)) != 0 {
 		t.Errorf("left: a code %v, credentials %v", e.lock.hasCode(e.mia), e.kc.CredentialTypes(e.mia))
 	}
+}
+
+// declaredLines are a command's output lines as the descriptor carries them.
+type declaredLines struct {
+	Lines []struct {
+		Text string
+		When struct {
+			Path string
+			Is   []any
+			Set  *bool
+		}
+	}
+}
+
+// told is each line behind the condition it shows under.
+func (d declaredLines) told() []string {
+	var out []string
+	for _, l := range d.Lines {
+		when := fmt.Sprintf("%s is %v", l.When.Path, l.When.Is)
+		if l.When.Set != nil && !*l.When.Set {
+			when = l.When.Path + " unset"
+		}
+		out = append(out, when+": "+l.Text)
+	}
+	return out
 }
 
 // P.C14: a removal that stopped part way is no removal to the admin, and the
@@ -560,11 +623,14 @@ func TestPC14TheLogNamesAccountsByID(t *testing.T) {
 	e.lock.answer(http.StatusNotFound, "")
 	ask(http.MethodDelete, "/lock", http.StatusBadGateway)
 	e.lock.answer(0, "")
-	ask(http.MethodDelete, "/lock", http.StatusNoContent)
+	e.lock.setCode(id, time.Now())
+	ask(http.MethodDelete, "/lock", http.StatusOK)
+	ask(http.MethodDelete, "/lock", http.StatusOK)
 	e.kc.KeepCredentials = true
 	ask(http.MethodDelete, "/second-factor", http.StatusBadGateway)
 	e.kc.KeepCredentials = false
-	ask(http.MethodDelete, "/second-factor", http.StatusNoContent)
+	ask(http.MethodDelete, "/second-factor", http.StatusOK)
+	ask(http.MethodDelete, "/second-factor", http.StatusOK)
 	e.api.codeRuns.Wait()
 
 	said := logged.String()
@@ -573,6 +639,8 @@ func TestPC14TheLogNamesAccountsByID(t *testing.T) {
 		"people: chino-api did not clear the code of the account account-17 for user-admin:",
 		"people: user-admin asked to clear the code of the account account-17: chino-api has no lock route",
 		"people: user-admin cleared the code of the account account-17",
+		"people: user-admin asked to clear the code of the account account-17: it had none",
+		"people: user-admin asked to remove the second factor of the account account-17: it had none",
 		"people: the identity provider kept a second factor: otp, of the account account-17, for user-admin",
 		"people: user-admin removed the second factor of the account account-17 (otp)",
 	} {
@@ -709,7 +777,7 @@ func TestPC14AnAdminActingOnThemselves(t *testing.T) {
 	for name, c := range map[string]struct {
 		id, says string
 	}{
-		"their own":                     {e.admin, "You cannot remove your own second factor here: another admin can, or you change it under sign-in and security."},
+		"their own":                     {e.admin, "Your own second factor is changed under sign-in and security, not here."},
 		"the identity provider's admin": {e.owner, "Zaentrum Administrator administers Keycloak itself: change this account in Keycloak's admin console."},
 	} {
 		rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+c.id+"/second-factor", nil)
@@ -724,7 +792,7 @@ func TestPC14AnAdminActingOnThemselves(t *testing.T) {
 		if !slices.Equal(e.kc.CredentialTypes(id), []string{"password", "otp"}) {
 			t.Errorf("%s: %v", id, e.kc.CredentialTypes(id))
 		}
-		if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id+"/lock", nil); rec.Code != http.StatusNoContent {
+		if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+id+"/lock", nil); rec.Code != http.StatusOK {
 			t.Errorf("clearing the code of %s: %d %s", id, rec.Code, rec.Body)
 		}
 		if e.lock.hasCode(id) {
@@ -735,7 +803,7 @@ func TestPC14AnAdminActingOnThemselves(t *testing.T) {
 	lukas := e.add(map[string]any{"username": "lukas", "displayName": "Lukas", "role": "admin"}).Person.ID
 	lukasClaims := authtest.Person("zaentrum-web", "lukas", "zaentrum-admin", "zaentrum-user")
 	lukasClaims["sub"] = lukas
-	if rec := e.do(lukasClaims, http.MethodDelete, "/api/portal/people/"+e.admin+"/second-factor", nil); rec.Code != http.StatusNoContent {
+	if rec := e.do(lukasClaims, http.MethodDelete, "/api/portal/people/"+e.admin+"/second-factor", nil); rec.Code != http.StatusOK {
 		t.Errorf("another admin: %d %s", rec.Code, rec.Body)
 	}
 	if !slices.Equal(e.kc.CredentialTypes(e.admin), []string{"password"}) {
@@ -757,16 +825,17 @@ func TestPC14ClearingACodeWithAnOutsideIdentityProvider(t *testing.T) {
 	sub := "idp|5f3c9a"
 	e.lock.setCode(sub, time.Now())
 	rec := e.do(adminCLI, http.MethodDelete, "/api/portal/people/"+sub+"/lock", nil)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if e.lock.hasCode(sub) {
 		t.Error("the code stays")
 	}
-	if calls := e.lock.seen(); len(calls) != 1 || calls[0].path != lockPrefix+"idp%7C5f3c9a/lock" {
+	if calls := e.lock.clears(); len(calls) != 1 || calls[0].path != lockPrefix+"idp%7C5f3c9a/lock" {
 		t.Errorf("chino-api was asked %+v", calls)
 	}
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusNoContent {
+	e.lock.setCode(e.mia, time.Now())
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/lock", nil); rec.Code != http.StatusOK {
 		t.Errorf("through the portal: %d %s", rec.Code, rec.Body)
 	}
 
@@ -793,7 +862,7 @@ func TestPC14ClearingACodeWithAnOutsideIdentityProvider(t *testing.T) {
 			t.Errorf("%v: %d", claims["azp"], rec.Code)
 		}
 	}
-	if calls := e.lock.seen(); len(calls) != 2 {
+	if calls := e.lock.clears(); len(calls) != 2 {
 		t.Errorf("chino-api was asked %d times, want the two clears: %+v", len(calls), calls)
 	}
 
@@ -865,7 +934,7 @@ func TestPC14AnAccountThatAdministersTheProviderIsFoundByItsEffectiveRoles(t *te
 	if _, doc := e.person(e.mia); doc["managed"] != nil {
 		t.Errorf("Mia, who holds none, reads %v", doc["managed"])
 	}
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusNoContent {
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusOK {
 		t.Errorf("Mia: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -882,7 +951,7 @@ func TestPC14TheIDTheProviderAnsweredIsUsed(t *testing.T) {
 	e.lock.setCode(e.mia, time.Now())
 
 	rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-ADMIN/second-factor", nil)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "your own second factor") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Your own second factor") {
 		t.Errorf("the admin's own account in other letters: %d %s", rec.Code, rec.Body)
 	}
 	if !slices.Equal(e.kc.CredentialTypes(e.admin), []string{"otp"}) {
@@ -896,7 +965,7 @@ func TestPC14TheIDTheProviderAnsweredIsUsed(t *testing.T) {
 	if lock, _ := security(t, doc); lock == nil || lock.(map[string]any)["set"] != true {
 		t.Errorf("the lock read in other letters: %v", lock)
 	}
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/lock", nil); rec.Code != http.StatusNoContent {
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/lock", nil); rec.Code != http.StatusOK {
 		t.Fatalf("clear: %d %s", rec.Code, rec.Body)
 	}
 	if e.lock.hasCode(e.mia) {
@@ -907,7 +976,7 @@ func TestPC14TheIDTheProviderAnsweredIsUsed(t *testing.T) {
 			t.Errorf("chino-api was asked of %s", c.path)
 		}
 	}
-	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/second-factor", nil); rec.Code != http.StatusNoContent {
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/USER-MIA/second-factor", nil); rec.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
 	if len(e.kc.CredentialTypes(e.mia)) != 0 {
