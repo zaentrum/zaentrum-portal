@@ -123,7 +123,7 @@ func (a *API) goneAfterDeletion(r *http.Request, id string) error {
 	case err != nil:
 		return fmt.Errorf("%w: %v", errNotGone, err)
 	case there:
-		log.Printf("people: the identity provider took the deletion of the account %q and still has it", id)
+		log.Printf("people: the identity provider still has the account %q after its deletion", id)
 		return errNotGone
 	}
 	return nil

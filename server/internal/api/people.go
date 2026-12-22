@@ -849,7 +849,9 @@ func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = a.people.Delete(r.Context(), p.Subject)
 		}
-		if err == nil {
+		// Not found by one of the reads after the first: it went meanwhile, as
+		// where an admin deletes it at the same moment.
+		if err == nil || errors.Is(err, keycloak.ErrNotFound) {
 			err = a.goneAfterDeletion(r, p.Subject)
 		}
 		if err != nil {

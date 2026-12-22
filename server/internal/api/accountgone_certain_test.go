@@ -233,6 +233,27 @@ func TestTwoDeletionsAtOnce(t *testing.T) {
 	}
 }
 
+// The account goes between two reads of its own deletion, as an admin deletes
+// it at the same moment: it is deleted, whichever read misses it first.
+func TestAnAccountThatGoesDuringItsOwnDeletion(t *testing.T) {
+	for read := 1; read <= 2; read++ {
+		e := newLockEnv(t)
+		var reads atomic.Int64
+		e.interceptAll(func(_ http.ResponseWriter, r *http.Request) bool {
+			if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/users/"+e.mia+"/role") && int(reads.Add(1)) == read {
+				if err := e.api.people.Keycloak().Delete(r.Context(), e.mia); err != nil {
+					t.Error(err)
+				}
+			}
+			return false
+		})
+		rec := e.fromChinoAPI(http.MethodDelete, "/api/portal/me", ownBearer(e.mia, "mia"))
+		if rec.Code != http.StatusNoContent || e.kc.User(e.mia) != nil {
+			t.Errorf("gone before read %d of the roles: %d %s, want 204", read, rec.Code, rec.Body)
+		}
+	}
+}
+
 // A 404 of another read than the account's own says nothing of the account.
 func TestAWrong404OfTheRolesIsNoGoneAccount(t *testing.T) {
 	e := newLockEnv(t)
