@@ -140,7 +140,8 @@ test('P.C3 add person asks name, username, role and cap, runs at once, and opens
   await form.getByLabel('Username', { exact: true }).press('Enter');
   await expect(toast(page, 'Nora added')).toBeVisible();
   const link = dialog(page);
-  await expect(link.getByRole('heading', { name: 'invite link for Nora' })).toHaveText('invite link for Nora');
+  // As it is seen: the title is lowercased, and the name in it is not.
+  await expect(link.getByRole('heading', { name: 'invite link for Nora' })).toHaveText('invite link for Nora', { useInnerText: true });
   await expect(link.getByText('Send Nora this link. With it they choose their own password, then sign in on any app with their username.', { exact: true })).toBeVisible();
   await expect(link.getByText(/^Works once, for 7 days, until .+\. It is shown only now; a new one replaces it\.$/)).toBeVisible();
   await expect(link.getByRole('textbox')).toHaveValue(/\/portal\/invite\//);
@@ -268,7 +269,7 @@ test('P.C3 switch off asks first, switch on runs at once', async ({ page, reques
   await page.goto(at(id));
   await button(page, 'switch off').click();
   const question = dialog(page);
-  await expect(question.getByRole('heading')).toHaveText('switch Emil off?');
+  await expect(question.getByRole('heading')).toHaveText('switch Emil off?', { useInnerText: true });
   await expect(question.getByRole('listitem')).toHaveText([
     'They cannot sign in any more; where they are signed in, the apps stop within five minutes.',
     'Their account, history and lists stay: switch them on again any time.',
