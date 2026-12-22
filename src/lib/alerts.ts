@@ -180,9 +180,28 @@ export type Shown = 'active' | 'last90';
 // opensOn is what the filter opens on: active where an alert is.
 export const opensOn = (doc: AlertsDoc): Shown => (doc.alerts?.some((a) => a.endedAt === null) ? 'active' : 'last90');
 
-// allRead says whether the status could be read for all five: only then does no
+// The states of now that say what was read. Any other, one a later portal-api
+// adds too, counts as not read: not-learned, unreadable and status-unreadable
+// are today's.
+const READ = new Set([
+  'ready',
+  'not-ready',
+  'fullest',
+  'not-measured',
+  'ends',
+  'no-certificate',
+  'newest',
+  'no-backup',
+  'backups-off',
+  'external',
+  'no-volume',
+  'runs',
+  'operator-older',
+]);
+
+// allRead says whether all of what is watched could be read: only then does no
 // alert mean that nothing is wrong.
-export const allRead = (doc: AlertsDoc) => !doc.watched?.some((w) => w.now.state === 'status-unreadable');
+export const allRead = (doc: AlertsDoc) => !!doc.watched?.every((w) => READ.has(w.now.state));
 
 // alertsShown are the alerts the filter keeps, in the order they are
 // answered: the active ones first, then the newest.

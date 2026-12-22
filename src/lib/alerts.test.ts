@@ -2,6 +2,7 @@
 // and the bell read them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   alertsShown,
   allRead,
@@ -44,10 +45,10 @@ const doc = (over: Partial<AlertsDoc> = {}): AlertsDoc => ({
   alerts: [],
   unseen: 0,
   watched: [
-    { kind: 'part-not-ready', setting: { value: 10, least: 1, most: 1440 }, now: { state: 'parts-ready', message: 'all 17 parts are ready' } },
+    { kind: 'part-not-ready', setting: { value: 10, least: 1, most: 1440 }, now: { state: 'ready', message: 'all 17 parts are ready' } },
     { kind: 'volume-full', setting: { value: 90, least: 50, most: 99 }, now: { state: 'fullest', message: 'the fullest is at 62 %' } },
     { kind: 'certificate-ends', setting: { value: 14, least: 1, most: 90 }, now: { state: 'ends', message: 'ends on 1 March 2027' } },
-    { kind: 'no-good-backup', setting: { value: 2, least: 1, most: 30 }, now: { state: 'none', message: 'no backup yet' } },
+    { kind: 'no-good-backup', setting: { value: 2, least: 1, most: 30 }, now: { state: 'no-backup', message: 'no backup yet' } },
     { kind: 'update-failed', setting: null, now: { state: 'runs', message: 'v1.4.0 runs' } },
   ],
   ...over,
@@ -98,7 +99,20 @@ test('R.C9 a threshold typed as it is set is no change, and one that can’t be 
   });
   const unread = doc({ watched: doc().watched!.map((w) => ({ ...w, setting: null, now: { state: 'status-unreadable' } })) } as Partial<AlertsDoc>);
   assert.deepEqual(typedOver(unread, { 'volume-full': '90' }), { 'volume-full': '90' });
-  assert.deepEqual([allRead(doc()), allRead(unread)], [true, false]);
+});
+
+test('R.C9 one of what is watched that can’t be read, or is in a state not known here, is not all read', () => {
+  const withState = (state: string) => {
+    const [first, ...others] = doc().watched!;
+    return doc({ watched: [{ ...first, now: { state } }, ...others] });
+  };
+  // Every state portal-api says (server/internal/alerts/watch.go).
+  const source = readFileSync(new URL('../../server/internal/alerts/watch.go', import.meta.url), 'utf8');
+  const states = [...source.matchAll(/^\tNow\w+ += "([a-z-]+)"$/gm)].map((m) => m[1]);
+  assert.equal(states.length, 16);
+  assert.deepEqual(states.filter((state) => !allRead(withState(state))), ['unreadable', 'not-learned', 'status-unreadable']);
+  assert.equal(allRead(withState('a-later-state')), false);
+  assert.equal(allRead(doc()), true);
 });
 
 test('R.C9 a threshold outside its range, or no whole number, is refused with the range', () => {

@@ -200,7 +200,7 @@ const answer = (over: object = {}, volume = 90) => ({
   unseen: 0,
   watched: [
     { kind: 'part-not-ready', setting: { value: 10, least: 1, most: 1440 }, now: { state: 'ready', message: 'all 17 parts are ready' } },
-    { kind: 'volume-full', setting: { value: volume, least: 50, most: 99 }, now: { state: 'ok', message: 'the fullest is at 62 %' } },
+    { kind: 'volume-full', setting: { value: volume, least: 50, most: 99 }, now: { state: 'fullest', message: 'the fullest is at 62 %' } },
   ],
   ...over,
 });
@@ -224,6 +224,19 @@ test('R.C9 while the status can’t be read, no alert says no more than that non
   await open(page);
   await expect(part(page, 'alerts')).toContainText('No alert is active.');
   await expect(main(page)).not.toContainText('nothing is wrong');
+  // One of what is watched is enough, in a state this portal doesn't know too.
+  const [parts, ...others] = answer().watched;
+  for (const [state, message] of [
+    ['not-learned', 'not watched: whether the operator says since when a part is not ready could not be learned'],
+    ['unreadable', "not watched: the platform's certificate cannot be read"],
+    ['a-later-state', 'something else'],
+  ]) {
+    doc = answer({ watched: [{ ...parts, now: { state, message } }, ...others] });
+    await page.reload();
+    await expect(main(page)).toContainText(message);
+    await expect(part(page, 'alerts')).toContainText('No alert is active.');
+    await expect(main(page)).not.toContainText('nothing is wrong');
+  }
   doc = answer();
   await page.reload();
   await expect(part(page, 'alerts')).toContainText('nothing is wrong');
@@ -236,6 +249,7 @@ test('R.C9 later reads that fail: the banner above what was read last, until one
   await open(page);
   await field(page, 'A volume is almost full').fill('80');
   await expect(couldntLoad(page)).toHaveCount(0);
+  await expect(part(page, 'alerts')).toContainText('nothing is wrong');
   down = true;
   for (let minute = 0; minute < 60; minute++) await page.clock.runFor(60_000);
   await expect(couldntLoad(page)).toHaveCount(1);
@@ -243,11 +257,14 @@ test('R.C9 later reads that fail: the banner above what was read last, until one
   await couldntLoad(page).getByText('details').click();
   await expect(couldntLoad(page).getByText('The call to the cluster failed.')).toBeVisible();
   await expect(main(page)).toContainText('all 17 parts are ready');
+  await expect(part(page, 'alerts')).toContainText('No alert is active.');
+  await expect(main(page)).not.toContainText('nothing is wrong');
   await expect(field(page, 'A volume is almost full')).toHaveValue('80');
   await settled(page);
   down = false;
   await page.clock.runFor(60_000);
   await expect(couldntLoad(page)).toHaveCount(0);
+  await expect(part(page, 'alerts')).toContainText('nothing is wrong');
   await expect(field(page, 'A volume is almost full')).toHaveValue('80');
 });
 

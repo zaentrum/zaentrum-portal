@@ -1204,6 +1204,24 @@ func TestRC9TheLogHasNoAddressOfTheCluster(t *testing.T) {
 	}
 }
 
+// Where the dry run that tells what the operator says is refused, a part long
+// not ready raises no alert, and what is watched says that it isn't known.
+func TestRC9WhatCouldNotBeLearnedIsSaid(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	e.status(nil, e.notReady(time.Hour))
+	e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+		return http.StatusForbidden, "forbidden", c.Method == http.MethodPatch
+	}
+	for i := 0; i < 3; i++ {
+		e.round()
+		e.pass(time.Minute)
+	}
+	doc := e.list()
+	if now := doc.Watched[0].Now; len(doc.Alerts) != 0 || now.State != "not-learned" || !strings.HasSuffix(now.Message, "could not be learned") {
+		t.Errorf("%d alerts, now %+v", len(doc.Alerts), now)
+	}
+}
+
 // What the server took is written even where the portal-api stops right
 // after.
 func TestRC8WhatBecameOfAMailIsWrittenAsPortalAPIStops(t *testing.T) {

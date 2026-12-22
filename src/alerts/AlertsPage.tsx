@@ -207,7 +207,7 @@ function Alerts({ who }: { who: string }) {
             onType={type}
             onSave={(e) => void save(e)}
           />
-          <AlertsPart doc={doc} shown={shown ?? 'last90'} onShow={setShown} />
+          <AlertsPart doc={doc} known={!loadProblem && allRead(doc)} shown={shown ?? 'last90'} onShow={setShown} />
         </>
       )}
       <Toaster />
@@ -312,7 +312,8 @@ function Threshold({ before, after, ...input }: { before: string; after: string 
   );
 }
 
-function AlertsPart({ doc, shown, onShow }: { doc: AlertsDoc; shown: Shown; onShow: (shown: Shown) => void }) {
+// known: the last read was answered, and all of what is watched could be read.
+function AlertsPart({ doc, known, shown, onShow }: { doc: AlertsDoc; known: boolean; shown: Shown; onShow: (shown: Shown) => void }) {
   const column = words.column;
   const columns: TableColumn<Alert>[] = [
     {
@@ -367,8 +368,8 @@ function AlertsPart({ doc, shown, onShow }: { doc: AlertsDoc; shown: Shown; onSh
       {doc.available && rows.length === 0 ? (
         <EmptyState
           illustration="empty"
-          title={allRead(doc) ? words.nothing : words.noneActive}
-          description={allRead(doc) ? words.noneActive : undefined}
+          title={known ? words.nothing : words.noneActive}
+          description={known ? words.noneActive : undefined}
           headingLevel={3}
         />
       ) : (

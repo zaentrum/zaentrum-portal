@@ -56,16 +56,19 @@ const settings = { partNotReadyMinutes: 10, volumeFullPercent: 90, certificateDa
 
 const watchedOf = (mode) => {
   const s = (value, least, most) => ({ value, least, most });
-  const row = (kind, setting, message) => (mode === 'unread' ? { kind, setting: null, now: { state: 'status-unreadable' } } : { kind, setting, now: { state: 'played', message } });
+  const row = (kind, setting, state, message) =>
+    mode === 'unread' ? { kind, setting: null, now: { state: 'status-unreadable', message: "couldn't load" } } : { kind, setting, now: { state, message } };
   const older = mode === 'older';
   return [
     row('part-not-ready', s(settings.partNotReadyMinutes, 1, 1440),
+      older ? 'operator-older' : mode === 'some' ? 'not-ready' : 'ready',
       older ? 'not watched: update the operator, which says since when a part is not ready' : mode === 'some' ? '1 part is not ready' : 'all 17 parts are ready'),
     row('volume-full', s(settings.volumeFullPercent, 50, 99),
+      older ? 'operator-older' : 'fullest',
       older ? 'not watched: update the operator, which measures the volumes' : `the fullest is at ${mode === 'some' ? 93 : 62} %`),
-    row('certificate-ends', s(settings.certificateDays, 1, 90), 'not watched: the platform serves no certificate of its own'),
-    row('no-good-backup', s(settings.backupAgeDays, 1, 30), 'the newest is from 22 December 2026, 00:00 UTC'),
-    row('update-failed', null, 'v1.4.0 runs'),
+    row('certificate-ends', s(settings.certificateDays, 1, 90), 'no-certificate', 'not watched: the platform serves no certificate of its own'),
+    row('no-good-backup', s(settings.backupAgeDays, 1, 30), 'newest', 'the newest is from 22 December 2026, 00:00 UTC'),
+    row('update-failed', null, 'runs', 'v1.4.0 runs'),
   ];
 };
 
