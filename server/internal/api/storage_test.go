@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -332,7 +333,9 @@ func (e *opEnv) storageAs(bearer, query string) map[string]any {
 }
 
 // The catalog reads every recorded size for its answer, so an answer is given
-// again for a minute: to another tab, to a renewed sign-in. A failure is not.
+// again for a minute: to another tab, to a renewed sign-in. A failure is given
+// again for ten seconds, so that a wait does not ask a catalog that is down
+// every time it reads.
 func TestRC21TheCatalogsAnswerIsGivenAgainForAMinute(t *testing.T) {
 	e := newOpEnv(t)
 	e.putStorage(nil)
@@ -360,8 +363,56 @@ func TestRC21TheCatalogsAnswerIsGivenAgainForAMinute(t *testing.T) {
 		t.Errorf("a catalog that failed: %v", got)
 	}
 	c.answer = ""
-	if got := asked(3*time.Minute, "renewed", "", 5); got["libraryError"] != nil || got["library"] == nil {
+	if got := asked(3*time.Minute+9*time.Second, "renewed", "", 4); got["libraryError"] == nil {
+		t.Errorf("within ten seconds of a failure: %v", got)
+	}
+	if got := asked(3*time.Minute+10*time.Second, "renewed", "", 5); got["libraryError"] != nil || got["library"] == nil {
 		t.Errorf("asked again after a failure: %v", got)
+	}
+}
+
+// Who leaves while waiting for a turn does not have the catalog asked.
+func TestRC21WhoLeftWhileWaitingDoesNotAskTheCatalog(t *testing.T) {
+	e := newOpEnv(t)
+	e.putStorage(nil)
+	var (
+		mu      sync.Mutex
+		asked   int
+		release = make(chan struct{})
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked++
+		mu.Unlock()
+		<-release
+		_, _ = w.Write([]byte(storageFigures))
+	}))
+	t.Cleanup(srv.Close)
+	e.api.katalog = katalog.New(srv.URL)
+
+	var wg sync.WaitGroup
+	ask := func(ctx context.Context, query string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "/api/portal/storage"+query, nil).WithContext(ctx)
+			e.h.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+	}
+	leaving, leave := context.WithCancel(context.Background())
+	ask(context.Background(), "")
+	time.Sleep(200 * time.Millisecond)
+	// Another page, so that no answer of the first serves it.
+	ask(leaving, "?offset=50")
+	time.Sleep(200 * time.Millisecond)
+	leave()
+	close(release)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if asked != 1 {
+		t.Errorf("the catalog was asked %d times, want 1", asked)
 	}
 }
 

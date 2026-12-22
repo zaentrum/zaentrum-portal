@@ -130,7 +130,7 @@ func (a *API) addLibrary(r *http.Request, out *storageAnswer, limit, offset int)
 		return false
 	}
 	sums := offset == 0
-	lib, err := a.library.read(libraryPage{limit, offset}, a.clock, func() (katalog.LibraryStorage, error) {
+	lib, err := a.library.read(r.Context(), libraryPage{limit, offset}, a.clock, func() (katalog.LibraryStorage, error) {
 		// Others may wait for this answer: it is not given up where the one
 		// who asked first leaves. The catalog's call has its own limit.
 		lib, err := a.katalog.LibraryStorage(context.WithoutCancel(r.Context()), r.Header.Get("Authorization"), limit, offset, sums)

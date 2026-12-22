@@ -53,9 +53,10 @@ func storageCommands() []Command {
 			Name: "storage measure", Summary: "has the operator measure the volumes at once",
 			Method: http.MethodPost, Path: "/storage/measure", Role: "admin",
 			Output: raw(`{"lines": [{"text": "the volumes are being measured"}]}`),
-			// The wait asks after the volumes alone: the catalog adds nothing
-			// up for it, every 5 seconds.
-			Wait: raw(`{"read": {"path": "/storage?library=no"},"until": {"path": "request", "is": "{answer.request}"},
+			// zae prints of a wait what it read last, so the wait reads all
+			// that `storage` prints, the ten largest titles with it. The
+			// catalog's answer is given again meanwhile (storagelibrary.go).
+			Wait: raw(`{"read": {"path": "/storage?limit=10"},"until": {"path": "request", "is": "{answer.request}"},
 				"failed": {"path": "measuringError", "set": true}, "as": "storage", "limit": "2m"}`),
 		},
 	}

@@ -44,7 +44,7 @@ func TestRC21PortalDeclaresTheStorageCommands(t *testing.T) {
 		t.Errorf("storage takes %v, want %v", inputs, want)
 	}
 	w := waitOf(t, measure)
-	if w.Read.Path != "/storage?library=no" || w.Until.Path != "request" || w.Until.Is != "{answer.request}" ||
+	if w.Read.Path != "/storage?limit=10" || w.Until.Path != "request" || w.Until.Is != "{answer.request}" ||
 		w.Failed == nil || w.Failed.Path != "measuringError" || w.As != "storage" || w.Limit != "2m" || w.Output != nil {
 		t.Errorf("measure waits 2 minutes for request and prints what storage prints: %+v", w)
 	}
@@ -162,12 +162,12 @@ func TestRC21StorageReadsWhatTheRouteAnswers(t *testing.T) {
 }
 
 // A part is printed only of an answer that holds it: what `storage measure`
-// reads while it waits, and a further page, name no sums, and the first no
-// titles either.
+// waits on holds all that `storage` prints, a further page no sums, and a read
+// without the catalog no titles either.
 func TestRC21EachPartIsPrintedWhereItIsAnswered(t *testing.T) {
 	e := newOpEnv(t)
 	e.putStorage(nil)
-	c := e.withCatalog()
+	e.withCatalog()
 	wait := waitOf(t, declaredStorage(t)["storage measure"])
 	output := outputOf(t, declaredStorage(t)["storage"])
 
@@ -208,18 +208,13 @@ func TestRC21EachPartIsPrintedWhereItIsAnswered(t *testing.T) {
 		path string
 		out  []string
 	}{
-		{"/storage?limit=10", []string{"volumes", "library:", "sums:", "databases", "largest"}},
-		{wait.Read.Path, []string{"volumes", "databases"}},
+		{wait.Read.Path, []string{"volumes", "library:", "sums:", "databases", "largest"}},
+		{"/storage?library=no", []string{"volumes", "databases"}},
 		{"/storage?limit=10&offset=50", []string{"volumes", "databases", "largest"}},
 	} {
 		if have := printed(want.path); !slices.Equal(have, want.out) {
 			t.Errorf("%s prints %q, want %q", want.path, have, want.out)
 		}
-	}
-	asked := len(c.queries)
-	e.do(http.MethodGet, "/api/portal"+wait.Read.Path, nil)
-	if len(c.queries) != asked {
-		t.Errorf("the wait's read asks the catalog: %v", c.queries[asked:])
 	}
 }
 

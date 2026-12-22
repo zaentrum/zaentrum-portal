@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -8,13 +9,18 @@ import (
 )
 
 // The catalog's library answers (R.C21). For one, the catalog reads every size
-// it has recorded, and several tabs, a page read again and a renewed sign-in
-// ask for the same: so it is asked one question at a time, and an answer is
-// given again, to whoever is an admin, for a minute. A failure is not: whoever
-// asks next asks the catalog again.
+// it has recorded, and several tabs, a page read again, a renewed sign-in and a
+// wait for a measuring ask for the same: so it is asked one question at a time,
+// and an answer is given again, to whoever is an admin, for a minute. A failure
+// is given again for ten seconds, so that a catalog that is down is not asked
+// at every read.
 
-// libraryKeptFor is how long an answer is given again.
-const libraryKeptFor = time.Minute
+// libraryKeptFor is how long an answer is given again, libraryFailureKeptFor
+// how long a failure is.
+const (
+	libraryKeptFor        = time.Minute
+	libraryFailureKeptFor = 10 * time.Second
+)
 
 // libraryPage is one question: a page of the largest titles, the first of
 // which carries the sums.
@@ -40,7 +46,11 @@ func (l *libraryReads) last(page libraryPage, now time.Time) (libraryRead, bool)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.kept[page]
-	return r, r.nth > 0 && r.err == nil && now.Sub(r.at) < libraryKeptFor
+	keptFor := libraryKeptFor
+	if r.err != nil {
+		keptFor = libraryFailureKeptFor
+	}
+	return r, r.nth > 0 && now.Sub(r.at) < keptFor
 }
 
 func (l *libraryReads) keep(page libraryPage, lib katalog.LibraryStorage, err error, now time.Time) {
@@ -58,18 +68,21 @@ func (l *libraryReads) keep(page libraryPage, lib katalog.LibraryStorage, err er
 	l.kept[page] = libraryRead{lib: lib, err: err, at: now, nth: l.nth}
 }
 
-// read answers a question: with what was answered within the last minute, else
-// with what ask brings, one ask at a time. Who waited its turn while the same
-// was asked takes that answer, a failure too.
-func (l *libraryReads) read(page libraryPage, now func() time.Time, ask func() (katalog.LibraryStorage, error)) (katalog.LibraryStorage, error) {
+// read answers a question: with what is still given again, else with what ask
+// brings, one ask at a time. Who waited its turn while the same was asked takes
+// that answer, a failure too; who left while waiting asks nothing.
+func (l *libraryReads) read(ctx context.Context, page libraryPage, now func() time.Time, ask func() (katalog.LibraryStorage, error)) (katalog.LibraryStorage, error) {
 	before, again := l.last(page, now())
 	if again {
-		return before.lib, nil
+		return before.lib, before.err
 	}
 	l.turn.Lock()
 	defer l.turn.Unlock()
 	if after, again := l.last(page, now()); again || after.nth > before.nth {
 		return after.lib, after.err
+	}
+	if err := ctx.Err(); err != nil {
+		return katalog.LibraryStorage{}, err
 	}
 	lib, err := ask()
 	l.keep(page, lib, err, now())
