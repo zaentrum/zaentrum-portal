@@ -2,7 +2,7 @@
 // groups, platform and diagnostics, from a portal-api that answers the space
 // and from one from before it, which leaves the page to draw it. No other
 // space and no search result is split, and a group with no tile, as addons
-// until H.C17, is not drawn.
+// is where no addon has a setup tile (H.C17), is not drawn.
 import { expect, test, type Page } from './test';
 
 const PLATFORM = ['registry', 'people', 'operator', 'mail', 'alerts', 'backups', 'storage'];
@@ -22,10 +22,12 @@ for (const [server, query] of [
   test(`H.C6 with ${server}, settings has the groups platform and diagnostics, each with its consoles`, async ({ page }) => {
     await page.goto(`/?view=shell&at=%2Fspaces%2Fsettings${query}`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
-    await expect(groupNames(page)).toHaveText(['platform', 'diagnostics']);
+    // A portal-api from before answers no addon's setup tile (H.C17).
+    const addons = query ? [] : ['Example'];
+    await expect(groupNames(page)).toHaveText(['platform', 'diagnostics', ...(query ? [] : ['addons'])]);
     await expect(tilesIn(page, 'platform')).toHaveText(PLATFORM);
     await expect(tilesIn(page, 'diagnostics')).toHaveText(DIAGNOSTICS);
-    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS]);
+    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS, ...addons]);
 
     // The tiles stay one stop: the arrow keys go on from group to group.
     await main(page).locator('[data-nc-tile]').nth(PLATFORM.length - 1).focus();
@@ -56,9 +58,10 @@ test('H.C6 the tiles of a registry space keyed settings stand after the groups, 
   expect((await request.post(`${mock}/api/portal/tiles`, { data: tile })).ok()).toBe(true);
   for (const query of ['', '&settings=old']) {
     await page.goto(`/?view=shell&at=%2Fspaces%2Fsettings${query}`);
-    await expect(groupNames(page)).toHaveText(['platform', 'diagnostics']);
+    const addons = query ? [] : ['Example'];
+    await expect(groupNames(page)).toHaveText(['platform', 'diagnostics', ...(query ? [] : ['addons'])]);
     await expect(tilesIn(page, 'platform')).toHaveText(PLATFORM);
     await expect(tilesIn(page, 'diagnostics')).toHaveText(DIAGNOSTICS);
-    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS, 'mine']);
+    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS, ...addons, 'mine']);
   }
 });

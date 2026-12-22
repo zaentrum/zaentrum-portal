@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Table,
@@ -95,7 +95,10 @@ type ChartAction = { kind: 'upgrade' | 'values' | 'remove'; addon: InstalledAddo
 //
 // Either way the portal shows the containers the addon consists of, the
 // addon's own setup checklist, and links to where the addon is configured.
-export function AddonsPanel() {
+//
+// openKey: the addon whose setup checklist the address names (H.C17): its row
+// is open, and brought into view.
+export function AddonsPanel({ openKey }: { openKey?: string }) {
   const api = usePortalApi();
   const navigate = useNavigate();
   const [spaces, setSpaces] = useState<Space[]>([]);
@@ -118,7 +121,17 @@ export function AddonsPanel() {
   // apps and which of it waits for approval.
   const [done, setDone] = useState<InstallResult | null>(null);
   const [removing, setRemoving] = useState<InstalledAddon | null>(null);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>(() => (openKey ? { [openKey]: true } : {}));
+  // The row the address names is drawn: its checklist is scrolled to, once.
+  const shown = useRef<string | null>(null);
+  const show = (key: string) => (row: HTMLTableRowElement | null) => {
+    if (!row || key !== openKey || shown.current === key) return;
+    shown.current = key;
+    (row.querySelector('.set__checklist') ?? row).scrollIntoView({ block: 'start' });
+    // Up and down only: the table, wider than a phone, stays at its start.
+    const table = row.closest('.nc-table__scroll');
+    if (table) table.scrollLeft = 0;
+  };
   const [setup, setSetup] = useState<Record<string, SetupStatus | undefined>>({});
   // charts: whether this portal-api and cluster can install chart addons.
   const [charts, setCharts] = useState<AddonChartsStatus | null>(null);
@@ -390,7 +403,7 @@ export function AddonsPanel() {
           <Spinner /> <Text variant="muted">loading…</Text>
         </div>
       ) : (
-        <div className="nc-table__scroll">
+        <div className="nc-table__scroll set__addons">
           <table className="nc-table nc-table--dense">
             <Thead>
               <tr>
@@ -485,7 +498,7 @@ export function AddonsPanel() {
                       </Td>
                     </Tr>
                     {expanded && (
-                      <tr className="set__detail">
+                      <tr className="set__detail" ref={show(a.key)}>
                         <td className="nc-table__td" colSpan={COLS}>
                           <AddonDetail
                             addon={a}

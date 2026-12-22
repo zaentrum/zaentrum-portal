@@ -81,6 +81,30 @@
   gap: 12px;
   padding: 8px 4px 12px;
 }
+/* An open addon row is as wide as what is seen of the table, and stays there
+   while the table scrolls sideways, as on a phone (H.C17). */
+.set__addons {
+  container-type: inline-size;
+}
+.set__addons .set__detail-body {
+  position: sticky;
+  left: 8px;
+  box-sizing: border-box;
+  width: calc(100cqw - 16px);
+  /* The table keeps its cells on one line; what is pinned here wraps. */
+  white-space: normal;
+}
+/* Narrow, the words of a line stand under what heads it and its button or
+   switch. */
+@container (max-width: 480px) {
+  .set__detail-body .set__check {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .set__detail-body .set__check .set__check-text {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
 .set__list {
   list-style: none;
   margin: 0;
@@ -90,6 +114,8 @@
   gap: 6px;
 }
 .set__checklist {
+  /* Scrolled to by its address (H.C17): clear of the top bar. */
+  scroll-margin-top: 72px;
   display: flex;
   flex-direction: column;
   gap: 8px;

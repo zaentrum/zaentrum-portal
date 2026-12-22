@@ -9,6 +9,8 @@ import { useLaunchpad } from './lib/launchpad';
 import { CouldntLoad, CouldntLoadBanner } from './home/CouldntLoad';
 import { Loading } from './home/Loading';
 import { NothingToOpen } from './home/NothingToOpen';
+import { useSetupStates } from './home/useSetupStates';
+import { setupAsked, withSetupState } from './lib/addonSetup';
 import { causeOf, noConnection, type LoadFailure } from './lib/couldntLoad';
 import { adminElsewhere } from './lib/access';
 import { shellRoute } from './lib/notices';
@@ -79,6 +81,11 @@ export function Launchpad({
   const spaces = unknown && !fresh ? null : held;
   const space = spaces ? spaceAt(spaces, pathname) : undefined;
   const astray = !!spaces && unknown;
+  // An addon's setup tile says what the addon reports (H.C17), asked while
+  // the tile is on the page: in its space, or among every space's tiles.
+  const onPage = looking ? (spaces ?? []) : space ? [space] : [];
+  const setups = useSetupStates(setupAsked(onPage.flatMap((s) => s.tiles)));
+  const stated = (tiles: HomeSpace['tiles']) => tiles.map((t) => (t.setup ? withSetupState(t, setups[t.setup.addon]) : t));
   const failed = answeredSince ? err : null;
   // Signed out: no empty state, the portal signs the person in again and
   // comes back to this address. Once: a 401 that comes again right after is
@@ -212,18 +219,18 @@ export function Launchpad({
             {looking ? (
               spaces.map((s) => (
                 <TileGroup key={s.key} legend={s.name}>
-                  <SpaceTiles own={s.own ? SETTINGS_TILES : []} tiles={s.tiles} />
+                  <SpaceTiles own={s.own ? SETTINGS_TILES : []} tiles={stated(s.tiles)} />
                 </TileGroup>
               ))
             ) : (
               partsOf(space).map((part) =>
                 part.name ? (
                   <TileGroup key={part.name} legend={part.name}>
-                    <SpaceTiles own={part.own} tiles={part.tiles} />
+                    <SpaceTiles own={part.own} tiles={stated(part.tiles)} />
                   </TileGroup>
                 ) : (
                   <div key="" className="lp__tiles">
-                    <SpaceTiles own={part.own} tiles={part.tiles} />
+                    <SpaceTiles own={part.own} tiles={stated(part.tiles)} />
                   </div>
                 ),
               )
@@ -290,12 +297,12 @@ function Spaces({ spaces, current, clearSearch }: { spaces: HomeSpace[]; current
 // Tiles of a space: the portal's own, then the ones answered. A badge or a
 // status the registry answers for a tile is drawn as it is: an admin wrote it
 // there (H.C9).
-function SpaceTiles({ own, tiles }: { own: readonly OwnTile[]; tiles: HomeSpace['tiles'] }) {
+function SpaceTiles({ own, tiles }: { own: readonly OwnTile[]; tiles: ReturnType<typeof withSetupState>[] }) {
   const navigate = useNavigate();
   // A tile that leads to a page inside the shell, as the settings space's
   // that the server answers do (H.C4), opens there as a route, without a
   // reload; a press with a modifier key is the browser's, as on any link.
-  const opensInShell = (t: HomeSpace['tiles'][number]) => {
+  const opensInShell = (t: (typeof tiles)[number]) => {
     const route = t.open !== 'newtab' && t.href ? shellRoute(t.href, window.location.href) : null;
     if (!route) return undefined;
     return (e: MouseEvent<HTMLElement>) => {

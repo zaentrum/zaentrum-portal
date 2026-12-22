@@ -1,6 +1,12 @@
 package api
 
 import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"log"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
@@ -41,10 +47,62 @@ func isSettingsKey(key string) bool {
 	return strings.EqualFold(strings.TrimSpace(key), settingsSpace)
 }
 
+// addonSetupTiles are the tiles of the group addons (H.C17): one for each
+// installed addon whose manifest declares setup sections, by name. It opens
+// the addon's checklist. Its state is the addon's to report and the browser's
+// to ask (ADR-0010), so the tile holds none here. A registry that can't be
+// read costs these tiles, not the launchpad.
+func (a *API) addonSetupTiles(ctx context.Context) []model.LaunchTile {
+	addons, err := a.addons.ListAddons(ctx)
+	if err != nil {
+		log.Printf("launchpad: the addons' setup tiles are left out: %v", err)
+		return nil
+	}
+	apps, err := a.addons.ListApps(ctx)
+	if err != nil {
+		log.Printf("launchpad: the addons' setup tiles are left out: %v", err)
+		return nil
+	}
+	byKey := map[string]model.App{}
+	for _, app := range apps {
+		byKey[app.Key] = app
+	}
+	var out []model.LaunchTile
+	for _, ad := range addons {
+		var d Descriptor
+		if len(ad.Manifest) == 0 || json.Unmarshal(ad.Manifest, &d) != nil {
+			continue
+		}
+		setup, err := normaliseSetup(d.Setup)
+		if err != nil || setup == nil || len(setup.Sections) == 0 {
+			continue
+		}
+		sections := make([]string, len(setup.Sections))
+		for i, sec := range setup.Sections {
+			sections[i] = sec.Key
+		}
+		app := byKey[ad.Key]
+		title := app.Title
+		if title == "" {
+			title = ad.Key
+		}
+		out = append(out, model.LaunchTile{
+			Key: "settings.addon." + ad.Key, Title: title, Icon: app.Icon,
+			Href: "/portal/settings/addons/" + url.PathEscape(ad.Key), Group: "addons",
+			Setup: &model.LaunchSetup{Addon: ad.Key, Path: setup.Path, Sections: sections},
+		})
+	}
+	slices.SortFunc(out, func(x, y model.LaunchTile) int {
+		return cmp.Or(strings.Compare(strings.ToLower(x.Title), strings.ToLower(y.Title)), strings.Compare(x.Key, y.Key))
+	})
+	return out
+}
+
 // withSettings is lp as an admin is answered it: the registry's spaces in
 // their order, but one keyed settings, then settings, last, with the
-// consoles and after them the tiles of the registry's space settings.
-func withSettings(lp model.Launchpad) model.Launchpad {
+// consoles, the addons' setup tiles and after them the tiles of the registry's
+// space settings.
+func withSettings(lp model.Launchpad, addons []model.LaunchTile) model.Launchpad {
 	out := model.Launchpad{Spaces: []model.LaunchSpace{}}
 	var joined []model.LaunchTile
 	last := 0
@@ -56,8 +114,9 @@ func withSettings(lp model.Launchpad) model.Launchpad {
 		out.Spaces = append(out.Spaces, sp)
 		last = max(last, sp.Order)
 	}
-	tiles := make([]model.LaunchTile, 0, len(settingsTiles)+len(joined))
-	for i, t := range settingsTiles {
+	own := append(slices.Clone(settingsTiles), addons...)
+	tiles := make([]model.LaunchTile, 0, len(own)+len(joined))
+	for i, t := range own {
 		t.Order = (i + 1) * 10
 		t.Open = "inline"
 		tiles = append(tiles, t)

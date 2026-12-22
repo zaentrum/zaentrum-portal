@@ -15,6 +15,7 @@ import {
   Heading,
 } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
+import { useMatch } from 'react-router-dom';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
 import { useMe, usePortalApi, type App, type Space, type Tile, type Extension } from '../lib/api';
 import { ICON_CHOICES } from '../lib/icons';
@@ -62,6 +63,9 @@ function opts(values: string[], noneLabel?: string) {
 // objects") that place them on the launchpad. Admin-only (gated by App).
 export function SettingsConsole() {
   const [tab, setTab] = useState('addons');
+  // An addon's setup checklist has an address of its own (H.C17): the addons
+  // tab with that addon's row open.
+  const addon = useMatch('/settings/addons/:key')?.params.key;
   return (
     <div className="set">
       <div className="set__head">
@@ -83,7 +87,7 @@ export function SettingsConsole() {
         onChange={setTab}
       />
       <div className="set__body">
-        {tab === 'addons' && <AddonsPanel />}
+        {tab === 'addons' && <AddonsPanel openKey={addon} />}
         {tab === 'apps' && <AppsPanel />}
         {tab === 'spaces' && <SpacesPanel />}
         {tab === 'tiles' && <TilesPanel />}
