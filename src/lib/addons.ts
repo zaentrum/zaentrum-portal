@@ -434,6 +434,18 @@ export function createsFacts(r: InstallResult): Fact[] {
   ];
 }
 
+// containersSummary is the one-line state of an addon's workloads, which the
+// operator console still shows: "2/2 running".
+export function containersSummary(components: AddonComponent[] | undefined): { text: string; tone: BadgeTone } {
+  const cs = components ?? [];
+  if (cs.length === 0) return { text: '—', tone: 'neutral' };
+  if (cs.some((c) => c.phase === 'unknown')) return { text: `${cs.length} declared · unknown`, tone: 'neutral' };
+  const running = cs.filter((c) => c.phase === 'ready').length;
+  if (running === cs.length) return { text: `${running}/${cs.length} running`, tone: 'green' };
+  const requiredDown = cs.some((c) => c.role !== 'optional' && c.phase !== 'ready');
+  return { text: `${running}/${cs.length} running`, tone: requiredDown ? 'amber' : 'blue' };
+}
+
 // containersState is the state of an addon's workloads: one status, in a
 // component's own words, and the counts apart from it. A required component
 // that is not ready degrades the addon, or has it progressing while each such
