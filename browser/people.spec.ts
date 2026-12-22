@@ -1014,6 +1014,13 @@ async function holdAt(page: Page, method: string, url: string, change?: (body: R
   };
 }
 
+async function sendNewPerson(page: Page, name: string, username: string) {
+  await button(page, 'add person').click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill(name);
+  await dialog(page).getByLabel('Username', { exact: true }).fill(username);
+  await dialog(page).getByRole('button', { name: 'add person' }).click();
+}
+
 test('P.C3 a change that lands after the console was left and opened again shows in the console that is open', async ({ page, request, mock }) => {
   const id = await add(request, mock, 'ada', 'Ada');
   await page.goto(at(id));
@@ -1056,6 +1063,94 @@ test('P.C3 a change that lands after the console was left and opened again shows
   await release();
   await expect(page.locator('.ppl-head__facts')).toContainText('admin');
   await expect(panelAlert(page)).toContainText('Dora is an admin with limits now.');
+});
+
+test('P.C3 an answer that comes after its page was left leads nowhere, and a new person’s link waits on their page', async ({ page }) => {
+  await page.goto(console_);
+  await openRow(page, 'Mia');
+  await views(page).click();
+  const link = (name: string) => dialog(page).getByRole('textbox', { name: `invite link for ${name}` });
+  const done = () => dialog(page).getByRole('button', { name: 'done' }).click();
+
+  // Back to another page of the console while the person is being added.
+  let release = await holdAt(page, 'POST', '**/api/portal/people');
+  await sendNewPerson(page, 'Nora', 'nora');
+  await go(page, -1);
+  await expect(h1(page)).toHaveText('Mia');
+  await expect(dialog(page)).toHaveCount(0);
+  await release();
+  await expect(h1(page)).toHaveText('Mia');
+  await expect(dialog(page)).toHaveCount(0);
+  await views(page).click();
+  await openRow(page, 'Nora');
+  await expect(link('Nora')).toHaveValue(/\/portal\/invite\//);
+  await done();
+  // Offered once.
+  await views(page).click();
+  await openRow(page, 'Nora');
+  await expect(h1(page)).toHaveText('Nora');
+  await expect(dialog(page)).toHaveCount(0);
+
+  // Out of the console altogether.
+  await page.goto(console_);
+  await home(page).click();
+  await go(page, -1);
+  await page.unroute('**/api/portal/people');
+  release = await holdAt(page, 'POST', '**/api/portal/people');
+  await sendNewPerson(page, 'Ole', 'ole');
+  await go(page, 1);
+  await expect(h1(page)).toHaveText('apps');
+  await release();
+  await expect(h1(page)).toHaveText('apps');
+  await expect(dialog(page)).toHaveCount(0);
+  await go(page, -1);
+  await openRow(page, 'Ole');
+  await expect(link('Ole')).toHaveValue(/\/portal\/invite\//);
+});
+
+test('P.C3 the words for a link that could not be made wait there too, and so does a new link that came late', async ({ page, request, mock }) => {
+  await add(request, mock, 'fina', 'Fina');
+  await page.goto(console_);
+  await home(page).click();
+  await go(page, -1);
+  let release = await holdAt(page, 'POST', '**/api/portal/people', (body) => ({ ...body, invite: null }));
+  await sendNewPerson(page, 'Nora', 'nora');
+  await go(page, 1);
+  await release();
+  await go(page, -1);
+  await openRow(page, 'Nora');
+  await expect(page.getByText('The person is added, but no invite link could be made: use new invite link.')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await views(page).click();
+  await openRow(page, 'Fina');
+  release = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await go(page, -1);
+  await expect(h1(page)).toHaveText('people');
+  await release();
+  await expect(dialog(page)).toHaveCount(0);
+  await openRow(page, 'Fina');
+  await expect(dialog(page).getByRole('textbox', { name: 'invite link for Fina' })).toBeVisible();
+});
+
+test('P.C3 a delete that is answered after its page was left does not move the admin', async ({ page, request, mock }) => {
+  await add(request, mock, 'gus', 'Gus');
+  await page.goto(console_);
+  await openRow(page, 'Mia');
+  await views(page).click();
+  await openRow(page, 'Gus');
+  const release = await holdAt(page, 'DELETE', '**/api/portal/people/*');
+  await button(page, 'delete').click();
+  await dialog(page).getByRole('button', { name: 'delete' }).click();
+  await go(page, -2);
+  await expect(h1(page)).toHaveText('Mia');
+  await release();
+  await expect(toast(page, 'Gus deleted')).toBeVisible();
+  await expect(h1(page)).toHaveText('Mia');
+  await views(page).click();
+  await expect(row(page, 'Gus')).toHaveCount(0);
 });
 
 test('P.C6 highest quality is offered: the field in the chapter’s words, the limits column, the claim, and save sends it', async ({ page, request, mock }) => {

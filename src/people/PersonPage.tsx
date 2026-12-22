@@ -135,6 +135,16 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
       .finally(() => setSwitching(false));
   }
 
+  // Whether this page is still the one shown: an answer that comes after it was
+  // left moves the admin nowhere.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
   function onDelete() {
     ask(deleteQuestion(p, doc.deletesData, last), async () => {
       try {
@@ -143,7 +153,7 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
         await data.reload();
         throw e;
       }
-      navigate('/people');
+      if (here.current) navigate('/people');
       data.drop(p.id);
       toast(toastWords.deleted(p.displayName), { id: 'people' });
     });

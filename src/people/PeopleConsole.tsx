@@ -12,7 +12,7 @@ import { windowTitle } from '../lib/spaces';
 import { PRODUCT } from '../lib/topBar';
 import { AddPerson } from './AddPerson';
 import { usePeopleData } from './data';
-import { forget } from './drafts';
+import { dropLink, forget, keepLink, useLink } from './drafts';
 import { InviteLinkDialog } from './InviteLinkDialog';
 import { PeopleList, personPath } from './PeopleList';
 import { PersonPage, type ShowLink } from './PersonPage';
@@ -32,8 +32,6 @@ export function PeopleConsole() {
   const [adding, setAdding] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [shown, setShown] = useState<{ id: string; name: string; link: InviteLink } | null>(null);
-  // Someone added for whom no invite link could be made.
-  const [unsent, setUnsent] = useState<string | null>(null);
 
   const list = consoleViews[0];
   const href = useHref(list.path);
@@ -58,6 +56,28 @@ export function PeopleConsole() {
     const doc = data.doc;
     if (doc) forget(who, (of) => doc.people.some((p) => p.id === of));
   }, [who, data.doc]);
+
+  // A link that waited for this person to be opened, or the word that none
+  // could be made. It stays until done closes it.
+  const waiting = useLink(who, person ? id : null);
+  const offered = shown ?? (person && waiting ? { id: person.id, name: person.displayName, link: waiting } : null);
+
+  // Whether the console is still there to take an answer in, and which add
+  // dialog is the open one: what it asked is answered to whoever stayed.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const visit = useRef(0);
+  useEffect(
+    () => () => {
+      visit.current++;
+    },
+    [adding],
+  );
 
   const name = person?.displayName;
   useEffect(() => {
@@ -84,7 +104,7 @@ export function PeopleConsole() {
   // someone deleted) has nowhere to give the focus back to: the page's heading
   // takes it.
   const content = useRef<HTMLDivElement>(null);
-  const dialogUp = adding || !!pending || !!shown;
+  const dialogUp = adding || !!pending || !!offered;
   const wasUp = useRef(false);
   useEffect(() => {
     const closed = wasUp.current && !dialogUp;
@@ -105,24 +125,28 @@ export function PeopleConsole() {
         }),
     });
 
-  // A link that arrives after its page was left opens nothing.
+  // A link that arrives after its page was left waits for it.
   const showLink: ShowLink = (link) => {
-    if (open.current !== link.id) return;
-    setUnsent(null);
+    if (!here.current || open.current !== link.id) return keepLink(who, link.id, link.link);
+    dropLink(who, link.id);
     setShown(link);
   };
 
   async function add(body: ReturnType<typeof createBody>) {
+    const mine = visit.current;
     const res = await api<{ person: Person; invite: InviteLink | null; note?: string }>('/people', {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    setAdding(false);
+    const { id: added, displayName } = res.person;
+    const stayed = mine === visit.current;
     data.put(res.person);
-    navigate(personPath(res.person.id));
-    toast(toastWords.added(res.person.displayName), { id: 'people' });
-    setUnsent(res.invite ? null : res.person.id);
-    if (res.invite) setShown({ id: res.person.id, name: res.person.displayName, link: res.invite });
+    toast(toastWords.added(displayName), { id: 'people' });
+    if (!stayed || !res.invite) keepLink(who, added, res.invite);
+    if (!stayed) return;
+    setAdding(false);
+    navigate(personPath(added));
+    if (res.invite) setShown({ id: added, name: displayName, link: res.invite });
   }
 
   return (
@@ -139,7 +163,7 @@ export function PeopleConsole() {
       >
         <div className="ppl-content" ref={content}>
           {id ? (
-            <PersonPage key={id} data={data} id={id} ask={ask} showLink={showLink} note={unsent === id ? addWords.noInvite : undefined} />
+            <PersonPage key={id} data={data} id={id} ask={ask} showLink={showLink} note={waiting === null ? addWords.noInvite : undefined} />
           ) : (
             <PeopleList data={data} filters={filters} onFilters={setFilters} onAdd={() => setAdding(true)} />
           )}
@@ -152,7 +176,18 @@ export function PeopleConsole() {
         <ConfirmDialog confirmation={pending.confirmation} onConfirm={pending.run} onClose={() => setPending((cur) => (cur === pending ? null : cur))} />
       )}
       {/* After a question has closed, so that the focus stays in this one. */}
-      {shown && !pending && <InviteLinkDialog name={shown.name} link={shown.link} now={Date.now()} onClose={() => setShown(null)} />}
+      {offered && !pending && (
+        <InviteLinkDialog
+          key={offered.id}
+          name={offered.name}
+          link={offered.link}
+          now={Date.now()}
+          onClose={() => {
+            dropLink(who, offered.id);
+            setShown(null);
+          }}
+        />
+      )}
       <Toaster />
     </div>
   );

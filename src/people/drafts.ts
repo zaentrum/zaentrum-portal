@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { accountUnsaved, rightsUnsaved, type AccountDraft, type Person, type RightsDraft } from '../lib/people';
+import { accountUnsaved, rightsUnsaved, type AccountDraft, type InviteLink, type Person, type RightsDraft } from '../lib/people';
 
 // The two forms of a person's page: what was typed and not yet kept, and how
 // saving it stands. Held beside the pages, as the mail page holds its form: a
@@ -53,7 +53,21 @@ export function setForms(who: string, id: string, change: Partial<Forms>) {
   told();
 }
 
-// forget drops the forms of anyone else's, and of people who are no more.
+// An invite link that came once its page was left waits for the person to be
+// opened again; null where none could be made, which the page then says.
+const links = new Map<string, InviteLink | null>();
+
+export function keepLink(who: string, id: string, link: InviteLink | null) {
+  links.set(keyOf(who, id), link);
+  told();
+}
+
+export function dropLink(who: string, id: string) {
+  if (links.delete(keyOf(who, id))) told();
+}
+
+// forget drops the forms of anyone else's, and of people who are no more, and
+// the links that waited for anyone else.
 export function forget(who: string, still: (id: string) => boolean) {
   let gone = false;
   for (const key of [...held.keys()]) {
@@ -61,6 +75,9 @@ export function forget(who: string, still: (id: string) => boolean) {
     if (by === who && still(id)) continue;
     held.delete(key);
     gone = true;
+  }
+  for (const key of [...links.keys()]) {
+    if (key.split('\n')[0] !== who) gone = links.delete(key) || gone;
   }
   if (gone) told();
 }
@@ -71,3 +88,6 @@ function subscribe(listener: () => void) {
 }
 
 export const useForms = (who: string, id: string) => useSyncExternalStore(subscribe, () => formsOf(who, id));
+
+// useLink is what waits for the person whose page is open: undefined for nothing.
+export const useLink = (who: string, id: string | null) => useSyncExternalStore(subscribe, () => (id ? links.get(keyOf(who, id)) : undefined));
