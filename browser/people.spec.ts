@@ -1349,3 +1349,68 @@ test('P.C3 another user signs in without a reload: the console’s dialogs close
   await expect(h1(page)).toHaveText('Ada');
   await expect(dialog(page)).toHaveCount(0);
 });
+
+test('P.C3 an invite link that a newer one has replaced is not offered when its answer comes late', async ({ page, request, mock }) => {
+  await add(request, mock, 'fina', 'Fina');
+  await page.goto(console_);
+  await openRow(page, 'Fina');
+  // The first answer alone is held on its way back.
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let asked = 0;
+  await page.route('**/api/portal/people/*/invite', async (route) => {
+    const first = asked++ === 0;
+    const response = await route.fetch();
+    if (first) await held;
+    return route.fulfill({ response });
+  });
+  const link = dialog(page).getByRole('textbox', { name: 'invite link for Fina' });
+  const makeLink = async () => {
+    await button(page, 'new invite link').click();
+    await dialog(page).getByRole('button', { name: 'make link' }).click();
+  };
+  await makeLink();
+  // The question is left behind, and asked again.
+  await go(page, -1);
+  await expect(dialog(page)).toHaveCount(0);
+  await openRow(page, 'Fina');
+  await makeLink();
+  await expect(link).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  const late = page.waitForResponse((r) => r.url().endsWith('/invite'));
+  release();
+  await late;
+  await page.waitForLoadState('networkidle');
+  await expect(dialog(page)).toHaveCount(0);
+  await views(page).click();
+  await openRow(page, 'Fina');
+  await expect(h1(page)).toHaveText('Fina');
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The link an add answers with, the same.
+  let send: () => void = () => {};
+  const waiting = new Promise<void>((r) => (send = r));
+  await page.route('**/api/portal/people', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const response = await route.fetch();
+    await waiting;
+    return route.fulfill({ response });
+  });
+  await views(page).click();
+  await sendNewPerson(page, 'Nora', 'nora');
+  await go(page, -1);
+  await expect(dialog(page)).toHaveCount(0);
+  // Another link reads the list again, which has Nora before the add answers.
+  await makeLink();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  await views(page).click();
+  await openRow(page, 'Nora');
+  await button(page, 'new invite link').click();
+  await dialog(page).getByRole('button', { name: 'make link' }).click();
+  await dialog(page).getByRole('button', { name: 'done' }).click();
+  const added = page.waitForResponse((r) => r.url().endsWith('/api/portal/people') && r.request().method() === 'POST');
+  send();
+  await added;
+  await page.waitForLoadState('networkidle');
+  await expect(dialog(page)).toHaveCount(0);
+});

@@ -66,6 +66,24 @@ export function dropLink(who: string, id: string) {
   if (links.delete(keyOf(who, id))) told();
 }
 
+// The requests for invite links, numbered in the order they were made. A new
+// link replaces the older ones: an answer to a request made before one that is
+// already in is dropped.
+let asked = 0;
+const answered = new Map<string, number>();
+
+// linkAsked is called as a link is asked for. What it answers is called with
+// the person once the link is there, and says whether it is still theirs.
+export function linkAsked(who: string) {
+  const mine = ++asked;
+  return (id: string) => {
+    const key = keyOf(who, id);
+    if ((answered.get(key) ?? 0) > mine) return false;
+    answered.set(key, mine);
+    return true;
+  };
+}
+
 // forget drops the forms of anyone else's, and of people who are no more, and
 // the links that waited for anyone else.
 export function forget(who: string, still: (id: string) => boolean) {

@@ -12,7 +12,7 @@ import { windowTitle } from '../lib/spaces';
 import { PRODUCT } from '../lib/topBar';
 import { AddPerson } from './AddPerson';
 import { usePeopleData } from './data';
-import { dropLink, forget, keepLink, useLink } from './drafts';
+import { dropLink, forget, keepLink, linkAsked, useLink } from './drafts';
 import { InviteLinkDialog } from './InviteLinkDialog';
 import { PeopleList, personPath } from './PeopleList';
 import { PersonPage, type ShowLink } from './PersonPage';
@@ -147,6 +147,7 @@ export function PeopleConsole() {
 
   async function add(body: ReturnType<typeof createBody>) {
     const mine = visit.current;
+    const stillTheirs = linkAsked(who);
     const res = await api<{ person: Person; invite: InviteLink | null; note?: string }>('/people', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -155,11 +156,13 @@ export function PeopleConsole() {
     const stayed = mine === visit.current;
     data.put(res.person);
     toast(toastWords.added(displayName), { id: 'people' });
-    if (!stayed || !res.invite) keepLink(who, added, res.invite);
+    // A link made for them meanwhile has replaced the one this answered with.
+    const current = stillTheirs(added);
+    if (current && (!stayed || !res.invite)) keepLink(who, added, res.invite);
     if (!stayed) return;
     setAdding(false);
     navigate(personPath(added));
-    if (res.invite) setShown({ id: added, name: displayName, link: res.invite });
+    if (current && res.invite) setShown({ id: added, name: displayName, link: res.invite });
   }
 
   return (

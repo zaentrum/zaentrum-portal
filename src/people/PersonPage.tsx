@@ -37,7 +37,7 @@ import {
 } from '../lib/people';
 import { cellWords, personWords, rightsWords, securityWords, stateWords, toastWords } from '../lib/peopleWords';
 import type { PeopleData } from './data';
-import { formsOf, setForms, useForms, type FormState } from './drafts';
+import { formsOf, linkAsked, setForms, useForms, type FormState } from './drafts';
 import { useLeftOut } from './limits';
 import { CouldntLoad, EnabledStatus, Loading, RoleBadges } from './parts';
 
@@ -160,8 +160,9 @@ function Page({ data, p, ask, showLink, note }: { data: PeopleData; p: Person; a
 
   function onInvite() {
     ask(inviteQuestion(p, inviteDays), async () => {
+      const stillTheirs = linkAsked(who);
       const link = await api<InviteLink>(`${path}/invite`, { method: 'POST' });
-      showLink({ id: p.id, name: p.displayName, link });
+      if (stillTheirs(p.id)) showLink({ id: p.id, name: p.displayName, link });
       void data.reload();
     });
   }
