@@ -42,8 +42,8 @@ routes:
 | `DELETE` of the same | as `PATCH` | removes the row |
 | `GET /api/portal/notices` | admin | each addon's notices, counted; `?addon=` one addon's |
 
-`zae` has no `slots add`, and `slots set` takes no address: the specification names the
-flag `--url` for it, which `zae` takes the instance's address with.
+a slot row's address is `--link` to `zae portal slots add` and `slots set`, sent as the row's
+`url`: `--url` is the instance's address to `zae`.
 
 ## people
 

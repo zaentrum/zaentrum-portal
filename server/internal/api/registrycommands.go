@@ -7,10 +7,8 @@ import "net/http"
 // tiles with who sees them, the slot rows and each addon's notices, counted.
 // Each calls the route the registry's console calls, so its rules hold.
 //
-// The slot rows have no `slots add` here, and `slots set` takes no address:
-// the section names the flag --url for it, which is zae's own flag for the
-// instance's address, and no input may take it. The specification decides the
-// flag first.
+// A slot row's address is --link, sent as the body's url: --url is zae's own
+// flag for the instance's address.
 func registryCommands() []Command {
 	in := func(name, typ, summary string) Param {
 		return Param{Name: name, In: "body", Type: typ, Summary: summary}
@@ -52,10 +50,11 @@ func registryCommands() []Command {
 	slot := []Param{
 		in("addon", "string", "the addon that owns it"), in("slot", "string", "where it shows, e.g. search.empty"),
 		in("kind", "string", "link or action"), in("label", "string", "the button's text"), icon,
+		in("link", "string", "where the button leads, e.g. /portal/app/example?q={q}"),
 		in("method", "string", "POST, for an action"), in("statusUrl", "string", "where its live status is read"), order,
-		enabled}
+	}
 	const slotBody = `"addon": "{addon}", "slot": "{slot}", "kind": "{kind}", "label": "{label}", "icon": "{icon}",
-		"method": "{method}", "statusUrl": "{statusUrl}", "ord": "{order}", "enabled": "{enabled}"`
+		"url": "{link}",		"method": "{method}", "statusUrl": "{statusUrl}", "ord": "{order}", "enabled": "{enabled}"`
 
 	// add, set and remove are the three writes of one kind of row: each asks
 	// first, and a removal asks for the key to be typed.
@@ -127,7 +126,8 @@ func registryCommands() []Command {
 			keyColumn+`, {"heading": "addon", "path": "addon"}, {"heading": "slot", "path": "slot"},
 			{"heading": "kind", "path": "kind"}, {"heading": "label", "path": "label"},
 			{"heading": "order", "path": "ord"}, `+onColumn),
-		set("slots set", "changes what it is given of a slot row, and keeps the rest", "/extensions", slot, slotBody),
+		add("slots add", "adds a slot row", "/extensions", append(withRequired(slot, "slot", "link"), newEnabled), slotBody),
+		set("slots set", "changes what it is given of a slot row, and keeps the rest", "/extensions", append(slot, enabled), slotBody),
 		remove("slots remove", "removes the slot row", "/extensions"),
 
 		notices,

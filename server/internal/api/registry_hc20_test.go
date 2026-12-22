@@ -300,7 +300,7 @@ var registryCalls = map[string]string{
 	"apps": "GET /apps", "apps add": "POST /apps", "apps set": "PATCH /apps/{key}", "apps remove": "DELETE /apps/{key}",
 	"spaces": "GET /spaces", "spaces add": "POST /spaces", "spaces set": "PATCH /spaces/{key}", "spaces remove": "DELETE /spaces/{key}",
 	"tiles": "GET /tiles", "tiles add": "POST /tiles", "tiles set": "PATCH /tiles/{key}", "tiles remove": "DELETE /tiles/{key}",
-	"slots": "GET /extensions", "slots set": "PATCH /extensions/{key}", "slots remove": "DELETE /extensions/{key}",
+	"slots": "GET /extensions", "slots add": "POST /extensions", "slots set": "PATCH /extensions/{key}", "slots remove": "DELETE /extensions/{key}",
 	"notices": "GET /notices",
 }
 
@@ -331,9 +331,9 @@ func TestH_C20PortalDeclaresTheRegistryCommands(t *testing.T) {
 		"tiles":      "--space",
 		"tiles add":  "--app --audience --description --enabled --icon --open --order --space --target --title",
 		"tiles set":  "--app --audience --description --enabled --icon --open --order --space --target --title",
-		// --url and `slots add` wait for the specification: --url is zae's
-		// own flag.
-		"slots set": "--addon --enabled --icon --kind --label --method --order --slot --status-url",
+		// A row's address is --link: --url is zae's own flag.
+		"slots add": "--addon --enabled --icon --kind --label --link --method --order --slot --status-url",
+		"slots set": "--addon --enabled --icon --kind --label --link --method --order --slot --status-url",
 		"notices":   "--addon",
 	}
 	for name, call := range registryCalls {
@@ -374,7 +374,7 @@ func TestH_C20TheDeclaredBodiesAreTakenByTheirRoutes(t *testing.T) {
 		"key": "new.row", "title": "new", "description": "d", "baseUrl": "/new/", "kind": "tool", "icon": "globe",
 		"proxyUrl": "http://example", "healthUrl": "/healthz", "enabled": true, "order": 4, "audience": []string{"ops"},
 		"app": "sample", "space": "lab", "target": "x", "open": "inline", "addon": "sample", "slot": "search.empty",
-		"label": "l", "method": "POST", "statusUrl": "/portal/status",
+		"label": "l", "method": "POST", "statusUrl": "/portal/status", "link": "/portal/app/sample",
 	}
 	// body fills a declared body as zae does: an input that is not given
 	// leaves it.
@@ -416,20 +416,25 @@ func TestH_C20TheDeclaredBodiesAreTakenByTheirRoutes(t *testing.T) {
 		{"apps add", "new.all", all}, {"apps add", "new.least", required},
 		{"spaces add", "all", all}, {"spaces add", "least", required},
 		{"tiles add", "new.all", all}, {"tiles add", "new.least", required},
+		{"slots add", "new.all", all}, {"slots add", "new.least", required},
 	} {
 		e := registryEnv(t)
 		cmd := declared[c.name]
-		b := body(cmd, c.given, with(c.key))
+		v := with(c.key)
+		if c.name == "slots add" {
+			v["kind"] = "link"
+		}
+		b := body(cmd, c.given, v)
 		if rec := e.do(adminPortal, cmd.Method, portalServiceBase+cmd.Path, b); rec.Code != http.StatusOK {
 			t.Errorf("%s %v = %d %s", c.name, b, rec.Code, rec.Body)
 		}
 	}
 	// add switches the new one on unless it is given.
-	for _, name := range []string{"apps add", "tiles add"} {
+	for _, name := range []string{"apps add", "tiles add", "slots add"} {
 		e := registryEnv(t)
 		cmd := declared[name]
 		e.do(adminPortal, cmd.Method, portalServiceBase+cmd.Path, body(cmd, required, with("new.row")))
-		if !e.store.apps["new.row"].Enabled && !e.store.tiles["new.row"].Enabled {
+		if !e.store.apps["new.row"].Enabled && !e.store.tiles["new.row"].Enabled && !e.store.extensions["new.row"].Enabled {
 			t.Errorf("%s: the new row is off", name)
 		}
 	}
@@ -481,5 +486,42 @@ func TestH_C20TheDeclaredColumnsAreAnswered(t *testing.T) {
 				t.Errorf("%q: the column %q reads %q, which the answer doesn't hold: %v", name, col.Heading, col.Path, row)
 			}
 		}
+	}
+}
+
+// The address of a slot row is given as --link and stored as the row's url,
+// by add and by set, and set without it keeps the address.
+func TestH_C20ASlotRowsAddressIsItsLink(t *testing.T) {
+	declared := declaredRegistry(t)
+	e := registryEnv(t)
+	send := func(name, key string, values map[string]any) {
+		t.Helper()
+		cmd, ok := declared[name]
+		if !ok {
+			t.Fatalf("%q is not declared", name)
+		}
+		var tmpl map[string]any
+		if err := json.Unmarshal(cmd.Body, &tmpl); err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]any{}
+		for field, v := range tmpl {
+			if value, ok := values[strings.Trim(v.(string), "{}")]; ok {
+				body[field] = value
+			}
+		}
+		path := portalServiceBase + strings.Replace(cmd.Path, "{key}", key, 1)
+		if rec := e.do(adminPortal, cmd.Method, path, body); rec.Code != http.StatusOK {
+			t.Fatalf("%s %v = %d %s", name, body, rec.Code, rec.Body)
+		}
+	}
+	send("slots add", "new.row", map[string]any{"key": "new.row", "slot": "search.empty", "link": "/portal/app/sample?q={q}"})
+	if got := e.store.extensions["new.row"].URL; got != "/portal/app/sample?q={q}" {
+		t.Errorf("added with the address %q", got)
+	}
+	send("slots set", "new.row", map[string]any{"link": "/portal/app/other"})
+	send("slots set", "new.row", map[string]any{"label": "ask"})
+	if got := e.store.extensions["new.row"]; got.URL != "/portal/app/other" || got.Label != "ask" {
+		t.Errorf("changed: %+v", got)
 	}
 }
