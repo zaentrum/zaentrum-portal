@@ -415,23 +415,34 @@ export type Answer = { doc: BackupsAnswer } | { error: unknown };
 
 export type Followed = 'restoring' | 'ended' | 'refused';
 
+// unanswered: nothing of the platform's came back.
+export const unanswered = (answer: Answer): boolean => ('error' in answer ? true : !answer.doc?.available);
+
 // followed is where the restore asked for (request) stands, by an answer.
+// missed: a poll before this one got no answer.
 //
 // - No answer, or one that says nothing of this request: the platform is down,
 //   stopping, or the operator has not taken the request yet.
+// - After the platform was away, another restore that has ended: the one asked
+//   for is behind it. While it still waits to be taken up, what the status
+//   says ended is the one before it.
 // - The sign-in is not taken any more: portal-api answers again, and the
 //   sign-in went with what was written since the set was made.
 // - The operator answers the request with an end: the restore has ended. One it
 //   refused changed nothing, and the sign-in stands.
-export function followed(request: string, answer: Answer): Followed {
+export function followed(request: string, answer: Answer, missed = false): Followed {
   if ('error' in answer) {
     const { status } = failureOf(answer.error);
     return status === 401 || status === 403 ? 'ended' : 'restoring';
   }
   const { doc } = answer;
-  if (!doc.available || doc.restore?.request !== request) return 'restoring';
-  if (doc.restore.result === 'Refused') return 'refused';
-  return doc.restore.result === 'Succeeded' || doc.restore.result === 'Failed' ? 'ended' : 'restoring';
+  // An empty answer, or one of no platform, is none.
+  if (!doc?.available) return 'restoring';
+  const { restore } = doc;
+  const over = restore?.result === 'Succeeded' || restore?.result === 'Failed' || restore?.result === 'Refused';
+  if (restore?.request !== request) return missed && over && doc.restoreAsked !== request ? 'ended' : 'restoring';
+  if (restore.result === 'Refused') return 'refused';
+  return over ? 'ended' : 'restoring';
 }
 
 // mayHaveRestored: a request for a restore that failed may have been taken all

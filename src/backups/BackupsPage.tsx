@@ -24,6 +24,7 @@ import {
   settingsPatch,
   sizeText,
   summaryOf,
+  unanswered,
   underDate,
   warningsOf,
   type Answer,
@@ -681,6 +682,8 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
   done.current = { onEnded, onRefused };
   const [signInFailed, setSignInFailed] = useState(false);
   const w = words.restoring;
+  // A poll got no answer: the platform was away.
+  const missed = useRef(false);
 
   useEffect(() => {
     if (restore.ended) return;
@@ -694,7 +697,8 @@ function Restoring({ following: restore, onEnded, onRefused }: { following: Foll
         answer = { error };
       }
       if (!live) return;
-      const where = followed(restore.request, answer);
+      const where = followed(restore.request, answer, missed.current);
+      if (unanswered(answer)) missed.current = true;
       if (where === 'refused' && 'doc' in answer) return done.current.onRefused(answer.doc);
       if (where === 'ended' && (await signInAnswers())) {
         if (live) done.current.onEnded();
