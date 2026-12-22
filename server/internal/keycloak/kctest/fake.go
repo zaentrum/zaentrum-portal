@@ -96,6 +96,9 @@ type Server struct {
 	// KeepCredentials: a deletion of a credential answers 204 and deletes
 	// nothing, as a write that did not stick.
 	KeepCredentials bool
+	// FailCredential: a deletion of a credential of this type answers 500 and
+	// deletes nothing, "" for none.
+	FailCredential string
 	// OnCall, set before the first call, sees every admin call before the
 	// fake answers it.
 	OnCall func(*http.Request)
@@ -758,6 +761,10 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, id string, rest []
 		i := slices.IndexFunc(s.creds[id], func(c credential) bool { return c.ID == rest[1] })
 		if i < 0 {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "Credential not found"})
+			return
+		}
+		if s.FailCredential != "" && s.creds[id][i].Type == s.FailCredential {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "unknown_error"})
 			return
 		}
 		if !s.KeepCredentials {

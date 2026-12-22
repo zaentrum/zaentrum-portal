@@ -1028,7 +1028,8 @@ func (s *Service) SecondFactor(ctx context.Context, id string) (Person, SecondFa
 // removed. Nobody removes their own here — another admin can, or they change
 // it under sign-in and security — and an account that administers the
 // identity provider is changed in its console. A password stays. What is
-// removed is read back: ErrSecondFactorStays where one is still listed.
+// removed is read back: ErrSecondFactorStays where one is still listed. With
+// an error, the kinds are those that went before it.
 func (s *Service) RemoveSecondFactor(ctx context.Context, caller, id string) (Person, []string, error) {
 	a, err := s.one(ctx, id)
 	if err != nil {
@@ -1048,21 +1049,25 @@ func (s *Service) RemoveSecondFactor(ctx context.Context, caller, id string) (Pe
 	if err != nil {
 		return p, nil, err
 	}
-	removed := secondFactor(creds).Kinds
+	removed := []string{}
 	for _, c := range creds {
 		if !slices.Contains(SecondFactorKinds, c.Type) {
 			continue
 		}
 		if err := s.kc.DeleteCredential(ctx, id, c.ID); err != nil && !errors.Is(err, keycloak.ErrNotFound) {
-			return p, nil, err
+			return p, removed, err
+		}
+		if !slices.Contains(removed, c.Type) {
+			removed = append(removed, c.Type)
 		}
 	}
 	after, err := s.kc.Credentials(ctx, id)
 	if err != nil {
-		return p, nil, err
+		return p, removed, err
 	}
 	if left := secondFactor(after); left.Set {
-		return p, nil, fmt.Errorf("%w: %s", ErrSecondFactorStays, strings.Join(left.Kinds, ", "))
+		removed = slices.DeleteFunc(removed, func(kind string) bool { return slices.Contains(left.Kinds, kind) })
+		return p, removed, fmt.Errorf("%w: %s", ErrSecondFactorStays, strings.Join(left.Kinds, ", "))
 	}
 	return p, removed, nil
 }

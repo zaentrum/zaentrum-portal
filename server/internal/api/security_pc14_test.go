@@ -468,6 +468,32 @@ func TestPC14ASecondFactorTheProviderKeeps(t *testing.T) {
 	}
 }
 
+// P.C14: a removal that stopped part way is no removal to the admin, and the
+// log still names who took away what is gone.
+func TestPC14ARemovalThatStoppedPartWayIsLogged(t *testing.T) {
+	e := newLockEnv(t)
+	e.kc.AddCredential(e.mia, "otp")
+	e.kc.AddCredential(e.mia, "webauthn")
+	e.kc.FailCredential = "webauthn"
+	logged := captureLog(t)
+	if rec := e.do(adminPortal, http.MethodDelete, "/api/portal/people/"+e.mia+"/second-factor", nil); rec.Code != http.StatusBadGateway {
+		t.Errorf("%d %s, want 502", rec.Code, rec.Body)
+	}
+	if got := e.kc.CredentialTypes(e.mia); !slices.Equal(got, []string{"webauthn"}) {
+		t.Fatalf("left: %v", got)
+	}
+	if !strings.Contains(logged.String(), "people: user-admin removed a part of the second factor of the account "+e.mia+" (otp)") {
+		t.Errorf("log: %s", logged)
+	}
+	if strings.Contains(logged.String(), "removed the second factor") {
+		t.Errorf("the log says it is gone: %s", logged)
+	}
+	_, doc := e.person(e.mia)
+	if _, sf := security(t, doc); sf["set"] != true || !slices.Equal(anyStrings(sf["kinds"]), []string{"webauthn"}) {
+		t.Errorf("after: %v", sf)
+	}
+}
+
 // P.C14: the log names the account and the admin by their ids, never by a
 // username, whether chino-api and the identity provider do as asked or not.
 func TestPC14TheLogNamesAccountsByID(t *testing.T) {

@@ -173,6 +173,9 @@ func (a *API) removeSecondFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, removed, err := a.people.RemoveSecondFactor(r.Context(), caller(r), id)
+	if err != nil && len(removed) > 0 {
+		log.Printf("people: %s removed a part of the second factor of the account %s (%s)", caller(r), p.ID, kindsNote(removed))
+	}
 	switch {
 	case errors.Is(err, people.ErrSecondFactorStays):
 		log.Printf("people: %v, of the account %s, for %s", err, p.ID, caller(r))
