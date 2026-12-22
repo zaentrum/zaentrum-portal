@@ -119,6 +119,22 @@ func peopleCommands() []Command {
 			Params: []Param{username}, Confirm: raw(`{"type": {"input": "username"}}`),
 			Output: raw(`{"lines": [{"text": "{input.username} deleted"}]}`),
 		},
+		// The two of the security tab (P.C18), each with the line of its
+		// question, which names the person as they are now.
+		{
+			Name: "people clear-code", Summary: "clears a person's account code",
+			Method: http.MethodDelete, Path: one + "/lock", Role: "admin", Params: []Param{username},
+			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
+				{"text": "{displayName}'s account opens without a code on a shared device until {displayName} sets a new one."}]}}}`),
+			Output: raw(`{"lines": [{"text": "Code cleared"}]}`),
+		},
+		{
+			Name: "people remove-second-factor", Summary: "removes a person's second factor, never the password",
+			Method: http.MethodDelete, Path: one + "/second-factor", Role: "admin", Params: []Param{username},
+			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
+				{"text": "{displayName} signs in with the password alone until {displayName} adds a second factor again."}]}}}`),
+			Output: raw(`{"lines": [{"text": "Second factor removed"}]}`),
+		},
 	}
 }
 

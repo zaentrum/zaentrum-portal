@@ -74,8 +74,9 @@ identity provider people live there: the page says so and links to it.
 
 in the place of `{id}` these routes take `username:` and a username, as
 `/api/portal/people/username:mia`; a value without that start is an id. from a terminal
-the page's work is `zae portal people`, `people add`, `people invite`, `people set` and
-`people remove`: portal-api declares them in its capability descriptor
+the page's work is `zae portal people`, `people add`, `people invite`, `people set`,
+`people remove`, `people clear-code` and `people remove-second-factor`: portal-api
+declares them in its capability descriptor
 (`server/internal/api/peoplecommands.go`). `people set` sends as `ifRole` the role its
 question showed, so a change is not made once the person has another.
 

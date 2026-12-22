@@ -468,6 +468,53 @@ func TestPC14ASecondFactorTheProviderKeeps(t *testing.T) {
 	}
 }
 
+// P.C18: the two clearings from the CLI, each at the route the tab calls,
+// asking first with the line of the tab's question, and the route takes the
+// person by their username.
+func TestPC18TheTwoClearingsAreDeclared(t *testing.T) {
+	declared := map[string]Command{}
+	for _, c := range ownDescriptor().Commands {
+		declared[c.Name] = c
+	}
+	e := newLockEnv(t)
+	e.lock.setCode(e.mia, time.Now())
+	e.kc.AddCredential(e.mia, "otp")
+	for _, want := range []struct{ name, path, asks, says string }{
+		{"people clear-code", "/people/username:{username}/lock",
+			"{displayName}'s account opens without a code on a shared device until {displayName} sets a new one.", "Code cleared"},
+		{"people remove-second-factor", "/people/username:{username}/second-factor",
+			"{displayName} signs in with the password alone until {displayName} adds a second factor again.", "Second factor removed"},
+	} {
+		c := declared[want.name]
+		if c.Method != http.MethodDelete || c.Path != want.path || c.Role != "admin" || len(c.Params) != 1 || c.Params[0].Name != "username" {
+			t.Errorf("%q: %+v", want.name, c)
+			continue
+		}
+		var confirm struct {
+			Plan struct {
+				Path   string
+				Output struct{ Lines []struct{ Text string } }
+			}
+		}
+		if err := json.Unmarshal(c.Confirm, &confirm); err != nil {
+			t.Fatal(err)
+		}
+		if p := confirm.Plan; p.Path != "/people/username:{username}" || len(p.Output.Lines) != 1 || p.Output.Lines[0].Text != want.asks {
+			t.Errorf("%q asks %+v", want.name, p)
+		}
+		if !strings.Contains(string(c.Output), want.says) {
+			t.Errorf("%q prints %s", want.name, c.Output)
+		}
+		path := "/api/portal" + strings.Replace(c.Path, "{username}", "mia", 1)
+		if rec := e.do(adminPortal, c.Method, path, nil); rec.Code != http.StatusNoContent {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if e.lock.hasCode(e.mia) || len(e.kc.CredentialTypes(e.mia)) != 0 {
+		t.Errorf("left: a code %v, credentials %v", e.lock.hasCode(e.mia), e.kc.CredentialTypes(e.mia))
+	}
+}
+
 // P.C14: a removal that stopped part way is no removal to the admin, and the
 // log still names who took away what is gone.
 func TestPC14ARemovalThatStoppedPartWayIsLogged(t *testing.T) {
