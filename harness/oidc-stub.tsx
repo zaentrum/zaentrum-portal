@@ -21,6 +21,9 @@ type Reach = 'reachable' | 'unreachable' | 'away';
 declare global {
   interface Window {
     harnessSignIn?: Reach;
+    // harnessRenewFails plays the library's own silent renewal failing, as it
+    // does while the sign-in service is down.
+    harnessRenewFails?: () => void;
   }
 }
 window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
@@ -30,13 +33,17 @@ window.harnessSignIn = (params.get('signin') as Reach | null) ?? 'reachable';
 const ACCESS_TOKEN = `harness.${btoa(JSON.stringify({ iat: 0, exp: 300 }))}.harness`;
 
 type SignIn = { state?: { returnTo?: string } };
-type Failure = { name: string; message: string; source: 'signinRedirect'; args?: SignIn };
+type Failure = { name: string; message: string; source: 'signinRedirect' | 'renewSilent'; args?: SignIn };
 
 let failure: Failure | undefined;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
+};
+window.harnessRenewFails = () => {
+  failure = { name: 'TypeError', message: 'Failed to fetch', source: 'renewSilent' };
+  listeners.forEach((listener) => listener());
 };
 
 // Who holds the session. window.harnessSignInAs(sub) plays another user

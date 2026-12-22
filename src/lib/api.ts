@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from 'react-oidc-context';
+import { following } from './restoring';
 
 // The portal-api (the launchpad registry) is published under /api/portal behind
 // the demo's path-routing. Override with VITE_PORTAL_API.
@@ -570,7 +571,10 @@ export function useMe(): (Me & { askAgain?: () => void }) | null {
     };
     api<Me | null | undefined>('/me')
       .then((m) => live && setMe(m || { ...nobody, askAgain }))
-      .catch(() => live && setMe(nobody));
+      // While a restore is followed (R.C15) portal-api is away: a sign-in
+      // renewed meanwhile asks again, and no answer takes nobody's place from
+      // the person who asked for the restore, whose page would leave.
+      .catch(() => live && setMe((known) => (known && following() ? known : nobody)));
     return () => {
       live = false;
     };

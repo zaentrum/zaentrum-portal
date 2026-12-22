@@ -18,6 +18,7 @@ import { BackupsPage } from './backups/BackupsPage';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
 import { isInvitePath } from './lib/people';
+import { keptWhileRestoring } from './lib/restoring';
 import { saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
@@ -40,8 +41,10 @@ export function App() {
 
   if (inviting) return <InvitePage />;
   // Where the sign-in the home page asked for after a 401 fails, the app
-  // stays: the home page says so itself, with try again (H.C15).
-  if (auth.error && !saidByThePage(auth)) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
+  // stays: the home page says so itself, with try again (H.C15). So it does
+  // while a restore is followed: the sign-in service is down with the platform
+  // (R.C15).
+  if (auth.error && !saidByThePage(auth) && !keptWhileRestoring(auth)) return <Splash message={`sign-in failed: ${auth.error.message}`} />;
   if (!auth.isAuthenticated) return <Splash message="signing you in…" />;
   return <AuthedApp />;
 }
