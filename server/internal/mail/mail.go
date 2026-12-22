@@ -190,13 +190,29 @@ func (s *Sender) Send(ctx context.Context, m Message) error {
 	ctx, cancel := context.WithTimeout(ctx, s.total)
 	defer cancel()
 	err := s.send(ctx, from, to, m)
-	// A server may quote what it was sent, the sign-in among it: the words
-	// that are shown hold no password.
 	var f *Failure
 	if errors.As(err, &f) && f.reply != nil {
-		f.Words = serverWords(f.reply, s.passwordForms()...)
+		f.Words = s.words(f)
 	}
 	return err
+}
+
+// shortPassword is the length from which a password is replaced where a
+// server's words hold it. A shorter one would turn harmless words into
+// “[password]”, and so tell what it is.
+const shortPassword = 8
+
+// words are what is shown, and logged, of the reply a server refused with: its
+// words, which hold no password — a server may quote what it was sent. Its
+// code alone where replacing is not enough: where the sign-in failed, and the
+// server may quote it cut, split or in capitals, and where the password is
+// short.
+func (s *Sender) words(f *Failure) string {
+	st := s.settings
+	if st.Username != "" && (f.signIn || utf8.RuneCountInString(st.Password) < shortPassword) {
+		return strconv.Itoa(f.reply.Code)
+	}
+	return serverWords(f.reply, s.passwordForms()...)
 }
 
 // passwordForms are the password as it is and as it goes to the server: in
@@ -397,10 +413,13 @@ type Failure struct {
 	Reason Reason
 	// Address is the address the server refused, for RecipientRefused.
 	Address string
-	// Words are the server's own, for Answered, the password taken out.
+	// Words are the server's own, for Answered, the password taken out; or
+	// the reply's code alone (Sender.words).
 	Words string
-	// reply is what the server said, for Send to make Words of.
-	reply *textproto.Error
+	// reply is what the server said, for Send to make Words of, and signIn
+	// that it said it to the sign-in.
+	reply  *textproto.Error
+	signIn bool
 }
 
 // Error names the reason and nothing else: no address, no words of the
@@ -486,7 +505,7 @@ func failed(ctx context.Context, at step, to string, err error) *Failure {
 		case at == stepRecipient && addressRefused(reply.Code):
 			return &Failure{Reason: RecipientRefused, Address: to}
 		}
-		return &Failure{Reason: Answered, Words: serverWords(reply), reply: reply}
+		return &Failure{Reason: Answered, Words: strconv.Itoa(reply.Code), reply: reply, signIn: at == stepAuth}
 	}
 	if at == stepTLS || at == stepStartTLS {
 		// A handshake that failed for another reason than the certificate:
