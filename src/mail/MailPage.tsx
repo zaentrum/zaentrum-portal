@@ -65,8 +65,9 @@ export function forgetOthersEdits(who: string | undefined) {
 }
 
 // A save ends on whatever page is open by then, which may not be the one that
-// sent it. sent is the form that went, base the settings saved now.
-type Landed = (sent: Form, base: Form, mail: boolean) => Promise<void>;
+// sent it, nor the same user's. who sent it, sent is the form that went, base
+// the settings saved now.
+type Landed = (who: string, sent: Form, base: Form, mail: boolean) => Promise<void>;
 const pages = new Set<Landed>();
 
 async function landed(who: string, sent: Form, base: Form, mail: boolean) {
@@ -76,7 +77,7 @@ async function landed(who: string, sent: Form, base: Form, mail: boolean) {
     const form = JSON.stringify(kept.form) === JSON.stringify({ ...sent, password: '' }) ? { ...sent, password: '' } : kept.form;
     keep(changed(base, form) ? { who, base, form } : null);
   }
-  await Promise.all([...pages].map((page) => page(sent, base, mail)));
+  await Promise.all([...pages].map((page) => page(who, sent, base, mail)));
 }
 
 // The saved settings and the form over them.
@@ -168,29 +169,33 @@ function Mail({ who }: { who: string }) {
 
   // What a save leaves on this page: the settings saved, the password field
   // empty, what was typed while the save was on its way still there — but the
-  // password that went with it — and the settings read again.
+  // password that went with it — and the settings read again. Of another
+  // user's save the page takes nothing: it drops the reads under way, which
+  // may tell of the settings from before, and reads again.
   useEffect(() => {
-    const take: Landed = async (sent, base, mail) => {
+    const take: Landed = async (by, sent, base, mail) => {
       writes.current++;
-      const form = { ...sent, password: '' };
-      setEdit(
-        (cur) =>
-          cur && {
-            base,
-            form:
-              cur.form === sent || JSON.stringify(cur.form) === JSON.stringify(form)
-                ? form
-                : { ...cur.form, password: cur.form.password === sent.password ? '' : cur.form.password },
-          },
-      );
-      setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
+      if (by === who) {
+        const form = { ...sent, password: '' };
+        setEdit(
+          (cur) =>
+            cur && {
+              base,
+              form:
+                cur.form === sent || JSON.stringify(cur.form) === JSON.stringify(form)
+                  ? form
+                  : { ...cur.form, password: cur.form.password === sent.password ? '' : cur.form.password },
+            },
+        );
+        setDoc((cur) => cur && (mail ? savedDoc(cur, sent) : cur));
+      }
       // While portal-api starts again it may not answer: the page asks until
       // it does.
       await load();
     };
     pages.add(take);
     return () => void pages.delete(take);
-  }, [load]);
+  }, [load, who]);
 
   // Ask again until mail is ready. While portal-api starts again it may not
   // answer: what the page shows stays.

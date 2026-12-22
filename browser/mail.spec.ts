@@ -727,6 +727,22 @@ test('R.C3 another user signs in without a reload: what was typed is gone', asyn
   expect(asked).toBe('');
 });
 
+test('R.C3 the first user’s save that ends on the next user’s page is read there, not taken as typed', async ({ page }) => {
+  const s = await server(page);
+  s.doc = { ...s.doc, ...SET_UP };
+  await page.goto('/?view=app&at=%2Fmail');
+  const put = await hold(page, null, 'PUT');
+  await field(page, 'name').fill('home');
+  await button(page, 'save').click();
+  await put.asked;
+  await signInAs(page, 'another-admin');
+  await expect(field(page, 'name')).toHaveValue('zaentrum');
+  await taken(page, put.release);
+  await expect(field(page, 'name')).toHaveValue('home');
+  await expect(page.getByText('unsaved changes', { exact: true })).toHaveCount(0);
+  await expect(button(page, 'save')).toBeDisabled();
+});
+
 // Whether the browser asks before the page is loaded anew.
 async function reloadAsks(page: Page) {
   let asked = false;
