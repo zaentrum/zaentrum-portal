@@ -71,3 +71,18 @@
     padding: 16px 8px;
   }
 }
+/* on a phone the card's room is the words': the shield stands above them and
+   the rows lose their insets, so that no word is broken at the largest text. */
+@media (max-width: 480px) {
+  .exp__privacy {
+    flex-direction: column;
+    padding: 8px 0;
+  }
+  .exp__privacy .nc-facts {
+    align-self: stretch;
+  }
+  .exp__row,
+  .exp__foot {
+    padding-inline: 0;
+  }
+}

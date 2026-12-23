@@ -8,6 +8,7 @@ export const debugWords = {
   removed: 'removed',
   redacted: 'redacted',
   masked: 'masked',
+  scrubbed: 'scrubbed',
   readOnly: 'read only',
   kafka: 'kafka',
   containers: 'containers',

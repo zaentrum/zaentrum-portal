@@ -114,6 +114,7 @@ export function ExportConsole() {
           <ShieldCheck size={18} />
           <Facts
             items={[
+              { name: words.secrets, value: words.scrubbed },
               { name: words.removed, value: words.removedList },
               { name: words.storage, value: words.keyNames },
             ]}

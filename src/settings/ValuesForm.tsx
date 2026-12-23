@@ -97,15 +97,21 @@ function FieldView({ field, values, secretKeys, disabled, onValues, onSecret, on
       )}
     </span>
   );
-  const hint = [
+  // Each thing said of the field on a line of its own.
+  const said = [
     field.description,
     field.control !== 'secret' && !field.generate ? placeholder(field) : '',
     field.writeOnly && field.control !== 'secret'
       ? 'the chart marks it secret, but only text can be kept in a Secret: it is stored with the plain values'
       : '',
-  ]
-    .filter(Boolean)
-    .join(' — ');
+  ].filter(Boolean);
+  const hint = said.length
+    ? said.map((line) => (
+        <span key={line} className="set__hint-line">
+          {line}
+        </span>
+      ))
+    : undefined;
 
   const commitText = (text: string) => {
     const r = fromInput(field, text);

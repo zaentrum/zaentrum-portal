@@ -45,6 +45,18 @@
   display: flex;
   gap: var(--s-1, 4px);
   flex-wrap: wrap;
+  max-width: 100%;
+}
+/* a topic's and a consumer's name are shown whole, over lines where the table
+   is narrow: its cells don't wrap by themselves. */
+.kaf__topic,
+.kaf__consumers,
+.kaf__consumers .nc-badge {
+  white-space: normal;
+}
+.kaf__consumers .nc-badge {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* ── event tail controls ── */
 .kaf__bar {

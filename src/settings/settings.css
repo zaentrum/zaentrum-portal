@@ -225,6 +225,9 @@
 /* a values path is a code and keeps its case. The design system shows a field's
    label as it is written; the stylesheet of an older version, which a hosted
    console can bring into the page, lowercases it. */
+.set__hint-line {
+  display: block;
+}
 .set__path {
   text-transform: none;
   font-size: 11px;
