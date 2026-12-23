@@ -1250,7 +1250,9 @@ func TestChartRoutesAreAdminOnly(t *testing.T) {
 	if routes < 9 {
 		t.Errorf("walked %d addon routes", routes)
 	}
-	closed, _ := auth.NewJWTVerifier(context.Background(), "http://127.0.0.1:1/realms/none", "", "zaentrum-admin", false, false)
+	// The verifier keeps fetching the realm's keys until its context ends: the
+	// test's, so that nothing of it logs into a later test.
+	closed, _ := auth.NewJWTVerifier(t.Context(), "http://127.0.0.1:1/realms/none", "", "zaentrum-admin", false, false)
 	r2 := chi.NewRouter()
 	a.Register(r2, auth.NewMiddleware(closed, auth.Policy{AdminRole: "zaentrum-admin", AddonRole: "zaentrum-addon"}))
 	for _, c := range []struct{ m, p string }{

@@ -1358,6 +1358,13 @@ test('P.C3 at the largest text and right to left nothing runs sideways', async (
 // ─── answers that come late ─────────────────────────────────────────────────
 
 const home = (page: Page) => page.getByRole('link', { name: 'zaentrum, home' });
+// Out to the home page and back, each step once the page before it stands.
+const homeAndBack = async (page: Page) => {
+  await home(page).click();
+  await expect(h1(page)).toHaveText('apps');
+  await go(page, -1);
+  await expect(h1(page)).not.toHaveText('apps');
+};
 
 // Holds the requests of one method to one address until release() is called.
 // release waits until the answers are in.
@@ -1458,8 +1465,7 @@ test('P.C3 an answer that comes after its page was left leads nowhere, and a new
 
   // Out of the console altogether.
   await page.goto(console_);
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   await page.unroute('**/api/portal/people');
   release = await holdAt(page, 'POST', '**/api/portal/people');
   await sendNewPerson(page, 'Ole', 'ole');
@@ -1476,8 +1482,7 @@ test('P.C3 an answer that comes after its page was left leads nowhere, and a new
 test('P.C3 the words for a link that could not be made wait there too, and so does a new link that came late', async ({ page, request, mock }) => {
   await add(request, mock, 'fina', 'Fina');
   await page.goto(console_);
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   let release = await holdAt(page, 'POST', '**/api/portal/people', (body) => ({ ...body, invite: null }));
   await sendNewPerson(page, 'Nora', 'nora');
   await go(page, 1);
@@ -1532,8 +1537,7 @@ test('P.C3 a link that waited for a person who is deleted waits no more', async 
   await add(request, mock, 'gus', 'Gus');
   await page.goto(console_);
   await openRow(page, 'Gus');
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   const linkIn = await holdAt(page, 'POST', '**/api/portal/people/*/invite');
   const deleted = await holdAt(page, 'DELETE', '**/api/portal/people/*');
   await button(page, 'new invite link').click();
@@ -1574,8 +1578,7 @@ test('P.C3 a link that waited for a person another admin deleted waits no more',
 // once it is read again, and may change before that.
 test('P.C3 a link that waits for a person just added stays, though the list has them not yet', async ({ page }) => {
   await page.goto(console_);
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   const added = await holdAt(page, 'POST', '**/api/portal/people');
   await sendNewPerson(page, 'Nora', 'nora');
   await go(page, 1);
@@ -1622,8 +1625,7 @@ test('P.C3 a link that waits stays while the list is unavailable', async ({ page
   expect(await reloadAsks(page), 'still waiting').toBe(true);
 
   await page.unroute('**/api/portal/people');
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   await openRow(page, 'Gus');
   await expect(dialog(page).getByRole('textbox', { name: 'invite link for Gus' })).toBeVisible();
 });
@@ -1637,8 +1639,7 @@ test('P.C3 another user signs in without a reload: what was typed is let go, and
   await openRow(page, 'Ada');
   await nameOf(page).fill('Ada King');
   await views(page).click();
-  await home(page).click();
-  await go(page, -1);
+  await homeAndBack(page);
   const release = await holdAt(page, 'POST', '**/api/portal/people');
   await sendNewPerson(page, 'Nora', 'nora');
   await go(page, 1);
