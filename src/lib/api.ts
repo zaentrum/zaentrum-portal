@@ -139,7 +139,8 @@ export interface Instance {
   readyReplicas: number;
   updatedReplicas: number;
   availableReplicas: number;
-  restarts: number;
+  // null when the pods can't be listed.
+  restarts: number | null;
   phase: string; // ready|progressing|degraded|stopped
   protected: boolean;
   // adminStack: the console runs on it, so the platform keeps at least one
@@ -218,6 +219,8 @@ export interface OperatorVerification {
   condition?: { status: string; reason: string; lastTransitionTime: string };
   // A request no run has answered yet; absent when none is waiting.
   pendingRequest?: string;
+  // When it was asked for (RFC 3339); absent where the portal did not ask.
+  pendingSince?: string;
   // Why the record could not be read, when it could not.
   note?: string;
 }

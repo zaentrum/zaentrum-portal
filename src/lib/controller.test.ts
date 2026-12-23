@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  controllerPath,
+  controllerInstalled,
+  controllerPlaces,
   controllerUpdate,
   controllerUpdateLabel,
   controllerVersion,
@@ -13,18 +14,28 @@ import {
 } from './controller.ts';
 import type { OperatorController } from './api.ts';
 
-// Each source names a DIFFERENT place to update it. Getting this wrong is
-// worse than saying nothing: it sends an administrator to a subscription that
-// does not exist, or to a manifest that is not what installed this cluster.
-test('every install source names where the controller came from and where it is updated', () => {
-  assert.deepEqual(controllerPath('olm'), { installed: 'OLM subscription', path: 'the OLM subscription' });
-  assert.deepEqual(controllerPath('manifest'), { installed: 'install manifest', path: 'the install manifest' });
-  assert.deepEqual(controllerPath('appliance'), { installed: 'appliance', path: 'the appliance' });
+// How it was installed says where it is updated. Where the operator did not
+// say, the card lists where to look, one row for each way.
+test('every install source names how the controller was installed', () => {
+  assert.deepEqual(controllerInstalled('olm'), { installed: 'OLM subscription', known: true });
+  assert.deepEqual(controllerInstalled('manifest'), { installed: 'install manifest', known: true });
+  assert.deepEqual(controllerInstalled('appliance'), { installed: 'appliance', known: true });
   for (const source of ['unknown', '', undefined]) {
-    assert.deepEqual(controllerPath(source), { installed: 'not reported', path: '' });
+    assert.deepEqual(controllerInstalled(source), { installed: 'not reported', known: false });
   }
   // A source this build has not heard of is still the truth about the install.
-  assert.deepEqual(controllerPath('helm'), { installed: 'helm', path: 'helm' });
+  assert.deepEqual(controllerInstalled('helm'), { installed: 'helm', known: true });
+});
+
+test('there is a place to look for each way of installing it', () => {
+  assert.deepEqual(
+    controllerPlaces.map((p) => [p.name, p.value]),
+    [
+      ['OLM install', 'its subscription'],
+      ['manifest install', 'the pinned install manifest'],
+      ['appliance', 'the appliance’s own update'],
+    ],
+  );
 });
 
 test('the card says the platform does not update it, as a value', () => {

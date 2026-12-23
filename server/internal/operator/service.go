@@ -78,8 +78,8 @@ type Instance struct {
 	ReadyReplicas     int    `json:"readyReplicas"`
 	UpdatedReplicas   int    `json:"updatedReplicas"`
 	AvailableReplicas int    `json:"availableReplicas"`
-	Restarts          int    `json:"restarts"`
-	Phase             string `json:"phase"` // ready|progressing|degraded|stopped
+	Restarts          *int   `json:"restarts"` // null where the pods can't be listed
+	Phase             string `json:"phase"`    // ready|progressing|degraded|stopped
 	Protected         bool   `json:"protected"`
 	// AdminStack: the admin console runs on this workload, so the console
 	// keeps at least one replica of it (PORTAL_ADMIN_STACK).
@@ -240,14 +240,19 @@ func (s *Service) Instances(ctx context.Context) ([]Instance, error) {
 		return nil, err
 	}
 	pods, err := s.k8s.ListPods(ctx, "")
-	if err != nil {
+	counted := err == nil
+	if !counted {
 		// Pods are best-effort (restart counts); don't fail the whole list.
 		pods = nil
 	}
 
 	out := make([]Instance, 0, len(deploys))
 	for _, d := range deploys {
-		restarts := sumRestartsForDeployment(pods, d)
+		var restarts *int
+		if counted {
+			n := sumRestartsForDeployment(pods, d)
+			restarts = &n
+		}
 		img, pull := primaryContainer(d)
 		desired := int(deref(d.Spec.Replicas))
 		addon, component := addonLabels(d)

@@ -16,14 +16,6 @@ export const SOURCE_MANIFEST = 'manifest';
 export const SOURCE_APPLIANCE = 'appliance';
 export const SOURCE_UNKNOWN = 'unknown';
 
-export interface ControllerPath {
-  // installed: how it got here, for the "installed by" fact.
-  installed: string;
-  // path: where it is updated, '' where the operator did not say how it got
-  // here. Never something the portal could carry out.
-  path: string;
-}
-
 // The card's names and values.
 export const controllerWords = {
   title: 'operator controller',
@@ -31,30 +23,33 @@ export const controllerWords = {
   installedBy: 'installed by',
   updated: 'outside the platform',
   updatedName: 'updated',
-  updateIn: 'update in',
   image: 'image',
   observed: 'observed',
   controller: 'controller',
   notReported: 'not reported',
 } as const;
 
-// controllerPath maps an install source onto the place an administrator has
-// to go. The sources differ in exactly that, which is why the operator
-// reports the source at all.
-export function controllerPath(source: string | undefined): ControllerPath {
-  switch ((source ?? '').trim()) {
-    case SOURCE_OLM:
-      return { installed: 'OLM subscription', path: 'the OLM subscription' };
-    case SOURCE_MANIFEST:
-      return { installed: 'install manifest', path: 'the install manifest' };
-    case SOURCE_APPLIANCE:
-      return { installed: 'appliance', path: 'the appliance' };
-    case '':
-    case SOURCE_UNKNOWN:
-      return { installed: controllerWords.notReported, path: '' };
-    default:
-      return { installed: source as string, path: source as string };
-  }
+// Where to look when the operator does not say how it was installed: one row
+// for each way of installing it.
+export const controllerPlaces = [
+  { name: 'OLM install', value: 'its subscription' },
+  { name: 'manifest install', value: 'the pinned install manifest' },
+  { name: 'appliance', value: 'the appliance’s own update' },
+] as const;
+
+const SOURCES: Record<string, string> = {
+  [SOURCE_OLM]: 'OLM subscription',
+  [SOURCE_MANIFEST]: 'install manifest',
+  [SOURCE_APPLIANCE]: 'appliance',
+};
+
+// controllerInstalled says how the controller was installed, which is what
+// tells an administrator where to update it. known is false where the
+// operator did not say; a source this build has not heard of is its own name.
+export function controllerInstalled(source: string | undefined): { installed: string; known: boolean } {
+  const s = (source ?? '').trim();
+  if (!s || s === SOURCE_UNKNOWN) return { installed: controllerWords.notReported, known: false };
+  return { installed: SOURCES[s] ?? s, known: true };
 }
 
 // controllerVersion names the build in one word: what the operator reported,

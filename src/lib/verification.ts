@@ -49,6 +49,26 @@ export function verificationBusy(v: OperatorVerification | undefined): boolean {
   return !!v && (!!v.pendingRequest || v.result === RESULT_RUNNING);
 }
 
+// NOT_STARTED_AFTER_MS: how long a request may wait, with no run in progress,
+// before the console says that none started.
+export const NOT_STARTED_AFTER_MS = 10 * 60_000;
+
+export const WAITING_REQUESTED = 'requested';
+export const WAITING_QUEUED = 'queued';
+export const WAITING_NOT_STARTED = 'not started';
+
+// verificationWaiting says where a request stands that no run has answered:
+// queued behind the run in progress, requested, or not started — where the
+// operator reports nothing of verification, as one older than it does, or
+// where nothing has started for ten minutes. '' when none waits.
+export function verificationWaiting(v: OperatorVerification | undefined, now: number): string {
+  if (!v?.enabled || !v.pendingRequest) return '';
+  if (v.result === RESULT_RUNNING) return WAITING_QUEUED;
+  if (!v.result && !v.condition) return WAITING_NOT_STARTED;
+  const asked = Date.parse(v.pendingSince ?? '');
+  return now - asked >= NOT_STARTED_AFTER_MS ? WAITING_NOT_STARTED : WAITING_REQUESTED;
+}
+
 // isAnswered: the run that answers request has ended. It is the run carrying
 // the request's own token — not whichever run happens to be newest.
 export function isAnswered(v: OperatorVerification | undefined, request: string): boolean {

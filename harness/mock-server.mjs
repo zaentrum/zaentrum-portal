@@ -142,6 +142,9 @@ const seedVerification = (mode) => {
     case 'passed': return { record: update('Passed', 3), annotation: '', ends: 'Passed' };
     case 'running': return { record: running('update', ''), annotation: '', ends: 'Passed' };
     case 'requested': return { record: update('Passed', 50), annotation: 'harness-seed', ends: 'Passed' };
+    // A request an older operator never starts.
+    case 'stalled': return { record: update('Passed', 50), annotation: 'harness-seed', ends: 'Passed', ignores: true,
+      requestedAt: Date.now() - 25 * 60_000 };
     case 'never': return { record: null, annotation: '', ends: 'Passed' };
     case 'off': return { record: update('Passed', 3 * 24 * 60), annotation: '', ends: 'Passed', off: true };
     case 'unreadable': return { record: null, annotation: '', ends: 'Passed', unreadable: true };
@@ -161,7 +164,7 @@ const verifyState = (mode) => {
     v.record = ended(v.ends, { ...v.record, finishedAt: new Date().toISOString() });
   }
   const waiting = v.annotation && v.annotation !== v.record?.request;
-  if (waiting && !v.off && v.record?.result !== 'Running' && now - v.requestedAt >= VERIFY_WAIT_MS) {
+  if (waiting && !v.off && !v.ignores && v.record?.result !== 'Running' && now - v.requestedAt >= VERIFY_WAIT_MS) {
     v.record = running('request', v.annotation);
   }
   return v;
@@ -183,7 +186,10 @@ const verificationView = (mode) => {
         reason: result === 'Passed' ? 'ChecksPassed' : 'ChecksFailed', lastTransitionTime: v.record.finishedAt };
     }
   }
-  if (v.annotation && v.annotation !== v.record?.request) out.pendingRequest = v.annotation;
+  if (v.annotation && v.annotation !== v.record?.request) {
+    out.pendingRequest = v.annotation;
+    out.pendingSince = new Date(v.requestedAt).toISOString();
+  }
   return out;
 };
 

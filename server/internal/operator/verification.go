@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/k8s"
 )
@@ -26,6 +27,10 @@ const (
 	// — is a request waiting, and the operator starts a run for it once the
 	// run in progress, if there is one, ends.
 	AnnotationVerifyRequest = "zaentrum.io/verify-request"
+	// AnnotationVerifyRequested keeps when a request was made, as
+	// "<token> <RFC 3339>". The operator does not read it: it lets a reader say
+	// how long a request has waited.
+	AnnotationVerifyRequested = "zaentrum.io/verify-requested-at"
 	// ConditionVerified is the condition the operator keeps beside the record.
 	ConditionVerified = "Verified"
 )
@@ -75,6 +80,9 @@ type Verification struct {
 	// value, when it is not the request the record carries. Omitted when no
 	// request is waiting.
 	PendingRequest string `json:"pendingRequest,omitempty"`
+	// PendingSince is when the waiting request was made, RFC 3339. Omitted when
+	// none waits, or when whoever made it kept no time.
+	PendingSince string `json:"pendingSince,omitempty"`
 	// Note says why the record could not be read, when it could not.
 	Note string `json:"note,omitempty"`
 }
@@ -167,7 +175,18 @@ func verificationOf(it zaentrumCR) *Verification {
 		v.Result, v.VerificationRun = &result, &run
 	}
 	v.PendingRequest = pendingRequest(it.Metadata.Annotations, v.answered())
+	v.PendingSince = requestedAt(it.Metadata.Annotations, v.PendingRequest)
 	return v
+}
+
+// requestedAt is when the request with token was made, "" when none waits or
+// the time kept is of another request.
+func requestedAt(annotations map[string]string, token string) string {
+	of, at, ok := strings.Cut(annotations[AnnotationVerifyRequested], " ")
+	if !ok || token == "" || of != token {
+		return ""
+	}
+	return at
 }
 
 // answered is the request the recorded run answers, "" when there is none.
@@ -232,7 +251,10 @@ func (s *Service) RequestVerification(ctx context.Context) (VerifyRequest, error
 			return VerifyRequest{Request: v.PendingRequest, Joined: true}, nil
 		}
 		token := s.token()
-		md := map[string]any{"annotations": map[string]string{AnnotationVerifyRequest: token}}
+		md := map[string]any{"annotations": map[string]string{
+			AnnotationVerifyRequest:   token,
+			AnnotationVerifyRequested: token + " " + s.now().UTC().Format(time.RFC3339),
+		}}
 		if cr.Metadata.ResourceVersion != "" {
 			md["resourceVersion"] = cr.Metadata.ResourceVersion
 		}

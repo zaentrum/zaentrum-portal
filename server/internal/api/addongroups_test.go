@@ -339,7 +339,7 @@ func TestComponentViews(t *testing.T) {
 		{Name: "worker", Workload: "example-worker", Role: "optional"},
 	}
 	live := map[string]operator.Instance{
-		"example": {Name: "example", Phase: "degraded", ReadyReplicas: 0, DesiredReplicas: 1, Restarts: 4, Reason: "CrashLoopBackOff"},
+		"example": {Name: "example", Phase: "degraded", ReadyReplicas: 0, DesiredReplicas: 1, Restarts: ptr(4), Reason: "CrashLoopBackOff"},
 	}
 	got := componentViews(cs, map[string][]string{"worker": {"example.item.done"}}, live, true)
 	if got[0].Phase == nil || *got[0].Phase != "degraded" || *got[0].Ready != 0 || *got[0].Desired != 1 ||

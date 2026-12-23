@@ -869,7 +869,7 @@ func componentViews(cs []model.AddonComponent, topics map[string][]string, live 
 			v.Phase = ptr(phaseUnknown)
 		case ok:
 			v.Phase, v.Reason = ptr(in.Phase), ptr(in.Reason)
-			v.Ready, v.Desired, v.Restarts = ptr(in.ReadyReplicas), ptr(in.DesiredReplicas), ptr(in.Restarts)
+			v.Ready, v.Desired, v.Restarts = ptr(in.ReadyReplicas), ptr(in.DesiredReplicas), in.Restarts
 		}
 		out = append(out, v)
 	}

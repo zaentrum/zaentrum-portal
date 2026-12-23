@@ -132,6 +132,10 @@
 .op__group .op__mono {
   overflow-wrap: anywhere;
 }
+/* one set of widths for every group, so that their columns line up. */
+.op__group table {
+  table-layout: fixed;
+}
 .op__details > summary {
   cursor: pointer;
   font-size: 0.75rem;

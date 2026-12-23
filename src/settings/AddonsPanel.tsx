@@ -753,7 +753,7 @@ function ComponentTable({ components }: { components: AddonComponent[] }) {
       importance: 'low',
       cell: (c) => (c.ready === null || c.desired === null ? null : `${c.ready}/${c.desired}`),
     },
-    { id: 'restarts', header: 'restarts', align: 'right', importance: 'low', cell: (c) => c.restarts },
+    { id: 'restarts', header: 'restarts', align: 'right', importance: 'low', cell: (c) => c.restarts ?? '—' },
     { id: 'summary', header: 'does', importance: 'low', cell: (c) => c.summary && <Text variant="dim">{c.summary}</Text> },
   ];
   return (

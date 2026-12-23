@@ -18,6 +18,7 @@ import {
   verificationDetails,
   verificationOrigin,
   verificationTone,
+  verificationWaiting,
 } from './verification.ts';
 import type { OperatorVerification } from './api.ts';
 
@@ -138,6 +139,30 @@ test("the details are the server's own words and the condition, and no sentence 
     verificationDetails({ ...failed, condition }),
     '2 of 14 checks failed\nVerified False (ChecksFailed) since 2026-10-03T08:01:30Z',
   );
+});
+
+test('a run that waits says nothing of the run before', () => {
+  assert.equal(verificationDetails({ ...failed, pendingRequest: 'tok-2' }), '');
+  // Why the record could not be read is not of a run, and stays.
+  assert.equal(verificationDetails({ ...failed, pendingRequest: 'tok-2', note: 'the record cannot be read' }), 'the record cannot be read');
+});
+
+test('a waiting request is queued, requested, or not started', () => {
+  const asked = '2026-10-03T10:00:00Z';
+  const at = (minutes: number) => Date.parse(asked) + minutes * 60_000;
+  const waiting = { ...failed, pendingRequest: 'tok-2', pendingSince: asked };
+  assert.equal(verificationWaiting(failed, at(1)), '');
+  assert.equal(verificationWaiting(undefined, at(1)), '');
+  assert.equal(verificationWaiting({ ...waiting, enabled: false }, at(60)), '');
+  assert.equal(verificationWaiting({ ...waiting, result: RESULT_RUNNING }, at(60)), 'queued');
+  assert.equal(verificationWaiting(waiting, at(9)), 'requested');
+  assert.equal(verificationWaiting(waiting, at(10)), 'not started');
+  // No time kept for the request: nothing says it has waited long.
+  assert.equal(verificationWaiting({ ...failed, pendingRequest: 'tok-2' }, at(60)), 'requested');
+  // An operator that reports nothing of verification starts none.
+  assert.equal(verificationWaiting({ ...never, pendingRequest: 'tok-2', pendingSince: asked }, at(0)), 'not started');
+  const condition = { status: 'Unknown', reason: 'NeverRun', lastTransitionTime: asked };
+  assert.equal(verificationWaiting({ ...never, condition, pendingRequest: 'tok-2', pendingSince: asked }, at(1)), 'requested');
 });
 
 test('the toolbar says how a requested run ended, without the server’s words', () => {

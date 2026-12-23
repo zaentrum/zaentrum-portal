@@ -23,7 +23,7 @@ import {
   type OperatorVerification,
   type VerifyRequest,
 } from '../lib/api';
-import { containersState, hasComponentGroups, phaseTone } from '../lib/addons';
+import { containersCount, containersState, hasComponentGroups, phaseTone } from '../lib/addons';
 import { operatorWords as words } from '../lib/operatorWords';
 import {
   applyUpdateBody,
@@ -37,7 +37,8 @@ import {
 } from '../lib/confirm';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
-  controllerPath,
+  controllerInstalled,
+  controllerPlaces,
   controllerUpdateLabel,
   controllerVersion,
   controllerWords,
@@ -45,6 +46,7 @@ import {
 } from '../lib/controller';
 import {
   RESULT_RUNNING,
+  WAITING_NOT_STARTED,
   isAnswered,
   since,
   verificationAttention,
@@ -55,6 +57,7 @@ import {
   verificationLabel,
   verificationOrigin,
   verificationTone,
+  verificationWaiting,
 } from '../lib/verification';
 import './operator.css';
 
@@ -124,12 +127,18 @@ function addonGroupFacts(addon: InstalledAddon): Fact[] {
   const fact = (name: string, value: string) => ({ id: name, name, value });
   const state = containersState(addon.components);
   const runs = addon.chart?.lastApplied?.version;
+  const requested = addon.chart?.version;
   return [
     fact(words.addon, addon.key),
     ...(addon.version ? [fact(words.version, addon.version)] : []),
     ...(state.status ? [fact(words.status, state.status)] : []),
+    ...(state.declared ? [fact(words.runningContainers, containersCount(addon.components))] : []),
     ...(addon.chart
-      ? [fact(words.chart, addon.chart.ref), ...(runs ? [fact(words.chartVersion, runs)] : [])]
+      ? [
+          fact(words.chart, addon.chart.ref),
+          ...(requested ? [fact(words.requestedChartVersion, requested)] : []),
+          ...(runs ? [fact(words.runningChartVersion, runs)] : []),
+        ]
       : [fact(words.runsFrom, words.ownChannel)]),
   ];
 }
@@ -300,8 +309,11 @@ export function OperatorConsole() {
   // labels for addons); installed addons claim the workloads they declare.
   const grouped = groupInstances(state?.instances ?? [], addons);
 
+  // Every group's table has the same columns at the same widths, so that they
+  // line up one under the other.
   const service: DataTableColumn<Row> = {
     id: 'name',
+    width: '18%',
     header: words.service,
     cell: (i) => (
       <span className="op__svc">
@@ -317,19 +329,21 @@ export function OperatorConsole() {
   // What an addon calls a workload, in the addons' tables alone: the
   // platform's workloads have no component.
   const component: DataTableColumn<Row>[] = [
-    { id: 'component', header: words.component, cell: (i) => i.componentName, importance: 'medium' },
-    { id: 'role', header: words.role, cell: (i) => i.role, importance: 'medium' },
+    { id: 'component', width: '12%', header: words.component, cell: (i) => i.componentName, importance: 'medium' },
+    { id: 'role', width: '9%', header: words.role, cell: (i) => i.role, importance: 'medium' },
   ];
   const columns: DataTableColumn<Row>[] = [
     service,
     {
       id: 'image',
+      width: '21%',
       header: words.image,
       importance: 'low',
       cell: (i) => (i.placeholder ? null : <span className="op__mono op__wrap">{shortImage(i.image)}</span>),
     },
     {
       id: 'replicas',
+      width: '11%',
       header: words.replicas,
       importance: 'medium',
       cell: (i) =>
@@ -370,6 +384,7 @@ export function OperatorConsole() {
     },
     {
       id: 'status',
+      width: '13%',
       header: words.status,
       importance: 'medium',
       // The reason sits next to the phase, not in its own column: "degraded"
@@ -388,13 +403,15 @@ export function OperatorConsole() {
     },
     {
       id: 'restarts',
+      width: '7%',
       header: words.restarts,
       align: 'right',
       importance: 'low',
-      cell: (i) => (i.placeholder ? null : i.restarts),
+      cell: (i) => (i.placeholder ? null : (i.restarts ?? '—')),
     },
     {
       id: 'action',
+      width: '9%',
       header: '',
       align: 'right',
       importance: 'medium',
@@ -416,6 +433,9 @@ export function OperatorConsole() {
         ),
     },
   ];
+
+  // With addons on the page, every table has their two columns.
+  const all = grouped.addons?.length ? [service, ...component, ...columns.slice(1)] : columns;
 
   return (
     <div className="op">
@@ -463,15 +483,20 @@ export function OperatorConsole() {
             <Field label={words.mode}>
               <span className="op__mono">{op.present ? words.modeOperator : words.modeDirect}</span>
             </Field>
+            {!op.present && (
+              <Field label={words.changes}>
+                <span className="op__mono">{words.changesDirect}</span>
+              </Field>
+            )}
             {op.present && (
               <>
-              <Field label="version">
+              <Field label={words.version}>
                 <span className="op__mono">{op.currentVersion || op.version || 'latest'}</span>
               </Field>
-              <Field label="phase">
+              <Field label={words.phase}>
                 <Badge tone={phaseTone((op.phase || '').toLowerCase())} dot>{op.phase || '—'}</Badge>
               </Field>
-              <Field label="channel">
+              <Field label={words.channel}>
                 {/* Controlled by what the operator reports: it changes only
                     once the dialog is confirmed and the next read says so. */}
                 <Select
@@ -484,7 +509,7 @@ export function OperatorConsole() {
                   options={[{ label: 'stable', value: 'stable' }, { label: 'edge', value: 'edge' }]}
                 />
               </Field>
-              <Field label="updates">
+              <Field label={words.updates}>
                 <Select
                   value={op.updateMode || 'manual'}
                   disabled={busy === 'operator'}
@@ -506,6 +531,7 @@ export function OperatorConsole() {
       {op?.present && state?.available && verification && (
         <VerificationCard
           v={verification}
+          operatorVersion={hasController(op.controller) ? controllerVersion(op.controller) : controllerWords.notReported}
           requesting={busy === 'verification' || !!following}
           onVerify={verifyNow}
         />
@@ -530,7 +556,7 @@ export function OperatorConsole() {
             <InstanceGroup
               title={words.services}
               rows={grouped.platform}
-              columns={columns}
+              columns={all}
             />
             {grouped.addons?.map(({ addon, rows }) => (
               <InstanceGroup
@@ -538,20 +564,22 @@ export function OperatorConsole() {
                 title={addon.title || addon.key}
                 facts={addonGroupFacts(addon)}
                 rows={rows}
-                columns={[service, ...component, ...columns.slice(1)]}
+                columns={all}
                 emptyText={words.noContainers}
               />
             ))}
             <InstanceGroup
               title={grouped.addons === null ? words.addons : words.undeclared}
+              meaning={grouped.addons === null ? undefined : words.undeclaredMeans}
               rows={grouped.undeclared}
-              columns={columns}
+              columns={all}
               emptyText={grouped.addons === null || grouped.addons.length === 0 ? words.noAddons : ''}
             />
             <InstanceGroup
               title={words.unclaimed}
+              meaning={words.unclaimedMeans}
               rows={grouped.unclaimed}
-              columns={columns}
+              columns={all}
               emptyText=""
             />
           </>
@@ -571,47 +599,85 @@ export function OperatorConsole() {
 // button at all, since the run it would ask for never comes.
 function VerificationCard({
   v,
+  operatorVersion,
   requesting,
   onVerify,
 }: {
   v: OperatorVerification;
+  operatorVersion: string;
   requesting: boolean;
   onVerify: () => void;
 }) {
   const now = Date.now();
   const running = v.result === RESULT_RUNNING;
-  const busy = requesting || verificationBusy(v);
+  const waiting = verificationWaiting(v, now);
+  // A request nothing started is no work in progress: nothing spins for it.
+  const stalled = waiting === WAITING_NOT_STARTED;
+  const busy = !stalled && (requesting || verificationBusy(v));
   const when = running || !v.finishedAt ? v.startedAt : v.finishedAt;
   const attention = verificationAttention(v);
   const details = verificationDetails(v);
+  // Switched off, nothing runs: no result of an earlier run stands beside that.
+  if (!v.enabled) {
+    return (
+      <Card header={<span className="op__card-title">{words.verification}</span>}>
+        <div className="op__grid">
+          <Field label={words.result}>
+            <span className="op__status">
+              <Badge tone="neutral">{words.off}</Badge>
+            </span>
+          </Field>
+          <Field label={words.setting}>
+            <span className="op__mono">{words.settingOff}</span>
+          </Field>
+        </div>
+        {v.note && <Details text={v.note} />}
+      </Card>
+    );
+  }
   return (
     <Card
-      header={<span className="op__card-title">verification</span>}
+      header={<span className="op__card-title">{words.verification}</span>}
       headerAside={
-        v.enabled ? (
-          <Button
-            size="sm"
-            leading={<ShieldCheck size={14} />}
-            loading={busy}
-            onClick={onVerify}
-            title={busy ? (running ? 'a run is in progress' : 'a run is requested') : 'run the platform checks now'}
-          >
-            verify now
-          </Button>
-        ) : (
-          <Badge tone="neutral">off</Badge>
-        )
+        <Button
+          size="sm"
+          leading={<ShieldCheck size={14} />}
+          loading={busy}
+          disabled={stalled}
+          onClick={onVerify}
+          title={busy || stalled ? (running ? 'a run is in progress' : 'a run is requested') : 'run the platform checks now'}
+        >
+          verify now
+        </Button>
       }
     >
       <div className="op__grid">
-        <Field label="result">
+        <Field label={words.result}>
           <span className="op__status">
             <Badge tone={verificationTone(v.result)} dot>
               {verificationLabel(v)}
             </Badge>
-            {v.pendingRequest && <Text variant="dim">requested</Text>}
           </span>
         </Field>
+        {waiting && (
+          <>
+            <Field label={words.nextRun}>
+              <span className="op__mono">{waiting}</span>
+            </Field>
+            {v.pendingSince && (
+              <Field label={words.requested}>
+                <Text variant="dim" title={v.pendingSince}>
+                  {since(v.pendingSince, now) || '—'}
+                </Text>
+              </Field>
+            )}
+            {stalled && (
+              <Field label={words.operatorVersion}>
+                <span className="op__mono">{operatorVersion}</span>
+              </Field>
+            )}
+          </>
+        )}
         {v.result && (
           <>
             {verificationCounts(v).map((count) => (
@@ -619,7 +685,7 @@ function VerificationCard({
                 <span className="op__mono">{count.value}</span>
               </Field>
             ))}
-            <Field label={running || !v.finishedAt ? 'started' : 'finished'}>
+            <Field label={running || !v.finishedAt ? words.started : words.finished}>
               <Text variant="dim" title={when}>
                 {since(when, now) || '—'}
               </Text>
@@ -630,7 +696,7 @@ function VerificationCard({
               </Field>
             ))}
             {v.job && (
-              <Field label="job">
+              <Field label={words.job}>
                 <span className="op__mono op__wrap">{v.job}</span>
               </Field>
             )}
@@ -666,20 +732,21 @@ function VerificationCard({
 // says so rather than rendering a row of dashes.
 function ControllerCard({ controller }: { controller?: OperatorController }) {
   const label = controllerUpdateLabel(controller);
-  const { installed, path } = controllerPath(controller?.source);
+  const { installed, known } = controllerInstalled(controller?.source);
   const w = controllerWords;
   const fact = (name: string, value: ReactNode) => ({ id: name, name, value });
   const mono = (value: string) => <span className="op__mono op__wrap">{value}</span>;
+  const places = controllerPlaces.map((p) => fact(p.name, p.value));
   const facts = hasController(controller)
     ? [
         fact(w.version, mono(controllerVersion(controller))),
         fact(w.installedBy, installed),
         fact(w.updatedName, w.updated),
-        ...(path ? [fact(w.updateIn, path)] : []),
+        ...(known ? [] : places),
         ...(controller?.image ? [fact(w.image, mono(controller.image))] : []),
         ...(controller?.observedAt ? [fact(w.observed, controller.observedAt)] : []),
       ]
-    : [fact(w.controller, w.notReported), fact(w.updatedName, w.updated)];
+    : [fact(w.controller, w.notReported), fact(w.updatedName, w.updated), ...places];
   return (
     <Card
       header={<span className="op__card-title">{w.title}</span>}
@@ -706,12 +773,14 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 // whereas an empty unclaimed list is just tidy.
 function InstanceGroup({
   title,
+  meaning,
   facts,
   rows,
   columns,
   emptyText,
 }: {
   title: string;
+  meaning?: string;
   facts?: Fact[];
   rows: Row[];
   columns: DataTableColumn<Row>[];
@@ -720,10 +789,20 @@ function InstanceGroup({
   if (rows.length === 0 && !emptyText) return null;
   return (
     <section className="op__group">
-      <Heading level={2}>{title}</Heading>
+      <Heading level={2} title={meaning}>
+        {title}
+      </Heading>
       {facts && <Facts items={facts} />}
       {rows.length > 0 ? (
-        <DataTable aria-label={title} columns={columns} rows={rows} rowKey={(i) => i.name} dense stickyHeader={false} />
+        <DataTable
+          aria-label={title}
+          columns={columns}
+          rows={rows}
+          rowKey={(i) => i.name}
+          popinBelow={{ low: 1000, medium: 640 }}
+          dense
+          stickyHeader={false}
+        />
       ) : (
         <Text variant="muted">{emptyText}</Text>
       )}

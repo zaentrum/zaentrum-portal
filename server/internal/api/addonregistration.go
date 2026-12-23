@@ -500,7 +500,7 @@ func chartComponentViews(ca operator.ChartAddon, declared []model.AddonComponent
 		v.Summary, v.Topics = byWorkload[c.Name].Summary, topics[c.Name]
 		if in, ok := live[c.Name]; known && ok {
 			v.Phase, v.Reason = ptr(in.Phase), ptr(in.Reason)
-			v.Ready, v.Desired, v.Restarts = ptr(in.ReadyReplicas), ptr(in.DesiredReplicas), ptr(in.Restarts)
+			v.Ready, v.Desired, v.Restarts = ptr(in.ReadyReplicas), ptr(in.DesiredReplicas), in.Restarts
 		} else {
 			v.Phase, v.Ready, v.Desired, v.Reason = ptr(chartComponentPhase(c)), ptr(c.Ready), ptr(c.Desired), ptr(c.Reason)
 		}

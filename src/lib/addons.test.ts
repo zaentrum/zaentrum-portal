@@ -224,14 +224,14 @@ test('a chart addon: what is asked for, what runs, and what is registered', () =
   assert.deepEqual(named(addonFacts(planned)), [
     ['installation', 'not installed'],
     ['chart', 'oci://charts.example/notes'],
-    ['chart version', '1.3.0'],
+    ['requested chart version', '1.3.0'],
   ]);
   const runs = { ...registered, key: 'notes', chart: { ...chart, lastApplied: { ref: chart.ref, version: '1.2.0', digest: '' } } };
   assert.deepEqual(named(addonFacts(runs)), [
     ['installation', 'installed'],
     ['chart', 'oci://charts.example/notes'],
-    ['chart version', '1.3.0'],
-    ['runs', '1.2.0'],
+    ['requested chart version', '1.3.0'],
+    ['running chart version', '1.2.0'],
     ['serves at', 'http://example'],
     ['tiles', '3'],
     ['slot rows', '0'],
