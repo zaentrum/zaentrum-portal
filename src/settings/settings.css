@@ -248,14 +248,20 @@
   container-type: inline-size;
 }
 /* Narrow, the words of a line stand under what heads it and its button or
-   switch. */
+   switch, which takes a line of its own where there is no room beside: with
+   large text a state and its button don't fit one line. */
 @container (max-width: 34rem) {
   .set__detail-body .set__check {
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .set__detail-body .set__check > :nth-child(3) {
+    margin-left: auto;
   }
   .set__detail-body .set__check .set__check-text {
-    grid-row: 2;
-    grid-column: 1 / -1;
+    order: 1;
+    flex-basis: 100%;
   }
 }
 /* the tabs take a second line where one has no room for them. */

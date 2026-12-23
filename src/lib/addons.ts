@@ -362,6 +362,8 @@ export const addonWords = {
   title: 'title',
   version: 'version',
   status: 'status',
+  // Whether the addon is installed, which is another fact than its status.
+  installation: 'installation',
   installed: 'installed',
   notInstalled: 'not installed',
   registered: 'registered',
@@ -392,7 +394,21 @@ export const addonWords = {
   stillRunning: 'still running',
   secretsKept: 'values Secrets',
   kept: 'kept',
+  setup: 'setup',
+  required: 'required',
+  optional: 'optional',
+  // A number the portal did not count, and containers it can't see.
+  notCounted: '—',
+  unseen: 'unknown',
 } as const;
+
+// The words of an addon's setup states.
+export const setupWords: Record<SetupState, string> = {
+  ready: 'ready',
+  'needs-setup': 'needs setup',
+  degraded: 'degraded',
+  unknown: 'unknown',
+};
 
 export interface Fact {
   id: string;
@@ -409,7 +425,7 @@ export function addonFacts(a: InstalledAddon): Fact[] {
   const w = addonWords;
   const out: Fact[] = [];
   const runs = a.chart?.lastApplied;
-  out.push(fact(w.status, !a.chart || runs ? w.installed : w.notInstalled));
+  out.push(fact(w.installation, !a.chart || runs ? w.installed : w.notInstalled));
   if (a.chart) {
     out.push(fact(w.chart, a.chart.ref));
     if (a.chart.version) out.push(fact(w.chartVersion, a.chart.version));
@@ -422,15 +438,15 @@ export function addonFacts(a: InstalledAddon): Fact[] {
 }
 
 // createsFacts is what an install created, or a check would, in the order it
-// matters to the admin.
+// matters to the admin. A count an older portal-api does not answer is not 0.
 export function createsFacts(r: InstallResult): Fact[] {
   const w = addonWords;
   return [
     ...(r.space ? [fact(w.space, r.space.title || r.space.key)] : []),
-    fact(w.tiles, r.tiles ?? 0),
-    fact(w.slotRows, r.slots ?? 0),
-    fact(w.commands, r.commands ?? 0),
-    fact(w.containers, r.components?.length ?? 0),
+    fact(w.tiles, r.tiles ?? w.notCounted),
+    fact(w.slotRows, r.slots ?? w.notCounted),
+    fact(w.commands, r.commands ?? w.notCounted),
+    fact(w.containers, r.components?.length ?? w.notCounted),
   ];
 }
 
@@ -465,6 +481,15 @@ export function containersState(components: AddonComponent[] | undefined): {
   const down = cs.filter((c) => c.role !== 'optional' && c.phase !== 'ready');
   const status = down.length === 0 ? 'ready' : down.every((c) => c.phase === 'progressing') ? 'progressing' : 'degraded';
   return { status, tone: phaseTone(status), declared, running };
+}
+
+// containersCount is what the addons list says of an addon's containers: how
+// many of those declared run, "unknown" where the portal can't see them, and
+// no number where none is declared, as for an addon that is only planned.
+export function containersCount(components: AddonComponent[] | undefined): string {
+  const { declared, running } = containersState(components);
+  if (declared === 0) return addonWords.notCounted;
+  return running === null ? addonWords.unseen : `${running}/${declared}`;
 }
 
 export function setupTone(state: SetupState): BadgeTone {

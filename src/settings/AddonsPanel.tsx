@@ -46,6 +46,7 @@ import {
   chartPhaseTone,
   rowWaits,
   componentPhase,
+  containersCount,
   containersState,
   createsFacts,
   isPlanOnly,
@@ -53,6 +54,7 @@ import {
   phaseLabel,
   phaseTone,
   setupTone,
+  setupWords,
   switchCall,
   upgradePlanned,
   withAddonDefaults,
@@ -62,6 +64,28 @@ import { ChartValuesDialog, RemoveChartDialog, UpgradeChartDialog } from './Char
 import { useResource } from './useResource';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// What a reader does to take the page over from the portal.
+const TAKES_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+// holdInView scrolls to the target and keeps it there while what is around it
+// still changes size: a table above it turns to its phone layout only after it
+// is first drawn. It lets go at the reader's first move, or after a moment. It
+// answers how to let go.
+function holdInView(watched: Element[], target: () => Element | null): () => void {
+  const scroll = () => target()?.scrollIntoView({ block: 'start' });
+  const sizes = new ResizeObserver(scroll);
+  const stop = () => {
+    sizes.disconnect();
+    window.clearTimeout(later);
+    TAKES_OVER.forEach((e) => window.removeEventListener(e, stop));
+  };
+  const later = window.setTimeout(stop, 2000);
+  TAKES_OVER.forEach((e) => window.addEventListener(e, stop, { passive: true }));
+  scroll();
+  watched.forEach((el) => sizes.observe(el));
+  return stop;
+}
 
 // A chart row's pending dialog.
 type ChartAction = { kind: 'upgrade' | 'values' | 'remove'; addon: InstalledAddon };
@@ -107,12 +131,18 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
   const [done, setDone] = useState<InstallResult | null>(null);
   const [removing, setRemoving] = useState<InstalledAddon | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(openKey ? [openKey] : []));
-  // The row the address names is drawn: its checklist is scrolled to, once.
+  // The row the address names is drawn: its setup checklist is brought into
+  // view, once.
+  const panel = useRef<HTMLDivElement>(null);
   const shown = useRef<string | null>(null);
+  const letGo = useRef<() => void>(undefined);
+  useEffect(() => () => letGo.current?.(), []);
   const show = (key: string) => (detail: HTMLDivElement | null) => {
-    if (!detail || key !== openKey || shown.current === key) return;
+    if (!detail || !panel.current || key !== openKey || shown.current === key) return;
     shown.current = key;
-    (detail.querySelector('.set__checklist') ?? detail).scrollIntoView({ block: 'start' });
+    letGo.current?.();
+    const row = () => panel.current?.querySelector(`[data-addon="${CSS.escape(key)}"]`) ?? null;
+    letGo.current = holdInView([panel.current, document.body], () => row()?.querySelector('[data-setup]') ?? row());
   };
   const [setup, setSetup] = useState<Record<string, SetupStatus | undefined>>({});
   // charts: whether this portal-api and cluster can install chart addons.
@@ -366,10 +396,7 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
       header: words.containers,
       align: 'right',
       importance: 'medium',
-      cell: (a) => {
-        const { declared, running } = containersState(a.components);
-        return running === null ? declared : `${running}/${declared}`;
-      },
+      cell: (a) => containersCount(a.components),
     },
     { id: 'setup', header: 'setup', importance: 'medium', cell: (a) => a.setup && <SetupBadge setup={a.setup} status={setup[a.key]} /> },
     {
@@ -380,7 +407,17 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
       popinLabel: '',
       cell: (a) =>
         a.chart ? (
-          <ChartActions addon={a} onReview={() => setWizard({ resume: a.key })} onAction={(kind) => setAction({ kind, addon: a })} />
+          <ChartActions
+            addon={a}
+            onReview={() => {
+              clearSaid();
+              setWizard({ resume: a.key });
+            }}
+            onAction={(kind) => {
+              clearSaid();
+              setAction({ kind, addon: a });
+            }}
+          />
         ) : (
           <span className="set__actions">
             <Button variant="ghost" size="sm" leading={<RefreshCw size={13} />} loading={busy === a.key} onClick={() => refresh(a)}>
@@ -394,8 +431,17 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
     },
   ];
 
+  // What the last action said goes when the next one starts.
+  function clearSaid() {
+    setMsg(null);
+    setErr(null);
+    setLeft([]);
+    setSecretsKept(false);
+    setDone(null);
+  }
+
   return (
-    <div>
+    <div ref={panel}>
       <div className="set__toolbar">
         {charts?.available && (
           <Button leading={<Plus size={15} />} onClick={() => setWizard({})}>
@@ -462,7 +508,15 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
           openRows={open}
           onOpenRowsChange={setOpen}
           rowDetails={(a) => (
-            <div ref={show(a.key)}>
+            // The keys of the component table's rows stay in it: the addons'
+            // table around it would take them as its own.
+            <div
+              ref={show(a.key)}
+              data-addon={a.key}
+              onKeyDown={(e) => {
+                if ((e.target as Element).matches('tr[data-nc-item]')) e.stopPropagation();
+              }}
+            >
               <AddonDetail
                 addon={a}
                 status={setup[a.key]}
@@ -508,7 +562,7 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
               items={[
                 { name: words.title, value: preview.app?.title || preview.key },
                 ...(preview.version ? [{ name: words.version, value: preview.version }] : []),
-                { name: words.status, value: preview.adopt ? words.registered : preview.refresh ? words.installed : words.notInstalled },
+                { name: words.installation, value: preview.adopt ? words.registered : preview.refresh ? words.installed : words.notInstalled },
                 ...(preview.previousAddress
                   ? [
                       { name: words.installedFrom, value: <span className="set__mono">{preview.previousAddress}</span> },
@@ -571,8 +625,8 @@ export function AddonsPanel({ openKey }: { openKey?: string }) {
           onClose={() => setAction(null)}
           onRemoved={(message, kept) => {
             setAction(null);
+            clearSaid();
             setMsg(message);
-            setLeft([]);
             setSecretsKept(kept);
             reload();
           }}
@@ -645,7 +699,7 @@ function SetupBadge({ setup, status }: { setup: AddonSetup | null; status: Setup
   if (!status) return <Text variant="dim">checking…</Text>;
   return (
     <Badge tone={setupTone(status.state)} dot>
-      {status.state}
+      {setupWords[status.state]}
     </Badge>
   );
 }
@@ -832,12 +886,12 @@ function SetupChecklist({
   const sections = setup.sections ?? [];
   const reported = new Map((status?.sections ?? []).map((s) => [s.key, s]));
   return (
-    <div className="set__checklist">
+    <div className="set__checklist" data-setup>
       <div className="set__checklist-head">
-        <b>setup</b>
+        <b>{words.setup}</b>
         {status && (
           <Badge tone={setupTone(status.state)} dot>
-            {status.state}
+            {setupWords[status.state]}
           </Badge>
         )}
         {status?.state === 'unknown' && (
@@ -853,16 +907,16 @@ function SetupChecklist({
               <span className="set__check-state">
                 {status ? (
                   <Badge tone={setupTone(r?.state ?? 'unknown')} dot>
-                    {r?.state ?? 'unknown'}
+                    {setupWords[r?.state ?? 'unknown']}
                   </Badge>
                 ) : (
-                  <Badge tone="neutral">{sec.required ? 'required' : 'optional'}</Badge>
+                  <Badge tone="neutral">{sec.required ? words.required : words.optional}</Badge>
                 )}
               </span>
               <span className="set__check-text">
                 <span>
                   <b>{sec.title || sec.key}</b>{' '}
-                  {status && <Text variant="dim">{sec.required ? 'required' : 'optional'}</Text>}
+                  {status && <Text variant="dim">{sec.required ? words.required : words.optional}</Text>}
                 </span>
                 {sec.description && <Text variant="dim">{sec.description}</Text>}
                 {r?.summary && <Text variant="muted">{r.summary}</Text>}

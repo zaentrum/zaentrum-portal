@@ -17,7 +17,9 @@ import {
   contributionControls,
   contributionLine,
   createsFacts,
+  containersCount,
   containersState,
+  setupWords,
   restorePatch,
   rowWaits,
   switchCall,
@@ -209,7 +211,7 @@ const named = (facts: { name: string; value: string }[]) => facts.map((f) => [f.
 
 test('an addon added by its address: each fact by its name, zero as 0', () => {
   assert.deepEqual(named(addonFacts(registered)), [
-    ['status', 'installed'],
+    ['installation', 'installed'],
     ['installed from', 'http://example'],
     ['tiles', '3'],
     ['slot rows', '0'],
@@ -220,13 +222,13 @@ test('a chart addon: what is asked for, what runs, and what is registered', () =
   const chart = { ref: 'oci://charts.example/notes', version: '1.3.0', digest: '', lastApplied: null };
   const planned = { ...registered, key: 'notes', registered: false, chart };
   assert.deepEqual(named(addonFacts(planned)), [
-    ['status', 'not installed'],
+    ['installation', 'not installed'],
     ['chart', 'oci://charts.example/notes'],
     ['chart version', '1.3.0'],
   ]);
   const runs = { ...registered, key: 'notes', chart: { ...chart, lastApplied: { ref: chart.ref, version: '1.2.0', digest: '' } } };
   assert.deepEqual(named(addonFacts(runs)), [
-    ['status', 'installed'],
+    ['installation', 'installed'],
     ['chart', 'oci://charts.example/notes'],
     ['chart version', '1.3.0'],
     ['runs', '1.2.0'],
@@ -245,4 +247,26 @@ test('what an install creates, each with its count', () => {
     ['CLI commands', '1'],
     ['containers', '1'],
   ]);
+});
+
+test('the containers of an addon in the list: no number that was not counted', () => {
+  assert.equal(containersCount([part('primary', 'ready'), part('required', null)]), '1/2');
+  // Only planned, or a row of an older portal-api: none declared, none said.
+  assert.equal(containersCount([]), '—');
+  assert.equal(containersCount(withAddonDefaults({ key: 'old' }).components), '—');
+  // The portal can't see them: not the declared number alone.
+  assert.equal(containersCount([part('primary', 'unknown'), part('required', 'unknown')]), 'unknown');
+});
+
+test('an answer without the lists says no number for them', () => {
+  assert.deepEqual(named(createsFacts({ tiles: 3, slots: 0 } as unknown as InstallResult)), [
+    ['tiles', '3'],
+    ['slot rows', '0'],
+    ['CLI commands', '—'],
+    ['containers', '—'],
+  ]);
+});
+
+test('the setup states, in words', () => {
+  assert.deepEqual(Object.values(setupWords), ['ready', 'needs setup', 'degraded', 'unknown']);
 });
