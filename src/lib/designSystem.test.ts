@@ -112,8 +112,8 @@ test('H.C1 a field’s label is shown as it is written, and none is written in t
 });
 
 test('H.C1 the page loads the monospace face at every weight the design system sets', () => {
-  // The design system ships no font files: the page loads them. A weight the
-  // page doesn't load is drawn with the nearest one it has, so 500 looks like
+  // The design system ships no font files: the app bundles them. A weight it
+  // doesn't declare is drawn with the nearest one it has, so 500 looks like
   // 400 and 600 like 700.
   const css = readFileSync(require.resolve(`${NAME}/styles.css`), 'utf8');
   const tokens = readFileSync(require.resolve(`${NAME}/tokens.css`), 'utf8');
@@ -126,8 +126,9 @@ test('H.C1 the page loads the monospace face at every weight the design system s
   }
   assert.ok(set.size > 0, 'the stylesheet sets no monospace weight: this test reads it wrongly');
 
-  const link = /family=JetBrains\+Mono:wght@([\d;]+)/.exec(read('index.html'));
-  assert.ok(link, 'index.html loads JetBrains Mono');
-  const loaded = new Set(link[1].split(';'));
-  assert.deepEqual([...set].filter((weight) => !loaded.has(weight)).sort(), []);
+  // src/fonts.css declares them, each rule a weight or a range of weights.
+  const loaded: [number, number][] = [...read('src/fonts.css').matchAll(/font-family:\s*'JetBrains Mono';[^}]*?font-weight:\s*(\d+)(?: (\d+))?;/g)]
+    .map((m) => [Number(m[1]), Number(m[2] ?? m[1])]);
+  assert.ok(loaded.length > 0, 'src/fonts.css declares JetBrains Mono');
+  assert.deepEqual([...set].filter((weight) => !loaded.some(([from, to]) => Number(weight) >= from && Number(weight) <= to)).sort(), []);
 });
