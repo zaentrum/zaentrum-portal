@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthProvider } from 'react-oidc-context';
 import { BrowserRouter } from 'react-router-dom';
+import './fonts.css';
 import '@nalet/design-system/styles.css';
 import { App } from './App';
 import { CantSignIn } from './CantSignIn';

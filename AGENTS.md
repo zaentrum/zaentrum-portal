@@ -40,7 +40,10 @@ cd server && go build ./... && go vet ./... && go test ./...
 `npm run test:browser` starts the harness's page itself (see Run it) and, for the start-up
 on plain http (`browser/plain-http.spec.ts`), the app's own dev server, on ports 8892 and
 8893; `BROWSER_PORT` and `BROWSER_APP_PORT` move them. Each test starts a mock of its own on
-a free port: a spec takes `test` from `browser/test.ts`.
+a free port: a spec takes `test` from `browser/test.ts`. `browser/fonts.spec.ts` builds the
+app and loads it with every other host blocked: the two typefaces are the portal's own
+(`src/fonts.css`, the pinned `@fontsource-variable` packages, licences in `public/licenses/`),
+and its page asks no other host for them (T.C5).
 `scripts/check-image.sh <image>` starts the image and asks its web server: the page,
 `/healthz`, and the redirect to `PUBLIC_ORIGIN`. It needs docker and curl.
 
