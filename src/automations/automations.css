@@ -1,0 +1,345 @@
+/* the automations' pages (R.C38): the list, an automation, its questions. A
+   title may be long and has no place to break of its own, and a full name is
+   one word: both wrap anywhere. reads design-system tokens. */
+.automations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4, 16px);
+  width: 100%;
+  max-width: 64rem;
+  min-width: 0;
+}
+.automations h1 {
+  margin: 0;
+  min-width: 0;
+  /* large text on a narrow page does not cut the word */
+  font-size: min(2rem, 8vw);
+  overflow-wrap: anywhere;
+}
+.automations h2,
+.automations__body h2 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+.automations .nc-strip,
+.automations__body .nc-strip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* what was written by a person or an app is never re-cased */
+.automations__data {
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.automations__name {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.automations__label,
+.automations__more {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
+.automations__titled {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.automations__titled > .nc-facts {
+  align-self: stretch;
+}
+.automations a {
+  color: var(--cloud-blue);
+  text-decoration: none;
+}
+.automations a:hover,
+.automations a:focus-visible {
+  text-decoration: underline;
+}
+.automations__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.automations__by {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.automations__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3, 12px);
+}
+.automations__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.automations__heading > .automations__name {
+  flex-basis: 100%;
+}
+.automations__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2, 8px);
+}
+
+.automations__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4, 16px);
+  align-items: start;
+}
+@media (min-width: 60rem) {
+  .automations__columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.automations__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4, 16px);
+  min-width: 0;
+}
+/* the list stays a table on a phone, as wide as its frame, where the shell
+   would let it scroll sideways */
+.automations .automations__worklist .nc-dt__table {
+  display: table;
+  width: 100%;
+  overflow: visible;
+}
+/* its cells wrap: a title and a full name may each be long. a cell that names
+   its row is a th, which would keep to one line otherwise */
+.automations__worklist th.nc-dt__cell,
+.automations__worklist td.nc-dt__cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.automations__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3, 12px);
+  padding: var(--s-4, 16px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+  container: card / inline-size;
+}
+.automations__cardhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3, 12px);
+}
+.automations .nc-facts,
+.automations__body .nc-facts {
+  min-width: 0;
+}
+.automations .nc-facts dd,
+.automations .nc-facts dt,
+.automations__body .nc-facts dd,
+.automations__body .nc-facts dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* a question */
+.automations__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4, 16px);
+  min-width: 0;
+  container: ask / inline-size;
+}
+.automations__dialog .nc-modal__title,
+.automations__dialog h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.automations__person {
+  margin-inline-end: auto;
+}
+.automations__part {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-2, 8px);
+  min-width: 0;
+}
+.automations__control,
+.automations__duration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2, 8px) var(--s-3, 12px);
+}
+.automations__duration {
+  align-items: flex-start;
+}
+.automations__duration > :first-child {
+  flex: 1;
+  min-width: 8rem;
+}
+.automations__duration > :last-child {
+  margin-top: 1.6rem;
+}
+
+/* a long value, cut until it is opened */
+.automations__long {
+  min-width: 0;
+}
+.automations__long > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.automations__long > pre {
+  margin: 4px 0 0;
+  padding: var(--s-2, 8px);
+  background: var(--surface-2);
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* a script's lines, old beside new */
+.automations__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3, 12px);
+}
+.automations__code {
+  margin: 4px 0 0;
+  padding: var(--s-2, 8px) 0;
+  list-style: none;
+  background: var(--surface-2);
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+}
+.automations__code li {
+  display: flex;
+  gap: 8px;
+  padding: 0 var(--s-2, 8px);
+}
+.automations__code code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.automations__code li > span {
+  min-inline-size: 0.75rem;
+}
+.automations__code li[data-mark='went'] {
+  background: color-mix(in srgb, var(--state-error) 16%, transparent);
+}
+.automations__code li[data-mark='came'] {
+  background: color-mix(in srgb, var(--state-success) 16%, transparent);
+}
+
+/* the tables of a card and of a question */
+.automations__card .automations__table,
+.automations__body .automations__table {
+  display: table;
+  width: 100%;
+  white-space: normal;
+  overflow: visible;
+}
+.automations__table td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.automations__k {
+  display: none;
+}
+
+/* loading: the shape of what comes, holding still */
+.automations__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  min-height: 4rem;
+}
+.automations__block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.automations__block > div {
+  block-size: 2.5rem;
+  background: var(--surface-2);
+}
+
+/* where a question has no room for columns, a row is a card and each value in
+   it carries its label: the query is on the dialog's own width. a card's table
+   has three short columns, and stays a table */
+@container ask (max-width: 34rem) {
+  .automations__sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .automations__body .automations__table,
+  .automations__table tbody,
+  .automations__table tr,
+  .automations__table td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    height: auto;
+  }
+  /* the column heads stay for a screen reader */
+  .automations__body .automations__table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .automations__table tr {
+    padding: var(--s-2, 8px) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .automations__table tr:last-child {
+    border-bottom: 0;
+  }
+  .automations__body .automations__table td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 3px 0;
+    border: 0;
+  }
+  .automations__k {
+    display: block;
+    min-inline-size: 6.5rem;
+    font-family: var(--ff-mono);
+    font-size: 0.8125rem;
+    color: var(--fg-muted);
+  }
+  .automations__v {
+    flex: 1;
+    min-inline-size: 0;
+  }
+}

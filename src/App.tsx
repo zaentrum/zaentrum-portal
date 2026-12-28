@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -26,6 +26,17 @@ import { following, keptWhileRestoring, onFollowing, stopFollowing } from './lib
 import { backupsWords } from './lib/backups';
 import { FROM_APP, saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
+
+// The automations' pages (R.C38), loaded when one is opened. A page loaded
+// before an update no longer finds their code: it is loaded anew, once.
+const AutomationsPages = lazy(() =>
+  import('./automations/AutomationsPages').catch((e: unknown) => {
+    if (sessionStorage.getItem('portal.reloaded')) throw e;
+    sessionStorage.setItem('portal.reloaded', '1');
+    window.location.reload();
+    return new Promise<never>(() => {});
+  }),
+);
 
 // You sign into zaentrum (the portal) once; products + apps ride the same SSO
 // session. Unauthenticated hits bounce to Keycloak — all but an invite link,
@@ -192,6 +203,16 @@ function AuthedApp() {
           element={
             <RequireAdmin me={me}>
               <StoragePage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="automations/*"
+          element={
+            <RequireAdmin me={me}>
+              <Suspense>
+                <AutomationsPages />
+              </Suspense>
             </RequireAdmin>
           }
         />

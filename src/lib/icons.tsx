@@ -26,6 +26,7 @@ import {
   DatabaseBackup,
   HardDrive,
   Bell,
+  Workflow,
 } from 'lucide-react';
 import { CGlyph, TGlyph, MGlyph, ZGlyph } from '../glyphs';
 
@@ -36,6 +37,7 @@ const GLYPHS: Record<string, LucideIcon> = { c: CGlyph, t: TGlyph, m: MGlyph, z:
 
 const MAP: Record<string, LucideIcon> = {
   library: Library,
+  workflow: Workflow,
   radar: Radar,
   download: Download,
   tv: Tv,
