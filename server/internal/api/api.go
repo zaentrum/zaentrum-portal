@@ -106,6 +106,10 @@ type API struct {
 	catalog *catalog.Client
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
+	// autos are the automations' tables, nil where the API has no database;
+	// loads is what their loading keeps (automationloader.go).
+	autos *store.Store
+	loads automationLoads
 }
 
 // addonStore is the part of the registry the addon endpoints and capability
@@ -159,7 +163,9 @@ type registryStore interface {
 }
 
 func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap.Tap, br *dbbrowse.Browser) *API {
-	a := &API{reg: st, addons: st, setup: st, invites: st, codes: st, notices: st, alerts: st, cfg: cfg, op: op, tap: tap, br: br}
+	a := &API{reg: st, addons: st, setup: st, invites: st, codes: st, notices: st, alerts: st, autos: st, cfg: cfg, op: op, tap: tap, br: br}
+	a.loads.init()
+	a.loads.release = a.operatorRelease
 	a.registration.kick = make(chan struct{}, 1)
 	a.alertWatch.kick = make(chan struct{}, 1)
 	a.inviteIP, a.inviteToken = newInviteLimits()
@@ -396,6 +402,10 @@ func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 				// library takes, and a measuring now (storage.go).
 				ar.Get("/storage", a.getStorage)
 				ar.Post("/storage/measure", a.measureStorage)
+
+				// Automations: kept in the portal's database, each with its
+				// draft and its versions (automations.go).
+				a.automationRoutes(ar)
 			})
 
 			// UI extension registry — writable by a human admin OR an addon's
@@ -690,6 +700,11 @@ func (a *API) addApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if why := checkApp(&app); why != "" {
 		badRequest(w, why)
+		return
+	}
+	// One kept from before under such a key is changed as any other.
+	if reservedOwner(app.Key) {
+		badRequest(w, fmt.Sprintf("the key %q is the platform's own: no app is added under it", app.Key))
 		return
 	}
 	if err := a.reg.InsertApp(r.Context(), app); err != nil {

@@ -103,6 +103,9 @@ type Command struct {
 	// command's options: true, false, and left out are three things, so it is
 	// passed on as the service says it.
 	NeedsOption *bool `json:"needsOption,omitempty"`
+	// Auto is what it says for automations (automationdecl.go), nil where it
+	// says nothing; no part of what discovery or an install passes on.
+	Auto *automationDecl `json:"-"`
 }
 
 // Param is one input of a command of version 2.
@@ -136,7 +139,7 @@ func (d *Descriptor) asVersion1() {
 	for i := range d.Commands {
 		c := &d.Commands[i]
 		c.Params, c.Body, c.Confirm, c.Output, c.Page, c.Wait, c.Timeout = nil, nil, nil, nil, nil, nil, nil
-		c.NeedsOption = nil
+		c.NeedsOption, c.Auto = nil, nil
 	}
 	for i := range d.Checks {
 		d.Checks[i].Role = ""
@@ -244,6 +247,8 @@ var (
 	}
 	reservedV2 = map[string]bool{
 		portalServiceName: true, catalogServiceName: true, chinoServiceName: true, "backup": true, "machine": true,
+		// An automation's full name begins with its owner (R.C30).
+		platformOwner: true, ownOwner: true,
 	}
 )
 

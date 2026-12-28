@@ -1126,6 +1126,7 @@ func (a *API) installAddon(w http.ResponseWriter, r *http.Request) {
 	out["adds"] = plan.Apps.adds(decided)
 	plan.logSetAside()
 	invalidateDiscovery() // the CLI surface changed
+	a.kickAutomations(nil)
 	writeJSON(w, http.StatusOK, out)
 }
 

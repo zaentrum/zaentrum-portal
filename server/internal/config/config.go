@@ -154,6 +154,10 @@ type Config struct {
 	// platform's Secret, mounted, so that a key replaced there reaches a
 	// running replica. Without it portal-api signs no pass.
 	PassKeyFile string // PORTAL_PASS_KEY_FILE
+
+	// AutomationsEnabled is the runner's switch (spec.automations.enabled,
+	// R.C41), off without the variable.
+	AutomationsEnabled bool // PORTAL_AUTOMATIONS_ENABLED
 }
 
 func env(keys ...string) string {
@@ -268,6 +272,8 @@ func Load() Config {
 		PublicURL:  env("PORTAL_PUBLIC_URL"),
 
 		PassKeyFile: env("PORTAL_PASS_KEY_FILE"),
+
+		AutomationsEnabled: envBool(false, "PORTAL_AUTOMATIONS_ENABLED"),
 	}
 }
 

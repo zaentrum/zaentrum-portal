@@ -29,6 +29,8 @@ type Platform struct {
 	// ControllerSource is how the operator's own controller was installed —
 	// olm, manifest, appliance, unknown — "" when it does not say.
 	ControllerSource string
+	// Version is the version the operator has applied, status.currentVersion.
+	Version string
 }
 
 // Platform reads the operator's resource; nil and why when there is none to
@@ -46,6 +48,7 @@ func (s *Service) Platform(ctx context.Context) (*Platform, string) {
 		IdentityMode: strings.TrimSpace(cr.Spec.Identity.Mode),
 		Issuer:       strings.TrimSpace(cr.Spec.Identity.Issuer),
 		IssuerScheme: strings.TrimSpace(cr.Spec.Identity.IssuerScheme),
+		Version:      strings.TrimSpace(cr.Status.CurrentVersion),
 	}
 	if c := controllerOf(*cr); c != nil {
 		p.ControllerSource = c.Source

@@ -126,6 +126,24 @@ type discoveryBuild struct {
 type discovered struct {
 	v1, v2 []byte
 	descs  []Descriptor
+	// services are the descriptors as the document of version 2 holds them,
+	// unread the platform's services it could take none of, and addons what
+	// each addon's app served, by its key: what automations are held to, and
+	// what an addon's are loaded from.
+	services []Descriptor
+	unread   map[string]string
+	addons   map[string]addonServed
+	// gaveNone are the apps that were read and gave no descriptor, by key.
+	gaveNone []string
+	// began is when the reading began, by the database's clock; zero where
+	// there is none.
+	began time.Time
+}
+
+// addonServed is the descriptor one app served, and where.
+type addonServed struct {
+	address string
+	d       Descriptor
 }
 
 var discCache discoveryCache
@@ -196,12 +214,7 @@ func (a *API) discover(ctx context.Context) (found *discovered, ok bool) {
 		c.mu.Unlock()
 		return found, true
 	}
-	b := c.building
-	if b == nil || b.started != c.invalidated {
-		b = &discoveryBuild{done: make(chan struct{}), started: c.invalidated}
-		c.building = b
-		go a.read(context.WithoutCancel(ctx), b)
-	}
+	b := a.building(ctx)
 	c.mu.Unlock()
 	select {
 	case <-b.done:
@@ -212,6 +225,35 @@ func (a *API) discover(ctx context.Context) (found *discovered, ok bool) {
 	case <-ctx.Done():
 		return c.kept()
 	}
+}
+
+// building is the reading under way, which it begins where none is or the one
+// under way began before the cache was dropped; discCache.mu is held.
+func (a *API) building(ctx context.Context) *discoveryBuild {
+	c := &discCache
+	b := c.building
+	if b == nil || b.started != c.invalidated {
+		b = &discoveryBuild{done: make(chan struct{}), started: c.invalidated}
+		c.building = b
+		go a.read(context.WithoutCancel(ctx), b)
+	}
+	return b
+}
+
+// lastReading is the last reading of the instance, without waiting for one:
+// where it is no longer fresh, the next is begun beside. It is nil where none
+// was made yet.
+func (a *API) lastReading(ctx context.Context) *discovered {
+	c := &discCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.found == nil || !time.Now().Before(c.until) {
+		a.building(ctx)
+	}
+	if c.found != nil {
+		return c.found
+	}
+	return c.complete
 }
 
 // kept is the last complete reading, fresh or not; ok is false where there is
@@ -274,8 +316,19 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 
 	ctx, cancel := context.WithTimeout(parent, discoveryBuildTimeout)
 	defer cancel()
+	// The database's clock, before anything is listed or read: the loading of
+	// automations goes by which reading is the older.
+	var began time.Time
+	if a.autos != nil {
+		var err error
+		if began, err = a.autos.Clock(ctx); err != nil {
+			notes.addf("the database's time could not be read, so no addon's automations are loaded from this reading: %q", err.Error())
+		}
+	}
 	found, registry, answered := a.readInstance(ctx, &notes)
+	found.began = began
 	b.found, whole, listed = found, registry && answered, registry
+	a.kickAutomations(found)
 }
 
 // readInstance reads every descriptor and writes both documents. listed is
@@ -292,12 +345,14 @@ func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *d
 	})
 	v1, v2 := assembleDocuments(read, notes, unread)
 
-	found = &discovered{descs: []Descriptor{}}
+	found = &discovered{descs: []Descriptor{}, services: v2, unread: unread, addons: map[string]addonServed{}}
 	for _, rd := range read {
 		if rd.platform == nil {
 			found.descs = append(found.descs, rd.d)
+			found.addons[rd.app()] = addonServed{address: rd.address, d: rd.d}
 		}
 	}
+	found.gaveNone = appsWithout(sources, read)
 	doc1 := map[string]any{"capabilityVersion": 1, "services": v1}
 	// newer lists the commands a document leaves out because they need a
 	// newer version than the one it is of. This portal-api knows no version
@@ -579,6 +634,26 @@ func (a *API) readableApps(ctx context.Context, notes *discoveryNotes) ([]readab
 		out = append(out, readableApp{key: app.Key, target: target})
 	}
 	return out, nil
+}
+
+// appsWithout are the apps of the sources that no descriptor was read for, by
+// key. Apps at one address share what it serves.
+func appsWithout(sources []capabilitySource, read []readDescriptor) []string {
+	gave := map[string]bool{}
+	for _, rd := range read {
+		for _, app := range rd.apps {
+			gave[app] = true
+		}
+	}
+	out := []string{}
+	for _, src := range sources {
+		for _, app := range src.apps {
+			if !gave[app] {
+				out = append(out, app)
+			}
+		}
+	}
+	return out
 }
 
 // readDescriptor is a descriptor as it was read, with where it was read.
@@ -1001,6 +1076,7 @@ func getDescriptor(ctx context.Context, client *http.Client, address string, lim
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return Descriptor{}, &descriptorRefused{msg: "it is no descriptor: a field of it is not what a descriptor declares"}
 	}
+	readAutomationDecls(raw, &d)
 	return d, nil
 }
 

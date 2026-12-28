@@ -289,6 +289,7 @@ func (a *API) registerChartAddon(ctx context.Context, ca operator.ChartAddon) er
 		return err
 	}
 	invalidateDiscovery()
+	a.kickAutomations(nil)
 	log.Printf("addons: registered %s from chart %s %s", ca.Name, chart.Ref, chart.Version)
 	plan.logSetAside()
 	return nil

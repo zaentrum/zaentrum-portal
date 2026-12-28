@@ -1,0 +1,497 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/automations"
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// Loading what ships (section What an automation is): the platform's own from
+// the folder in the image, at start, and an addon's from extends.automations of
+// its descriptor, as the descriptors are read. One that differs from the last
+// loaded becomes that automation's next version; one that breaks a rule is left
+// out with why, and the version loaded before goes on. When it loads is in
+// automationloader.go.
+
+// The owners of the two names no addon may have (R.C30).
+const (
+	platformOwner = "zaentrum"
+	ownOwner      = "own"
+)
+
+// A full name is its owner's word, a dot and its own: lowercase letters, digits
+// and hyphens, at most 32 of them after the dot. An addon whose key is no such
+// word declares no automation.
+var (
+	ownerRule = regexp.MustCompile(`^[a-z0-9-]+$`)
+	keyRule   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+)
+
+// How long one change of the loading may take, and how many reasons a left-out
+// one keeps.
+const (
+	automationLoadTimeout = 30 * time.Second
+	mostLeftProblems      = 20
+)
+
+// leftWhy is why one that ships is not loaded: checksum, unreadable,
+// too-large, fault, problems, name, twice or path.
+type leftWhy struct {
+	Code     string       `json:"code"`
+	Line     int          `json:"line,omitempty"`
+	Fault    string       `json:"fault,omitempty"`
+	Problems []flow.Found `json:"problems,omitempty"`
+}
+
+func leftOutAs(name, release string, why leftWhy) store.AutomationLeftOut {
+	why.Problems = why.Problems[:min(len(why.Problems), mostLeftProblems)]
+	b, _ := json.Marshal(why)
+	return store.AutomationLeftOut{Name: name, Release: release, Why: string(b)}
+}
+
+// shippedOne is one that ships, as it was read.
+type shippedOne struct {
+	name, origin, release, checksum string
+	code                            []byte
+}
+
+// checked is the definition of one that ships, or why it is left out. A service
+// that didn't answer is not a command that is gone, so what it keeps from being
+// told leaves nothing out; strict, for one that was left out for its problems
+// and is loaded again, holds it back.
+func checked(s shippedOne, w automationWorld, strict bool) (flow.Definition, *leftWhy, error) {
+	d, lines, err := flow.Parse(string(s.code))
+	var fault flow.Fault
+	if errors.As(err, &fault) {
+		return nil, &leftWhy{Code: "fault", Line: fault.Line, Fault: fault.Code}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	found := blocking(w.problems(d, lines))
+	if !strict {
+		found = slices.DeleteFunc(found, func(f flow.Found) bool { return f.Code == "no-answer" })
+	}
+	if len(found) > 0 {
+		return nil, &leftWhy{Code: "problems", Problems: found}, nil
+	}
+	return d, nil, nil
+}
+
+// keep keeps a shipped one: the next version where its checksum is not the last
+// loaded. Two servers at once take turns at its row, so it is one version. With
+// after, it is kept only where the last loaded is still that one.
+func keep(tx *store.AutomationTx, s shippedOne, d flow.Definition, now time.Time, after *string) error {
+	title := titleOf(d)
+	if err := tx.Ensure(s.name, s.origin, title, now); err != nil {
+		return err
+	}
+	row, err := tx.Get(s.name)
+	if err != nil {
+		return err
+	}
+	if after != nil && row.Checksum != *after {
+		return nil
+	}
+	if row.Checksum == s.checksum {
+		if row.RemovedAt == nil {
+			return nil
+		}
+		return tx.Loaded(s.name, s.checksum)
+	}
+	if _, err := tx.AddVersion(store.AutomationVersion{Name: s.name, Code: flow.Write(d), Hash: flow.Hash(d),
+		Release: s.release, CreatedAt: now}); err != nil {
+		return err
+	}
+	if err := tx.Loaded(s.name, s.checksum); err != nil {
+		return err
+	}
+	return tx.SetTitle(s.name, title)
+}
+
+// ─── the platform's own ──────────────────────────────────────────────────────
+
+// leftShipped is one of the platform's that was left out for its problems: what
+// it is, the checksum that was loaded then, and what the page says.
+type leftShipped struct {
+	one         shippedOne
+	after, said string
+}
+
+// loadPlatform loads the folder of the image, once a process. After that, each
+// reading of the descriptors loads again those that were left out for their
+// problems: what they call may be there by now. One with a fault or a wrong
+// name waits for the next image.
+func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationWorld) error {
+	p := &a.loads.platform
+	p.Lock()
+	defer p.Unlock()
+	if p.loaded {
+		if found == nil {
+			return nil
+		}
+		return a.loadLeft(ctx, w)
+	}
+	shipped := a.loads.shipped
+	if shipped == nil {
+		shipped = automations.Shipped()
+	}
+	entries, err := fs.ReadDir(shipped, ".")
+	if err != nil {
+		return err
+	}
+	release := a.loads.release(ctx)
+	there, left := []string{}, []store.AutomationLeftOut{}
+	p.left = map[string]leftShipped{}
+	for _, e := range entries {
+		key, ok := strings.CutSuffix(e.Name(), ".yaml")
+		if !ok || e.IsDir() {
+			continue
+		}
+		name := platformOwner + "." + key
+		if !keyRule.MatchString(key) {
+			left = append(left, leftOutAs(name, release, leftWhy{Code: "name"}))
+			continue
+		}
+		there = append(there, name)
+		code, err := fs.ReadFile(shipped, e.Name())
+		if err != nil {
+			return err
+		}
+		one := shippedOne{name: name, origin: "platform", release: release, code: code, checksum: checksumOf(code)}
+		d, why, err := checked(one, w, false)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if why == nil {
+			if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+				return keep(tx, one, d, a.clock(), nil)
+			}); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			continue
+		}
+		log.Printf("automations: %s is left out: %s", name, why.Code)
+		out := leftOutAs(name, release, *why)
+		left = append(left, out)
+		if why.Code != "problems" {
+			continue
+		}
+		var row store.Automation
+		if err := a.autos.ReadAutomations(ctx, func(tx *store.AutomationTx) (err error) {
+			if row, err = tx.Get(name); errors.Is(err, store.ErrNotFound) {
+				err = nil
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		p.left[name] = leftShipped{one: one, after: row.Checksum, said: out.Why}
+		a.loads.failed(name, "", time.Time{}, a.clock())
+	}
+	if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+		if err := removeGone(tx, a.clock(), func(row store.Automation) bool {
+			return row.Origin == "platform" && !slices.Contains(there, row.Name)
+		}); err != nil {
+			return err
+		}
+		return tx.SetLeftOut("platform", "", left)
+	}); err != nil {
+		return err
+	}
+	p.loaded = true
+	return nil
+}
+
+// loadLeft loads again those of the platform's that were left out for their
+// problems; a.loads.platform is held.
+func (a *API) loadLeft(ctx context.Context, w automationWorld) error {
+	for name, l := range a.loads.platform.left {
+		d, why, err := checked(l.one, w, true)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if why != nil {
+			said := leftOutAs(name, l.one.release, *why).Why
+			if why.Code == "problems" && said != l.said {
+				if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error { return tx.SetLeftWhy(name, said) }); err != nil {
+					return err
+				}
+				l.said = said
+				a.loads.platform.left[name] = l
+			}
+			continue
+		}
+		if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+			if err := keep(tx, l.one, d, a.clock(), &l.after); err != nil {
+				return err
+			}
+			return tx.SetLeftWhy(name, "")
+		}); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		delete(a.loads.platform.left, name)
+		a.loads.fine(name)
+	}
+	return nil
+}
+
+// removeGone marks as removed what gone says is, and takes back its approvals,
+// as a withdrawal does.
+func removeGone(tx *store.AutomationTx, now time.Time, gone func(store.Automation) bool) error {
+	rows, err := tx.All()
+	if err != nil {
+		return err
+	}
+	names := []string{}
+	for _, row := range rows {
+		if row.RemovedAt == nil && gone(row) {
+			names = append(names, row.Name)
+		}
+	}
+	if err := tx.Lock(names); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := tx.Remove(name, now); err != nil {
+			return err
+		}
+		if err := tx.Withdraw(name, "", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ─── an addon's ──────────────────────────────────────────────────────────────
+
+// declaredAutomation is an entry of extends.automations.
+type declaredAutomation struct {
+	Key    string `json:"key"`
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// reservedOwner says that a name is one an automation's full name begins with
+// for the platform or the installation (R.C30): no addon declares under it, and
+// no app is added under it.
+func reservedOwner(key string) bool {
+	return key == platformOwner || key == ownOwner || key == portalServiceName || key == catalogServiceName
+}
+
+// loadAddon loads what one installed addon declares, as the reading of job
+// says. Its files are read first, with nothing held; then all of it is kept in
+// one change, which also marks as removed what it declares no more. An addon
+// that didn't answer changes nothing, and neither does a reading that began
+// before the addon was installed or refreshed, or before the reading it was
+// loaded from last.
+func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
+	addon := job.ad.Key
+	// What the addon's own app serves under the addon's name. One of version 1
+	// declares none, and says nothing about those it declared before.
+	got, served := job.found.addons[addon]
+	d := got.d
+	if !served || d.Service != addon || reservedOwner(addon) || d.CapabilityVersion < 2 {
+		return nil
+	}
+	if _, broken := d.leftOut(nil); broken {
+		return nil
+	}
+	var extends struct {
+		Automations []declaredAutomation `json:"automations"`
+	}
+	if given(d.Extends) && json.Unmarshal(d.Extends, &extends) != nil {
+		log.Printf("automations: the addon %q declares extends.automations in no form that can be read", addon)
+		return nil
+	}
+	var rows []store.Automation
+	var leftNow []store.AutomationLeftOut
+	if err := a.autos.ReadAutomations(ctx, func(tx *store.AutomationTx) (err error) {
+		if rows, err = tx.All(); err != nil {
+			return err
+		}
+		leftNow, err = tx.LeftOut()
+		return err
+	}); err != nil {
+		return err
+	}
+	type coming struct {
+		one shippedOne
+		d   flow.Definition
+	}
+	var next []coming
+	declared, left := []string{}, []store.AutomationLeftOut{}
+	release := clip(d.Version, 64)
+	// One limit for all of the addon's files together.
+	files, cancel := context.WithTimeout(ctx, automationFilesTimeout)
+	defer cancel()
+	for _, e := range extends.Automations {
+		name := addon + "." + e.Key
+		switch {
+		case !ownerRule.MatchString(addon) || !keyRule.MatchString(e.Key):
+			left = append(left, leftOutAs(addon+"."+clip(e.Key, 32), release, leftWhy{Code: "name"}))
+			continue
+		case slices.Contains(declared, name):
+			left = append(left, leftOutAs(name, release, leftWhy{Code: "twice"}))
+			continue
+		}
+		declared = append(declared, name)
+		i := slices.IndexFunc(rows, func(row store.Automation) bool { return row.Name == name })
+		if i >= 0 && rows[i].RemovedAt == nil && strings.EqualFold(rows[i].Checksum, e.SHA256) {
+			a.loads.fine(name)
+			continue // loaded as it is
+		}
+		// A file that could not be read is not asked at every reading.
+		if a.loads.waits(name, e.SHA256, job.ad.RefreshedAt) {
+			left = append(left, leftOutAs(name, release, leftWhy{Code: "unreadable"}))
+			continue
+		}
+		code, why := readShipped(files, got.address, e)
+		if why != nil && why.Code == "unreadable" {
+			a.loads.failed(name, e.SHA256, job.ad.RefreshedAt, a.clock())
+		} else {
+			a.loads.fine(name)
+		}
+		if why == nil {
+			one := shippedOne{name: name, origin: "addon", release: release, code: code, checksum: checksumOf(code)}
+			var def flow.Definition
+			var err error
+			if def, why, err = checked(one, job.w, false); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if why == nil {
+				next = append(next, coming{one, def})
+			}
+		}
+		if why != nil {
+			if !slices.ContainsFunc(leftNow, func(l store.AutomationLeftOut) bool { return l.Name == name }) {
+				log.Printf("automations: %s is left out: %s", name, why.Code)
+			}
+			left = append(left, leftOutAs(name, release, *why))
+		}
+	}
+	a.loads.forget(func(name string) bool {
+		return strings.HasPrefix(name, addon+".") && !slices.Contains(declared, name)
+	})
+
+	ctx, done := context.WithTimeout(ctx, automationLoadTimeout)
+	defer done()
+	return a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+		installed, read, there, err := tx.AddonLoading(addon)
+		if err != nil || !there || job.found.began.Before(installed) || job.found.began.Before(read) {
+			return err
+		}
+		now := a.clock()
+		// All the rows the addon has, locked by their names before any changes;
+		// a new one is nobody else's until the change ends.
+		all, err := tx.All()
+		if err != nil {
+			return err
+		}
+		names := []string{}
+		for _, row := range all {
+			if row.Origin == "addon" && strings.HasPrefix(row.Name, addon+".") {
+				names = append(names, row.Name)
+			}
+		}
+		if err := tx.Lock(names); err != nil {
+			return err
+		}
+		for _, c := range next {
+			if err := keep(tx, c.one, c.d, now, nil); err != nil {
+				return fmt.Errorf("%s: %w", c.one.name, err)
+			}
+		}
+		if err := removeGone(tx, now, func(row store.Automation) bool {
+			return row.Origin == "addon" && strings.HasPrefix(row.Name, addon+".") && !slices.Contains(declared, row.Name)
+		}); err != nil {
+			return err
+		}
+		if err := tx.SetLeftOut("addon", addon, left); err != nil {
+			return err
+		}
+		return tx.AddonLoaded(addon, job.found.began)
+	})
+}
+
+// clip is at most the first n bytes of a text another wrote, as a column of
+// text takes it.
+func clip(s string, n int) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s[:min(len(s), n)], ""), "\x00", "")
+}
+
+func checksumOf(code []byte) string {
+	sum := sha256.Sum256(code)
+	return hex.EncodeToString(sum[:])
+}
+
+// readShipped reads an addon's code at its address, with the client and the
+// limits the descriptors are read with, and holds the bytes as they came to the
+// checksum the descriptor declares.
+func readShipped(ctx context.Context, address string, e declaredAutomation) ([]byte, *leftWhy) {
+	if capabilityPath(e.Path) != nil || strings.ContainsAny(e.Path, "{}") {
+		return nil, &leftWhy{Code: "path"}
+	}
+	client := &http.Client{Timeout: addonReadTimeout, CheckRedirect: noRedirects}
+	code, err := func() ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+e.Path, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, errors.New(resp.Status)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, addonDescriptorLimit+1))
+	}()
+	switch {
+	case err != nil:
+		return nil, &leftWhy{Code: "unreadable"}
+	case len(code) > addonDescriptorLimit:
+		return nil, &leftWhy{Code: "too-large"}
+	case !strings.EqualFold(checksumOf(code), e.SHA256):
+		return nil, &leftWhy{Code: "checksum"}
+	}
+	return code, nil
+}
+
+// errUnreadable is a version whose code can't be read any more.
+var errUnreadable = errors.New("can't be read")
+
+// definitionOf is the definition of a version.
+func definitionOf(tx *store.AutomationTx, name string, number int) (flow.Definition, error) {
+	v, err := tx.Version(name, number)
+	if err != nil {
+		return nil, err
+	}
+	d, _, err := flow.Parse(v.Code)
+	if err != nil {
+		return nil, fmt.Errorf("version %d of %s %w: %w", number, name, errUnreadable, err)
+	}
+	return d, nil
+}
+
+// titleOf is the title a definition says, as a column of text takes it.
+func titleOf(d flow.Definition) string {
+	title, _ := d["title"].(string)
+	return strings.ReplaceAll(title, "\x00", "")
+}
