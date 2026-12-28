@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -1277,11 +1278,20 @@ func sameCommands(a, b []Command) bool {
 	return true
 }
 
+// patternOfRoute is a route's parameter with its pattern.
+var patternOfRoute = regexp.MustCompile(`\{([a-zA-Z]+):[^/]*\}`)
+
 // notServed are the calls of a descriptor that a router does not serve: each
 // command with its method, each read of a plan and a wait and each check as
 // a GET, all under the descriptor's base. It also names a command that
 // comes twice.
-func notServed(d Descriptor, routes map[string]bool) []string {
+func notServed(d Descriptor, served map[string]bool) []string {
+	// A route names a parameter with the pattern it takes, {name:[a-z]+}; a
+	// command names it alone.
+	routes := map[string]bool{}
+	for route := range served {
+		routes[patternOfRoute.ReplaceAllString(route, "{$1}")] = true
+	}
 	var out []string
 	routed := func(method, path string) bool {
 		if i := strings.IndexByte(path, '?'); i >= 0 {

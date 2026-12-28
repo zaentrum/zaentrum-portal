@@ -15,6 +15,7 @@ func storageCommands() []Command {
 		{
 			Name: "storage", Summary: "the volumes, what the library takes, the databases and the largest titles",
 			Method: http.MethodGet, Path: "/storage", Role: "admin",
+			Auto: &automationDecl{Automation: true, Data: []string{"log", "title"}},
 			Params: []Param{
 				page("limit", "how many titles"),
 				page("offset", "how many titles to pass over"),

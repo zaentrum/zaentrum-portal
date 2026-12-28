@@ -231,7 +231,7 @@ func ownDescriptor() Descriptor {
 		CapabilityVersion: capabilityVersion,
 		Service:           portalServiceName,
 		Base:              portalServiceBase,
-		Commands:          slices.Concat(registryCommands(), contributionCommands(), mailCommands(), backupCommands(), peopleCommands(), storageCommands(), alertCommands()),
+		Commands:          slices.Concat(registryCommands(), contributionCommands(), mailCommands(), backupCommands(), peopleCommands(), storageCommands(), alertCommands(), automationCommands()),
 	}
 }
 
