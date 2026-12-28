@@ -1,7 +1,7 @@
 {
   "codes": {
     "fault": ["tab", "open-quote", "text", "number", "quote", "not-taken", "list", "indent", "key", "unknown-key", "twice", "no-value", "one-value", "name-first", "name", "reserved", "position", "version"],
-    "problem": ["missing", "form", "fixed", "range", "several", "not-here", "name", "later", "inside", "no-item", "no-such-input", "no-setting", "not-offered", "not-open", "not-a-read", "no-point", "no-outcome", "no-automation", "no-step", "level", "other-service", "secret", "model-text", "lets-go", "no-start", "no-steps", "too-large", "not-yet", "not-reached", "short-limit"],
+    "problem": ["missing", "form", "hidden-sign", "fixed","range", "several", "not-here", "name", "later", "inside", "no-item", "no-such-input", "no-setting", "not-offered", "not-open", "not-a-read", "no-point", "no-outcome", "no-automation", "no-step", "level", "other-service", "secret", "model-text", "lets-go", "no-start", "no-steps", "too-large", "not-yet", "not-reached", "short-limit"],
     "hint": ["not-reached", "short-limit"]
   },
   "installation": {
@@ -87,6 +87,24 @@
       "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: choose\n    cases:\n      - name: \"two\\nlines\"\n",
       "written": "flow: 1\ntitle: x\n\nsteps:\n  - id: a\n    kind: choose\n    cases:\n      - name: \"two\\nlines\"\n",
       "as": { "flow": 1, "title": "x", "steps": [{ "id": "a", "kind": "choose", "cases": [{ "name": "two\nlines" }] }] }
+    },
+    {
+      "name": "a quote opens only where a value or an item begins, and # a remark only behind a space",
+      "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: tell\n    show:\n      v: all, \"x # y\"\n      w: a [\"x # y\"]\n      z: a:\"x # y\"\n      u: a#b\n      l: [a \"b, c] # d\n",
+      "written": "flow: 1\ntitle: x\n\nsteps:\n  - id: a\n    kind: tell\n    show:\n      l: [\"a \\\"b\", c] # d\n      u: \"a#b\"\n      v: \"all, \\\"x\" # y\"\n      w: \"a [\\\"x\" # y\"]\n      z: \"a:\\\"x\" # y\"\n",
+      "as": { "flow": 1, "title": "x", "steps": [{ "id": "a", "kind": "tell", "show": { "v": "all, \"x", "w": "a [\"x", "z": "a:\"x", "u": "a#b", "l": ["a \"b", "c"] } }], "notes": { "steps/a/show/v": { "beside": "y\"" }, "steps/a/show/w": { "beside": "y\"]" }, "steps/a/show/z": { "beside": "y\"" }, "steps/a/show/l": { "beside": "d" } } }
+    },
+    {
+      "name": "the lines of another system, a mark in front, two single quotes in one quoted text, and lines kept with |+",
+      "typed": "\ufeffflow: 1\r\ntitle: 'it''s'\r\nsteps:\r\n  - id: a\r\n    kind: script\r\n    calls: ['it''s, ok', b]\r\n    code: |+\r\n      x\r\n\r\n    next: b\r\n",
+      "written": "flow: 1\ntitle: \"it's\"\n\nsteps:\n  - id: a\n    kind: script\n    calls: [\"it's, ok\", b]\n    code: \"x\\n\\n\"\n    next: b\n",
+      "as": { "flow": 1, "title": "it's", "steps": [{ "id": "a", "kind": "script", "calls": ["it's, ok", "b"], "code": "x\n\n", "next": "b" }] }
+    },
+    {
+      "name": "signs that are not seen are written as escapes, one past four digits with eight",
+      "typed": "flow: 1\ntitle: \"a\\u202eb\"\nsteps:\n  - id: a\n    kind: tell\n    show:\n      a: a\u00adb\n      b: \"\\U000e0041\"\n      c: \u3164\n",
+      "written": "flow: 1\ntitle: \"a\\u202eb\"\n\nsteps:\n  - id: a\n    kind: tell\n    show:\n      a: \"a\\u00adb\"\n      b: \"\\U000e0041\"\n      c: \"\\u3164\"\n",
+      "as": { "flow": 1, "title": "a\u202eb", "steps": [{ "id": "a", "kind": "tell", "show": { "a": "a\u00adb", "b": "\udb40\udc41", "c": "\u3164" } }] }
     }
   ],
   "refused": [
@@ -116,7 +134,14 @@
     { "name": "an entry where a field belongs", "line": 2, "code": "key", "typed": "flow: 1\n- a\n" },
     { "name": "a field with nothing behind it", "line": 2, "code": "no-value", "typed": "flow: 1\ntitle:\n" },
     { "name": "a list where one value belongs", "line": 2, "code": "one-value", "typed": "flow: 1\ntitle: [x]\n" },
-    { "name": "a place of one number", "line": 4, "code": "position", "typed": "flow: 1\ntitle: x\nlayout:\n  a: [1]\n" }
+    { "name": "a place of one number", "line": 4, "code": "position", "typed": "flow: 1\ntitle: x\nlayout:\n  a: [1]\n" },
+    { "name": "a name some reader takes for a yes or a no", "line": 7, "code": "quote", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: tell\n    show:\n      true: x\n" },
+    { "name": "a dash that stands deeper than the first", "line": 8, "code": "indent", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: script\n    calls:\n      - a\n        - b\n" },
+    { "name": "a dash that stands less deep than the first", "line": 8, "code": "indent", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: script\n    calls:\n        - a\n      - b\n" },
+    { "name": "a sign in a remark that is not seen", "line": 2, "code": "text", "typed": "flow: 1\ntitle: x # a\u202eb\n" },
+    { "name": "an escape that names no sign", "line": 2, "code": "text", "typed": "flow: 1\ntitle: \"\\U00110000\"\n" },
+    { "name": "half a pair", "line": 2, "code": "text", "typed": "flow: 1\ntitle: \"a\\ud800b\"\n" },
+    { "name": "a step called index", "line": 4, "code": "reserved", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: index\n    kind: end\n" }
   ],
   "problems": [
     {
@@ -353,6 +378,71 @@
       "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: each\n    in: \"{start.list}\"\n    first: b\n    steps:\n      - id: b\n        kind: each\n        in: \"{item}\"\n        first: c\n        steps:\n          - id: c\n            kind: each\n            in: \"{item}\"\n            first: d\n            steps:\n              - id: d\n                kind: each\n                in: \"{item}\"\n                first: e\n                steps:\n                  - id: e\n                    kind: each\n                    in: \"{item}\"\n                    first: f\n                    steps:\n                      - id: f\n                        kind: end\n                        outcome: done\n",
       "problems": [
         [7, "steps", "too-large"]
+      ]
+    },
+    {
+      "name": "a sign in a script that is not seen, written out or typed as it is",
+      "typed": "flow: 1\ntitle: \"a\\u202eb\"\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: script\n    code: \"x\\u202e\"\n    next: b\n  - id: b\n    kind: script\n    code: |\n      y\u2066\n",
+      "problems": [
+        [10, "steps/a/code", "hidden-sign"],
+        [14, "steps/b/code", "hidden-sign"]
+      ]
+    },
+    {
+      "name": "outside an each a value of it is its results or one of its counts",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: e\nsteps:\n  - id: e\n    kind: each\n    in: \"{start.list}\"\n    first: t\n    steps:\n      - id: t\n        kind: tell\n        show:\n          a: \"{e.item.id}\"\n          b: \"{e.index}\"\n    next: s\n  - id: s\n    kind: tell\n    show:\n      a: \"{e.item.id}\"\n      b: \"{e.index}\"\n      c: \"{e.anything}\"\n      d: \"{e}\"\n      f: \"{e.results} {e.done} {e.failed} {e.left} {e.reason}\"\n",
+      "problems": [
+        [22, "steps/s/show/a", "inside"],
+        [23, "steps/s/show/b", "inside"],
+        [24, "steps/s/show/c", "inside"],
+        [25, "steps/s/show/d", "inside"]
+      ]
+    },
+    {
+      "name": "a list of no values, least over most, a length below one, a title of two lines and a path with ~1",
+      "typed": "flow: 1\ntitle: \"a\\rb\"\nparameters:\n  - name: n\n    label: n\n    type: int\n    default: 5\n    least: 6\n    most: 4\n  - name: t\n    label: t\n    type: text\n    default: \"\"\n    most: -3\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: model\n    question: q\n    answer:\n      - name: k\n        type: text\n        most: 0\n      - name: m\n        type: number\n        least: 2\n        most: 1\n    next: c\n  - id: c\n    kind: choose\n    value: \"{setting.n}\"\n    cases:\n      - name: a/b~c\n        is: []\n      - name: d\n        least: 3\n        most: 2\n      - name: e\n        not: []\n",
+      "problems": [
+        [2, "title", "form"],
+        [8, "parameters/n/least", "range"],
+        [7, "parameters/n/default", "range"],
+        [14, "parameters/t/most", "range"],
+        [26, "steps/a/answer/k/most", "range"],
+        [29, "steps/a/answer/m/least", "range"],
+        [37, "steps/c/cases/a~1b~0c/is", "missing"],
+        [39, "steps/c/cases/d/least", "range"],
+        [42, "steps/c/cases/e/not", "missing"]
+      ]
+    },
+    {
+      "name": "what stays with its service goes into no other automation",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: b\n  - id: b\n    kind: action\n    command: catalog titles\n    next: c\n  - id: c\n    kind: action\n    command: sample status\n    next: f\n  - id: f\n    kind: flow\n    flow: own.b\n    with:\n      empty: \"{a.items}\"\n      none: \"{b.items}\"\n    next: g\n  - id: g\n    kind: flow\n    flow: own.b\n    with:\n      empty: \"{c.state}\"\n",
+      "problems": [
+        [24, "steps/f/with/empty", "other-service"],
+        [31, "steps/g/with/empty", "other-service"]
+      ]
+    },
+    {
+      "name": "a model in a frame counts for what lets something go",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: e\nsteps:\n  - id: e\n    kind: each\n    in: \"{start.list}\"\n    first: m\n    steps:\n      - id: m\n        kind: model\n        question: q\n        answer:\n          - name: k\n            type: text\n    next: r\n  - id: r\n    kind: action\n    command: catalog retire due\n",
+      "problems": [
+        [22, "steps/r/command", "lets-go"]
+      ]
+    },
+    {
+      "name": "a day, a time, a share, a default and a name out of what they may be; an end and a case that say too little or too much",
+      "typed": "flow: 1\ntitle: x\nparameters:\n  - name: p\n    label: p\n    type: percent\n    default: 101\n  - name: q\n    label: q\n    type: int\n    default: 11\n    most: 10\n  - name: r\n    label: r\n    type: choice\n    default: b\n    values: [a]\nstarts:\n  - id: go\n    kind: schedule\n    cron: \"0 0 * * 7\"\n    next: a\nsteps:\n  - id: a\n    kind: wait\n    until: \"24:00\"\n    next: b\n  - id: b\n    kind: choose\n    value: \"{run.anything}\"\n    cases:\n      - name: x\n        is: [1]\n        set: true\n        next: c\n      - name: \"y\"\n        set: true\n        next: d\n      - name: z\n        set: false\n        next: e\n    otherwise: f\n  - id: c\n    kind: end\n    outcome: failed\n  - id: d\n    kind: end\n    outcome: failed\n    reason: whatever\n  - id: e\n    kind: parallel\n    branches:\n      - name: one\n        first: g\n        steps:\n          - id: g\n            kind: end\n            outcome: done\n  - id: f\n    kind: parallel\n    branches:\n      - name: n1\n        first: h1\n        steps:\n          - id: h1\n            kind: end\n            outcome: done\n      - name: n2\n        first: h2\n        steps:\n          - id: h2\n            kind: end\n            outcome: done\n      - name: n3\n        first: h3\n        steps:\n          - id: h3\n            kind: end\n            outcome: done\n      - name: n4\n        first: h4\n        steps:\n          - id: h4\n            kind: end\n            outcome: done\n      - name: n5\n        first: h5\n        steps:\n          - id: h5\n            kind: end\n            outcome: done\n      - name: n6\n        first: h6\n        steps:\n          - id: h6\n            kind: end\n            outcome: done\n      - name: n7\n        first: h7\n        steps:\n          - id: h7\n            kind: end\n            outcome: done\n      - name: n8\n        first: h8\n        steps:\n          - id: h8\n            kind: end\n            outcome: done\n      - name: n9\n        first: h9\n        steps:\n          - id: h9\n            kind: end\n            outcome: done\n      - name: n10\n        first: h10\n        steps:\n          - id: h10\n            kind: end\n            outcome: done\n      - name: n11\n        first: h11\n        steps:\n          - id: h11\n            kind: end\n            outcome: done\n",
+      "problems": [
+        [7, "parameters/p/default", "form"],
+        [11, "parameters/q/default", "range"],
+        [16, "parameters/r/default", "range"],
+        [21, "starts/go/cron", "form"],
+        [26, "steps/a/until", "form"],
+        [30, "steps/b/value", "form"],
+        [32, "steps/b/cases/x", "several"],
+        [43, "steps/c/reason", "missing"],
+        [49, "steps/d/reason", "form"],
+        [52, "steps/e/branches", "range"],
+        [61, "steps/f/branches", "range"]
       ]
     }
   ]

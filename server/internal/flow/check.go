@@ -140,11 +140,24 @@ func inList(list string, x any) bool {
 	return false
 }
 
+// lineBreaks end a line for some reader.
+const lineBreaks = "\n\r\v\f\u0085\u2028\u2029"
+
 type checker struct {
 	graph
 	inst     *Installation
 	out      []Problem
 	settings map[string]bool
+	data     *tracer  // where the data of a value comes from
+	wrote    *tracer  // whether a model wrote it
+	asked    []asking // the decision points that start the flow, read at the first answer
+}
+
+// asking is a decision point that starts the flow: the steps of the top level it
+// leads to, and its outcomes.
+type asking struct {
+	leads    map[string]bool
+	outcomes []string
 }
 
 func (c *checker) say(path, code string) { c.out = append(c.out, Problem{path, code}) }
@@ -189,11 +202,18 @@ func (c *checker) source(path string, r ref, here []place) {
 		}
 		return
 	}
-	if _, ok := c.at[r.head]; !ok {
+	s, ok := c.at[r.head]
+	if !ok {
 		c.say(path, "no-step")
 		return
 	}
 	if frames[r.head] && len(r.rest) > 0 && (r.rest[0] == "item" || r.rest[0] == "index") {
+		return
+	}
+	// Outside its frame an each answers these alone: anything else is of one of
+	// its items.
+	if s.step["kind"] == "each" && !frames[r.head] && (len(r.rest) == 0 || !inList("results done failed left reason", r.rest[0])) {
+		c.say(path, "inside")
 		return
 	}
 	if here[0].self && here[0].at == r.head {
@@ -292,10 +312,11 @@ func (c *checker) form(path, name string, v any, here []place, kind string) {
 	b, _ := strconv.Atoi(k[2])
 	switch k[0] {
 	case "text", "long":
-		if !text || s == "" || (k[0] == "text" && strings.Contains(s, "\n")) {
+		if !text || s == "" || (k[0] == "text" && strings.ContainsAny(s, lineBreaks)) {
 			c.say(path, "form")
-		} else if k[0] == "long" {
+		} else if k[0] == "long" { // a script
 			yes(len(s) <= a, "range") // in bytes
+			yes(!hasHidden(s), "hidden-sign")
 		} else {
 			yes(utf8.RuneCountInString(s) <= a, "range")
 		}
@@ -399,14 +420,19 @@ func (c *checker) typed(path string, p M) {
 		switch {
 		case !ok:
 		case typ == "text" && k == "most":
-			if _, ok := whole(v); !ok {
+			if n, ok := whole(v); !ok {
 				c.say(path+"/"+k, "form")
+			} else if n < 1 {
+				c.say(path+"/"+k, "range")
 			}
 		case !ranged:
 			c.say(path+"/"+k, "not-here")
 		case !is(v):
 			c.say(path+"/"+k, "form")
 		}
+	}
+	if l, h := p["least"], p["most"]; ranged && l != nil && h != nil && is(l) && is(h) && number(l) > number(h) {
+		c.say(path+"/least", "range")
 	}
 	vs, has := p["values"]
 	if has && typ != "choice" {
@@ -435,28 +461,40 @@ func (c *checker) typed(path string, p M) {
 			c.say(path+"/default", "range")
 		}
 	case typ == "text":
-		if n, ok := whole(p["most"]); ok && utf8.RuneCountInString(str(d)) > n {
+		if n, ok := whole(p["most"]); ok && n > 0 && utf8.RuneCountInString(str(d)) > n {
 			c.say(path+"/default", "range")
 		}
 	}
 }
 
-// foreign says that data of from may not go into one of the commands: a value of
-// a command that says nothing of its data, or holds a person, goes into no
-// command of another service than its own.
+// held are the services of the data among from that stays with its service: of a
+// command that says nothing of its data, or holds a person.
+func (c *checker) held(from map[origin]bool) []string {
+	out := []string{}
+	for o := range from {
+		if o.fact {
+			continue
+		}
+		if d := c.inst.Commands[o.name]; d.Data == nil || slices.Contains(d.Data, "person") {
+			out = append(out, service(o.name))
+		}
+	}
+	return out
+}
+
+// foreign says that data of from may not go into one of the commands: what
+// stays with its service goes into no command of another.
 func (c *checker) foreign(from map[origin]bool, commands []string) bool {
 	if c.inst == nil {
 		return false
 	}
-	for o := range from {
-		d, ok := c.inst.Commands[o.name]
-		if o.fact || !ok || (d.Data != nil && !slices.Contains(d.Data, "person")) {
+	services := c.held(from)
+	for _, command := range commands {
+		if _, offered := c.inst.Commands[command]; !offered {
 			continue
 		}
-		for _, command := range commands {
-			if _, offered := c.inst.Commands[command]; offered && service(command) != service(o.name) {
-				return true
-			}
+		if slices.ContainsFunc(services, func(s string) bool { return s != service(command) }) {
+			return true
 		}
 	}
 	return false
@@ -465,41 +503,41 @@ func (c *checker) foreign(from map[origin]bool, commands []string) bool {
 // wroteIn says that a text a model wrote is among the values in v, itself or as
 // a script or another automation made of it.
 func (c *checker) wroteIn(step M, v any) bool {
-	t := c.tracer(true)
-	t.value(v, c.at[str(step["id"])].each)
-	return t.text
+	return c.wrote.value(v, c.at[str(step["id"])].each).text
 }
 
-// input holds an entry of an action's "with": where its values come from, and
-// that no model wrote them. Values are followed only in a flow of a size that
-// can be published.
+// input holds an entry of "with": where its values come from. Another
+// automation is given nothing that stays with its service, so that its run has
+// nothing to remember; a command is given nothing of another service's, and
+// nothing a model wrote.
 func (c *checker) input(path string, step M, v any) {
-	if step["kind"] != "action" || c.count > mostSteps {
-		return
-	}
-	t := c.tracer(false)
-	t.value(v, c.at[str(step["id"])].each)
-	if c.foreign(t.from, []string{str(step["command"])}) {
-		c.say(path, "other-service")
-	}
-	if c.wroteIn(step, v) {
-		c.say(path, "model-text")
+	each := c.at[str(step["id"])].each
+	switch step["kind"] {
+	case "flow":
+		if c.inst != nil && len(c.held(c.data.value(v, each).from)) > 0 {
+			c.say(path, "other-service")
+		}
+	case "action":
+		if c.foreign(c.data.value(v, each).from, []string{str(step["command"])}) {
+			c.say(path, "other-service")
+		}
+		if c.wroteIn(step, v) {
+			c.say(path, "model-text")
+		}
 	}
 }
 
 // handed holds a script's calls to what the script is handed: the answers of the
 // steps before it go into no command they may not go into.
 func (c *checker) handed(path string, step M) {
-	if step["kind"] != "script" || c.inst == nil || c.count > mostSteps {
+	if step["kind"] != "script" || c.inst == nil {
 		return
 	}
 	calls := []string{}
 	for _, call := range items(step["calls"]) {
 		calls = append(calls, str(call))
 	}
-	t := c.tracer(false)
-	t.given(str(step["id"]))
-	if c.foreign(t.from, calls) {
+	if c.foreign(c.data.of(c.data.given(str(step["id"]))).from, calls) {
 		c.say(path, "other-service")
 	}
 }
@@ -507,7 +545,7 @@ func (c *checker) handed(path string, step M) {
 // answered holds what an answer step gives a decision point: the outcome is one
 // of the point's, and no text of a model is in it or in the reason.
 func (c *checker) answered(path, key string, step M, v any) {
-	if step["kind"] != "answer" || c.count > mostSteps {
+	if step["kind"] != "answer" {
 		return
 	}
 	if c.wroteIn(step, v) {
@@ -517,16 +555,33 @@ func (c *checker) answered(path, key string, step M, v any) {
 	if key != "outcome" || !ok || c.inst == nil {
 		return
 	}
-	for _, s := range c.starts {
-		s := s.(M)
-		if s["kind"] != "point" || !reached(c.top, []string{str(s["next"])})[str(step["id"])] {
-			continue
-		}
-		if outcomes := c.outcomes(str(s["point"])); len(outcomes) > 0 && !slices.Contains(outcomes, outcome) {
+	if c.asked == nil {
+		c.asked = c.askings()
+	}
+	for _, a := range c.asked {
+		if a.leads[str(step["id"])] && !slices.Contains(a.outcomes, outcome) {
 			c.say(path, "no-outcome")
 			return
 		}
 	}
+}
+
+// askings are the decision points that start the flow and whose outcomes are
+// known, each once for where it leads.
+func (c *checker) askings() []asking {
+	out, seen := []asking{}, map[[2]string]bool{}
+	for _, s := range c.starts {
+		s := s.(M)
+		point, next := str(s["point"]), str(s["next"])
+		if s["kind"] != "point" || seen[[2]string{point, next}] {
+			continue
+		}
+		seen[[2]string{point, next}] = true
+		if outcomes := c.outcomes(point); len(outcomes) > 0 {
+			out = append(out, asking{reached(c.top, []string{next}), outcomes})
+		}
+	}
+	return out
 }
 
 // outcomes are those of a decision point, and of "*.<name>" those of every
@@ -772,12 +827,16 @@ func (c *checker) together(typ string, o M, path string, l *level) {
 			if !ok {
 				continue
 			}
+			if f, ok := whole(v); o["type"] == "text" && k == "most" && ok && f < 1 {
+				c.say(path+"/"+k, "range")
+			}
 			if o["type"] == "choice" || (o["type"] == "text" && k == "least") {
 				c.say(path+"/"+k, "not-here")
 			} else if f, ok := v.(float64); o["type"] == "text" && ok && f != math.Trunc(f) {
 				c.say(path+"/"+k, "form")
 			}
 		}
+		c.ordered(path, o["type"] == "number", o)
 		if has("values") > 0 && o["type"] != "choice" {
 			c.say(path+"/values", "not-here")
 		}
@@ -793,6 +852,13 @@ func (c *checker) together(typ string, o M, path string, l *level) {
 		} else if n == 0 {
 			c.say(path, "missing")
 		}
+		// A list of no values holds against nothing.
+		for _, k := range []string{"is", "not"} {
+			if l, ok := o[k].([]any); ok && len(l) == 0 {
+				c.say(path+"/"+k, "missing")
+			}
+		}
+		c.ordered(path, true, o)
 	case "step":
 		switch o["kind"] {
 		case "wait":
@@ -843,6 +909,15 @@ func (c *checker) together(typ string, o M, path string, l *level) {
 	}
 }
 
+// ordered holds least to most, where both are numbers as they are written.
+func (c *checker) ordered(path string, numbers bool, o M) {
+	l, lok := o["least"].(float64)
+	h, hok := o["most"].(float64)
+	if numbers && lok && hok && l > h {
+		c.say(path+"/least", "range")
+	}
+}
+
 // inputs holds "with" to what the command or the automation declares.
 func (c *checker) inputs(step M, path string) {
 	if c.inst == nil {
@@ -881,15 +956,21 @@ func (c *checker) inputs(step M, path string) {
 // installation.
 func Check(d Definition, inst *Installation) []Problem {
 	c := &checker{graph: newGraph(d), inst: inst, out: []Problem{}, settings: map[string]bool{}}
+	// The size before anything else: a flow past it has that problem alone, as
+	// what the rest costs grows with it. The code is written only of a flow that
+	// is in order by its steps and frames.
+	if c.count > mostSteps || c.deepest > mostDeep || len(Write(d)) > mostWritten {
+		return []Problem{{"steps", "too-large"}}
+	}
+	var known map[string]Command
+	if inst != nil {
+		known = inst.Commands
+	}
+	c.data, c.wrote = c.tracer(known, false), c.tracer(known, true)
 	for _, p := range items(d["parameters"]) {
 		c.settings[str(p.(M)["name"])] = true
 	}
 	c.object("flow", d, "", nil, nil)
-	// The code is written only of a flow whose size is otherwise in order: what a
-	// deep one costs to write grows with its depth.
-	if c.count > mostSteps || c.deepest > mostDeep || len(Write(d)) > mostWritten {
-		c.say("steps", "too-large")
-	}
 	return c.out
 }
 

@@ -79,7 +79,7 @@ func TestTheCopiesAreThePinnedOnes(t *testing.T) {
 		sum, path, _ := strings.Cut(l, " ")
 		pinned[path] = sum
 	}
-	there := []string{"shape.json"}
+	there := []string{"shape.json", "signs.json"}
 	err := filepath.WalkDir("testdata/shared", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			there = append(there, filepath.ToSlash(path))

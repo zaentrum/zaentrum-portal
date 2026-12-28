@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -34,7 +35,9 @@ var (
 	headerRe  = regexp.MustCompile(`^\|([1-9])?([-+])?$`)
 	keyedRe   = regexp.MustCompile(`^("(?:[^"\\]|\\.)*"|\p{L}[^:#"]*?):(?: +(.*))?$`)
 	blankRe   = regexp.MustCompile(`^[ \t]*$`)
-	escapeRe  = regexp.MustCompile(`\\(u[0-9a-fA-F]{4}|.)`)
+	escapeRe  = regexp.MustCompile(`\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)`)
+	// The names some YAML reader takes for something else than a text.
+	otherNameRe = regexp.MustCompile(`^(true|True|TRUE|false|False|FALSE|null|Null|NULL)$`)
 )
 
 // reserved are what a value can begin with beside a step's id: no start and no
@@ -70,17 +73,19 @@ type line struct {
 }
 
 // split takes a line apart: how far it stands in, what it says, and the remark
-// behind it.
+// behind it. A quote opens a text only where a name, a value or an item of a
+// list begins; anywhere else it is a sign like another, as it is to YAML.
 func split(raw string, n int) line {
 	if !printable(raw) {
 		fail(n, "text")
 	}
-	i := spaces(raw)
-	indent := i
+	indent := spaces(raw)
 	var quote byte
-	start, end := true, len(raw)
+	// What may begin here; inside [ ]; the name of the line is behind.
+	begins, list, named := true, false, false
+	end := len(raw)
 	var comment *string
-	for ; i < len(raw); i++ {
+	for i := indent; i < len(raw); i++ {
 		c := raw[i]
 		if quote != 0 {
 			if quote == '"' && c == '\\' {
@@ -94,13 +99,12 @@ func split(raw string, n int) line {
 			}
 			continue
 		}
-		if (c == '"' || c == '\'') && start {
-			quote, start = c, false
-			continue
-		}
 		if c == '#' && (i == indent || raw[i-1] == ' ') {
 			end = i
 			t := strings.TrimRight(strings.TrimPrefix(raw[i+1:], " "), " ")
+			if hasHidden(t) {
+				fail(n, "text")
+			}
 			comment = &t
 			break
 		}
@@ -110,9 +114,21 @@ func split(raw string, n int) line {
 		if c == '\t' {
 			fail(n, "tab")
 		}
-		// A quote opens a text after these, and after the "-" that begins a
-		// list's entry.
-		start = c == ':' || c == ',' || c == '[' || (c == '-' && i == indent)
+		spaced := i+1 == len(raw) || raw[i+1] == ' '
+		switch {
+		case begins && (c == '"' || c == '\''):
+			quote, begins = c, false
+		case begins && !list && !named && c == '-' && spaced:
+			// The dash of an entry: what it holds begins behind it.
+		case begins && !list && c == '[':
+			list = true
+		case list && c == ',':
+			begins = true
+		case !list && !named && c == ':' && spaced:
+			named, begins = true, true
+		default:
+			begins = false
+		}
 	}
 	if quote != 0 {
 		fail(n, "open-quote")
@@ -143,6 +159,7 @@ func Parse(src string) (d Definition, lines Lines, err error) {
 			d, lines, err = nil, nil, f
 		}
 	}()
+	src = strings.TrimPrefix(src, "\ufeff") // the mark some editors put first
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	r := &reader{raws: strings.Split(src, "\n"), notes: M{}, ids: map[string]bool{}, lines: Lines{}}
 	r.next()
@@ -251,7 +268,7 @@ func (r *reader) note(path string, l *line) {
 func text(s string, n int) any {
 	if strings.HasPrefix(s, `"`) {
 		var v string
-		if json.Unmarshal([]byte(s), &v) == nil && !loneSurrogate(s) {
+		if j, ok := narrow(s); ok && json.Unmarshal([]byte(j), &v) == nil && !loneSurrogate(s) {
 			return v
 		}
 		fail(n, "text")
@@ -287,6 +304,27 @@ func text(s string, n int) any {
 		fail(n, "text")
 	}
 	return s
+}
+
+// narrow writes YAML's escape of eight digits, which JSON doesn't have, as the
+// one of four; false where it names no sign.
+func narrow(s string) (string, bool) {
+	ok := true
+	return escapeRe.ReplaceAllStringFunc(s, func(e string) string {
+		if len(e) != 10 {
+			return e
+		}
+		c, err := strconv.ParseUint(e[2:], 16, 32)
+		switch {
+		case err != nil || !utf8.ValidRune(rune(c)):
+			ok = false
+			return e
+		case c < 0x10000:
+			return fmt.Sprintf(`\u%04x`, c)
+		}
+		high, low := utf16.EncodeRune(rune(c))
+		return fmt.Sprintf(`\u%04x\u%04x`, high, low)
+	}), ok
 }
 
 // loneSurrogate: encoding/json writes U+FFFD for half a pair and says nothing.
@@ -342,7 +380,11 @@ func inline(s string, n int) []any {
 			if quote == '"' && c == '\\' && i+1 < len(body) {
 				i++
 			} else if c == quote {
-				quote = 0
+				if quote == '\'' && i+1 < len(body) && body[i+1] == '\'' {
+					i++
+				} else {
+					quote = 0
+				}
 			}
 			continue
 		}
@@ -433,7 +475,11 @@ func keyOf(n int, s string) (string, string) {
 	if m[1][0] == '"' {
 		return text(m[1], n).(string), m[2]
 	}
-	return tr(m[1]), m[2] // a space before the colon is not the name's
+	name := tr(m[1]) // a space before the colon is not the name's
+	if otherNameRe.MatchString(name) {
+		fail(n, "quote")
+	}
+	return name, m[2]
 }
 
 // object reads the fields of a type that stand at column.
@@ -633,7 +679,16 @@ func (r *reader) scalars(rest string, l *line, path string) []any {
 	}
 	r.next()
 	out := []any{}
+	// Every dash stands in the first one's column: YAML reads a deeper one as
+	// part of the value before it.
+	column := -1
 	for r.cur != nil && r.cur.indent >= l.indent && strings.HasPrefix(r.cur.text, "- ") {
+		if column < 0 {
+			column = r.cur.indent
+		}
+		if r.cur.indent != column {
+			break
+		}
 		// A remark on one value goes above the list.
 		r.above(path)
 		if r.cur.comment != nil {
@@ -646,5 +701,7 @@ func (r *reader) scalars(rest string, l *line, path string) []any {
 	if len(out) == 0 {
 		fail(l.n, "no-value")
 	}
+	// A dash in another column stays where the fields around the list find it,
+	// deeper than they stand, and is refused there.
 	return out
 }

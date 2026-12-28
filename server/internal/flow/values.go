@@ -39,13 +39,15 @@ type graph struct {
 	top     *level
 	starts  []any
 	after   map[string]map[string]bool // what is reached after a step
+	texts   map[string]map[string]bool // of a model step: the parts it writes
 	models  bool                       // the flow has a step that asks a model
 	count   int
 	deepest int
 }
 
 func newGraph(d Definition) graph {
-	g := graph{at: map[string]spot{}, inner: map[string]*level{}, after: map[string]map[string]bool{}, starts: items(d["starts"])}
+	g := graph{at: map[string]spot{}, inner: map[string]*level{}, after: map[string]map[string]bool{},
+		texts: map[string]map[string]bool{}, starts: items(d["starts"])}
 	g.top = g.lay(items(d["steps"]), "", "", 0)
 	return g
 }
@@ -80,7 +82,15 @@ func (g *graph) lay(steps []any, frame, each string, deep int) *level {
 		g.count++
 		g.ids = append(g.ids, id)
 		g.at[id] = spot{s, l, each}
-		g.models = g.models || s["kind"] == "model"
+		if s["kind"] == "model" {
+			g.models = true
+			g.texts[id] = map[string]bool{}
+			for _, a := range items(s["answer"]) {
+				if part := a.(M); part["type"] == "text" {
+					g.texts[id][str(part["name"])] = true
+				}
+			}
+		}
 		l.to[id] = exits(s)
 		within := each
 		if s["kind"] == "each" {
@@ -156,84 +166,72 @@ func (g *graph) unread(y string, here []place) string {
 	}
 }
 
-// origin is where data comes from: a command's answer, or a fact or a decision
-// point's question.
+// origin is where data comes from: a command's answer, or, with fact, something
+// the catalog says, by a fact or a decision point's question.
 type origin struct {
 	fact bool
-	name string
+	name string // of a command
+}
+
+// node is what a step answers: the whole, the items or the results of an each,
+// or one text of a model.
+type node struct{ id, part string }
+
+// edges are what stands in a node itself: the data that comes in there, a text a
+// model wrote there, and the nodes its values name.
+type edges struct {
+	from map[origin]bool
+	text bool
+	to   []node
+}
+
+// flows is what is in a value, followed to its end.
+type flows struct {
+	from map[origin]bool
+	text bool // a text a model wrote is among it
 }
 
 // tracer follows values back to where their data comes from, or, with wrote, to
-// a text a model wrote.
+// a text a model wrote. Each step is read once, and each node is followed once.
+// Data of a command the installation does not offer is left out, as nothing is
+// held to it.
 type tracer struct {
 	g     *graph
+	known map[string]Command
 	wrote bool
-	seen  map[string]bool // the answers followed already, as values may go in a circle
-	from  map[origin]bool
-	text  bool // a text a model wrote is among the values
+	start map[origin]bool // what started the run
+	read  map[node]edges
+	done  map[node]flows
 }
 
-func (g *graph) tracer(wrote bool) *tracer {
-	return &tracer{g: g, wrote: wrote, seen: map[string]bool{}, from: map[origin]bool{}}
-}
-
-func (t *tracer) follow(key string) bool {
-	if t.seen[key] {
-		return false
-	}
-	t.seen[key] = true
-	return true
-}
-
-// value follows the values in v; each is the each they are read in.
-func (t *tracer) value(v any, each string) {
-	switch x := v.(type) {
-	case []any:
-		for _, e := range x {
-			t.value(e, each)
-		}
-	case M:
-		for _, k := range sorted(x) {
-			t.value(x[k], each)
-		}
-	case string:
-		rs, _ := refs(x)
-		for _, r := range rs {
-			switch r.head {
-			case "setting", "run", "index":
-			case "item":
-				t.items(each)
-			case "start":
-				t.start()
-			default:
-				t.answer(r.head, r.rest)
-			}
-		}
-	}
-}
-
-// start is what started the run.
-func (t *tracer) start() {
-	for _, s := range t.g.starts {
+func (g *graph) tracer(known map[string]Command, wrote bool) *tracer {
+	t := &tracer{g: g, known: known, wrote: wrote, start: map[origin]bool{}, read: map[node]edges{}, done: map[node]flows{}}
+	for _, s := range g.starts {
 		s := s.(M)
 		for _, k := range []string{"fact", "point"} {
-			if name := str(s[k]); name != "" && s["kind"] == k {
-				t.from[origin{true, name}] = true
+			if s["kind"] == k {
+				t.fact(t.start, str(s[k]))
 			}
 		}
 	}
+	return t
 }
 
-// items follows the items of an each: what its list is.
-func (t *tracer) items(each string) {
-	if each != "" && t.follow(each+".item") {
-		t.value(t.g.at[each].step["in"], t.g.at[each].each)
+func (t *tracer) fact(into map[origin]bool, name string) {
+	if strings.HasPrefix(name, "catalog.") {
+		into[origin{true, ""}] = true
 	}
 }
 
-// answer follows what a step answers at the path rest, the whole answer where it
-// is empty.
-func (t *tracer) answer(id string, rest []string) {
+func (t *tracer) command(into map[origin]bool, name string) {
+	if _, ok := t.known[name]; ok {
+		into[origin{false, name}] = true
+	}
+}
+
+// node is the node a value names by a step and the path behind, and false where
+// it holds nothing that is followed.
+func (t *tracer) node(id string, rest []string) (node, bool) {
 	s, ok := t.g.at[id]
 	first := ""
 	if len(rest) > 0 {
@@ -241,59 +239,171 @@ func (t *tracer) answer(id string, rest []string) {
 	}
 	// Why a step failed is a code of the platform's and holds nothing.
 	if !ok || first == "reason" {
-		return
+		return node{}, false
 	}
 	switch s.step["kind"] {
-	case "action":
-		t.from[origin{false, str(s.step["command"])}] = true
-	case "wait":
-		if name := str(s.step["fact"]); name != "" {
-			t.from[origin{true, name}] = true
-		}
 	case "each":
-		if first == "item" {
-			t.items(id)
-		} else if (first == "" || first == "results") && t.follow(id+".results") {
-			t.value(s.step["gives"], id)
+		switch first {
+		case "item":
+			return node{id, "item"}, true
+		case "", "results":
+			return node{id, "results"}, true
 		}
+		return node{}, false
 	case "model":
-		// An answer holds every kind its question held. What a model wrote is
-		// its text parts, whatever the question held.
+		// What a model wrote is its text parts; all it was asked is in each.
 		if t.wrote {
-			t.text = t.text || slices.ContainsFunc(items(s.step["answer"]), func(a any) bool {
-				part := a.(M)
-				return part["type"] == "text" && (first == "" || part["name"] == first)
-			})
-		} else if t.follow(id) {
-			t.value(s.step["question"], s.each)
+			return node{id, first}, first == "" || t.g.texts[id][first]
 		}
-	case "flow":
-		// What another automation answers may hold what it was given.
-		if t.follow(id) {
-			t.value(s.step["with"], s.each)
+	}
+	return node{id, ""}, true
+}
+
+// values adds what the values in v name to e; each is the each they are read in.
+func (t *tracer) values(e *edges, v any, each string) {
+	switch x := v.(type) {
+	case []any:
+		for _, y := range x {
+			t.values(e, y, each)
 		}
-	case "script":
-		// What a script made is of every kind it was given and called.
-		if t.follow(id) {
-			for _, call := range items(s.step["calls"]) {
-				t.from[origin{false, str(call)}] = true
+	case M:
+		for _, k := range sorted(x) {
+			t.values(e, x[k], each)
+		}
+	case string:
+		rs, _ := refs(x)
+		for _, r := range rs {
+			switch r.head {
+			case "setting", "run", "index":
+			case "item":
+				if each != "" {
+					e.to = append(e.to, node{each, "item"})
+				}
+			case "start":
+				for o := range t.start {
+					e.from[o] = true
+				}
+			default:
+				if n, ok := t.node(r.head, r.rest); ok {
+					e.to = append(e.to, n)
+				}
 			}
-			t.given(id)
 		}
 	}
 }
 
-// given follows what a script step is handed: what started the run and the
-// answers of the steps before it. The items of the eaches it stands in are of
-// these too, as a list is read from nothing else.
-func (t *tracer) given(id string) {
-	t.start()
-	here := t.g.places(id)
-	for _, y := range t.g.ids {
-		if t.g.unread(y, here) == "" {
-			t.answer(y, nil)
+// edges reads a node, once.
+func (t *tracer) edges(n node) edges {
+	if e, ok := t.read[n]; ok {
+		return e
+	}
+	e := edges{from: map[origin]bool{}}
+	s := t.g.at[n.id]
+	switch s.step["kind"] {
+	case "action":
+		t.command(e.from, str(s.step["command"]))
+	case "wait":
+		t.fact(e.from, str(s.step["fact"]))
+	case "each":
+		// The items are what its list is, the results what it keeps of them.
+		if n.part == "item" {
+			t.values(&e, s.step["in"], s.each)
+		} else {
+			t.values(&e, s.step["gives"], n.id)
+		}
+	case "model":
+		// An answer holds every kind its question held.
+		if t.wrote {
+			e.text = n.part != "" || len(t.g.texts[n.id]) > 0
+		} else {
+			t.values(&e, s.step["question"], s.each)
+		}
+	case "flow":
+		// What another automation answers may hold what it was given.
+		t.values(&e, s.step["with"], s.each)
+	case "script":
+		// What a script made is of every kind it was given and called.
+		e = t.given(n.id)
+		for _, call := range items(s.step["calls"]) {
+			t.command(e.from, str(call))
 		}
 	}
+	t.read[n] = e
+	return e
+}
+
+// given is what a script step is handed: what started the run and the answers of
+// the steps before it. The items of the eaches it stands in are of these too, as
+// a list is read from nothing else.
+func (t *tracer) given(id string) edges {
+	e := edges{from: map[origin]bool{}}
+	for o := range t.start {
+		e.from[o] = true
+	}
+	here := t.g.places(id)
+	for _, y := range t.g.ids {
+		if t.g.unread(y, here) != "" {
+			continue
+		}
+		if n, ok := t.node(y, nil); ok {
+			e.to = append(e.to, n)
+		}
+	}
+	return e
+}
+
+// follow is what is in a node and in all it names; values may name each other in
+// a circle.
+func (t *tracer) follow(n node) flows {
+	if f, ok := t.done[n]; ok {
+		return f
+	}
+	f := flows{from: map[origin]bool{}}
+	seen, todo := map[node]bool{n: true}, []node{n}
+	for len(todo) > 0 {
+		e := t.edges(todo[len(todo)-1])
+		todo = todo[:len(todo)-1]
+		for o := range e.from {
+			f.from[o] = true
+		}
+		f.text = f.text || e.text
+		for _, m := range e.to {
+			if !seen[m] {
+				seen[m] = true
+				todo = append(todo, m)
+			}
+		}
+	}
+	t.done[n] = f
+	return f
+}
+
+// of is what is in all that e names.
+func (t *tracer) of(e edges) flows {
+	f := flows{from: map[origin]bool{}, text: e.text}
+	for o := range e.from {
+		f.from[o] = true
+	}
+	seen := map[node]bool{}
+	for _, n := range e.to {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		g := t.follow(n)
+		for o := range g.from {
+			f.from[o] = true
+		}
+		f.text = f.text || g.text
+	}
+	return f
+}
+
+// value is what is in the values of v, read in each.
+func (t *tracer) value(v any, each string) flows {
+	e := edges{from: map[origin]bool{}}
+	t.values(&e, v, each)
+	return t.of(e)
 }
 
 // service is the service a command belongs to: its first word.

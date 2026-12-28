@@ -4,10 +4,10 @@
 // may do (R.C30) and what changed between two definitions.
 //
 // The code is a strict part of YAML that no library reads. What the code holds
-// and in which order stands in shape.json, the table Every field as data; it
-// and the texts this package is held to are copies from zaentrum/schemas,
-// automations/v1 (testdata/shared/pinned names the commit). The portal's reader
-// in TypeScript holds to the same texts.
+// and in which order stands in shape.json, the table Every field as data, and
+// the signs that are not seen in signs.json. Both, and the texts this package is
+// held to, are copies from zaentrum/schemas, automations/v1 (testdata/pinned
+// names the commit). A reader in another language holds to the same texts.
 //
 // Nothing in the running service calls this package yet.
 package flow

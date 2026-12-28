@@ -19,7 +19,8 @@ import (
 var words = []string{"on", "No", "null", "~", "a: b", "a #b", "#x", " lead", "tail ", `"`, "'it's'", "it's", "{x.y}", "[1]", "- a", "-", "?", "&a", "*a",
 	"*/5 * * * *", "5 4 * * *", "1e3", "0x10", "010", "1_000", "12:30", "2026-12-28", ".5", "5.", "1.50", "", " ", "\t", "a\tb", "naïve", "重新", "😀", "\u200b", "\u202e",
 	"\u0007", "\ufeff", "|", ">", "%", "@", "`", "a,b", "x\ny", "x\ny\n", "\n", "\n\n", "x\n\n\n", " x\n  y\n", "\n x", "x\n \ny", "x\r\ny", "# no\n# remark\n",
-	"true", `back\slash`, "a:b", "http://x/y", "yes", "=", "<<", "---", "...", "--- a", "x: |", "\u0085", "\u2028", "\tx\ny", "\ufffe", "a\x7fb", "x\n\ty", "two\nlines"}
+	"true", `back\slash`, "a:b", "http://x/y", "yes", "=", "<<", "---", "...", "--- a", "x: |", "\u0085", "\u2028", "\tx\ny", "\ufffe", "a\x7fb", "x\n\ty", "two\nlines",
+	"a\u00adb", "\u061c", "a\u2060\nb", "\u3164", "a\U000e0041b", "it's, ok", `all, "x # y`, `a ["x # y`, "False", "Null", "a/b~c"}
 
 var references = []string{"{s1.a}", "{s2.a.b}", "{s3.results}", "{s4.item}", "{s5.reason} %", "{item.id}", "{index}", "{setting.batch}", "{setting.none}",
 	"{start.itemId}", "{run.id}", "{{x}}", "{", "{s1.a} {s2.b}", "{now}"}
@@ -374,7 +375,7 @@ func TestRandomFlowsThereAndBack(t *testing.T) {
 		MayDo(back, &inst)
 	}
 	// The flows are no flat corpus: the check finds most of what it knows in them.
-	for _, code := range []string{"missing", "form", "range", "not-here", "later", "no-item", "no-step", "no-setting", "not-offered", "not-reached", "no-such-input", "no-point"} {
+	for _, code := range []string{"missing", "form", "range", "not-here", "later", "no-item", "no-step", "no-setting", "not-offered", "not-reached", "no-such-input", "no-point", "hidden-sign", "inside", "other-service"} {
 		if codes[code] == 0 {
 			t.Errorf("no random flow has %s: %v", code, codes)
 		}

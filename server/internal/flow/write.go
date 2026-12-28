@@ -14,10 +14,8 @@ var (
 	// schedule, a duration.
 	plainRe = regexp.MustCompile(`^\p{L}[\p{L}\p{N}_ .,/()*%+=-]*$|^[0-9]+( [0-9*,/-]+){4}$|^[1-9][0-9]*[smhd]$`)
 	// What some YAML reader takes for something else than a text.
-	otherRe = regexp.MustCompile(`(?i)^(y|n|yes|no|on|off|true|false|null|~|\.inf|\.nan|-?\.inf)$`)
-	keyRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
-	// What no line of a text of several lines may hold.
-	unfitRe  = regexp.MustCompile(`[\r\x{0}-\x{8}\x{b}-\x{1f}\x{7f}-\x{9f}\x{2028}\x{2029}\x{feff}\x{fffe}\x{ffff}]`)
+	otherRe  = regexp.MustCompile(`(?i)^(y|n|yes|no|on|off|true|false|null|~|\.inf|\.nan|-?\.inf)$`)
+	keyRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
 	spacedRe = regexp.MustCompile(`(^|\n)[ \t]+(\n|$)`)
 	// An indicator of depth says where a text begins that begins with a space, a
 	// tab or an empty line.
@@ -37,8 +35,9 @@ func quoted(v string) string {
 		case c == '\t':
 			b.WriteString(`\t`)
 		// Controls, and what turns or hides the text around it.
-		case c < 0x20, c >= 0x7f && c < 0xa0, c == 0xfeff, c == 0x2028, c == 0x2029, c >= 0x200b && c <= 0x200f,
-			c >= 0x202a && c <= 0x202e, c >= 0x2066 && c <= 0x2069, c == 0xfffe, c == 0xffff:
+		case c > 0xffff && hidden(c):
+			fmt.Fprintf(&b, `\U%08x`, c)
+		case c < 0x20, hidden(c):
 			fmt.Fprintf(&b, `\u%04x`, c)
 		default:
 			b.WriteRune(c)
@@ -58,17 +57,18 @@ func scalar(v any) string {
 		return strconv.FormatFloat(x, 'f', -1, 64)
 	}
 	s := v.(string)
-	if plainRe.MatchString(s) && !otherRe.MatchString(s) && tr(s) == s {
+	// A letter may be one that is not seen.
+	if plainRe.MatchString(s) && !otherRe.MatchString(s) && tr(s) == s && !hasHidden(s) {
 		return s
 	}
 	return quoted(s)
 }
 
-// blocky says that a text is written with "|": it has more than one line and
-// every one of them reads back.
+// blocky says that a text is written with "|": it has more than one line, every
+// one of them reads back, and none holds a sign that is not seen.
 func blocky(v any) (string, bool) {
 	s, ok := v.(string)
-	return s, ok && strings.Contains(s, "\n") && utf8.ValidString(s) && !unfitRe.MatchString(s) && strings.Trim(s, " ") != "" &&
+	return s, ok && strings.Contains(s, "\n") && utf8.ValidString(s) && !hasHidden(s) && strings.Trim(s, " ") != "" &&
 		strings.Trim(s, "\n") != "" && !spacedRe.MatchString(s) && !strings.HasSuffix(s, "\n\n")
 }
 

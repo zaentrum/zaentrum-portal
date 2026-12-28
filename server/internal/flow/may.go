@@ -17,12 +17,22 @@ type Called struct {
 	LetsGo  bool   `json:"letsGo"`
 }
 
+// Asked is a step that asks a model, and which adapter it asks: "default",
+// "named" by Adapter, or "value", where Adapter is the value that names it when
+// the run comes there.
+type Asked struct {
+	Step    string `json:"step"`
+	By      string `json:"by"`
+	Adapter string `json:"adapter,omitempty"`
+}
+
 // May is what a flow may do. Every list is sorted and holds a name once.
 type May struct {
 	Commands    []Called `json:"commands"`    // of its actions and scripts
 	Points      []string `json:"points"`      // the decision points it answers
 	Facts       []string `json:"facts"`       // the facts it starts at and waits for
 	Automations []string `json:"automations"` // the automations it runs
+	Models      []Asked  `json:"models"`      // its steps that ask a model, by their ids
 	Sends       []string `json:"sends"`       // the kinds of data it sends to a model
 	Fills       bool     `json:"fills"`       // it fills the library
 }
@@ -38,7 +48,13 @@ func MayDo(d Definition, inst *Installation) May {
 	g := newGraph(d)
 	commands, points, facts := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	automations, sends := map[string]bool{}, map[string]bool{}
-	asked := g.tracer(false) // where the data of every question comes from
+	var known map[string]Command
+	if inst != nil {
+		known = inst.Commands
+	}
+	// Where the data of every question comes from.
+	data, models := g.tracer(known, false), []Asked{}
+	from := map[origin]bool{}
 	for _, s := range g.starts {
 		s := s.(M)
 		if name := str(s["point"]); name != "" && s["kind"] == "point" {
@@ -68,23 +84,32 @@ func MayDo(d Definition, inst *Installation) May {
 				automations[name] = true
 			}
 		case "model":
-			asked.value(s["question"], g.at[id].each)
+			for o := range data.value(s["question"], g.at[id].each).from {
+				from[o] = true
+			}
+			asked := Asked{Step: id, By: "default"}
+			if adapter := str(s["adapter"]); adapter != "" {
+				asked.By, asked.Adapter = "named", adapter
+				if strings.Contains(adapter, "{") {
+					asked.By = "value"
+				}
+			}
+			models = append(models, asked)
 		}
 	}
-	for o := range asked.from {
-		switch {
-		case o.fact && strings.HasPrefix(o.name, "catalog."):
+	for o := range from {
+		if o.fact {
 			sends["title"], sends["file"] = true, true
-		case !o.fact && inst != nil:
-			for _, k := range inst.Commands[o.name].Data {
-				if slices.Contains(kinds, k) {
-					sends[k] = true
-				}
+			continue
+		}
+		for _, k := range known[o.name].Data {
+			if slices.Contains(kinds, k) {
+				sends[k] = true
 			}
 		}
 	}
 	out := May{Commands: []Called{}, Points: sorted(points), Facts: sorted(facts), Automations: sorted(automations),
-		Sends: sorted(sends), Fills: d["fills"] == true}
+		Models: models, Sends: sorted(sends), Fills: d["fills"] == true}
 	for _, name := range sorted(commands) {
 		c := Called{Name: name, Service: service(name)}
 		if inst != nil {

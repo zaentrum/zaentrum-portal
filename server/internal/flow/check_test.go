@@ -47,8 +47,9 @@ func TestOtherServiceThroughWhatIsMadeOfAValue(t *testing.T) {
 	for _, p := range problems(t, src, &inst, "other-service") {
 		got = append(got, strings.Split(p.Path, "/")[1])
 	}
-	// c is handed what a gave, and so may call no command of another service.
-	if want := []string{"c", "r1", "r2", "r3", "r4", "r5", "r6"}; !slices.Equal(got, want) {
+	// c is handed what a gave, and so may call no command of another service; f
+	// gives it to another automation, which is refused whatever that one calls.
+	if want := []string{"c", "f", "r1", "r2", "r3", "r4", "r5", "r6"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -290,16 +291,35 @@ steps:
       - id: m2
         kind: model
         question: "{p.x}"
+        adapter: small
     next: t
   - id: t
     kind: flow
     flow: own.b
+    next: side
+  - id: side
+    kind: parallel
+    branches:
+      - name: one
+        first: act
+        steps:
+          - id: act
+            kind: action
+            command: catalog reencode
+      - name: two
+        first: m3
+        steps:
+          - id: m3
+            kind: model
+            question: x
+            adapter: "{setting.who}"
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := May{
 		Commands: []Called{
+			{Name: "catalog reencode", Service: "catalog", Offered: true, Changes: true},
 			{Name: "catalog retire due", Service: "catalog", Offered: true, Changes: true, LetsGo: true},
 			{Name: "catalog retry", Service: "catalog", Offered: true, Changes: true},
 			{Name: "nobody has this", Service: "nobody"},
@@ -308,8 +328,13 @@ steps:
 		Points:      []string{"catalog.before-encode"},
 		Facts:       []string{"catalog.step.ended", "catalog.title.ready"},
 		Automations: []string{"own.b"},
-		Sends:       []string{"person"},
-		Fills:       true,
+		Models: []Asked{
+			{Step: "m", By: "default"},
+			{Step: "m2", By: "named", Adapter: "small"},
+			{Step: "m3", By: "value", Adapter: "{setting.who}"},
+		},
+		Sends: []string{"person"},
+		Fills: true,
 	}
 	if got := MayDo(d, &inst); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
@@ -321,7 +346,7 @@ steps:
 		t.Errorf("sends %v", got)
 	}
 	data, err := json.Marshal(MayDo(Definition{"flow": 1.0, "title": "x"}, nil))
-	if err != nil || string(data) != `{"commands":[],"points":[],"facts":[],"automations":[],"sends":[],"fills":false}` {
+	if err != nil || string(data) != `{"commands":[],"points":[],"facts":[],"automations":[],"models":[],"sends":[],"fills":false}` {
 		t.Errorf("%s %v", data, err)
 	}
 }
