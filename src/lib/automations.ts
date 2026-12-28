@@ -1,0 +1,457 @@
+// The automations' pages (R.C38): what portal-api answers, and how the pages
+// read it. Pure, so npm test runs it under node.
+import { words } from './automationsWords.ts';
+import { entries, own, str, stepIDs, type Definition, type M } from './flow/form.ts';
+
+// ─── what portal-api answers (server/internal/api/automations*.go) ───────────
+
+export type State = keyof typeof words.state;
+
+export interface Fault {
+  line: number;
+  code: string;
+}
+export interface PausedBy {
+  by: 'admin' | 'automation' | 'restore';
+  name: string;
+  at: string;
+}
+export interface Row {
+  name: string;
+  title: string;
+  from: string;
+  fromTitle?: string;
+  version: number | null;
+  newer: number | null;
+  draft: boolean;
+  state: Exclude<State, 'left-out'>;
+  fills: boolean;
+  pausedBy: PausedBy[];
+  approvedBy: string | null;
+  approvedOn: string | null;
+  fault?: Fault;
+}
+export interface LeftOut {
+  name: string;
+  from: string;
+  release: string;
+  why: { code: string; line?: number; fault?: string; problems?: Found[] };
+}
+export interface List {
+  enabled: boolean;
+  automations: Row[];
+  leftOut: LeftOut[];
+}
+export interface Found {
+  line: number;
+  step?: string;
+  path: string;
+  code: string;
+}
+export interface Called {
+  name: string;
+  service: string;
+  offered: boolean;
+  changes: boolean;
+  letsGo: boolean;
+}
+export interface MayDo {
+  commands: Called[];
+  points: string[];
+  facts: string[];
+  automations: string[];
+  models: unknown[];
+  sends: string[];
+  fills: boolean;
+}
+export interface Parameter {
+  name: string;
+  label: string;
+  type: 'int' | 'percent' | 'duration' | 'time' | 'bool' | 'choice' | 'text';
+  default: unknown;
+  value: unknown;
+  least?: unknown;
+  most?: unknown;
+  values?: string[];
+}
+export interface Version {
+  number: number;
+  by: string;
+  at: string;
+  note: string;
+}
+export interface Named {
+  name: string;
+  title: string;
+}
+export interface Doc extends Row {
+  release: string;
+  definition: Definition | null;
+  mayDo: MayDo | null;
+  parameters: Parameter[];
+  backToDefault: string[];
+  versions: Version[];
+  versionsTotal: number;
+  copiedFrom: { name: string; title: string; version: number; originalNow: number | null } | null;
+  pausedByOriginal?: Named[];
+}
+export interface KeptCommand {
+  service: string;
+  changes: boolean;
+  data: string[];
+  letsGo: boolean;
+}
+export interface Change {
+  path: string;
+  kind: 'changed' | 'new' | 'gone' | 'order' | 'script' | 'command';
+  old?: unknown;
+  new?: unknown;
+  lines?: { kind: 'stayed' | 'went' | 'came'; text: string }[];
+}
+export interface Question {
+  name: string;
+  title: string;
+  version: number | null;
+  against: number | null;
+  definition: Definition | null;
+  fault: Fault | null;
+  mayDo: MayDo | null;
+  hash: string;
+  declared: string;
+  person: boolean;
+  outside: boolean;
+  changes: Change[];
+  problems: Found[];
+  noAnswer: string[];
+}
+export interface CopyAsks {
+  original: Named;
+  copy: Named;
+  paused: Named[];
+  points: string[];
+}
+
+// ─── what a page may do ──────────────────────────────────────────────────────
+
+// The version approve asks about: the newer one that waits, else the one shown
+// where it waits for an approval. None for one that can't be read.
+export function waitingVersion(doc: Doc): number | null {
+  if (doc.state === 'removed' || doc.fault) return null;
+  return doc.newer ?? (doc.state === 'waiting' ? doc.version : null);
+}
+
+export function actionsOf(doc: Doc) {
+  const live = doc.state !== 'removed';
+  const published = live && doc.version !== null;
+  return {
+    approve: waitingVersion(doc) !== null,
+    pause: published && !doc.pausedBy.some((p) => p.by === 'admin'),
+    resume: published && doc.pausedBy.length > 0,
+    copy: live && !doc.fault,
+    withdraw: live && doc.approvedBy !== null,
+    remove: live && doc.from === 'own',
+  };
+}
+
+// The body of a yes: what the question showed, as it came (R.C30).
+export function approval(q: Question, person: boolean) {
+  return {
+    version: q.version,
+    hash: q.hash,
+    declared: q.declared,
+    ...(q.outside || q.mayDo?.models.length ? { outside: q.outside } : {}),
+    ...(q.person ? { person } : {}),
+  };
+}
+
+// ─── refusals ────────────────────────────────────────────────────────────────
+
+export interface Refusal {
+  code: string;
+  values: Record<string, unknown>;
+}
+
+// refusalOf is a refusal of an automations route: a code with its values. Null
+// for anything else that went wrong.
+export function refusalOf(e: unknown): Refusal | null {
+  try {
+    const body = JSON.parse((e as Error).message) as { error?: unknown; values?: unknown; message?: unknown } | null;
+    if (typeof body?.error !== 'string' || body.message !== undefined) return null;
+    return { code: body.error, values: (body.values ?? {}) as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+export interface Said {
+  message: string;
+  detail?: string;
+}
+
+// saidOf is an action's refusal in the table's words. A code the table has no
+// word for is the action that failed, with the code under details.
+export function saidOf(action: string, r: Refusal): Said {
+  const v = r.values;
+  const detail = [r.code, ...Object.entries(v).map(([name, x]) => `${name}: ${typeof x === 'object' ? JSON.stringify(x) : String(x)}`)].join('\n');
+  const fallback = `${action}: ${words.runFailed}`;
+  const say = (message: string | undefined) => ({ message: message ?? fallback, detail });
+  switch (r.code) {
+    case 'changed-meanwhile':
+      return say(v.by ? `${words.changedBy} ${String(v.by)}` : words.approve.outdated);
+    case 'name-taken':
+      return say(words.nameTaken);
+    case 'name':
+      return say(words.problem.name);
+    case 'title':
+      return say(words.problem.form);
+    case 'value':
+      return say(v.least === undefined || v.most === undefined ? words.problem.form : words.range(String(v.least), String(v.most)));
+    case 'fault':
+      return say(words.fault[String(v.code)]);
+    case 'problems':
+      return say(words.problem[(v.problems as Found[] | undefined)?.[0]?.code ?? '']);
+    case 'no-answer':
+      return say(words.service(String(v.service)));
+    case 'too-large':
+      return say(words.fault['too-large']);
+    default:
+      return say(undefined);
+  }
+}
+
+// ─── values ──────────────────────────────────────────────────────────────────
+
+// valueText is a value of a definition as the question writes it: nothing is
+// left out of it.
+export function valueText(v: unknown): string {
+  if (typeof v === 'string') return v === '' ? '""' : v;
+  if (typeof v === 'boolean') return v ? words.approve.yes : words.approve.no;
+  if (v === null || v === undefined) return 'null';
+  if (Array.isArray(v)) {
+    if (v.length === 0) return words.approve.none;
+    return v.every((x) => typeof x !== 'object') ? v.map(valueText).join(', ') : JSON.stringify(v);
+  }
+  if (typeof v === 'object') return Object.keys(v).length === 0 ? words.approve.none : JSON.stringify(v);
+  return String(v);
+}
+
+// Past this a value is cut, with a way to see it whole.
+export const LONG = 80;
+export const isLong = (text: string) => text.length > LONG || text.includes('\n');
+export const cut = (text: string) => `${text.split('\n', 1)[0].slice(0, LONG)}…`;
+
+// ─── what changed ────────────────────────────────────────────────────────────
+
+const unseg = (s: string) => s.replaceAll('~1', '/').replaceAll('~0', '~');
+
+// titlesOf are the titles of a definition's starts and steps by their ids, and
+// of its parameters by their names.
+export function titlesOf(d: Definition | null): { ids: Map<string, string>; parameters: Map<string, string> } {
+  const ids = new Map<string, string>();
+  const parameters = new Map<string, string>();
+  const walk = (v: unknown) => {
+    for (const e of entries(v)) {
+      if (str(own(e, 'title'))) ids.set(str(own(e, 'id')), str(own(e, 'title')));
+      walk(own(e, 'steps'));
+      for (const b of entries(own(e, 'branches'))) walk(own(b, 'steps'));
+    }
+  };
+  if (d) {
+    walk(own(d, 'starts'));
+    walk(own(d, 'steps'));
+    for (const p of entries(own(d, 'parameters'))) parameters.set(str(own(p, 'name')), str(own(p, 'label')));
+  }
+  return { ids, parameters };
+}
+
+// stepsOf counts a definition's steps, those in frames too.
+export const stepsOf = (d: Definition): number => stepIDs(d).length - entries(own(d, 'starts')).length;
+
+export interface Line {
+  // of: the step's or the start's title, else its id, or the parameter's
+  // label; none for a field of the flow itself.
+  of: string;
+  // field: the field's words, or the name data gives it (an input, a case).
+  field: string[];
+  path: string;
+  change: Change;
+}
+
+// The maps whose names are data.
+const NAMED = new Set(['with', 'show', 'where', 'titles', 'labels']);
+
+// lineOf is one line of what changed: the entry the path is in, the field's
+// word and the path itself. Nothing is dropped and nothing summed up.
+export function lineOf(change: Change, titles: ReturnType<typeof titlesOf>): Line {
+  if (change.kind === 'command') return { of: change.path, field: [words.approve.command], path: change.path, change };
+  const parts = change.path.split('/').map(unseg);
+  let of = '';
+  let i = 0;
+  // Through the frames to the innermost step.
+  while (i + 1 < parts.length && (parts[i] === 'steps' || parts[i] === 'starts')) {
+    of = titles.ids.get(parts[i + 1]) ?? parts[i + 1];
+    i += 2;
+    if (parts[i] === 'branches' && parts[i + 2] === 'steps') i += 2;
+  }
+  if (i === 0 && parts[0] === 'parameters' && parts.length > 1) {
+    of = titles.parameters.get(parts[1]) ?? parts[1];
+    i = 2;
+  }
+  const rest = parts.slice(i);
+  const field: string[] = [];
+  for (let j = 0; j < rest.length; j++) {
+    const name = rest[j];
+    const before = rest[j - 1];
+    // A name data gave: an input, what is shown, a case's or a branch's name.
+    if (before !== undefined && (NAMED.has(before) || before === 'cases' || before === 'branches')) field.push(name);
+    else field.push(words.fieldOf[name] ?? words.exit[name] ?? name);
+  }
+  // The name of an input says more than the word “inputs” before it.
+  if (rest.length > 1 && NAMED.has(rest[rest.length - 2])) field.splice(field.length - 2, 1);
+  if (change.kind === 'order') field.push(words.approve.order);
+  return { of, field, path: change.path, change };
+}
+
+// newCommands are the commands a version calls that the one before did not: each
+// use of it in the definition is a line of the change, and none of its old
+// values names it.
+export function newOnes(q: Question, field: 'command' | 'point'): Set<string> {
+  const out = new Set<string>();
+  if (q.against === null || !q.definition) return out;
+  const old = new Set<unknown>();
+  const came = new Map<string, number>();
+  for (const c of q.changes) {
+    if (c.path.split('/').at(-1) !== field) continue;
+    for (const v of [c.old].flat()) old.add(v);
+    if (typeof c.new === 'string') came.set(c.new, (came.get(c.new) ?? 0) + 1);
+  }
+  const uses = new Map<string, number>();
+  const walk = (v: unknown) => {
+    for (const e of entries(v)) {
+      const name = str(own(e, field));
+      if (name) uses.set(name, (uses.get(name) ?? 0) + 1);
+      walk(own(e, 'steps'));
+      for (const b of entries(own(e, 'branches'))) walk(own(b, 'steps'));
+    }
+  };
+  walk(own(q.definition, field === 'point' ? 'starts' : 'steps'));
+  for (const [name, n] of came) if (!old.has(name) && uses.get(name) === n) out.add(name);
+  return out;
+}
+
+// scripts are the changed lines of each script, side by side: the old ones and
+// the new ones, each with its number and whether it went or came.
+export function sides(lines: NonNullable<Change['lines']>) {
+  const side = (mark: 'went' | 'came') =>
+    lines.filter((l) => l.kind === 'stayed' || l.kind === mark).map((l, i) => ({ n: i + 1, text: l.text, mark: l.kind === mark ? mark : null }));
+  return [side('went'), side('came')] as const;
+}
+
+// ─── starts, parameters, names ───────────────────────────────────────────────
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+// scheduleText is a schedule in words where it runs every day, week or month at
+// one time, else its written form.
+export function scheduleText(cron: string): string {
+  const m = /^(\d{1,2}) (\d{1,2}) (\*|\d{1,2}) \* (\*|[0-6])$/.exec(cron);
+  if (!m) return cron;
+  const [, minute, hour, day, weekday] = m;
+  const time = `${two(Number(hour))}:${two(Number(minute))}`;
+  if (day === '*' && weekday === '*') return words.schedule.daily(time);
+  if (day === '*') return words.schedule.weekly(words.schedule.weekdays[Number(weekday)], time);
+  if (weekday === '*') return words.schedule.monthly(Number(day), time);
+  return cron;
+}
+
+export interface Start {
+  id: string;
+  kind: string;
+  // held: what the start is held to; '' for one held to nothing.
+  held: string;
+  written: string;
+}
+
+export function startsOf(d: Definition | null): Start[] {
+  return entries(own(d, 'starts')).map((s) => {
+    const kind = str(own(s, 'kind'));
+    const cron = str(own(s, 'cron'));
+    let held = '';
+    if (kind === 'schedule') held = scheduleText(cron);
+    else if (kind === 'point') held = str(own(s, 'point'));
+    else if (kind === 'failed') held = entries(own(s, 'of')).map(String).join(', ');
+    else if (kind === 'fact') {
+      const where = Object.entries((own(s, 'where') ?? {}) as M).map(([name, v]) => `${name}: ${valueText(v)}`);
+      held = [str(own(s, 'fact')), ...where].join(', ');
+    }
+    return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron };
+  });
+}
+
+// An automation's action is its command without the service's name.
+export function actionName(c: { name: string; service: string }): string {
+  return c.name.startsWith(`${c.service} `) ? c.name.slice(c.service.length + 1) : c.name;
+}
+
+export function fromText(row: { from: string; fromTitle?: string }): string {
+  return words.from[row.from] ?? row.fromTitle ?? row.from;
+}
+
+// A duration as a definition writes it, its number and its unit.
+export function durationOf(v: unknown): { n: number; unit: string } | null {
+  const m = /^(\d+)([smhd])$/.exec(String(v));
+  return m ? { n: Number(m[1]), unit: m[2] } : null;
+}
+export const seconds = (v: unknown): number => {
+  const d = durationOf(v);
+  return d ? d.n * { s: 1, m: 60, h: 3600, d: 86400 }[d.unit as 's'] : NaN;
+};
+
+export function parameterText(p: Pick<Parameter, 'type'>, v: unknown): string {
+  if (p.type === 'percent') return `${String(v)} %`;
+  if (p.type === 'duration') {
+    const d = durationOf(v);
+    return d ? `${d.n} ${words.unit[d.unit]}` : String(v);
+  }
+  return valueText(v);
+}
+
+// What a parameter's value as it is typed is kept as, or null where it is
+// outside its range.
+export function typedValue(p: Parameter, typed: string): unknown {
+  if (p.type === 'int' || p.type === 'percent') {
+    if (!/^-?\d+$/.test(typed.trim())) return null;
+    const n = Number(typed);
+    const least = typeof p.least === 'number' ? p.least : p.type === 'percent' ? 0 : -Infinity;
+    const most = typeof p.most === 'number' ? p.most : p.type === 'percent' ? 100 : Infinity;
+    return n >= least && n <= most ? n : null;
+  }
+  if (p.type === 'duration') {
+    if (!durationOf(typed)) return null;
+    const n = seconds(typed);
+    const least = p.least === undefined ? 0 : seconds(p.least);
+    const most = p.most === undefined ? Infinity : seconds(p.most);
+    return n >= least && n <= most ? typed : null;
+  }
+  if (p.type === 'text') return [...typed].length <= (typeof p.most === 'number' ? p.most : 200) ? typed : null;
+  if (p.type === 'time') return /^([01]\d|2[0-3]):[0-5]\d$/.test(typed) ? typed : null;
+  return typed;
+}
+
+// “22 December 2026, 14:05”, in the browser's time zone.
+export function dateText(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return at;
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// The reasons an automation was left out, a line each, in the words the table
+// has; a reason it has none for is its code.
+export function leftOutWhy(why: LeftOut['why']): Said[] {
+  if (why.code === 'fault') return [{ message: words.fault[why.fault ?? ''] ?? why.fault ?? why.code, detail: words.reasonLine(why.line ?? 0) }];
+  if (why.code === 'problems') {
+    return (why.problems ?? []).map((p) => ({ message: words.problem[p.code] ?? p.code, detail: words.reasonLine(p.line) }));
+  }
+  return [{ message: words.fault[why.code] ?? why.code }];
+}
