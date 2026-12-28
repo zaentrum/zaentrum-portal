@@ -1,7 +1,7 @@
-import { Banner, Button, DataTable, EmptyState, Heading } from '@nalet/design-system';
+import { Banner, Button, DataTable, EmptyState, Heading, Status } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
-import { fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
+import { faultText, fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { FullName, Loading, Paused, StateStatus, useLoad } from './parts';
 
@@ -61,6 +61,7 @@ export function ListPage() {
         'row' in l ? (
           <span className="automations__titled">
             <StateStatus state={l.row.state} />
+            {l.row.fault && <Status state="error">{faultText(l.row.fault)}</Status>}
             {l.row.pausedBy.length > 0 && (
               <span className="automations__by">
                 <Paused by={l.row.pausedBy} rows={data!.automations} />

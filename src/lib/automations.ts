@@ -79,6 +79,7 @@ export interface Version {
   by: string;
   at: string;
   note: string;
+  fault?: Fault;
 }
 export interface Named {
   name: string;
@@ -444,6 +445,11 @@ export function dateText(at: string): string {
   if (Number.isNaN(d.getTime())) return at;
   const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// Why a code can't be read: its line and the fault.
+export function faultText(f: Fault): string {
+  return `${words.reasonLine(f.line)}: ${words.fault[f.code] ?? f.code}`;
 }
 
 // The reasons an automation was left out, a line each, in the words the table

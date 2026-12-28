@@ -181,7 +181,12 @@ test('R.C38 an automation’s page: its starts, one removed, one that can’t be
   await expect(button(page, 'change')).toHaveCount(0);
 
   // No file holds one that can't be read: a fault on the file's answer.
-  await changed(page, '**/api/portal/automations/zaentrum.nightly-retry', (body) => {
+  await changed(page, '**/api/portal/automations', (body) => {
+    Object.assign(body.automations[0], { fault: { line: 3, code: 'tab' } });
+  });
+  await open(page);
+  await expect(row(page, 'zaentrum.nightly-retry')).toContainText('line 3: tab: not allowed');
+  await changed(page,'**/api/portal/automations/zaentrum.nightly-retry', (body) => {
     Object.assign(body, { fault: { line: 3, code: 'tab' }, definition: null, mayDo: null });
   });
   await open(page, 'zaentrum.nightly-retry');
@@ -496,7 +501,7 @@ const overflow = (page: Page) =>
         const clips = getComputedStyle(el).overflowX;
         return box.right > wide + 0.5 || box.left < -0.5 || (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && clips !== 'visible');
       })
-      .map((el) => `${el.tagName}.${el.className} ${Math.round(el.getBoundingClientRect().width)} ${Math.round(el.getBoundingClientRect().right)} ${getComputedStyle(el).overflowWrap} ${getComputedStyle(el).whiteSpace} ${el.textContent?.slice(0, 20)}`);
+      .map((el) => `${el.tagName}.${el.className} ${el.textContent?.slice(0, 20)}`);
   });
 
 for (const width of [360, 768, 1536]) {

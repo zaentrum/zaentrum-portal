@@ -7,6 +7,7 @@ import {
   actionName,
   actionsOf,
   dateText,
+  faultText,
   fromText,
   parameterText,
   refusalOf,
@@ -205,6 +206,7 @@ function Automation({ name }: { name: string }) {
                   <span>{dateText(v.at)}</span>
                   {data(v.by)}
                   {v.note && data(v.note)}
+                  {v.fault && <Status state="error">{faultText(v.fault)}</Status>}
                 </span>
               ),
             }))}
