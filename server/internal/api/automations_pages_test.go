@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
 // The answers the pages are built from: testdata/automations, one file for each
@@ -72,6 +75,84 @@ func (p *pages) take(file string, status int, method, target string, body any) j
 		t.Errorf("%s is not what is answered (%v):\n%s", path, err, got.Bytes())
 	}
 	return out
+}
+
+// approvalPages are the answers of approving, publishing, pausing, copying and
+// the parameters.
+func approvalPages(p *pages) {
+	e := p.e
+	t := e.t
+	t.Helper()
+	e.ship("set", parameterized)
+	const platform, own = "/automations/zaentrum.set", "/automations/own.mine"
+
+	// A loaded one that waits.
+	q := p.take("changes-loaded", 200, "GET", platform+"/changes?version=1", nil)
+	e.later(time.Minute)
+	p.take("approved", 200, "POST", platform+"/approve", yes(q))
+	p.take("approve-not-waiting", 409, "POST", platform+"/approve", yes(q))
+	p.take("parameters-saved", 200, "PATCH", platform+"/settings", jsonMap{"parameters": jsonMap{"batch": 50, "word": "night"}})
+	p.take("parameters-refused", 400, "PATCH", platform+"/settings", jsonMap{"parameters": jsonMap{"batch": 500}})
+	p.take("parameters-unknown", 400, "PATCH", platform+"/settings", jsonMap{"parameters": jsonMap{"none": 1}})
+
+	// Publishing.
+	e.later(time.Minute)
+	made := e.draft("mine", flowOf("mine", "catalog retry all"))
+	q = p.take("changes-first", 200, "GET", own+"/changes", nil)
+	body := yes(q)
+	body["note"] = "first"
+	p.take("publish-changed-meanwhile", 409, "POST", own+"/publish", jsonMap{"revision": made, "hash": q["hash"], "declared": "0"})
+	published := p.take("published", 200, "POST", own+"/publish", body)
+	p.take("publish-no-draft", 409, "POST", own+"/publish", jsonMap{"revision": published["revision"], "hash": q["hash"], "declared": q["declared"]})
+	e.save("own.mine", flowOf("mine", "catalog failed"))
+	p.take("changes-next", 200, "GET", own+"/changes", nil)
+	e.catalog.set(true)
+	p.take("publish-no-answer", 503, "POST", own+"/publish", yes(p.e.asked("own.mine", 0)))
+	e.catalog.set(false)
+	e.save("own.mine", flowOf("mine", "catalog gone"))
+	p.take("publish-problems", 422, "POST", own+"/publish", yes(p.e.asked("own.mine", 0)))
+	e.save("own.mine", "flow: 1\n  x\n")
+	rev := e.asked("own.mine", 0)["revision"]
+	p.take("publish-fault", 422, "POST", own+"/publish", jsonMap{"revision": rev, "hash": "", "declared": ""})
+
+	// A newer version waits beside the one that runs.
+	e.later(time.Minute)
+	e.ship("set", strings.Replace(parameterized, "command: catalog failed", "command: catalog retry all", 1))
+	p.take("automation-newer-waiting", 200, "GET", platform, nil)
+	q = p.take("changes-newer", 200, "GET", platform+"/changes?version=2", nil)
+	body = yes(q)
+	body["declared"] = "0"
+	p.take("approve-changed-meanwhile", 409, "POST", platform+"/approve", body)
+
+	// Pausing.
+	e.later(time.Minute)
+	p.take("paused", 200, "POST", own+"/pause", nil)
+	e.pause(store.AutomationPause{Name: "own.mine", Kind: "automation", ByName: "zaentrum.set", At: e.clock()})
+	e.pause(store.AutomationPause{Name: "own.mine", Kind: "restore", At: e.clock()})
+	p.take("list-paused-and-waiting", 200, "GET", "/automations", nil)
+	p.take("resumed", 200, "POST", own+"/resume", nil)
+
+	// A command declared otherwise than it was approved.
+	e.catalog.serve(catalogDescriptor(autoCommand("failed", "query", openRead("title", "log")),
+		autoCommand("retry all", "mutation", openChange("title"))))
+	p.take("automation-command-changed", 200, "GET", own, nil)
+	p.take("changes-command", 200, "GET", own+"/changes?version=1", nil)
+
+	// Withdrawing.
+	p.take("withdrawn", 200, "POST", platform+"/withdraw", nil)
+	p.take("withdraw-not-approved", 409, "POST", platform+"/withdraw", nil)
+	e.approve("zaentrum.set", 2)
+
+	// Copying, and the copy's first resume.
+	e.later(time.Minute)
+	p.take("copied", 201, "POST", platform+"/copy", jsonMap{"title": "my set", "key": "set"})
+	p.take("copy-name-taken", 409, "POST", platform+"/copy", jsonMap{"title": "my set", "key": "set"})
+	e.publish("own.set")
+	e.pause(store.AutomationPause{Name: "own.mine", Kind: "automation", ByName: "zaentrum.set", At: e.clock()})
+	p.take("copy-asks", 409, "POST", "/automations/own.set/resume", nil)
+	p.take("copy-resumed", 200, "POST", "/automations/own.set/resume", jsonMap{"pauseOriginal": true})
+	p.take("copy-answered-meanwhile", 409, "POST", "/automations/own.set/resume", jsonMap{"pauseOriginal": true})
+	p.take("list-copied", 200, "GET", "/automations", nil)
 }
 
 func TestAutomationsPages(t *testing.T) {
@@ -138,6 +219,10 @@ func TestAutomationsPages(t *testing.T) {
 	invalidateDiscovery()
 	p.take("automation-removed", 200, "GET", "/automations/example.sweep", nil)
 	p.take("list-removed", 200, "GET", "/automations", nil)
+
+	// Approving, publishing and what comes after, on a portal of its own.
+	p.e = newAutoEnv(t)
+	approvalPages(p)
 
 	// Every file there is of this test's.
 	files, err := os.ReadDir(autoPages)

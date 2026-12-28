@@ -1,0 +1,74 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.mine/changes?version=1",
+  "status": 200,
+  "body": {
+    "name": "own.mine",
+    "title": "mine",
+    "version": 1,
+    "revision": 6,
+    "against": 1,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "mine"
+    },
+    "fault": null,
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4",
+    "declared": "eee226211215157a8a893ed4154575e17819d1d1b61105491ebebd8dbb76949d",
+    "person": false,
+    "outside": false,
+    "changes": [
+      {
+        "path": "catalog retry all",
+        "kind": "command",
+        "old": {
+          "service": "catalog",
+          "changes": true,
+          "data": [],
+          "letsGo": false
+        },
+        "new": {
+          "service": "catalog",
+          "changes": true,
+          "data": [
+            "title"
+          ],
+          "letsGo": false
+        }
+      }
+    ],
+    "problems": [],
+    "noAnswer": []
+  }
+}

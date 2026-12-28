@@ -1,0 +1,189 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/zaentrum.set/withdraw",
+  "status": 200,
+  "body": {
+    "name": "zaentrum.set",
+    "title": "set",
+    "from": "platform",
+    "version": 2,
+    "newer": null,
+    "draft": false,
+    "state": "waiting",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": null,
+    "approvedOn": null,
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "parameters": [
+        {
+          "default": 20,
+          "label": "batch",
+          "least": 1,
+          "most": 200,
+          "name": "batch",
+          "type": "int"
+        },
+        {
+          "default": 90,
+          "label": "full",
+          "name": "full",
+          "type": "percent"
+        },
+        {
+          "default": "12h",
+          "label": "longest",
+          "most": "2d",
+          "name": "longest",
+          "type": "duration"
+        },
+        {
+          "default": "03:00",
+          "label": "at",
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "default": false,
+          "label": "all",
+          "name": "all",
+          "type": "bool"
+        },
+        {
+          "default": "a",
+          "label": "which",
+          "name": "which",
+          "type": "choice",
+          "values": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "default": "x",
+          "label": "word",
+          "name": "word",
+          "type": "text"
+        }
+      ],
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "set"
+    },
+    "hash": "767dd2c4779b0bff8400a9989b3db940b7ce8de5a22d2f1b6e8e244d5a704094",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [
+      {
+        "default": 20,
+        "label": "batch",
+        "least": 1,
+        "most": 200,
+        "name": "batch",
+        "type": "int",
+        "value": 50
+      },
+      {
+        "default": 90,
+        "label": "full",
+        "name": "full",
+        "type": "percent",
+        "value": 90
+      },
+      {
+        "default": "12h",
+        "label": "longest",
+        "most": "2d",
+        "name": "longest",
+        "type": "duration",
+        "value": "12h"
+      },
+      {
+        "default": "03:00",
+        "label": "at",
+        "name": "at",
+        "type": "time",
+        "value": "03:00"
+      },
+      {
+        "default": false,
+        "label": "all",
+        "name": "all",
+        "type": "bool",
+        "value": false
+      },
+      {
+        "default": "a",
+        "label": "which",
+        "name": "which",
+        "type": "choice",
+        "value": "a",
+        "values": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "default": "x",
+        "label": "word",
+        "name": "word",
+        "type": "text",
+        "value": "night"
+      }
+    ],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 2,
+        "by": "",
+        "at": "2026-03-01T09:03:00Z",
+        "note": "",
+        "release": "",
+        "hash": "767dd2c4779b0bff8400a9989b3db940b7ce8de5a22d2f1b6e8e244d5a704094"
+      },
+      {
+        "number": 1,
+        "by": "",
+        "at": "2026-03-01T09:00:00Z",
+        "note": "",
+        "release": "",
+        "hash": "200104c23d2674ee4298d722ecc2e77a019984cc89ebde54d98b08ae4f1dc5ed"
+      }
+    ],
+    "versionsTotal": 2,
+    "revision": 1,
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

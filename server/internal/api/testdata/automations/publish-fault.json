@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/publish",
+  "sent": {
+    "declared": "",
+    "hash": "",
+    "revision": 6
+  },
+  "status": 422,
+  "body": {
+    "error": "fault",
+    "values": {
+      "code": "indent",
+      "line": 2
+    }
+  }
+}

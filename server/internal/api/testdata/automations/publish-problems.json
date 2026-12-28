@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/publish",
+  "sent": {
+    "declared": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "hash": "05c7a47b07217a4bbba0221db8e95ff5a23062ae1236a188c1a699e27184a7b9",
+    "revision": 5
+  },
+  "status": 422,
+  "body": {
+    "error": "problems",
+    "values": {
+      "problems": [
+        {
+          "line": 12,
+          "step": "only",
+          "path": "steps/only/command",
+          "code": "not-offered"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/zaentrum.set/settings",
+  "sent": {
+    "parameters": {
+      "none": 1
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "no-parameter",
+    "values": {
+      "parameter": "none"
+    }
+  }
+}

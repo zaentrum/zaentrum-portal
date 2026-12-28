@@ -1,0 +1,13 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/publish",
+  "sent": {
+    "declared": "0520c93f289466265cbb1edb02c5b43bf9ad5f1f46065c3dab44cf8532f87617",
+    "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4",
+    "revision": 3
+  },
+  "status": 409,
+  "body": {
+    "error": "no-draft"
+  }
+}

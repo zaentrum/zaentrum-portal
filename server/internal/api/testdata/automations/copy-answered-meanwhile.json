@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.set/resume",
+  "sent": {
+    "pauseOriginal": true
+  },
+  "status": 409,
+  "body": {
+    "error": "changed-meanwhile",
+    "values": {
+      "at": "2026-03-01T09:05:00Z",
+      "by": "first"
+    }
+  }
+}

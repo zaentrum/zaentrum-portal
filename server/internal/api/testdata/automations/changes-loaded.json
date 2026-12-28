@@ -1,0 +1,305 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/zaentrum.set/changes?version=1",
+  "status": 200,
+  "body": {
+    "name": "zaentrum.set",
+    "title": "set",
+    "version": 1,
+    "revision": 1,
+    "against": null,
+    "definition": {
+      "flow": 1,
+      "parameters": [
+        {
+          "default": 20,
+          "label": "batch",
+          "least": 1,
+          "most": 200,
+          "name": "batch",
+          "type": "int"
+        },
+        {
+          "default": 90,
+          "label": "full",
+          "name": "full",
+          "type": "percent"
+        },
+        {
+          "default": "12h",
+          "label": "longest",
+          "most": "2d",
+          "name": "longest",
+          "type": "duration"
+        },
+        {
+          "default": "03:00",
+          "label": "at",
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "default": false,
+          "label": "all",
+          "name": "all",
+          "type": "bool"
+        },
+        {
+          "default": "a",
+          "label": "which",
+          "name": "which",
+          "type": "choice",
+          "values": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "default": "x",
+          "label": "word",
+          "name": "word",
+          "type": "text"
+        }
+      ],
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog failed",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "set"
+    },
+    "fault": null,
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog failed",
+          "service": "catalog",
+          "offered": true,
+          "changes": false,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "hash": "200104c23d2674ee4298d722ecc2e77a019984cc89ebde54d98b08ae4f1dc5ed",
+    "declared": "10ddad40d6fe164dc4cd3cc68777bb4b7131c8f507b06033b5ead5cfab369b38",
+    "person": false,
+    "outside": false,
+    "changes": [
+      {
+        "kind": "new",
+        "new": 1,
+        "path": "flow"
+      },
+      {
+        "kind": "new",
+        "new": "batch",
+        "path": "parameters/batch/name"
+      },
+      {
+        "kind": "new",
+        "new": "batch",
+        "path": "parameters/batch/label"
+      },
+      {
+        "kind": "new",
+        "new": "int",
+        "path": "parameters/batch/type"
+      },
+      {
+        "kind": "new",
+        "new": 20,
+        "path": "parameters/batch/default"
+      },
+      {
+        "kind": "new",
+        "new": 1,
+        "path": "parameters/batch/least"
+      },
+      {
+        "kind": "new",
+        "new": 200,
+        "path": "parameters/batch/most"
+      },
+      {
+        "kind": "new",
+        "new": "full",
+        "path": "parameters/full/name"
+      },
+      {
+        "kind": "new",
+        "new": "full",
+        "path": "parameters/full/label"
+      },
+      {
+        "kind": "new",
+        "new": "percent",
+        "path": "parameters/full/type"
+      },
+      {
+        "kind": "new",
+        "new": 90,
+        "path": "parameters/full/default"
+      },
+      {
+        "kind": "new",
+        "new": "longest",
+        "path": "parameters/longest/name"
+      },
+      {
+        "kind": "new",
+        "new": "longest",
+        "path": "parameters/longest/label"
+      },
+      {
+        "kind": "new",
+        "new": "duration",
+        "path": "parameters/longest/type"
+      },
+      {
+        "kind": "new",
+        "new": "12h",
+        "path": "parameters/longest/default"
+      },
+      {
+        "kind": "new",
+        "new": "2d",
+        "path": "parameters/longest/most"
+      },
+      {
+        "kind": "new",
+        "new": "at",
+        "path": "parameters/at/name"
+      },
+      {
+        "kind": "new",
+        "new": "at",
+        "path": "parameters/at/label"
+      },
+      {
+        "kind": "new",
+        "new": "time",
+        "path": "parameters/at/type"
+      },
+      {
+        "kind": "new",
+        "new": "03:00",
+        "path": "parameters/at/default"
+      },
+      {
+        "kind": "new",
+        "new": "all",
+        "path": "parameters/all/name"
+      },
+      {
+        "kind": "new",
+        "new": "all",
+        "path": "parameters/all/label"
+      },
+      {
+        "kind": "new",
+        "new": "bool",
+        "path": "parameters/all/type"
+      },
+      {
+        "kind": "new",
+        "new": false,
+        "path": "parameters/all/default"
+      },
+      {
+        "kind": "new",
+        "new": "which",
+        "path": "parameters/which/name"
+      },
+      {
+        "kind": "new",
+        "new": "which",
+        "path": "parameters/which/label"
+      },
+      {
+        "kind": "new",
+        "new": "choice",
+        "path": "parameters/which/type"
+      },
+      {
+        "kind": "new",
+        "new": "a",
+        "path": "parameters/which/default"
+      },
+      {
+        "kind": "new",
+        "new": [
+          "a",
+          "b"
+        ],
+        "path": "parameters/which/values"
+      },
+      {
+        "kind": "new",
+        "new": "word",
+        "path": "parameters/word/name"
+      },
+      {
+        "kind": "new",
+        "new": "word",
+        "path": "parameters/word/label"
+      },
+      {
+        "kind": "new",
+        "new": "text",
+        "path": "parameters/word/type"
+      },
+      {
+        "kind": "new",
+        "new": "x",
+        "path": "parameters/word/default"
+      },
+      {
+        "kind": "new",
+        "new": "by-hand",
+        "path": "starts/by-hand/id"
+      },
+      {
+        "kind": "new",
+        "new": "hand",
+        "path": "starts/by-hand/kind"
+      },
+      {
+        "kind": "new",
+        "new": "only",
+        "path": "starts/by-hand/next"
+      },
+      {
+        "kind": "new",
+        "new": "only",
+        "path": "steps/only/id"
+      },
+      {
+        "kind": "new",
+        "new": "action",
+        "path": "steps/only/kind"
+      },
+      {
+        "kind": "new",
+        "new": "catalog failed",
+        "path": "steps/only/command"
+      }
+    ],
+    "problems": [],
+    "noAnswer": []
+  }
+}

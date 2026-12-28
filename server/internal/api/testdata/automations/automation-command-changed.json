@@ -1,0 +1,93 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.mine",
+  "status": 200,
+  "body": {
+    "name": "own.mine",
+    "title": "mine",
+    "from": "own",
+    "version": 1,
+    "newer": null,
+    "draft": true,
+    "state": "waiting",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": "first",
+    "approvedOn": "2026-03-01T09:02:00Z",
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "mine"
+    },
+    "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 1,
+        "by": "first",
+        "at": "2026-03-01T09:02:00Z",
+        "note": "first",
+        "release": "",
+        "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4"
+      }
+    ],
+    "versionsTotal": 1,
+    "revision": 6,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:02:00Z",
+    "commandsChanged": [
+      {
+        "command": "catalog retry all",
+        "old": {
+          "service": "catalog",
+          "changes": true,
+          "data": [],
+          "letsGo": false
+        },
+        "new": {
+          "service": "catalog",
+          "changes": true,
+          "data": [
+            "title"
+          ],
+          "letsGo": false
+        }
+      }
+    ],
+    "copiedFrom": null
+  }
+}

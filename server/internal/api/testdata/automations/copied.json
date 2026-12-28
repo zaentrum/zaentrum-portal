@@ -1,0 +1,183 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/zaentrum.set/copy",
+  "sent": {
+    "key": "set",
+    "title": "my set"
+  },
+  "status": 201,
+  "body": {
+    "name": "own.set",
+    "title": "my set",
+    "from": "own",
+    "version": null,
+    "newer": null,
+    "draft": true,
+    "state": "draft",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": null,
+    "approvedOn": null,
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "parameters": [
+        {
+          "default": 20,
+          "label": "batch",
+          "least": 1,
+          "most": 200,
+          "name": "batch",
+          "type": "int"
+        },
+        {
+          "default": 90,
+          "label": "full",
+          "name": "full",
+          "type": "percent"
+        },
+        {
+          "default": "12h",
+          "label": "longest",
+          "most": "2d",
+          "name": "longest",
+          "type": "duration"
+        },
+        {
+          "default": "03:00",
+          "label": "at",
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "default": false,
+          "label": "all",
+          "name": "all",
+          "type": "bool"
+        },
+        {
+          "default": "a",
+          "label": "which",
+          "name": "which",
+          "type": "choice",
+          "values": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "default": "x",
+          "label": "word",
+          "name": "word",
+          "type": "text"
+        }
+      ],
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "my set"
+    },
+    "hash": "",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [
+      {
+        "default": 20,
+        "label": "batch",
+        "least": 1,
+        "most": 200,
+        "name": "batch",
+        "type": "int",
+        "value": 50
+      },
+      {
+        "default": 90,
+        "label": "full",
+        "name": "full",
+        "type": "percent",
+        "value": 90
+      },
+      {
+        "default": "12h",
+        "label": "longest",
+        "most": "2d",
+        "name": "longest",
+        "type": "duration",
+        "value": "12h"
+      },
+      {
+        "default": "03:00",
+        "label": "at",
+        "name": "at",
+        "type": "time",
+        "value": "03:00"
+      },
+      {
+        "default": false,
+        "label": "all",
+        "name": "all",
+        "type": "bool",
+        "value": false
+      },
+      {
+        "default": "a",
+        "label": "which",
+        "name": "which",
+        "type": "choice",
+        "value": "a",
+        "values": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "default": "x",
+        "label": "word",
+        "name": "word",
+        "type": "text",
+        "value": "night"
+      }
+    ],
+    "backToDefault": [],
+    "versions": [],
+    "versionsTotal": 0,
+    "revision": 8,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:05:00Z",
+    "commandsChanged": [],
+    "copiedFrom": {
+      "name": "zaentrum.set",
+      "title": "set",
+      "version": 2,
+      "originalNow": null
+    }
+  }
+}

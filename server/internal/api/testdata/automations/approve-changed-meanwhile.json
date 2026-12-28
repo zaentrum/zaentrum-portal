@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/zaentrum.set/approve",
+  "sent": {
+    "declared": "0",
+    "hash": "767dd2c4779b0bff8400a9989b3db940b7ce8de5a22d2f1b6e8e244d5a704094",
+    "version": 2
+  },
+  "status": 409,
+  "body": {
+    "error": "changed-meanwhile",
+    "values": {
+      "at": "",
+      "by": ""
+    }
+  }
+}

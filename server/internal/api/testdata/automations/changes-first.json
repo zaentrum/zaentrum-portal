@@ -1,0 +1,91 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.mine/changes",
+  "status": 200,
+  "body": {
+    "name": "own.mine",
+    "title": "mine",
+    "version": null,
+    "revision": 2,
+    "against": null,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "mine"
+    },
+    "fault": null,
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4",
+    "declared": "0520c93f289466265cbb1edb02c5b43bf9ad5f1f46065c3dab44cf8532f87617",
+    "person": false,
+    "outside": false,
+    "changes": [
+      {
+        "kind": "new",
+        "new": 1,
+        "path": "flow"
+      },
+      {
+        "kind": "new",
+        "new": "by-hand",
+        "path": "starts/by-hand/id"
+      },
+      {
+        "kind": "new",
+        "new": "hand",
+        "path": "starts/by-hand/kind"
+      },
+      {
+        "kind": "new",
+        "new": "only",
+        "path": "starts/by-hand/next"
+      },
+      {
+        "kind": "new",
+        "new": "only",
+        "path": "steps/only/id"
+      },
+      {
+        "kind": "new",
+        "new": "action",
+        "path": "steps/only/kind"
+      },
+      {
+        "kind": "new",
+        "new": "catalog retry all",
+        "path": "steps/only/command"
+      }
+    ],
+    "problems": [],
+    "noAnswer": []
+  }
+}

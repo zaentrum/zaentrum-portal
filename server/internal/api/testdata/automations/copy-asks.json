@@ -1,0 +1,25 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.set/resume",
+  "status": 409,
+  "body": {
+    "error": "copy-asks",
+    "values": {
+      "copy": {
+        "name": "own.set",
+        "title": "my set"
+      },
+      "original": {
+        "name": "zaentrum.set",
+        "title": "set"
+      },
+      "paused": [
+        {
+          "name": "own.mine",
+          "title": "mine"
+        }
+      ],
+      "points": []
+    }
+  }
+}

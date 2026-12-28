@@ -1,0 +1,18 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/zaentrum.set/settings",
+  "sent": {
+    "parameters": {
+      "batch": 500
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "value",
+    "values": {
+      "least": 1,
+      "most": 200,
+      "parameter": "batch"
+    }
+  }
+}

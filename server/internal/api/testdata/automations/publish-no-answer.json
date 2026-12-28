@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/publish",
+  "sent": {
+    "declared": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "hash": "eea704b6d11612b700c6e66f0b861e44f4234e4e8d8e2fc37b1b15d70cb90644",
+    "revision": 4
+  },
+  "status": 503,
+  "body": {
+    "error": "no-answer",
+    "values": {
+      "service": "catalog"
+    }
+  }
+}

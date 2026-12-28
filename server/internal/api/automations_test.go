@@ -367,9 +367,10 @@ func TestAutomationsOfAnAddon(t *testing.T) {
 	wrong := autoDeclares("other", "something else")
 	e.addon.file("/automations/other.yaml", flowOf("other", "example sweep"))
 	gone := autoDeclares("gone", "nothing")
-	e.extend(e.code("sweep", sweep), wrong, gone, jsonMap{"key": "up", "path": "/../secret", "sha256": "0"})
+	e.extend(e.code("sweep", sweep), wrong, gone, jsonMap{"key": "up", "path": "/../secret", "sha256": "0"},
+		jsonMap{"key": "n\x00l", "path": "/x", "sha256": "0"})
 	for name, want := range map[string]string{"example.other": `{"code":"checksum"}`, "example.gone": `{"code":"unreadable"}`,
-		"example.up": `{"code":"path"}`} {
+		"example.up": `{"code":"path"}`, "example.nl": `{"code":"name"}`} {
 		e.row("example.sweep")
 		if got := e.leftOut(name); got != want {
 			t.Errorf("%s: %q, want %q", name, got, want)

@@ -1,0 +1,187 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/zaentrum.set/settings",
+  "sent": {
+    "parameters": {
+      "batch": 50,
+      "word": "night"
+    }
+  },
+  "status": 200,
+  "body": {
+    "name": "zaentrum.set",
+    "title": "set",
+    "from": "platform",
+    "version": 1,
+    "newer": null,
+    "draft": false,
+    "state": "on",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": "first",
+    "approvedOn": "2026-03-01T09:01:00Z",
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "parameters": [
+        {
+          "default": 20,
+          "label": "batch",
+          "least": 1,
+          "most": 200,
+          "name": "batch",
+          "type": "int"
+        },
+        {
+          "default": 90,
+          "label": "full",
+          "name": "full",
+          "type": "percent"
+        },
+        {
+          "default": "12h",
+          "label": "longest",
+          "most": "2d",
+          "name": "longest",
+          "type": "duration"
+        },
+        {
+          "default": "03:00",
+          "label": "at",
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "default": false,
+          "label": "all",
+          "name": "all",
+          "type": "bool"
+        },
+        {
+          "default": "a",
+          "label": "which",
+          "name": "which",
+          "type": "choice",
+          "values": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "default": "x",
+          "label": "word",
+          "name": "word",
+          "type": "text"
+        }
+      ],
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog failed",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "set"
+    },
+    "hash": "200104c23d2674ee4298d722ecc2e77a019984cc89ebde54d98b08ae4f1dc5ed",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog failed",
+          "service": "catalog",
+          "offered": true,
+          "changes": false,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [
+      {
+        "default": 20,
+        "label": "batch",
+        "least": 1,
+        "most": 200,
+        "name": "batch",
+        "type": "int",
+        "value": 50
+      },
+      {
+        "default": 90,
+        "label": "full",
+        "name": "full",
+        "type": "percent",
+        "value": 90
+      },
+      {
+        "default": "12h",
+        "label": "longest",
+        "most": "2d",
+        "name": "longest",
+        "type": "duration",
+        "value": "12h"
+      },
+      {
+        "default": "03:00",
+        "label": "at",
+        "name": "at",
+        "type": "time",
+        "value": "03:00"
+      },
+      {
+        "default": false,
+        "label": "all",
+        "name": "all",
+        "type": "bool",
+        "value": false
+      },
+      {
+        "default": "a",
+        "label": "which",
+        "name": "which",
+        "type": "choice",
+        "value": "a",
+        "values": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "default": "x",
+        "label": "word",
+        "name": "word",
+        "type": "text",
+        "value": "night"
+      }
+    ],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 1,
+        "by": "",
+        "at": "2026-03-01T09:00:00Z",
+        "note": "",
+        "release": "",
+        "hash": "200104c23d2674ee4298d722ecc2e77a019984cc89ebde54d98b08ae4f1dc5ed"
+      }
+    ],
+    "versionsTotal": 1,
+    "revision": 1,
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

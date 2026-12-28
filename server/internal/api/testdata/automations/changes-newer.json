@@ -1,0 +1,113 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/zaentrum.set/changes?version=2",
+  "status": 200,
+  "body": {
+    "name": "zaentrum.set",
+    "title": "set",
+    "version": 2,
+    "revision": 1,
+    "against": 1,
+    "definition": {
+      "flow": 1,
+      "parameters": [
+        {
+          "default": 20,
+          "label": "batch",
+          "least": 1,
+          "most": 200,
+          "name": "batch",
+          "type": "int"
+        },
+        {
+          "default": 90,
+          "label": "full",
+          "name": "full",
+          "type": "percent"
+        },
+        {
+          "default": "12h",
+          "label": "longest",
+          "most": "2d",
+          "name": "longest",
+          "type": "duration"
+        },
+        {
+          "default": "03:00",
+          "label": "at",
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "default": false,
+          "label": "all",
+          "name": "all",
+          "type": "bool"
+        },
+        {
+          "default": "a",
+          "label": "which",
+          "name": "which",
+          "type": "choice",
+          "values": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "default": "x",
+          "label": "word",
+          "name": "word",
+          "type": "text"
+        }
+      ],
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog retry all",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "set"
+    },
+    "fault": null,
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "hash": "767dd2c4779b0bff8400a9989b3db940b7ce8de5a22d2f1b6e8e244d5a704094",
+    "declared": "0520c93f289466265cbb1edb02c5b43bf9ad5f1f46065c3dab44cf8532f87617",
+    "person": false,
+    "outside": false,
+    "changes": [
+      {
+        "kind": "changed",
+        "new": "catalog retry all",
+        "old": "catalog failed",
+        "path": "steps/only/command"
+      }
+    ],
+    "problems": [],
+    "noAnswer": []
+  }
+}

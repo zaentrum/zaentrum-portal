@@ -1,0 +1,58 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations",
+  "status": 200,
+  "body": {
+    "enabled": false,
+    "automations": [
+      {
+        "name": "zaentrum.set",
+        "title": "set",
+        "from": "platform",
+        "version": 1,
+        "newer": 2,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:01:00Z",
+        "lastRun": null,
+        "nextRun": null
+      },
+      {
+        "name": "own.mine",
+        "title": "mine",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": true,
+        "state": "paused",
+        "fills": false,
+        "pausedBy": [
+          {
+            "by": "admin",
+            "name": "first",
+            "at": "2026-03-01T09:04:00Z"
+          },
+          {
+            "by": "automation",
+            "name": "zaentrum.set",
+            "at": "2026-03-01T09:04:00Z"
+          },
+          {
+            "by": "restore",
+            "name": "",
+            "at": "2026-03-01T09:04:00Z"
+          }
+        ],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:02:00Z",
+        "lastRun": null,
+        "nextRun": null
+      }
+    ],
+    "pausedByRestore": 1,
+    "leftOut": []
+  }
+}
