@@ -1,0 +1,74 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations",
+  "status": 200,
+  "body": {
+    "enabled": false,
+    "automations": [
+      {
+        "name": "zaentrum.nightly-retry",
+        "title": "nightly retry",
+        "from": "platform",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "waiting",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": null,
+        "approvedOn": null,
+        "lastRun": null,
+        "nextRun": null
+      },
+      {
+        "name": "own.sweep",
+        "title": "my sweep",
+        "from": "own",
+        "version": null,
+        "newer": null,
+        "draft": false,
+        "state": "draft",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": null,
+        "approvedOn": null,
+        "lastRun": null,
+        "nextRun": null
+      },
+      {
+        "name": "example.sweep",
+        "title": "sweeping",
+        "from": "example",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "removed",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": null,
+        "approvedOn": null,
+        "lastRun": null,
+        "nextRun": null
+      }
+    ],
+    "pausedByRestore": 0,
+    "leftOut": [
+      {
+        "name": "zaentrum.closed",
+        "from": "platform",
+        "release": "",
+        "why": {
+          "code": "problems",
+          "problems": [
+            {
+              "line": 12,
+              "step": "only",
+              "path": "steps/only/command",
+              "code": "not-open"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "status": 413,
+  "body": {
+    "error": "too-large",
+    "values": {
+      "limit": 1048576
+    }
+  }
+}

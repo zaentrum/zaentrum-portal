@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations",
+  "sent": {
+    "key": "sweep",
+    "title": "my sweep"
+  },
+  "status": 201,
+  "body": {
+    "name": "own.sweep",
+    "revision": 4,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:02:00Z",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts: []\n\nsteps: []\n",
+    "definition": {
+      "flow": 1,
+      "starts": [],
+      "steps": [],
+      "title": "my sweep"
+    },
+    "fault": null,
+    "problems": [
+      {
+        "line": 4,
+        "path": "starts",
+        "code": "no-start"
+      },
+      {
+        "line": 6,
+        "path": "steps",
+        "code": "no-steps"
+      }
+    ],
+    "noAnswer": [],
+    "same": false
+  }
+}

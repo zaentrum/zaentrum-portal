@@ -1,0 +1,73 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/example.sweep",
+  "status": 200,
+  "body": {
+    "name": "example.sweep",
+    "title": "sweeping",
+    "from": "example",
+    "version": 1,
+    "newer": null,
+    "draft": false,
+    "state": "removed",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": null,
+    "approvedOn": null,
+    "lastRun": null,
+    "nextRun": null,
+    "release": "1.2.0",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "example sweep",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "sweeping"
+    },
+    "hash": "0a546724f85aef0c7a18235bd45e3944013151612bb36108f0208246fe1d6c7e",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "example sweep",
+          "service": "example",
+          "offered": false,
+          "changes": false,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 1,
+        "by": "",
+        "at": "2026-03-01T09:01:00Z",
+        "note": "",
+        "release": "1.2.0",
+        "hash": "0a546724f85aef0c7a18235bd45e3944013151612bb36108f0208246fe1d6c7e"
+      }
+    ],
+    "versionsTotal": 1,
+    "revision": 3,
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

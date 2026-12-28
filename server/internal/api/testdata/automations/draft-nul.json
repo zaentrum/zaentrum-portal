@@ -1,0 +1,12 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "sent": {
+    "code": "\u0000",
+    "revision": 11
+  },
+  "status": 400,
+  "body": {
+    "error": "nul"
+  }
+}

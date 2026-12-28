@@ -1,0 +1,45 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "sent": {
+    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n",
+    "revision": 9
+  },
+  "status": 200,
+  "body": {
+    "name": "own.sweep",
+    "revision": 10,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:07:00Z",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "w"
+        }
+      ],
+      "steps": [
+        {
+          "fact": "catalog.title.added",
+          "id": "w",
+          "kind": "wait"
+        }
+      ],
+      "title": "my sweep"
+    },
+    "fault": null,
+    "problems": [
+      {
+        "line": 12,
+        "step": "w",
+        "path": "steps/w/fact",
+        "code": "not-yet"
+      }
+    ],
+    "noAnswer": [],
+    "same": false
+  }
+}

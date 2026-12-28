@@ -1,0 +1,16 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "sent": {
+    "code": "flow: 1\n",
+    "revision": 10
+  },
+  "status": 409,
+  "body": {
+    "error": "changed-meanwhile",
+    "values": {
+      "at": "2026-03-01T09:08:00Z",
+      "by": "first"
+    }
+  }
+}

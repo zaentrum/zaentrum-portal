@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.none",
+  "status": 404,
+  "body": {
+    "error": "no-automation"
+  }
+}

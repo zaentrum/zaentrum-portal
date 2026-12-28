@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations",
+  "sent": {
+    "key": "sweep",
+    "title": "my sweep"
+  },
+  "status": 409,
+  "body": {
+    "error": "name-taken"
+  }
+}

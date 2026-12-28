@@ -1,0 +1,157 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/zaentrum.nightly-retry",
+  "status": 200,
+  "body": {
+    "name": "zaentrum.nightly-retry",
+    "title": "nightly retry",
+    "from": "platform",
+    "version": 1,
+    "newer": null,
+    "draft": false,
+    "state": "waiting",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": null,
+    "approvedOn": null,
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "layout": {
+        "again": [
+          648,
+          0
+        ],
+        "by-hand": [
+          0,
+          100
+        ],
+        "failed-steps": [
+          216,
+          0
+        ],
+        "nightly": [
+          0,
+          0
+        ],
+        "none": [
+          648,
+          120
+        ],
+        "some": [
+          432,
+          0
+        ],
+        "told": [
+          864,
+          0
+        ]
+      },
+      "notes": {
+        "flow": {
+          "above": [
+            "Every night, what failed is tried again."
+          ]
+        }
+      },
+      "starts": [
+        {
+          "cron": "0 3 * * *",
+          "id": "nightly",
+          "kind": "schedule",
+          "next": "failed-steps"
+        },
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "failed-steps"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog failed",
+          "id": "failed-steps",
+          "kind": "action",
+          "next": "some"
+        },
+        {
+          "cases": [
+            {
+              "least": 1,
+              "name": "some",
+              "next": "again"
+            }
+          ],
+          "id": "some",
+          "kind": "choose",
+          "otherwise": "none",
+          "value": "{failed-steps.failedTotal}"
+        },
+        {
+          "command": "catalog retry all",
+          "id": "again",
+          "kind": "action",
+          "next": "told"
+        },
+        {
+          "id": "told",
+          "kind": "tell",
+          "show": {
+            "failed steps": "{failed-steps.failedTotal}",
+            "tried again": "{again.retried}"
+          },
+          "title": "tried again"
+        },
+        {
+          "id": "none",
+          "kind": "end",
+          "outcome": "done"
+        }
+      ],
+      "title": "nightly retry"
+    },
+    "hash": "49cf33a69d90568a1410252d93ba348444672a02980a687228f12fe3468021df",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog failed",
+          "service": "catalog",
+          "offered": true,
+          "changes": false,
+          "letsGo": false
+        },
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 1,
+        "by": "",
+        "at": "2026-03-01T09:00:00Z",
+        "note": "",
+        "release": "",
+        "hash": "49cf33a69d90568a1410252d93ba348444672a02980a687228f12fe3468021df"
+      }
+    ],
+    "versionsTotal": 1,
+    "revision": 1,
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

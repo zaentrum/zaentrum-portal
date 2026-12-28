@@ -1,0 +1,18 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/zaentrum.nightly-retry/versions",
+  "status": 200,
+  "body": {
+    "versions": [
+      {
+        "number": 1,
+        "by": "",
+        "at": "2026-03-01T09:00:00Z",
+        "note": "",
+        "release": "",
+        "hash": "49cf33a69d90568a1410252d93ba348444672a02980a687228f12fe3468021df"
+      }
+    ],
+    "total": 1
+  }
+}

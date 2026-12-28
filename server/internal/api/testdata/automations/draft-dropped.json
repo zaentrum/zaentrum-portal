@@ -1,0 +1,15 @@
+{
+  "method": "DELETE",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "status": 200,
+  "body": {
+    "name": "own.sweep",
+    "revision": 12,
+    "code": null,
+    "definition": null,
+    "fault": null,
+    "problems": [],
+    "noAnswer": [],
+    "same": false
+  }
+}

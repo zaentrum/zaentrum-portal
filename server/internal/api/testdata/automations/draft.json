@@ -1,0 +1,34 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "status": 200,
+  "body": {
+    "name": "own.sweep",
+    "revision": 11,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:08:00Z",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: only\n\nsteps:\n  - id: only\n    kind: action\n    command: catalog failed\n",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "only"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog failed",
+          "id": "only",
+          "kind": "action"
+        }
+      ],
+      "title": "my sweep"
+    },
+    "fault": null,
+    "problems": [],
+    "noAnswer": [],
+    "same": false
+  }
+}

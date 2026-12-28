@@ -1,0 +1,46 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.sweep",
+  "status": 200,
+  "body": {
+    "name": "own.sweep",
+    "title": "my sweep",
+    "from": "own",
+    "version": null,
+    "newer": null,
+    "draft": true,
+    "state": "draft",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": null,
+    "approvedOn": null,
+    "lastRun": null,
+    "nextRun": null,
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "starts": [],
+      "steps": [],
+      "title": "my sweep"
+    },
+    "hash": "",
+    "mayDo": {
+      "commands": [],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [],
+    "backToDefault": [],
+    "versions": [],
+    "versionsTotal": 0,
+    "revision": 4,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:02:00Z",
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

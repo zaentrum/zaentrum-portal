@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations",
+  "status": 200,
+  "body": {
+    "enabled": false,
+    "automations": [],
+    "pausedByRestore": 0,
+    "leftOut": []
+  }
+}

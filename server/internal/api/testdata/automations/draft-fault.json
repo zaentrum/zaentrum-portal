@@ -1,0 +1,24 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.sweep/draft",
+  "sent": {
+    "code": "flow: 1\ntitle: my sweep\n\nstarts: nonsense\n",
+    "revision": 6
+  },
+  "status": 200,
+  "body": {
+    "name": "own.sweep",
+    "revision": 7,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:04:00Z",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts: nonsense\n",
+    "definition": null,
+    "fault": {
+      "line": 4,
+      "code": "not-taken"
+    },
+    "problems": [],
+    "noAnswer": [],
+    "same": false
+  }
+}

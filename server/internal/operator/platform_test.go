@@ -20,12 +20,12 @@ func TestPlatformReadsTheResource(t *testing.T) {
 			"identity": map[string]any{"mode": "bundled", "issuerScheme": "https"},
 		},
 	})
-	fake.SetStatus(zaentrums, "zaentrum", map[string]any{"controller": map[string]any{"image": "ghcr.io/zaentrum/operator:v0.4.1", "source": "appliance"}})
+	fake.SetStatus(zaentrums, "zaentrum", map[string]any{"currentVersion": "v1.2.3", "controller": map[string]any{"image": "ghcr.io/zaentrum/operator:v0.4.1", "source": "appliance"}})
 	p, note := s.Platform(context.Background())
 	if p == nil || note != "" {
 		t.Fatalf("platform = %+v, note %q", p, note)
 	}
-	if !p.Pipeline || p.GPU || p.Hostname != "media.example.com" || p.Scheme() != "https" || p.ControllerSource != "appliance" {
+	if !p.Pipeline || p.GPU || p.Hostname != "media.example.com" || p.Scheme() != "https" || p.ControllerSource != "appliance" || p.Version != "v1.2.3" {
 		t.Errorf("platform = %+v", p)
 	}
 	if got := p.DerivedIssuer(); got != "https://media.example.com/auth/realms/zaentrum" {

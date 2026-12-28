@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/zaentrum.nightly-retry/versions/2",
+  "status": 404,
+  "body": {
+    "error": "no-version"
+  }
+}
