@@ -1,0 +1,178 @@
+// The automations' routes (server/internal/api/automations*.go), answered from
+// the answers the server's own tests hold, in server/internal/api/testdata:
+// they are read from there, not copied. ?automations= picks what stands:
+//
+//   (none)    one that waits, an addon's, a draft, one left out
+//   loaded    the same, and a platform automation nobody approved yet
+//   paused    a newer version that waits, and one paused twice
+//   copied    a command declared otherwise, and a copy not resumed yet
+//   removed   one whose addon is gone
+//   none      no automation
+//   down      portal-api does not answer
+//   old       a portal-api from before automations
+//   slow      nothing is answered
+//
+// ?automations-on=1 says that automations run; without it they are off, as the
+// server answers today. The actions change what this mock holds. The answers
+// hold no paused copy and no first approval in a list: those two are answers
+// of their own, with their state set here.
+import { readFileSync } from 'node:fs';
+
+const DIR = new URL('../server/internal/api/testdata/automations/', import.meta.url);
+const answer = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, DIR), 'utf8'));
+
+const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9]*)`))?.[1] ?? '';
+
+const ROW = ['name', 'title', 'from', 'fromTitle', 'version', 'newer', 'draft', 'state', 'fills', 'pausedBy', 'approvedBy', 'approvedOn', 'lastRun', 'nextRun', 'fault'];
+const rowOf = (doc) => Object.fromEntries(ROW.filter((k) => k in doc).map((k) => [k, doc[k]]));
+const overlay = (doc, row) => ({ ...doc, ...Object.fromEntries(['version', 'newer', 'draft', 'state', 'pausedBy'].map((k) => [k, row[k]])) });
+
+const ADMIN = { by: 'admin', name: '', at: '2026-12-20T10:00:00Z' };
+
+// What each state holds: its list, and the document behind each row.
+function standing(mode) {
+  const base = {
+    list: 'list',
+    docs: { 'zaentrum.nightly-retry': 'automation-waiting', 'example.sweep': 'automation-waiting-addon', 'own.sweep': 'automation-draft' },
+  };
+  const of = {
+    loaded: base,
+    paused: { list: 'list-paused-and-waiting', docs: { 'zaentrum.set': 'automation-newer-waiting', 'own.mine': 'paused' } },
+    copied: {
+      list: 'list-copied',
+      docs: { 'own.mine': 'automation-command-changed', 'zaentrum.set': 'automation-newer-waiting', 'own.set': 'copy-resumed' },
+    },
+    removed: { list: 'list-removed', docs: { ...base.docs, 'example.sweep': 'automation-removed' } },
+    none: { list: 'list-none', docs: {} },
+  }[mode] ?? base;
+  const list = answer(of.list).body;
+  const docs = new Map();
+  for (const [name, file] of Object.entries(of.docs)) {
+    const row = list.automations.find((a) => a.name === name);
+    let doc = answer(file).body;
+    if (name === 'own.set') {
+      // The copy as it stands before its first resume.
+      delete doc.pausedByOriginal;
+      doc = { ...doc, state: 'paused', pausedBy: [ADMIN] };
+      Object.assign(row, rowOf(doc));
+    } else if (row) doc = overlay(doc, row);
+    docs.set(name, doc);
+  }
+  if (mode === 'loaded') {
+    // Version 1 before anyone approved it: what changes?version=1 and the
+    // approval in the files are about.
+    const withdrawn = answer('withdrawn').body;
+    const doc = { ...withdrawn, version: 1, versions: withdrawn.versions.filter((v) => v.number === 1), versionsTotal: 1 };
+    docs.set(doc.name, doc);
+    list.automations.unshift(rowOf(doc));
+  }
+  return { list, docs };
+}
+
+const QUESTIONS = { 'zaentrum.set 2': 'changes-newer', 'zaentrum.set 1': 'changes-loaded', 'own.mine 1': 'changes-command' };
+
+const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.stringify(b, Object.keys(b ?? {}).sort());
+
+export function automationsMock() {
+  const states = new Map();
+  return async function serveAutomations(req, res, pathname, searchParams, readBody) {
+    const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?$/.exec(pathname);
+    if (!at) return false;
+    const mode = cookie(req, 'mock-automations');
+    const send = (status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(body === null ? '' : JSON.stringify(body));
+      return true;
+    };
+    const file = (name) => {
+      const a = answer(name);
+      return send(a.status, a.body);
+    };
+    if (mode === 'down') {
+      res.writeHead(502, { 'Content-Type': 'text/plain' });
+      res.end('bad gateway');
+      return true;
+    }
+    if (mode === 'old') {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('404 page not found');
+      return true;
+    }
+    if (mode === 'slow') return true;
+
+    if (!states.has(mode)) states.set(mode, standing(mode));
+    const { list, docs } = states.get(mode);
+    const name = at[1] && decodeURIComponent(at[1]);
+    const action = at[2];
+    if (!name) {
+      return send(200, {
+        ...list,
+        enabled: cookie(req, 'mock-automations-on') === '1',
+        automations: list.automations.map((row) => (docs.has(row.name) ? { ...row, ...rowOf(docs.get(row.name)) } : row)),
+      });
+    }
+    const doc = docs.get(name);
+    if (!doc) return file('automation-none');
+    const keep = (next, status = 200) => {
+      docs.set(next.name, next);
+      return send(status, next);
+    };
+    if (req.method === 'GET' && !action) return send(200, doc);
+    if (req.method === 'GET' && action === 'changes') {
+      const question = QUESTIONS[`${name} ${searchParams.get('version')}`];
+      return question ? file(question) : send(404, { error: 'no-version' });
+    }
+    if (req.method === 'DELETE' && !action) {
+      docs.delete(name);
+      list.automations = list.automations.filter((a) => a.name !== name);
+      return send(204, null);
+    }
+    const body = await readBody(req);
+    if (action === 'approve') {
+      if (doc.state !== 'waiting' && doc.newer === null) return file('approve-not-waiting');
+      const approved = answer('approved');
+      if (name === approved.body.name && same(body, approved.sent)) return keep(approved.body);
+      return keep({
+        ...doc,
+        version: body.version,
+        newer: null,
+        state: doc.pausedBy.length ? 'paused' : 'on',
+        approvedBy: 'harness',
+        approvedOn: new Date().toISOString(),
+        commandsChanged: [],
+      });
+    }
+    if (action === 'pause') return keep({ ...doc, state: 'paused', pausedBy: [...doc.pausedBy, ADMIN] });
+    if (action === 'resume') {
+      const firstOfCopy = name === 'own.set' && doc.copiedFrom && !doc.resumed;
+      if (firstOfCopy && body?.pauseOriginal === undefined) return file('copy-asks');
+      if (firstOfCopy) {
+        const resumed = answer('copy-resumed').body;
+        if (!body.pauseOriginal) delete resumed.pausedByOriginal;
+        return keep({ ...resumed, resumed: true });
+      }
+      return keep({ ...doc, state: doc.approvedBy ? 'on' : 'waiting', pausedBy: [] });
+    }
+    if (action === 'withdraw') {
+      if (!doc.approvedBy) return file('withdraw-not-approved');
+      const withdrawn = answer('withdrawn').body;
+      return keep(name === withdrawn.name ? withdrawn : { ...doc, state: 'waiting', approvedBy: null, approvedOn: null });
+    }
+    if (action === 'settings') {
+      const sent = body?.parameters ?? {};
+      const saved = answer('parameters-saved');
+      if (name === saved.body.name && same(sent, saved.sent.parameters)) return keep(saved.body);
+      if (sent.batch > 200) return file('parameters-refused');
+      return keep({ ...doc, parameters: doc.parameters.map((p) => (p.name in sent ? { ...p, value: sent[p.name] } : p)) });
+    }
+    if (action === 'copy') {
+      if (docs.has(`own.${body.key}`)) return file('copy-name-taken');
+      const copied = answer('copied').body;
+      const copy = { ...copied, name: `own.${body.key}`, title: body.title, copiedFrom: { ...copied.copiedFrom, name, title: doc.title } };
+      docs.set(copy.name, copy);
+      list.automations.push(rowOf(copy));
+      return send(201, copy);
+    }
+    return send(404, { error: 'no-automation' });
+  };
+}

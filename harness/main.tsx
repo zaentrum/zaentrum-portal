@@ -13,6 +13,7 @@ import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
 import { BackupsPage } from '../src/backups/BackupsPage';
 import { StoragePage } from '../src/storage/StoragePage';
+import AutomationsPages from '../src/automations/AutomationsPages';
 import { AlertsPage } from '../src/alerts/AlertsPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
@@ -77,6 +78,7 @@ const InShell = () => {
         <Route path="alerts/*" element={<AlertsPage />} />
         <Route path="backups/*" element={<BackupsPage />} />
         <Route path="storage/*" element={<StoragePage />} />
+        <Route path="automations/*" element={<AutomationsPages />} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
@@ -149,6 +151,11 @@ document.cookie = `mock-backups=${params.get('backups') ?? ''}; path=/; SameSite
 // ?storage=partial|full|failed|unmeasured|nocatalog|empty|external|unmanaged|
 // down|refused|slow: what the storage page is answered (mock-storage.mjs).
 document.cookie = `mock-storage=${params.get('storage') ?? ''}; path=/; SameSite=Lax`;
+// ?automations=loaded|paused|copied|removed|none|down|old|slow and
+// ?automations-on=1: what the automations' pages are answered, and whether
+// automations run (mock-automations.mjs).
+document.cookie = `mock-automations=${params.get('automations') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-automations-on=${params.get('automations-on') ?? ''}; path=/; SameSite=Lax`;
 // ?alerts=some|ended|unread|older|unmanaged|refused|down|old: what the alerts
 // page and an admin's bell are answered (mock-alerts.mjs).
 document.cookie = `mock-alerts=${params.get('alerts') ?? ''}; path=/; SameSite=Lax`;

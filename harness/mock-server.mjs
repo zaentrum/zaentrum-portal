@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { serveAlerts } from './mock-alerts.mjs';
 import { serveBackups } from './mock-backups.mjs';
 import { serveStorage } from './mock-storage.mjs';
+import { automationsMock } from './mock-automations.mjs';
 
 const platform = [
   'analyzer','chino-api','chino-stream','chino-web','katalog-api','katalog-ingest',
@@ -1300,6 +1301,7 @@ const launchpad = (req) => {
 };
 
 const MOCK_PORT = Number(process.env.MOCK_PORT || 8791);
+const serveAutomations = automationsMock();
 
 createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1312,6 +1314,7 @@ createServer(async (req, res) => {
   if (await serveMail(req, res, pathname)) return;
   if (await serveAlerts(req, res, pathname, readBody)) return;
   if (serveStorage(req, res, pathname, searchParams)) return;
+  if (await serveAutomations(req, res, pathname, searchParams, readBody)) return;
   if (serveNotices(req, res, pathname)) return;
   if (await serveBackups(req, res, pathname)) return;
   if (pathname === '/api/portal/launchpad') return json(res, 200, launchpad(req));
