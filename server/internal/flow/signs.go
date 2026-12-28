@@ -31,8 +31,8 @@ func loadSigns(data []byte) [][2]rune {
 		if !ok {
 			to = from
 		}
-		a, errFrom := strconv.ParseUint(from, 16, 32)
-		b, errTo := strconv.ParseUint(to, 16, 32)
+		a, errFrom := strconv.ParseInt(from, 16, 32)
+		b, errTo := strconv.ParseInt(to, 16, 32)
 		if errFrom != nil || errTo != nil || a > b {
 			panic("flow: signs.json: no range: " + r)
 		}

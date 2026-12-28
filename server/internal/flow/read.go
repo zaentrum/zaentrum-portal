@@ -314,7 +314,7 @@ func narrow(s string) (string, bool) {
 		if len(e) != 10 {
 			return e
 		}
-		c, err := strconv.ParseUint(e[2:], 16, 32)
+		c, err := strconv.ParseInt(e[2:], 16, 32)
 		switch {
 		case err != nil || !utf8.ValidRune(rune(c)):
 			ok = false
