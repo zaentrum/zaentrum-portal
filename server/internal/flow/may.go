@@ -38,6 +38,7 @@ func MayDo(d Definition, inst *Installation) May {
 	g := newGraph(d)
 	commands, points, facts := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	automations, sends := map[string]bool{}, map[string]bool{}
+	asked := g.tracer(false) // where the data of every question comes from
 	for _, s := range g.starts {
 		s := s.(M)
 		if name := str(s["point"]); name != "" && s["kind"] == "point" {
@@ -67,16 +68,17 @@ func MayDo(d Definition, inst *Installation) May {
 				automations[name] = true
 			}
 		case "model":
-			for o := range g.origins(s["question"], g.at[id].each) {
-				switch {
-				case o.fact && strings.HasPrefix(o.name, "catalog."):
-					sends["title"], sends["file"] = true, true
-				case !o.fact && inst != nil:
-					for _, k := range inst.Commands[o.name].Data {
-						if slices.Contains(kinds, k) {
-							sends[k] = true
-						}
-					}
+			asked.value(s["question"], g.at[id].each)
+		}
+	}
+	for o := range asked.from {
+		switch {
+		case o.fact && strings.HasPrefix(o.name, "catalog."):
+			sends["title"], sends["file"] = true, true
+		case !o.fact && inst != nil:
+			for _, k := range inst.Commands[o.name].Data {
+				if slices.Contains(kinds, k) {
+					sends[k] = true
 				}
 			}
 		}

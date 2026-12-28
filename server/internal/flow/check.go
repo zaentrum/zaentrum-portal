@@ -47,7 +47,7 @@ type NotYet struct {
 type Installation struct {
 	Commands    map[string]Command    `json:"commands"`
 	Automations map[string]Automation `json:"automations"`
-	Points      []string              `json:"points"`
+	Points      map[string][]string   `json:"points"` // the decision points, each with its outcomes
 	NotYet      NotYet                `json:"notYet"`
 }
 
@@ -119,14 +119,6 @@ func refs(s string) ([]ref, bool) {
 	return out, true
 }
 
-// place is where a value is read from: a step of a level, or, with no step, after
-// all of it.
-type place struct {
-	level *level
-	at    string
-	self  bool // the step reads its own answer, as its progress does
-}
-
 func whole(v any) (int, bool) { f, ok := v.(float64); return int(f), ok && f == math.Trunc(f) }
 func isText(v any) bool       { _, ok := v.(string); return ok }
 
@@ -153,24 +145,9 @@ type checker struct {
 	inst     *Installation
 	out      []Problem
 	settings map[string]bool
-	after    map[string]map[string]bool // what is reached after a step
 }
 
 func (c *checker) say(path, code string) { c.out = append(c.out, Problem{path, code}) }
-
-func reached(l *level, from []string) map[string]bool {
-	seen, todo := map[string]bool{}, slices.Clone(from)
-	for len(todo) > 0 {
-		x := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
-		if seen[x] || !l.has[x] {
-			continue
-		}
-		seen[x] = true
-		todo = append(todo, l.to[x]...)
-	}
-	return seen
-}
 
 // goal holds an exit, and where a frame begins, to a step of the same level.
 func (c *checker) goal(path, to string, l *level) {
@@ -222,34 +199,8 @@ func (c *checker) source(path string, r ref, here []place) {
 	if here[0].self && here[0].at == r.head {
 		return
 	}
-	// From the named step outwards to the first level the reader stands in too.
-	for y := r.head; ; {
-		for _, p := range here {
-			if p.level != c.at[y].level {
-				continue
-			}
-			switch {
-			case p.at == "":
-			case y != r.head && p.at == y:
-				// Both stand in this frame, and not on one level of it: a branch
-				// beside, which is never before.
-				c.say(path, "later")
-			default:
-				if c.after[y] == nil {
-					c.after[y] = reached(p.level, p.level.to[y])
-				}
-				if !c.after[y][p.at] {
-					c.say(path, "later")
-				}
-			}
-			return
-		}
-		f := c.at[y].level.frame
-		if c.at[f].step["kind"] == "each" {
-			c.say(path, "inside")
-			return
-		}
-		y = f
+	if why := c.unread(r.head, here); why != "" {
+		c.say(path, why)
 	}
 }
 
@@ -490,24 +441,108 @@ func (c *checker) typed(path string, p M) {
 	}
 }
 
-// given holds the values of an entry of "with" to the command they go into: a
-// value of a command that says nothing of its data, or holds a person, goes into
-// no command of another service than its own.
-func (c *checker) given(path string, step M, v any) {
-	command := str(step["command"])
-	if c.inst == nil || step["kind"] != "action" {
-		return
+// foreign says that data of from may not go into one of the commands: a value of
+// a command that says nothing of its data, or holds a person, goes into no
+// command of another service than its own.
+func (c *checker) foreign(from map[origin]bool, commands []string) bool {
+	if c.inst == nil {
+		return false
 	}
-	if _, ok := c.inst.Commands[command]; !ok {
-		return
-	}
-	for o := range c.origins(v, c.at[str(step["id"])].each) {
+	for o := range from {
 		d, ok := c.inst.Commands[o.name]
-		if !o.fact && ok && (d.Data == nil || slices.Contains(d.Data, "person")) && service(o.name) != service(command) {
-			c.say(path, "other-service")
+		if o.fact || !ok || (d.Data != nil && !slices.Contains(d.Data, "person")) {
+			continue
+		}
+		for _, command := range commands {
+			if _, offered := c.inst.Commands[command]; offered && service(command) != service(o.name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// wroteIn says that a text a model wrote is among the values in v, itself or as
+// a script or another automation made of it.
+func (c *checker) wroteIn(step M, v any) bool {
+	t := c.tracer(true)
+	t.value(v, c.at[str(step["id"])].each)
+	return t.text
+}
+
+// input holds an entry of an action's "with": where its values come from, and
+// that no model wrote them. Values are followed only in a flow of a size that
+// can be published.
+func (c *checker) input(path string, step M, v any) {
+	if step["kind"] != "action" || c.count > mostSteps {
+		return
+	}
+	t := c.tracer(false)
+	t.value(v, c.at[str(step["id"])].each)
+	if c.foreign(t.from, []string{str(step["command"])}) {
+		c.say(path, "other-service")
+	}
+	if c.wroteIn(step, v) {
+		c.say(path, "model-text")
+	}
+}
+
+// handed holds a script's calls to what the script is handed: the answers of the
+// steps before it go into no command they may not go into.
+func (c *checker) handed(path string, step M) {
+	if step["kind"] != "script" || c.inst == nil || c.count > mostSteps {
+		return
+	}
+	calls := []string{}
+	for _, call := range items(step["calls"]) {
+		calls = append(calls, str(call))
+	}
+	t := c.tracer(false)
+	t.given(str(step["id"]))
+	if c.foreign(t.from, calls) {
+		c.say(path, "other-service")
+	}
+}
+
+// answered holds what an answer step gives a decision point: the outcome is one
+// of the point's, and no text of a model is in it or in the reason.
+func (c *checker) answered(path, key string, step M, v any) {
+	if step["kind"] != "answer" || c.count > mostSteps {
+		return
+	}
+	if c.wroteIn(step, v) {
+		c.say(path, "model-text")
+	}
+	outcome, ok := v.(string)
+	if key != "outcome" || !ok || c.inst == nil {
+		return
+	}
+	for _, s := range c.starts {
+		s := s.(M)
+		if s["kind"] != "point" || !reached(c.top, []string{str(s["next"])})[str(step["id"])] {
+			continue
+		}
+		if outcomes := c.outcomes(str(s["point"])); len(outcomes) > 0 && !slices.Contains(outcomes, outcome) {
+			c.say(path, "no-outcome")
 			return
 		}
 	}
+}
+
+// outcomes are those of a decision point, and of "*.<name>" those of every
+// addon's point of that name; none where the installation knows of none.
+func (c *checker) outcomes(point string) []string {
+	name, every := strings.CutPrefix(point, "*.")
+	if !every {
+		return c.inst.Points[point]
+	}
+	out := []string{}
+	for _, p := range sorted(c.inst.Points) {
+		if _, of, _ := strings.Cut(p, "."); of == name {
+			out = append(out, c.inst.Points[p]...)
+		}
+	}
+	return out
 }
 
 // object holds one entry of a type to the table. here is where its values are
@@ -567,16 +602,23 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 					(typ == "step" && slices.Contains(c.inst.NotYet.Steps, str(v)))) {
 					c.say(at, "not-yet")
 				}
-				if typ == "start" && key == "point" && c.inst.Points != nil && isText(v) && factRe.MatchString(str(v)) &&
-					!strings.HasPrefix(str(v), "*.") && !slices.Contains(c.inst.Points, str(v)) {
+				if _, ok := c.inst.Points[str(v)]; !ok && typ == "start" && key == "point" && c.inst.Points != nil &&
+					factRe.MatchString(str(v)) && !strings.HasPrefix(str(v), "*.") {
 					c.say(at, "no-point")
 				}
 				if typ == "step" && key == "command" {
 					c.called(at, v)
 				}
-				if typ == "step" && key == "flow" && c.models && c.inst.Automations[str(v)].LetsGo {
-					c.say(at, "lets-go")
+				if typ == "step" && key == "flow" && c.inst.Automations != nil && automationRe.MatchString(str(v)) {
+					if a, ok := c.inst.Automations[str(v)]; !ok {
+						c.say(at, "no-automation")
+					} else if a.LetsGo && c.models {
+						c.say(at, "lets-go")
+					}
 				}
+			}
+			if typ == "step" && (key == "outcome" || key == "reason") {
+				c.answered(at, key, o, v)
 			}
 			if !isText(v) {
 				continue
@@ -600,6 +642,9 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 				if key == "calls" {
 					c.called(at, x)
 				}
+			}
+			if key == "calls" {
+				c.handed(at, o)
 			}
 		case "object":
 			mine := here
@@ -638,7 +683,7 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 					c.form(p, one, e, here, "")
 				}
 				if typ == "step" && key == "with" {
-					c.given(p, o, e)
+					c.input(p, o, e)
 				}
 			}
 		case "list":
@@ -835,7 +880,7 @@ func (c *checker) inputs(step M, path string) {
 // the order every reader finds them. inst may be nil: then nothing is held to an
 // installation.
 func Check(d Definition, inst *Installation) []Problem {
-	c := &checker{graph: newGraph(d), inst: inst, out: []Problem{}, settings: map[string]bool{}, after: map[string]map[string]bool{}}
+	c := &checker{graph: newGraph(d), inst: inst, out: []Problem{}, settings: map[string]bool{}}
 	for _, p := range items(d["parameters"]) {
 		c.settings[str(p.(M)["name"])] = true
 	}

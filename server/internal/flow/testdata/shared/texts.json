@@ -1,7 +1,7 @@
 {
   "codes": {
     "fault": ["tab", "open-quote", "text", "number", "quote", "not-taken", "list", "indent", "key", "unknown-key", "twice", "no-value", "one-value", "name-first", "name", "reserved", "position", "version"],
-    "problem": ["missing", "form", "fixed", "range", "several", "not-here", "name", "later", "inside", "no-item", "no-such-input", "no-setting", "not-offered", "not-open", "not-a-read", "no-point", "no-step", "level", "other-service", "secret", "lets-go", "no-start", "no-steps", "too-large", "not-yet", "not-reached", "short-limit"],
+    "problem": ["missing", "form", "fixed", "range", "several", "not-here", "name", "later", "inside", "no-item", "no-such-input", "no-setting", "not-offered", "not-open", "not-a-read", "no-point", "no-outcome", "no-automation", "no-step", "level", "other-service", "secret", "model-text", "lets-go", "no-start", "no-steps", "too-large", "not-yet", "not-reached", "short-limit"],
     "hint": ["not-reached", "short-limit"]
   },
   "installation": {
@@ -25,9 +25,13 @@
     },
     "automations": {
       "own.a": { "takes": { "a": true, "b": false } },
+      "own.b": { "takes": { "empty": false, "none": false } },
       "own.tidy": { "letsGo": true }
     },
-    "points": ["catalog.before-encode", "catalog.after-enrich"]
+    "points": {
+      "catalog.before-encode": ["now", "later", "with-priority"],
+      "catalog.after-enrichment": ["go-on", "hold-until-matched"]
+    }
   },
   "read": [
     {
@@ -271,6 +275,51 @@
         [22, "steps/c/with/id", "other-service"],
         [38, "steps/e/steps/f/with/id", "other-service"],
         [44, "steps/g/with/id", "other-service"]
+      ]
+    },
+    {
+      "name": "what a script made of values is theirs: it goes into no command of another service",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: s\n  - id: s\n    kind: script\n    code: x\n    next: r\n  - id: r\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{s.id}\"\n",
+      "problems": [
+        [20, "steps/r/with/id", "other-service"]
+      ]
+    },
+    {
+      "name": "an answer of a model is of every kind its question held",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: m\n  - id: m\n    kind: model\n    question: \"which of {a.items}\"\n    answer:\n      - name: pick\n        type: choice\n        values: [first, last]\n    next: r\n  - id: r\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{m.pick}\"\n",
+      "problems": [
+        [24, "steps/r/with/id", "other-service"]
+      ]
+    },
+    {
+      "name": "what an each keeps in its results is of its items",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: e\n  - id: e\n    kind: each\n    in: \"{a.items}\"\n    gives: \"{item.id}\"\n    first: f\n    steps:\n      - id: f\n        kind: end\n        outcome: done\n    next: r\n  - id: r\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{e.results}\"\n",
+      "problems": [
+        [26, "steps/r/with/id", "other-service"]
+      ]
+    },
+    {
+      "name": "a script is handed the answers before it, and calls no command of another service than theirs",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: t\nsteps:\n  - id: t\n    kind: script\n    calls: [catalog retry all]\n    code: x\n    next: a\n  - id: a\n    kind: action\n    command: portal people\n    next: s\n  - id: s\n    kind: script\n    calls: [portal automations, catalog retry all]\n    code: x\n",
+      "problems": [
+        [19, "steps/s/calls", "other-service"]
+      ]
+    },
+    {
+      "name": "a text a model wrote goes into no action's input and no answer to a point, through a script too",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: point\n    point: catalog.before-encode\n    next: m\nsteps:\n  - id: m\n    kind: model\n    question: which\n    answer:\n      - name: pick\n        type: choice\n        values: [a, b]\n      - name: why\n        type: text\n    next: s\n  - id: s\n    kind: script\n    code: x\n    next: a\n  - id: a\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{m.why}\"\n      step: \"{m.pick} {m.reason}\"\n    next: b\n  - id: b\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{s.id}\"\n    next: c\n  - id: c\n    kind: answer\n    outcome: now\n    reason: \"{m.why}\"\n",
+      "problems": [
+        [27, "steps/a/with/id", "model-text"],
+        [34, "steps/b/with/id", "model-text"],
+        [39, "steps/c/reason", "model-text"]
+      ]
+    },
+    {
+      "name": "an outcome the point lacks, and an automation nobody has",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: p\n    kind: point\n    point: catalog.before-encode\n    next: a\n  - id: q\n    kind: point\n    point: \"*.after-enrichment\"\n    next: b\nsteps:\n  - id: a\n    kind: choose\n    value: \"{start.n}\"\n    cases:\n      - name: one\n        is: [1]\n        next: x\n      - name: two\n        is: [2]\n        next: y\n    otherwise: f\n  - id: x\n    kind: answer\n    outcome: later\n  - id: y\n    kind: answer\n    outcome: go-on\n  - id: b\n    kind: answer\n    outcome: hold-until-matched\n  - id: f\n    kind: flow\n    flow: own.nobody\n",
+      "problems": [
+        [29, "steps/y/outcome", "no-outcome"],
+        [35, "steps/f/flow", "no-automation"]
       ]
     },
     {

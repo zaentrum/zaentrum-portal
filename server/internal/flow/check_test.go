@@ -47,8 +47,91 @@ func TestOtherServiceThroughWhatIsMadeOfAValue(t *testing.T) {
 	for _, p := range problems(t, src, &inst, "other-service") {
 		got = append(got, strings.Split(p.Path, "/")[1])
 	}
-	if want := []string{"r1", "r2", "r3", "r4", "r5", "r6"}; !slices.Equal(got, want) {
+	// c is handed what a gave, and so may call no command of another service.
+	if want := []string{"c", "r1", "r2", "r3", "r4", "r5", "r6"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// A script is handed what started the run, the answers of the steps before it and
+// the items of the eaches it stands in, and nothing that came after it.
+func TestWhatAScriptIsHanded(t *testing.T) {
+	inst := shared(t).Installation
+	src := hand +
+		"  - id: before\n    kind: script\n    calls: [catalog failed]\n    code: x\n    next: a\n" +
+		"  - id: a\n    kind: action\n    command: portal people\n    next: own\n" +
+		"  - id: own\n    kind: script\n    calls: [portal people]\n    code: x\n    next: e\n" +
+		"  - id: e\n    kind: each\n    in: \"{a.items}\"\n    first: in\n    steps:\n" +
+		"      - id: in\n        kind: script\n        calls: [sample status]\n        code: x\n" +
+		"    next: after\n" +
+		"  - id: after\n    kind: script\n    calls: [portal people, sample status]\n    code: x\n"
+	want := []Problem{{"steps/e/steps/in/calls", "other-service"}, {"steps/after/calls", "other-service"}}
+	if got := problems(t, src, &inst, "other-service"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// What a model wrote goes into no action and no decision, through a script and
+// an each too; a choice between given words does.
+func TestModelText(t *testing.T) {
+	inst := shared(t).Installation
+	retry := func(id, from string) string {
+		return "  - id: " + id + "\n    kind: action\n    command: catalog retry\n    with:\n      id: \"" + from + "\"\n"
+	}
+	src := hand +
+		"  - id: a\n    kind: model\n    question: q\n    answer:\n      - name: why\n        type: text\n      - name: pick\n        type: choice\n        values: [x, y]\n    next: s\n" +
+		"  - id: s\n    kind: script\n    code: x\n    next: e\n" +
+		"  - id: e\n    kind: each\n    in: \"{s.out}\"\n    first: in\n    gives: \"{item}\"\n    steps:\n      - id: in\n        kind: end\n    next: r1\n" +
+		retry("r1", "{a.why}") + retry("r2", "{a.pick}") + retry("r3", "{s.out}") + retry("r4", "{e.results}") +
+		retry("r5", "{a.reason}") + retry("r6", "{e.done}")
+	got := []string{}
+	for _, p := range problems(t, src, &inst, "model-text") {
+		got = append(got, strings.Split(p.Path, "/")[1])
+	}
+	if want := []string{"r1", "r3", "r4"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// Which outcomes a point has, and which automations there are, are the
+// installation's: without its lists nothing is said of either.
+func TestOutcomesAndAutomationsOfTheInstallation(t *testing.T) {
+	inst := Installation{
+		Automations: map[string]Automation{},
+		Points:      map[string][]string{"one.before-x": {"now"}, "two.before-x": {"later"}},
+	}
+	answer := func(point, outcome string) string {
+		return "flow: 1\ntitle: x\nstarts:\n  - id: p\n    kind: point\n    point: \"" + point + "\"\n    next: a\nsteps:\n" +
+			"  - id: a\n    kind: answer\n    outcome: " + outcome + "\n"
+	}
+	none := []Problem{{"steps/a/outcome", "no-outcome"}}
+	for _, c := range []struct {
+		point, outcome string
+		want           []Problem
+	}{
+		{"one.before-x", "now", []Problem{}},
+		{"one.before-x", "later", none},
+		{"\"*.before-x\"", "now", []Problem{}},
+		{"*.before-x", "later", []Problem{}},
+		{"*.before-x", "never", none},
+	} {
+		src := answer(strings.Trim(c.point, `"`), c.outcome)
+		if got := problems(t, src, &inst, "no-outcome"); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %s: got %v", c.point, c.outcome, got)
+		}
+		if got := problems(t, src, nil, "no-outcome"); len(got) != 0 {
+			t.Errorf("without lists: got %v", got)
+		}
+	}
+	src := hand + "  - id: a\n    kind: flow\n    flow: own.gone\n"
+	want := []Problem{{"steps/a/flow", "no-automation"}}
+	if got := problems(t, src, &inst, "no-automation"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	for _, lists := range []*Installation{nil, {}} {
+		if got := problems(t, src, lists, "no-automation"); len(got) != 0 {
+			t.Errorf("without the list: got %v", got)
+		}
 	}
 }
 
