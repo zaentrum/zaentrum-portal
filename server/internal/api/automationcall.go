@@ -1,0 +1,708 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"regexp"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// A call of a declared command that an automation makes (chapter 23, sections
+// The runner and What an automation acts as). It is made in two parts, so that
+// what is sent can be written down before it is: prepareCall holds the values
+// to the declaration, reads the plan and answers the exact request, and
+// sendCall signs a pass for that request and sends it. What comes back is one
+// of the callEnds, told apart by its type. The runner is the one caller; with
+// none built, nothing calls a command yet.
+
+// automationRun is what a call is made for.
+type automationRun struct {
+	// Automation is its full name, Version the number the run began with.
+	Automation string
+	Version    int
+	// Run, Step and Call are the run, the step's path and the call's number
+	// within it, which the pass and the key name.
+	Run, Step string
+	Call      int
+	// Again is the run that makes the call, where it repeats one of an older
+	// run with its key: Run, Step and Call are the older run's then.
+	Again string
+	// Hold is the number of the hold the runner has on the run: for its
+	// check.
+	Hold int64
+}
+
+// key is the key of the call, which a service keeps.
+func (r automationRun) key() string { return r.Run + "/" + r.Step + "/" + strconv.Itoa(r.Call) }
+
+// callRequest is the one request of a call, as it can be written down and
+// read again.
+type callRequest struct {
+	// Service is the service by its key, which the pass is for; Command what
+	// the flow names.
+	Service string `json:"service"`
+	Command string `json:"command"`
+	Method  string `json:"method"`
+	// Target is the path with its query, as the service receives it.
+	Target string `json:"target"`
+	Body   string `json:"body,omitempty"`
+	// Key is the call's key, for a command that changes something.
+	Key string `json:"key,omitempty"`
+	// Timeout is how long one call may take, in seconds.
+	Timeout int `json:"timeout"`
+}
+
+// preparedCall is a call that is ready to be sent, and what its plan answered,
+// without its secrets.
+type preparedCall struct {
+	Request callRequest     `json:"request"`
+	Plan    json.RawMessage `json:"plan,omitempty"`
+}
+
+// callEnd is how a call ended.
+type callEnd interface{ callEnded() }
+
+// callAnswered: the service answered, with Answer as the command declares it,
+// without its secrets. TooLarge: it answered past what is read; the command
+// was done, and Answer is nothing.
+type callAnswered struct {
+	Answer   json.RawMessage
+	TooLarge bool
+}
+
+// callRefused: nothing was done. Code is the service's, or why portal-api
+// sends no such request.
+type callRefused struct{ Code string }
+
+// callNoAnswer: nobody knows whether it was done. The same request may be sent
+// again with its key.
+type callNoAnswer struct{}
+
+// callBlocked: nothing was signed or sent, by the check: stopped, paused,
+// command-changed or refused.
+type callBlocked struct{ Why string }
+
+// callUnread: nothing was signed or sent, as the service's descriptor was not
+// read. It is read again.
+type callUnread struct{ Service string }
+
+// callNotMade: nothing was sent, by a fault of portal-api's own: its database,
+// its key.
+type callNotMade struct{ Err error }
+
+func (callAnswered) callEnded() {}
+func (callRefused) callEnded()  {}
+func (callNoAnswer) callEnded() {}
+func (callBlocked) callEnded()  {}
+func (callUnread) callEnded()   {}
+func (callNotMade) callEnded()  {}
+
+// automationCheck says whether a pass may be signed for command now: nil where
+// it may, else how the call ends. It is asked right before each pass is
+// signed, the plan's too.
+type automationCheck func(ctx context.Context, run automationRun, world automationWorld, command string) callEnd
+
+// automationMayCall is portal-api's check (section What an automation acts
+// as): the runner is on; the automation is installed and not paused; the
+// version the run began with was approved and its approval not withdrawn; and
+// the command is one that version names, declared as it was approved. That the
+// runner still holds the run is its own to add.
+func (a *API) automationMayCall(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
+	stopped, changed, refused := callBlocked{"stopped"}, callBlocked{"command-changed"}, callBlocked{codeRefused}
+	if !a.cfg.AutomationsEnabled {
+		return stopped
+	}
+	var end callEnd
+	err := a.autos.ReadAutomations(ctx, func(tx *store.AutomationTx) error {
+		row, err := tx.Get(run.Automation)
+		switch {
+		case errors.Is(err, store.ErrNotFound) || err == nil && row.RemovedAt != nil:
+			end = stopped
+			return nil
+		case err != nil:
+			return err
+		}
+		approval, err := tx.ApprovalOf(run.Automation, run.Version)
+		if err != nil {
+			return err
+		}
+		if approval == nil {
+			end = stopped
+			return nil
+		}
+		pauses, err := tx.Pauses(run.Automation)
+		if err != nil {
+			return err
+		}
+		if len(pauses) > 0 {
+			end = callBlocked{"paused"}
+			return nil
+		}
+		var kept map[string]keptCommand
+		if err := json.Unmarshal([]byte(approval.Declared), &kept); err != nil {
+			log.Printf("automations: what an approval of %s kept of its commands can't be read: %v", run.Automation, err)
+			end = changed
+			return nil
+		}
+		old, named := kept[command]
+		if !named {
+			end = refused
+			return nil
+		}
+		now, there := world.kept[command]
+		switch {
+		case !there && (world.unread || world.unanswered[old.Service]):
+			end = callUnread{old.Service}
+		case !there:
+			end = refused
+		case !sameDeclaration(old, now):
+			end = changed
+		case world.commands[command].Closed != "":
+			end = refused
+		}
+		return nil
+	})
+	if err != nil {
+		return callNotMade{err}
+	}
+	return end
+}
+
+// sameDeclaration says that a command is declared as it was kept.
+func sameDeclaration(old, now keptCommand) bool {
+	a, errA := json.Marshal(old)
+	b, errB := json.Marshal(now)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
+// callWorld is the installation a call is held to: its reading is waited for,
+// where the last is no longer fresh.
+func (a *API) callWorld(ctx context.Context) automationWorld {
+	found, ok := a.discover(ctx)
+	if !ok {
+		found = nil
+	}
+	installed, err := a.addons.ListAddons(ctx)
+	if err != nil {
+		log.Printf("automations: the installed addons could not be listed: %v", err)
+	}
+	return installationOf(found, installed)
+}
+
+// callCommand is the command of a call as it was read, or how the call ends
+// without it.
+func callCommand(world automationWorld, command string) (automationCommand, callEnd) {
+	c, there := world.commands[command]
+	service, _, _ := strings.Cut(command, " ")
+	switch {
+	case !there && (world.unread || world.unanswered[service]):
+		return c, callUnread{service}
+	case !there || c.Closed != "":
+		return c, callBlocked{codeRefused}
+	}
+	return c, nil
+}
+
+// prepareCall makes the call of command with inputs, each value of its type: it
+// holds them to the declaration, reads the plan where one is declared, and
+// answers the request to send. Exactly one of the two answers is nil.
+func (a *API) prepareCall(ctx context.Context, run automationRun, command string, inputs map[string]any,
+	may automationCheck) (*preparedCall, callEnd) {
+	world := a.callWorld(ctx)
+	if end := may(ctx, run, world, command); end != nil {
+		return nil, end
+	}
+	c, end := callCommand(world, command)
+	if end != nil {
+		return nil, end
+	}
+	values, code := callValues(c.Command, inputs)
+	if code != "" {
+		return nil, callRefused{code}
+	}
+	prefix, ok := a.servicePrefix(c)
+	if !ok {
+		return nil, callUnread{c.Service}
+	}
+	var confirm struct {
+		Plan *declaredCall `json:"plan"`
+		Stop *planStop     `json:"stop"`
+		Bind *struct {
+			Plan  string `json:"plan"`
+			Query string `json:"query"`
+		} `json:"bind"`
+	}
+	if given(c.Command.Confirm) && json.Unmarshal(c.Command.Confirm, &confirm) != nil {
+		return nil, callRefused{codeRefused}
+	}
+	secrets := c.Command.Auto.Secrets
+	prepared := &preparedCall{}
+	var plan any
+	if confirm.Plan != nil {
+		answer, end := a.readPlan(ctx, run, world, c, *confirm.Plan, values, prefix, may)
+		if end != nil {
+			return nil, end
+		}
+		var err error
+		if plan, err = decodedJSON(answer); err != nil {
+			return nil, callNoAnswer{}
+		}
+		prepared.Plan = withoutSecrets(answer, secrets)
+	}
+	// Where the command goes by what its plan answered, a plan that says
+	// nothing ends it.
+	if confirm.Stop != nil || confirm.Bind != nil {
+		if _, ok := plan.(map[string]any); !ok {
+			return nil, callNoAnswer{}
+		}
+	}
+	if confirm.Stop != nil && confirm.Stop.holds(plan, values) {
+		return nil, callRefused{codeRefused}
+	}
+	own := declaredRequest{method: c.Command.Method, path: c.Command.Path, body: c.Command.Body}
+	if confirm.Bind != nil {
+		bound, ok := boundValue(atPath(plan, confirm.Bind.Plan))
+		if !ok {
+			return nil, callRefused{codeValueMissing}
+		}
+		own.bind, own.bound = confirm.Bind.Query, bound
+	}
+	built, code := buildRequest(c.Command, own, values, plan)
+	if code != "" {
+		return nil, callRefused{code}
+	}
+	request, err := c.request(prefix, built)
+	if err != nil {
+		return nil, callRefused{codeRefused}
+	}
+	if !reads(c.Command.Method, c.Command.Body) {
+		request.Key = run.key()
+	}
+	prepared.Request = request
+	return prepared, nil
+}
+
+// request is the call as it is sent: the service's own place before the
+// command's path, and how long it may take.
+func (c automationCommand) request(prefix string, built builtRequest) (callRequest, error) {
+	u, err := url.Parse(prefix + built.path)
+	if err == nil {
+		err = capabilityPath(u.EscapedPath())
+	}
+	if err != nil || u.Host != "" || u.Scheme != "" {
+		return callRequest{}, errors.New("the call's path is none of the service's")
+	}
+	return callRequest{Service: c.Service, Command: c.Name, Method: built.method, Target: u.RequestURI(),
+		Body: string(built.body), Timeout: int(callTimeout(c.Command.Timeout) / time.Second)}, nil
+}
+
+// The most a command's timeout may say, and what a command without one has.
+const (
+	defaultCallTimeout = time.Minute
+	mostCallTimeout    = 10 * time.Minute
+)
+
+// callTimeout is how long one call of a command may take: its timeout, a
+// number of seconds or a duration, as zae reads it.
+func callTimeout(declared json.RawMessage) time.Duration {
+	var (
+		d       time.Duration
+		seconds float64
+		text    string
+	)
+	switch {
+	case !given(declared):
+	case json.Unmarshal(declared, &seconds) == nil:
+		d = time.Duration(min(seconds, mostCallTimeout.Seconds()) * float64(time.Second))
+	case json.Unmarshal(declared, &text) == nil:
+		d, _ = time.ParseDuration(text)
+	}
+	switch {
+	case d < time.Second:
+		return defaultCallTimeout
+	case d > mostCallTimeout:
+		return mostCallTimeout
+	}
+	return d
+}
+
+// readPlan reads a command's plan with the call's values, those of its page
+// left out, with a pass of its own.
+func (a *API) readPlan(ctx context.Context, run automationRun, world automationWorld, c automationCommand,
+	plan declaredCall, values map[string]callValue, prefix string, may automationCheck) (json.RawMessage, callEnd) {
+	page := commandPageOf(c.Command)
+	var paged struct{ Size, Offset, Cursor string }
+	if given(c.Command.Page) {
+		_ = json.Unmarshal(c.Command.Page, &paged)
+	}
+	with := map[string]callValue{}
+	for name, value := range values {
+		if name != page.Size && name != paged.Offset && name != paged.Cursor {
+			with[name] = value
+		}
+	}
+	read := declaredRequest{method: "GET", path: plan.Path}
+	if given(plan.Body) {
+		read.method, read.body = "POST", plan.Body
+		if read.path == "" {
+			read.path = c.Command.Path
+		}
+	}
+	built, code := buildRequest(c.Command, read, with, nil)
+	if code != "" {
+		return nil, callRefused{code}
+	}
+	request, err := c.request(prefix, built)
+	if err != nil {
+		return nil, callRefused{codeRefused}
+	}
+	// The plan's answer is read as its own declaration says; its secrets are
+	// the command's, taken out after what goes by it was read.
+	switch end := a.signAndSend(ctx, run, world, c, request, answerOf(read.body, nil), may).(type) {
+	case callAnswered:
+		if end.TooLarge {
+			return nil, callRefused{"answer-too-large"}
+		}
+		return end.Answer, nil
+	default:
+		return nil, end
+	}
+}
+
+// sendCall sends a prepared request, with a pass signed for it now. The same
+// request with the same key may be sent again, by any portal-api of the
+// installation, and with run.Again for a later run.
+func (a *API) sendCall(ctx context.Context, request callRequest, run automationRun, may automationCheck) callEnd {
+	world := a.callWorld(ctx)
+	if end := may(ctx, run, world, request.Command); end != nil {
+		return end
+	}
+	c, end := callCommand(world, request.Command)
+	if end != nil {
+		return end
+	}
+	changes := !reads(c.Command.Method, c.Command.Body)
+	if request.Service != c.Service || changes && request.Key != run.key() {
+		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
+	}
+	return a.signAndSend(ctx, run, world, c, request, answerOf(c.Command.Body, c.Command.Auto.Secrets), may)
+}
+
+// automationIssuer is the iss of an automation's pass: the platform's public
+// address followed by /api/portal, as in the addons' pass. A call no request
+// asks for has no origin to take in its place.
+func (a *API) automationIssuer() (string, error) {
+	if u, ok := a.publicAddress(); ok {
+		return u.Scheme + "://" + u.Host + "/api/portal", nil
+	}
+	if strings.TrimSpace(a.cfg.PublicURL) != "" {
+		return "", errNoIssuer
+	}
+	return "/api/portal", nil
+}
+
+// signAndSend asks the check, signs a pass for exactly this request, and sends
+// it.
+func (a *API) signAndSend(ctx context.Context, run automationRun, world automationWorld, c automationCommand,
+	request callRequest, shape answerForm, may automationCheck) callEnd {
+	origin, ok := a.serviceOrigin(c)
+	if !ok {
+		return callUnread{c.Service}
+	}
+	timeout := time.Duration(request.Timeout) * time.Second
+	if timeout <= 0 || timeout > mostCallTimeout {
+		timeout = defaultCallTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := http.NewRequestWithContext(ctx, request.Method, origin+request.Target, strings.NewReader(request.Body))
+	if err != nil {
+		return callNotMade{err}
+	}
+	iss, err := a.automationIssuer()
+	if err != nil {
+		return callNotMade{err}
+	}
+	if a.pass == nil {
+		return callNotMade{pass.ErrNoKey}
+	}
+	// Right before the pass is signed.
+	if end := may(ctx, run, world, request.Command); end != nil {
+		return end
+	}
+	token, err := a.pass.SignAutomation(pass.AutomationClaims{
+		Iss: iss, Aud: c.Service, Sub: run.Automation, Run: run.Run, Step: run.Step, Call: run.Call,
+		Command: request.Command, Again: run.Again,
+		Request: pass.RequestHash(out.Method, out.URL.RequestURI(), []byte(request.Body)),
+	})
+	if err != nil {
+		return callNotMade{err}
+	}
+	out.Header.Set("Authorization", "Bearer "+token)
+	out.Header.Set("Accept", "application/json")
+	if request.Body != "" {
+		out.Header.Set("Content-Type", "application/json")
+	}
+	if request.Key != "" {
+		out.Header.Set("Idempotency-Key", request.Key)
+	}
+	if c.Service == portalServiceName && !c.Addon {
+		return a.callSelf(out, shape)
+	}
+	resp, err := addonHTTP.Do(out)
+	if err != nil {
+		return callNoAnswer{}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, mostAnswer+1))
+	if err != nil {
+		return callNoAnswer{}
+	}
+	return shape.end(resp.StatusCode, body)
+}
+
+// servicePrefix is what stands before a command's path at its service: the
+// path of the address it is reached at, and for chino and portal-api their
+// base. ok is false where the service's address is not known.
+func (a *API) servicePrefix(c automationCommand) (string, bool) {
+	if c.Service == portalServiceName && !c.Addon {
+		return portalServiceBase, true
+	}
+	u, ok := a.serviceAddress(c)
+	if !ok {
+		return "", false
+	}
+	prefix := strings.TrimRight(u.EscapedPath(), "/")
+	if c.Service == chinoServiceName && !c.Addon {
+		prefix += chinoServiceBase
+	}
+	return prefix, true
+}
+
+// serviceOrigin is the scheme and the host a command's service is reached at
+// inside the platform: never the app proxy. portal-api's own calls go to no
+// host.
+func (a *API) serviceOrigin(c automationCommand) (string, bool) {
+	if c.Service == portalServiceName && !c.Addon {
+		return "http://portal-api", true
+	}
+	u, ok := a.serviceAddress(c)
+	if !ok {
+		return "", false
+	}
+	return u.Scheme + "://" + u.Host, true
+}
+
+// serviceAddress is where a service is reached inside the platform: where its
+// descriptor is read.
+func (a *API) serviceAddress(c automationCommand) (*url.URL, bool) {
+	address := c.Address
+	if !c.Addon {
+		address = map[string]string{catalogServiceName: a.cfg.KatalogManagerURL, chinoServiceName: a.cfg.ChinoAPIURL}[c.Service]
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || !slices.Contains([]string{"http", "https"}, u.Scheme) {
+		return nil, false
+	}
+	return u, true
+}
+
+// callSelf has portal-api answer its own call through its handler, with the
+// pass and every check of it, without leaving the process.
+func (a *API) callSelf(out *http.Request, shape answerForm) callEnd {
+	if a.self == nil {
+		return callNotMade{errors.New("portal-api serves no route")}
+	}
+	out.RequestURI = out.URL.RequestURI()
+	answer := &heldAnswer{header: http.Header{}}
+	done := make(chan bool, 1)
+	go func() {
+		ok := false
+		defer func() {
+			if fault := recover(); fault != nil {
+				log.Printf("automations: a call of portal-api's own stopped on a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))
+			}
+			done <- ok
+		}()
+		a.self.ServeHTTP(answer, out)
+		ok = true
+	}()
+	select {
+	case ok := <-done:
+		if !ok {
+			return callNoAnswer{}
+		}
+	case <-out.Context().Done():
+		return callNoAnswer{}
+	}
+	return shape.end(answer.status(), answer.body.Bytes())
+}
+
+// heldAnswer keeps what a handler writes.
+type heldAnswer struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+}
+
+func (h *heldAnswer) Header() http.Header { return h.header }
+
+func (h *heldAnswer) WriteHeader(code int) {
+	if h.code == 0 {
+		h.code = code
+	}
+}
+
+func (h *heldAnswer) Write(b []byte) (int, error) {
+	h.WriteHeader(http.StatusOK)
+	return h.body.Write(b)
+}
+
+func (h *heldAnswer) status() int {
+	if h.code == 0 {
+		return http.StatusOK
+	}
+	return h.code
+}
+
+// mostAnswer is the most that is read of an answer.
+const mostAnswer = 8 << 20
+
+// answerForm is how a call's answer is read: a GraphQL operation's under its
+// result, without its secrets.
+type answerForm struct {
+	graphQL bool
+	result  string
+	secrets []string
+}
+
+// answerOf is the form of the answer to a call with the declared body.
+func answerOf(body json.RawMessage, secrets []string) answerForm {
+	out := answerForm{secrets: secrets}
+	if operation, _ := graphQLBody(body); operation {
+		out.graphQL = true
+		var declared struct {
+			Result string `json:"result"`
+		}
+		_ = json.Unmarshal(body, &declared)
+		out.result = declared.Result
+	}
+	return out
+}
+
+// codeForm is the form of a service's code; a refusal that names none, or no
+// such one, is refused.
+var codeForm = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// saidCode is the code a refusal names, as a JSON answer holds one.
+func saidCode(body []byte) string {
+	var said struct {
+		Code   any `json:"code"`
+		Error  any `json:"error"`
+		Errors []struct {
+			Extensions struct {
+				Code any `json:"code"`
+			} `json:"extensions"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(body, &said) != nil {
+		return codeRefused
+	}
+	codes := []any{said.Code, said.Error}
+	if len(said.Errors) > 0 {
+		codes = append(codes, said.Errors[0].Extensions.Code)
+	}
+	for _, c := range codes {
+		if s, ok := c.(string); ok && codeForm.MatchString(s) {
+			return s
+		}
+	}
+	return codeRefused
+}
+
+// keyRunning is what a service says while the first call with a key still
+// runs.
+const keyRunning = "key-running"
+
+// end is how a call ended that was answered with status and body. Only what
+// says that nothing was done is a refusal; an answer that can't be read as
+// what the command declares is none.
+func (f answerForm) end(status int, body []byte) callEnd {
+	tooLarge := len(body) > mostAnswer
+	switch {
+	case status >= 500:
+		return callNoAnswer{}
+	case status >= 400 && status != http.StatusRequestTimeout:
+		code := saidCode(body)
+		if code == keyRunning {
+			return callNoAnswer{}
+		}
+		return callRefused{code}
+	case status < 200 || status >= 300:
+		return callNoAnswer{}
+	case tooLarge:
+		return callAnswered{TooLarge: true}
+	}
+	if !f.graphQL {
+		if status == http.StatusNoContent || len(bytes.TrimSpace(body)) == 0 {
+			return callAnswered{Answer: json.RawMessage("null")}
+		}
+		if !json.Valid(body) {
+			return callNoAnswer{}
+		}
+		return callAnswered{Answer: withoutSecrets(body, f.secrets)}
+	}
+	var said struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Extensions struct {
+				Code any `json:"code"`
+			} `json:"extensions"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(body, &said) != nil {
+		return callNoAnswer{}
+	}
+	if len(said.Errors) > 0 {
+		code, ok := said.Errors[0].Extensions.Code.(string)
+		switch {
+		case code == keyRunning:
+			return callNoAnswer{}
+		case !ok || !codeForm.MatchString(code):
+			return callRefused{codeRefused}
+		}
+		return callRefused{code}
+	}
+	if said.Data == nil {
+		return callNoAnswer{}
+	}
+	at := said.Data
+	if f.result != "" {
+		for _, name := range strings.Split(f.result, ".") {
+			var members map[string]json.RawMessage
+			if json.Unmarshal(at, &members) != nil {
+				return callNoAnswer{}
+			}
+			next, there := members[name]
+			if !there {
+				return callNoAnswer{}
+			}
+			at = next
+		}
+	}
+	return callAnswered{Answer: withoutSecrets(at, f.secrets)}
+}

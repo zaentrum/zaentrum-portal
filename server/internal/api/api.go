@@ -110,6 +110,9 @@ type API struct {
 	// loads is what their loading keeps (automationloader.go).
 	autos *store.Store
 	loads automationLoads
+	// self is portal-api's own handler, which its own automations' calls go
+	// to (automationcall.go).
+	self http.Handler
 }
 
 // addonStore is the part of the registry the addon endpoints and capability
@@ -197,6 +200,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 // everything else requires a signed-in user. Admin writes are additionally
 // gated via mw.RequireAdmin.
 func (a *API) Register(r chi.Router, mw *auth.Middleware) {
+	a.self = r
 	r.Route("/api/portal", func(r chi.Router) {
 		// Embedded apps: the shell hosts an app in its own page and everything
 		// that app loads — its module bundle and its API — comes back through

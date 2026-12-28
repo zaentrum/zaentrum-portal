@@ -101,22 +101,27 @@ type autoFake struct {
 	files      map[string]string
 	down       bool
 	asked      map[string]int
+	// call answers every other request, where it is set.
+	call http.HandlerFunc
 }
 
 func newAutoFake(t *testing.T) *autoFake {
 	f := &autoFake{files: map[string]string{}, asked: map[string]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
 		f.asked[r.URL.Path]++
 		file, ok := f.files[r.URL.Path]
+		down, descriptor, call := f.down, f.descriptor, f.call
+		f.mu.Unlock()
 		switch {
-		case f.down:
+		case down:
 			http.Error(w, "down", http.StatusServiceUnavailable)
-		case r.URL.Path == wellKnownCapabilityV2 && f.descriptor != nil:
-			_, _ = w.Write(f.descriptor)
+		case r.URL.Path == wellKnownCapabilityV2 && descriptor != nil:
+			_, _ = w.Write(descriptor)
 		case ok:
 			_, _ = w.Write([]byte(file))
+		case call != nil && !strings.HasPrefix(r.URL.Path, "/.well-known/"):
+			call(w, r)
 		default:
 			http.NotFound(w, r)
 		}

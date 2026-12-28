@@ -296,6 +296,20 @@ func (t *AutomationTx) Approval(name string) (*AutomationApproval, error) {
 	return &p, nil
 }
 
+// ApprovalOf is the approval of the version of that number that holds: the
+// newest of it that was not withdrawn; nil where none does.
+func (t *AutomationTx) ApprovalOf(name string, number int) (*AutomationApproval, error) {
+	p, err := scanApproval(t.tx.QueryRow(t.ctx, `SELECT `+approvalCols+` FROM automation_approvals
+		WHERE name = $1 AND number = $2 AND withdrawn_at IS NULL ORDER BY id DESC LIMIT 1`, name, number))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 // ApprovedTo is the highest number that was ever approved, withdrawn or not.
 func (t *AutomationTx) ApprovedTo(name string) (int, error) {
 	var n int
