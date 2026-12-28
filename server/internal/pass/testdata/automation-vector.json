@@ -1,0 +1,28 @@
+{
+  "key": {
+    "use": "sig",
+    "kty": "EC",
+    "kid": "zR3vONvBDnksscgmOPsxAe6j_Mm3SmmsWKwcxjLpXm4",
+    "crv": "P-256",
+    "alg": "ES256",
+    "x": "OuXI45BhuoB0zAblAHOS_OcBA0yBC4z9eimowweGT90",
+    "y": "__CKspOJWl4XhggLlyaefgOTp74JZ8Fh2yUUvDDSlTI"
+  },
+  "now": 1772355600,
+  "method": "POST",
+  "target": "/query",
+  "body": "{\"query\":\"mutation Hold($id: ID!) { holdOriginal(id: $id, hold: true) { hold } }\",\"variables\":{\"id\":\"01\"}}",
+  "claims": {
+    "iss": "https://media.example/api/portal",
+    "aud": "catalog",
+    "sub": "own.mine",
+    "run": "6f0c2a",
+    "step": "keep:1",
+    "call": 1,
+    "command": "catalog hold",
+    "request": "7dfbfc87636a1d24a94dc87dac95f41362d39ccf09614f725d9a6cedf997d745",
+    "iat": 1772355600,
+    "exp": 1772355660
+  },
+  "pass": "eyJhbGciOiJFUzI1NiIsImtpZCI6InpSM3ZPTnZCRG5rc3NjZ21PUHN4QWU2al9NbTNTbW1zV0t3Y3hqTHBYbTQiLCJ0eXAiOiJhdXRvbWF0aW9uK2p3dCJ9.eyJpc3MiOiJodHRwczovL21lZGlhLmV4YW1wbGUvYXBpL3BvcnRhbCIsImF1ZCI6ImNhdGFsb2ciLCJzdWIiOiJvd24ubWluZSIsInJ1biI6IjZmMGMyYSIsInN0ZXAiOiJrZWVwOjEiLCJjYWxsIjoxLCJjb21tYW5kIjoiY2F0YWxvZyBob2xkIiwicmVxdWVzdCI6IjdkZmJmYzg3NjM2YTFkMjRhOTRkYzg3ZGFjOTVmNDEzNjJkMzljY2YwOTYxNGY3MjVkOWE2Y2VkZjk5N2Q3NDUiLCJpYXQiOjE3NzIzNTU2MDAsImV4cCI6MTc3MjM1NTY2MH0.vysme79DPARXZqPO9qXtglxQdc7QdpY9D2Sks-229FGP3hk7s9xEISsP4EcVR2l092g_d0MXt3Ky-hnAnJXykQ"
+}
