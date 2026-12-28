@@ -108,7 +108,8 @@ func TestNothingIsHeldToAListThatIsNotKnown(t *testing.T) {
 // A line with a sign YAML does not take is refused where it stands, in a text of
 // several lines too.
 func TestSignsNoTextHolds(t *testing.T) {
-	for _, bad := range []string{"\x00", "\x1b", "\x7f", "\u0080", "\u009f", "\u2028", "\ufffe", "\uffff", "\xff", "\xed\xa0\x80"} {
+	// U+0085 is among them: YAML takes it for the end of a line in one version.
+	for _, bad := range []string{"\x00", "\x1b", "\x7f", "\u0080", "\u0085", "\u009f", "\u2028", "\ufffe", "\uffff", "\xff", "\xed\xa0\x80"} {
 		for src, line := range map[string]int{
 			"flow: 1\ntitle: a" + bad + "b\n":                                                    2,
 			"flow: 1\ntitle: x # a" + bad + "\n":                                                 2,
@@ -121,8 +122,8 @@ func TestSignsNoTextHolds(t *testing.T) {
 			}
 		}
 	}
-	for _, good := range []string{"\u0085", "\u00a0", "\u200b", "\ufeff", "\ufffd", "😀"} {
-		if _, _, err := Parse("flow: 1\ntitle: a" + good + "b\n"); (err == nil) == (good == "\u0085") {
+	for _, good := range []string{"\u00a0", "\u200b", "\ufeff", "\ufffd", "😀"} {
+		if _, _, err := Parse("flow: 1\ntitle: a" + good + "b\n"); err != nil {
 			t.Errorf("%q: %v", good, err)
 		}
 	}

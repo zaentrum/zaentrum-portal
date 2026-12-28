@@ -1,10 +1,10 @@
 package flow
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // ErrNoForm says that a definition has no code of its own: the form can't hold
@@ -25,60 +25,11 @@ func Decode(data []byte) (d Definition, err error) {
 			d, err = nil, ErrNoForm
 		}
 	}()
-	if d == nil || !remarks(d["notes"]) {
-		return nil, ErrNoForm
-	}
+	// What reading gives is of the form; a definition is one of it where it is
+	// that very data, its remarks included.
 	read, _, err := Parse(Write(d))
-	if err != nil || !sameData(read, d) {
+	if err != nil || !bytes.Equal(canonical(nil, read), canonical(nil, d)) {
 		return nil, ErrNoForm
 	}
 	return read, nil
-}
-
-// remarks says that the remarks are of the form: by path, "above" a list of lines
-// and "beside" one line.
-func remarks(v any) bool {
-	if v == nil {
-		return true
-	}
-	notes, ok := v.(M)
-	if !ok {
-		return false
-	}
-	one := func(t any) bool {
-		s, ok := t.(string)
-		return ok && !strings.ContainsAny(s, "\r\n") && printable(s)
-	}
-	for _, n := range notes {
-		entry, ok := n.(M)
-		if !ok {
-			return false
-		}
-		for k, t := range entry {
-			switch k {
-			case "beside":
-				if !one(t) {
-					return false
-				}
-			case "above":
-				lines, ok := t.([]any)
-				if !ok {
-					return false
-				}
-				for _, l := range lines {
-					if !one(l) {
-						return false
-					}
-				}
-			default:
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// sameData says that two definitions are the same data.
-func sameData(a, b Definition) bool {
-	return string(canonical(nil, a)) == string(canonical(nil, b))
 }
