@@ -551,6 +551,8 @@ func TestAutomationsWhoDeclaresAndWhatIsOpen(t *testing.T) {
 			{Name: "automations pause", Method: "POST", Auto: auto},
 			{Name: "automations resume", Method: "POST", Auto: auto},
 			{Name: "mail set", Method: "PATCH", Auto: auto},
+			{Name: "storage", Method: "GET", Auto: auto},
+			{Name: "backups list", Method: "GET", Auto: auto},
 		}},
 		{Service: "catalog", Kind: "platform", Commands: []Command{
 			{Name: "keyed", Method: "POST", Body: mutation, Auto: auto},
@@ -558,13 +560,27 @@ func TestAutomationsWhoDeclaresAndWhatIsOpen(t *testing.T) {
 			{Name: "planned", Method: "GET", Auto: auto, Confirm: []byte(`{"plan":{"method":"POST","path":"/p"}}`)},
 			{Name: "waited", Method: "GET", Auto: auto, Wait: []byte(`{"read":{"method":"POST","path":"/w"}}`)},
 			{Name: "read", Method: "GET", Auto: auto, Confirm: []byte(`{"plan":{"path":"/p"}}`)},
+			{Name: "filed", Method: "GET", Auto: auto, Params: []Param{{Name: "from", Type: "file"}}},
+			{Name: "hidden", Method: "GET", Auto: auto, Params: []Param{{Name: "word", Secret: true}}},
+			{Name: "tokened", Method: "POST", Body: []byte(`{"query":"mutation { x }","variables":{"t":"{plan.link.token}"}}`),
+				Auto: &automationDecl{Automation: true, Key: true, Secrets: []string{"link"}}},
+			{Name: "bound", Method: "POST", Confirm: []byte(`{"plan":{"path":"/p"},"bind":{"plan":"ids.of","query":"of"}}`),
+				Auto: &automationDecl{Automation: true, Key: true, Secrets: []string{"ids.of"}}},
+			{Name: "counted", Method: "POST", Body: []byte(`{"query":"mutation { x }","variables":{"n":"{plan.count}"}}`),
+				Auto: &automationDecl{Automation: true, Key: true, Secrets: []string{"countless"}}},
+			{Name: "garbled", Method: "GET", Auto: &automationDecl{Bad: true, Said: true}},
 		}},
 	}}, nil)
-	for name, want := range map[string]string{
-		"portal automations pause": "", "portal automations resume": "", "portal mail set": "not-open",
-		"catalog keyed": "", "catalog unkeyed": "not-open", "catalog planned": "not-a-read", "catalog waited": "not-a-read", "catalog read": "",
+	for name, want := range map[string][2]string{
+		"portal automations pause": {}, "portal automations resume": {}, "portal storage": {},
+		"portal mail set": {"not-open", closedNotOpen}, "portal backups list": {"not-open", closedNotOpen},
+		"catalog keyed": {}, "catalog unkeyed": {"not-open", closedNoKey}, "catalog planned": {"not-a-read", closedNotARead},
+		"catalog waited": {"not-a-read", closedNotARead}, "catalog read": {}, "catalog counted": {},
+		"catalog filed": {"not-open", closedFileInput}, "catalog hidden": {"not-open", closedSecretInput},
+		"catalog tokened": {"not-open", closedTakesSecret}, "catalog bound": {"not-open", closedTakesSecret},
+		"catalog garbled": {"not-open", closedDeclaration},
 	} {
-		if got := w.inst.Commands[name].Closed; got != want {
+		if got := [2]string{w.inst.Commands[name].Closed, w.commands[name].Closed}; got != want {
 			t.Errorf("%s: closed %q, want %q", name, got, want)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,10 @@ type automationDecl struct {
 	Automation, Key, LetsGo bool
 	// Data is nil where the command says nothing of its answer's data.
 	Data, Secrets []string
+	// Bad says that one of the fields is not what it declares: nothing else
+	// of them holds then. Said says that the command says automation all the
+	// same, so that the palette names it with why it is closed.
+	Bad, Said bool
 }
 
 // The kinds of data a command may name.
@@ -69,7 +74,7 @@ func readAutomationDecls(raw []byte, d *Descriptor) {
 		slices.Sort(decl.Data)
 		decl.Data = slices.Compact(decl.Data)
 		if !good {
-			decl = &automationDecl{}
+			decl = &automationDecl{Bad: true, Said: given(c.Automation) && strings.TrimSpace(string(c.Automation)) != "false"}
 		}
 		d.Commands[i].Auto = decl
 	}
@@ -84,6 +89,59 @@ func reads(method string, body json.RawMessage) bool {
 	}
 	_, query := graphQLBody(body)
 	return query
+}
+
+// planPlaceholder is a value of a body that stands for one of the plan's
+// answer, as a whole string.
+var planPlaceholder = regexp.MustCompile(`^\{plan\.([^{}]+)\}$`)
+
+// planPaths are the paths of its plan's answer a command's own call takes: by
+// its body, and by what its confirm binds.
+func planPaths(c Command) []string {
+	out := []string{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			if m := planPlaceholder.FindStringSubmatch(x); m != nil {
+				out = append(out, m[1])
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	var body any
+	if given(c.Body) && json.Unmarshal(c.Body, &body) == nil {
+		walk(body)
+	}
+	var confirm struct {
+		Bind *struct {
+			Plan string `json:"plan"`
+		} `json:"bind"`
+	}
+	if given(c.Confirm) && json.Unmarshal(c.Confirm, &confirm) == nil && confirm.Bind != nil {
+		out = append(out, confirm.Bind.Plan)
+	}
+	return out
+}
+
+// underSecret says that what stands at path of an answer is one of its
+// secrets, holds one or lies under one. An empty secret path is the whole
+// answer.
+func underSecret(path string, secrets []string) bool {
+	return slices.ContainsFunc(secrets, func(s string) bool {
+		return s == "" || path == "" || path == s || strings.HasPrefix(path, s+".") || strings.HasPrefix(s, path+".")
+	})
+}
+
+func takesSecret(c Command, secrets []string) bool {
+	return slices.ContainsFunc(planPaths(c), func(p string) bool { return underSecret(p, secrets) })
 }
 
 // declaredCall is a read a command declares: its plan, or what --wait reads.
@@ -117,8 +175,48 @@ func plansAndWaitsRead(c Command) bool {
 	return (confirm.Plan == nil || confirm.Plan.reads()) && (wait.Read == nil || wait.Read.reads())
 }
 
-// The commands of portal-api that change something and are open all the same.
-var portalChangesOpen = []string{"automations pause", "automations resume"}
+// The commands of portal-api that are open to automations: these and no other,
+// whatever its descriptor says.
+var portalOpen = []string{"storage", "automations pause", "automations resume"}
+
+// Why a command that says automation is closed to automations all the same, as
+// the palette names it (leftOut).
+const (
+	closedDeclaration = "declaration"  // one of its fields for automations is not what it declares
+	closedNotOpen     = "not-open"     // one of portal-api's that is not open
+	closedNoKey       = "no-key"       // it changes something and takes no key
+	closedNotARead    = "not-a-read"   // its plan or its wait changes something
+	closedFileInput   = "file-input"   // it takes a file
+	closedSecretInput = "secret-input" // it takes a secret
+	closedTakesSecret = "secret"       // its call takes a secret of its plan's answer
+)
+
+// closedTo is whether a command of d says automation, and why it is closed all
+// the same: "" where it is open.
+func closedTo(d Descriptor, c Command) (said bool, why string) {
+	auto := c.Auto
+	switch {
+	case auto == nil:
+		return false, closedNotOpen
+	case auto.Bad:
+		return auto.Said, closedDeclaration
+	case !auto.Automation:
+		return false, closedNotOpen
+	case d.Service == portalServiceName && d.Kind != "addon" && !slices.Contains(portalOpen, c.Name):
+		return true, closedNotOpen
+	case !reads(c.Method, c.Body) && !auto.Key:
+		return true, closedNoKey
+	case !plansAndWaitsRead(c):
+		return true, closedNotARead
+	case slices.ContainsFunc(c.Params, func(p Param) bool { return p.Type == "file" }):
+		return true, closedFileInput
+	case slices.ContainsFunc(c.Params, func(p Param) bool { return p.Secret }):
+		return true, closedSecretInput
+	case takesSecret(c, auto.Secrets):
+		return true, closedTakesSecret
+	}
+	return true, ""
+}
 
 // keptCommand is what an approval keeps of a command (section When a command
 // changes). The method, the path and the document are held of an addon's alone:
@@ -138,10 +236,29 @@ type keptCommand struct {
 type automationWorld struct {
 	inst *flow.Installation
 	kept map[string]keptCommand
+	// commands are every command read, by its name, as it was declared.
+	commands map[string]automationCommand
 	// unanswered are the services that didn't answer: their commands are not
 	// gone. unread: the installation could not be read at all.
 	unanswered map[string]bool
 	unread     bool
+}
+
+// automationCommand is a command as a reading declared it: what the palette
+// says of it, and what a call of it is made from.
+type automationCommand struct {
+	Name string // "<service> <name>", as a flow names it
+	// Service is the service by its key: portal, catalog or an addon's.
+	Service string
+	Addon   bool
+	// Address is an addon's own, inside the platform: where its descriptor was
+	// read.
+	Address string
+	Command Command
+	// Said says that it says automation; Closed why it is closed all the same,
+	// "" where it is open (closedTo).
+	Said   bool
+	Closed string
 }
 
 // The kinds of start and step the runner doesn't run yet. A wait for a fact is
@@ -156,7 +273,7 @@ var automationsNotYet = flow.NotYet{
 func installationOf(found *discovered, installed []model.Addon) automationWorld {
 	w := automationWorld{
 		inst: &flow.Installation{Commands: map[string]flow.Command{}, Points: map[string][]string{}, NotYet: automationsNotYet},
-		kept: map[string]keptCommand{}, unanswered: map[string]bool{}, unread: found == nil,
+		kept: map[string]keptCommand{}, commands: map[string]automationCommand{}, unanswered: map[string]bool{}, unread: found == nil,
 	}
 	if found == nil {
 		return w
@@ -179,14 +296,17 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 			for _, p := range c.Params {
 				held.Inputs[p.Name] = p.Required
 			}
-			switch {
-			case !auto.Automation, held.Changes && !auto.Key,
-				held.Changes && d.Service == portalServiceName && !addon && !slices.Contains(portalChangesOpen, c.Name):
-				held.Closed = "not-open"
-			case !plansAndWaitsRead(c):
+			said, closed := closedTo(d, c)
+			switch closed {
+			case "":
+			case closedNotARead:
 				held.Closed = "not-a-read"
+			default:
+				held.Closed = "not-open"
 			}
 			w.inst.Commands[name] = held
+			w.commands[name] = automationCommand{Name: name, Service: key, Addon: addon,
+				Address: found.addons[key].address, Command: c, Said: said, Closed: closed}
 			kept := keptCommand{Service: key, Changes: held.Changes, Data: held.Data, LetsGo: held.LetsGo}
 			if addon {
 				kept.Method, kept.Path = strings.ToUpper(c.Method), c.Path
