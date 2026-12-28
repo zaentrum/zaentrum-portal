@@ -31,6 +31,12 @@ type place struct {
 	self  bool // the step reads its own answer, as its progress does
 }
 
+// parsed is what a text names, and false where a brace stands alone.
+type parsed struct {
+	refs []ref
+	ok   bool
+}
+
 // graph is a flow's steps by id, with the levels they stand in.
 type graph struct {
 	ids     []string // of the steps, in the order of the code
@@ -40,6 +46,7 @@ type graph struct {
 	starts  []any
 	after   map[string]map[string]bool // what is reached after a step
 	texts   map[string]map[string]bool // of a model step: the parts it writes
+	parsed  map[string]parsed          // the values each text names
 	models  bool                       // the flow has a step that asks a model
 	count   int
 	deepest int
@@ -47,7 +54,7 @@ type graph struct {
 
 func newGraph(d Definition) graph {
 	g := graph{at: map[string]spot{}, inner: map[string]*level{}, after: map[string]map[string]bool{},
-		texts: map[string]map[string]bool{}, starts: items(d["starts"])}
+		texts: map[string]map[string]bool{}, parsed: map[string]parsed{}, starts: items(d["starts"])}
 	g.top = g.lay(items(d["steps"]), "", "", 0)
 	return g
 }
@@ -237,7 +244,7 @@ func (t *tracer) node(id string, rest []string) (node, bool) {
 	if len(rest) > 0 {
 		first = rest[0]
 	}
-	// Why a step failed is a code of the platform's and holds nothing.
+	// Why a step failed is the runner's own word and holds nothing.
 	if !ok || first == "reason" {
 		return node{}, false
 	}
@@ -271,7 +278,7 @@ func (t *tracer) values(e *edges, v any, each string) {
 			t.values(e, x[k], each)
 		}
 	case string:
-		rs, _ := refs(x)
+		rs, _ := t.g.refs(x)
 		for _, r := range rs {
 			switch r.head {
 			case "setting", "run", "index":
@@ -299,6 +306,7 @@ func (t *tracer) edges(n node) edges {
 	}
 	e := edges{from: map[origin]bool{}}
 	s := t.g.at[n.id]
+	// A flow step has no case: its answer says nothing of what ran inside.
 	switch s.step["kind"] {
 	case "action":
 		t.command(e.from, str(s.step["command"]))
@@ -318,9 +326,6 @@ func (t *tracer) edges(n node) edges {
 		} else {
 			t.values(&e, s.step["question"], s.each)
 		}
-	case "flow":
-		// What another automation answers may hold what it was given.
-		t.values(&e, s.step["with"], s.each)
 	case "script":
 		// What a script made is of every kind it was given and called.
 		e = t.given(n.id)

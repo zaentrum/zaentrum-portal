@@ -1,6 +1,6 @@
 {
   "codes": {
-    "fault": ["tab", "open-quote", "text", "number", "quote", "not-taken", "list", "indent", "key", "unknown-key", "twice", "no-value", "one-value", "name-first", "name", "reserved", "position", "version"],
+    "fault": ["tab", "open-quote", "text", "number", "quote", "not-taken", "list", "indent", "key", "unknown-key", "twice", "no-value", "one-value", "name-first", "name", "reserved", "position", "version", "too-large"],
     "problem": ["missing", "form", "hidden-sign", "fixed","range", "several", "not-here", "name", "later", "inside", "no-item", "no-such-input", "no-setting", "not-offered", "not-open", "not-a-read", "no-point", "no-outcome", "no-automation", "no-step", "level", "other-service", "secret", "model-text", "lets-go", "no-start", "no-steps", "too-large", "not-yet", "not-reached", "short-limit"],
     "hint": ["not-reached", "short-limit"]
   },
@@ -105,6 +105,18 @@
       "typed": "flow: 1\ntitle: \"a\\u202eb\"\nsteps:\n  - id: a\n    kind: tell\n    show:\n      a: a\u00adb\n      b: \"\\U000e0041\"\n      c: \u3164\n",
       "written": "flow: 1\ntitle: \"a\\u202eb\"\n\nsteps:\n  - id: a\n    kind: tell\n    show:\n      a: \"a\\u00adb\"\n      b: \"\\U000e0041\"\n      c: \"\\u3164\"\n",
       "as": { "flow": 1, "title": "a\u202eb", "steps": [{ "id": "a", "kind": "tell", "show": { "a": "a\u00adb", "b": "\udb40\udc41", "c": "\u3164" } }] }
+    },
+    {
+      "name": "a script that ends the file without a line end has one",
+      "typed": "flow: 1\ntitle: x\nsteps:\n  - id: s\n    kind: script\n    code: |\n      return 1",
+      "written": "flow: 1\ntitle: x\n\nsteps:\n  - id: s\n    kind: script\n    code: |\n      return 1\n",
+      "as": { "flow": 1, "title": "x", "steps": [{ "id": "s", "kind": "script", "code": "return 1\n" }] }
+    },
+    {
+      "name": "a sign past four digits typed as two halves is read, and written as itself",
+      "typed": "flow: 1\ntitle: \"\\ud83d\\ude00\"\n",
+      "written": "flow: 1\ntitle: \"\ud83d\ude00\"\n",
+      "as": { "flow": 1, "title": "\ud83d\ude00" }
     }
   ],
   "refused": [
@@ -141,7 +153,9 @@
     { "name": "a sign in a remark that is not seen", "line": 2, "code": "text", "typed": "flow: 1\ntitle: x # a\u202eb\n" },
     { "name": "an escape that names no sign", "line": 2, "code": "text", "typed": "flow: 1\ntitle: \"\\U00110000\"\n" },
     { "name": "half a pair", "line": 2, "code": "text", "typed": "flow: 1\ntitle: \"a\\ud800b\"\n" },
-    { "name": "a step called index", "line": 4, "code": "reserved", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: index\n    kind: end\n" }
+    { "name": "a step called index", "line": 4, "code": "reserved", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: index\n    kind: end\n" },
+    { "name": "a branch's name of more than 200 signs", "line": 7, "code": "name", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: p\n    kind: parallel\n    branches:\n      - name: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n" },
+    { "name": "a name of an input of more than 200 signs", "line": 7, "code": "name", "typed": "flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: action\n    with:\n      kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: 1\n" }
   ],
   "problems": [
     {
@@ -361,6 +375,7 @@
       "problems": [
         [17, "steps/b/command", "lets-go"],
         [21, "steps/c/calls", "lets-go"],
+        [21, "steps/c/calls", "model-text"],
         [26, "steps/d/flow", "lets-go"]
       ]
     },
@@ -443,6 +458,66 @@
         [49, "steps/d/reason", "form"],
         [52, "steps/e/branches", "range"],
         [61, "steps/f/branches", "range"]
+      ]
+    },
+    {
+      "name": "what one call of a script answers, of a person, goes to no call of another service",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: s\nsteps:\n  - id: s\n    kind: script\n    calls: [portal people, catalog retry all]\n    code: x\n",
+      "problems": [
+        [10, "steps/s/calls", "other-service"]
+      ]
+    },
+    {
+      "name": "what one call of a script answers, undeclared, goes to no call of another service",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: s\nsteps:\n  - id: s\n    kind: script\n    calls: [sample status, catalog retry all]\n    code: x\n",
+      "problems": [
+        [10, "steps/s/calls", "other-service"]
+      ]
+    },
+    {
+      "name": "no text of a model goes to another automation, to a script that calls, or to what admins are shown",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: m\nsteps:\n  - id: m\n    kind: model\n    question: q\n    answer:\n      - name: why\n        type: text\n    next: f\n  - id: f\n    kind: flow\n    flow: own.b\n    with:\n      empty: \"{m.why}\"\n    next: s\n  - id: s\n    kind: script\n    calls: [portal storage]\n    code: x\n    next: t\n  - id: t\n    kind: tell\n    show:\n      a: \"{m.why}\"\n    next: q\n  - id: q\n    kind: ask\n    show:\n      a: \"{m.why}\"\n",
+      "problems": [
+        [19, "steps/f/with/empty", "model-text"],
+        [23, "steps/s/calls", "model-text"],
+        [29, "steps/t/show/a", "model-text"],
+        [34, "steps/q/show/a", "model-text"]
+      ]
+    },
+    {
+      "name": "why a step failed is the runner's word with nothing under it, and no part of a model's answer is called so",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: m\n  - id: m\n    kind: model\n    question: q\n    answer:\n      - name: reason\n        type: text\n    next: r\n  - id: r\n    kind: action\n    command: catalog retry\n    with:\n      id: \"{a.reason}\"\n      step: \"{a.reason.name}\"\n",
+      "problems": [
+        [16, "steps/m/answer/reason", "name"],
+        [24, "steps/r/with/step", "missing"]
+      ]
+    },
+    {
+      "name": "a flow step answers the run and how it ended, and nothing from inside",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: f\n  - id: f\n    kind: flow\n    flow: own.b\n    next: t\n  - id: t\n    kind: tell\n    show:\n      run: \"{f.run} {f.state} {f.reason}\"\n      whole: \"{f}\"\n      a: \"{f.a}\"\n      below: \"{f.run.x}\"\n",
+      "problems": [
+        [21, "steps/t/show/a", "missing"],
+        [22, "steps/t/show/below", "missing"]
+      ]
+    },
+    {
+      "name": "an answer's reason is a value, held to the service of its point; an end's is a code",
+      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: point\n    point: catalog.before-encode\n    next: a\nsteps:\n  - id: a\n    kind: action\n    command: portal people\n    next: m\n  - id: m\n    kind: model\n    question: q\n    answer:\n      - name: why\n        type: text\n    next: c\n  - id: c\n    kind: choose\n    value: \"{start.x}\"\n    cases:\n      - name: one\n        is: [1]\n        next: r1\n      - name: two\n        is: [2]\n        next: r2\n      - name: three\n        is: [3]\n        next: r3\n      - name: four\n        is: [4]\n        next: r4\n    otherwise: e\n  - id: r1\n    kind: answer\n    outcome: now\n    reason: \"{a.items}\"\n  - id: r2\n    kind: answer\n    outcome: now\n    reason: \"for {nobody.a}\"\n  - id: r3\n    kind: answer\n    outcome: now\n    reason: \"{m.why}\"\n  - id: r4\n    kind: answer\n    outcome: now\n    reason: \"{start.x} and then a text that goes on past the eighty signs a reason may have as written\"\n  - id: e\n    kind: end\n    outcome: failed\n    reason: \"{start.x}\"\n",
+      "problems": [
+        [40, "steps/r1/reason", "other-service"],
+        [44, "steps/r2/reason", "no-step"],
+        [48, "steps/r3/reason", "model-text"],
+        [52, "steps/r4/reason", "range"],
+        [56, "steps/e/reason", "form"]
+      ]
+    },
+    {
+      "name": "an adapter is a name or a parameter",
+      "typed": "flow: 1\ntitle: x\nparameters:\n  - name: a\n    label: a\n    type: text\n    default: x\nstarts:\n  - id: go\n    kind: hand\n    next: m1\nsteps:\n  - id: m1\n    kind: model\n    question: q\n    adapter: \"{setting.a}\"\n    answer:\n      - name: k\n        type: number\n    next: m2\n  - id: m2\n    kind: model\n    question: q\n    adapter: \"{start.a}\"\n    answer:\n      - name: k\n        type: number\n    next: m3\n  - id: m3\n    kind: model\n    question: q\n    adapter: \"to {setting.a}\"\n    answer:\n      - name: k\n        type: number\n    next: m4\n  - id: m4\n    kind: model\n    question: q\n    adapter: \"{setting.b}\"\n    answer:\n      - name: k\n        type: number\n",
+      "problems": [
+        [24, "steps/m2/adapter", "fixed"],
+        [32, "steps/m3/adapter", "fixed"],
+        [40, "steps/m4/adapter", "no-setting"]
       ]
     }
   ]

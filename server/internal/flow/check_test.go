@@ -25,8 +25,8 @@ func problems(t *testing.T, src string, inst *Installation, codes ...string) []P
 const hand = "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n"
 
 // What holds a person, or says nothing of what it holds, stays with its service
-// through what is made of it: an each, a script, a model's answer and another
-// automation.
+// through what is made of it: an each, a script and a model's answer. It goes
+// into no other automation, whose answer then holds nothing of it.
 func TestOtherServiceThroughWhatIsMadeOfAValue(t *testing.T) {
 	inst := shared(t).Installation
 	retry := func(id, from string) string {
@@ -40,7 +40,7 @@ func TestOtherServiceThroughWhatIsMadeOfAValue(t *testing.T) {
 		"  - id: f\n    kind: flow\n    flow: own.b\n    with:\n      v: \"{a.items}\"\n    next: e\n" +
 		"  - id: e\n    kind: each\n    in: \"{a.items}\"\n    first: in\n    gives: \"{item}\"\n    steps:\n      - id: in\n        kind: end\n    next: s2\n" +
 		"  - id: s2\n    kind: script\n    with:\n      v: \"{s.out} {s2.out}\"\n    code: x\n    next: r1\n" +
-		retry("r1", "{s.out}") + retry("r2", "{c.out}") + retry("r3", "{m.keep}") + retry("r4", "{f.out}") +
+		retry("r1", "{s.out}") + retry("r2", "{c.out}") + retry("r3", "{m.keep}") + retry("r4", "{f.run}") +
 		retry("r5", "{e.results}") + retry("r6", "{s2.out}") + retry("r7", "{e.done}") + retry("r8", "{a.reason}") +
 		retry("r9", "{m.reason} {setting.x} {run.id}")
 	got := []string{}
@@ -49,7 +49,7 @@ func TestOtherServiceThroughWhatIsMadeOfAValue(t *testing.T) {
 	}
 	// c is handed what a gave, and so may call no command of another service; f
 	// gives it to another automation, which is refused whatever that one calls.
-	if want := []string{"c", "f", "r1", "r2", "r3", "r4", "r5", "r6"}; !slices.Equal(got, want) {
+	if want := []string{"c", "f", "r1", "r2", "r3", "r5", "r6"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -167,10 +167,20 @@ func TestTooLarge(t *testing.T) {
 		{200, "x", []Problem{}},
 		{201, "x", large},
 		{150, strings.Repeat("x", 1500), []Problem{}},
-		{150, strings.Repeat("x", 1800), large},
+		// Code that can be read and is longer as it is written: each of these
+		// signs takes six bytes there and three here.
+		{150, strings.Repeat("\u202e", 500), large},
 	} {
 		if got := problems(t, steps(c.n, c.show), nil, "too-large"); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%d steps of %d: %v", c.n, len(c.show), got)
+		}
+	}
+	// A source past the size is refused before anything is built of it.
+	code := "flow: 1\ntitle: x\n"
+	for n, want := range map[int]error{mostWritten: nil, mostWritten + 1: Fault{1, "too-large"}} {
+		src := code + "#" + strings.Repeat("x", n-len(code)-1)
+		if _, _, err := Parse(src); err != want {
+			t.Errorf("%d bytes: %v", len(src), err)
 		}
 	}
 }

@@ -108,15 +108,32 @@ type ref struct {
 
 // refs are the values a text names, and false where a brace stands alone.
 func refs(s string) ([]ref, bool) {
-	var out []ref
-	for _, m := range tokenRe.FindAllStringSubmatch(s, -1) {
-		if m[1] != "" {
-			out = append(out, ref{m[1], strings.Split(m[2], ".")[1:]})
-		} else if len(m[0]) == 1 {
+	// By their places, and the list made once: a text may name values by the
+	// ten thousand.
+	all := tokenRe.FindAllStringSubmatchIndex(s, -1)
+	out := make([]ref, 0, len(all))
+	for _, m := range all {
+		if m[2] >= 0 {
+			var rest []string
+			if m[4] < m[5] {
+				rest = strings.Split(s[m[4]+1:m[5]], ".")
+			}
+			out = append(out, ref{s[m[2]:m[3]], rest})
+		} else if m[1]-m[0] == 1 {
 			return nil, false
 		}
 	}
 	return out, true
+}
+
+// refs reads each text of a flow once, however often it is looked at.
+func (g *graph) refs(s string) ([]ref, bool) {
+	p, ok := g.parsed[s]
+	if !ok {
+		p.refs, p.ok = refs(s)
+		g.parsed[s] = p
+	}
+	return p.refs, p.ok
 }
 
 func whole(v any) (int, bool) { f, ok := v.(float64); return int(f), ok && f == math.Trunc(f) }
@@ -148,16 +165,20 @@ type checker struct {
 	inst     *Installation
 	out      []Problem
 	settings map[string]bool
-	data     *tracer  // where the data of a value comes from
-	wrote    *tracer  // whether a model wrote it
-	asked    []asking // the decision points that start the flow, read at the first answer
+	data     *tracer               // where the data of a value comes from
+	wrote    *tracer               // whether a model wrote it
+	asked    []asking              // the decision points that start the flow, read at the first answer
+	secrets  map[string][][]string // the paths each command declares secret, in their parts
+	reach    int                   // the parts of the longest of them
+	walked   map[string]part       // what an item of an each is, followed once
 }
 
 // asking is a decision point that starts the flow: the steps of the top level it
-// leads to, and its outcomes.
+// leads to, its outcomes and the services it is of.
 type asking struct {
 	leads    map[string]bool
 	outcomes []string
+	services []string
 }
 
 func (c *checker) say(path, code string) { c.out = append(c.out, Problem{path, code}) }
@@ -216,47 +237,90 @@ func (c *checker) source(path string, r ref, here []place) {
 		c.say(path, "inside")
 		return
 	}
-	if here[0].self && here[0].at == r.head {
-		return
+	if !here[0].self || here[0].at != r.head {
+		if why := c.unread(r.head, here); why != "" {
+			c.say(path, why)
+			return
+		}
 	}
-	if why := c.unread(r.head, here); why != "" {
-		c.say(path, why)
+	// Nothing stands under why a step failed, and a flow step answers the run
+	// and how it ended alone.
+	n := len(r.rest)
+	if (n > 1 && r.rest[0] == "reason") || (s.step["kind"] == "flow" && n > 0 && (n > 1 || !inList("run state reason", r.rest[0]))) {
+		c.say(path, "missing")
 	}
+}
+
+// part is a place in a command's answer: the command, and the path into the
+// answer as far as a secret of any command reaches.
+type part struct {
+	command string
+	path    []string
+}
+
+// items is what an item of an each is, through the lists it walks. Each each is
+// followed once: values may name each other in a circle, which is of no answer.
+func (c *checker) items(each string) part {
+	if p, ok := c.walked[each]; ok {
+		return p
+	}
+	c.walked[each] = part{}
+	list := str(c.at[each].step["in"])
+	rs, ok := c.refs(list)
+	if !ok || len(rs) != 1 || !aloneRe.MatchString(list) {
+		return part{}
+	}
+	p, rest := c.named(rs[0].head, rs[0].rest, c.at[each].each)
+	p.path = append(slices.Clip(p.path), rest...)
+	if len(p.path) > c.reach {
+		p.path = p.path[:c.reach]
+	}
+	c.walked[each] = p
+	return p
+}
+
+// named is the part of a command's answer a value begins at, and the path behind
+// it; no command where it names none.
+func (c *checker) named(head string, rest []string, each string) (part, []string) {
+	if head == "item" {
+		if each == "" {
+			return part{}, nil
+		}
+		return c.items(each), rest
+	}
+	s, ok := c.at[head]
+	if !ok {
+		return part{}, nil
+	}
+	switch s.step["kind"] {
+	case "each":
+		if len(rest) > 0 && rest[0] == "item" {
+			return c.items(head), rest[1:]
+		}
+	case "action":
+		return part{command: str(s.step["command"])}, rest
+	}
+	return part{}, nil
 }
 
 // secret says that a value names what its command declares secret, itself or
 // through the list an each walks.
-func (c *checker) secret(head string, rest []string, each string, seen int) bool {
-	if seen > mostSteps {
+func (c *checker) secret(head string, rest []string, each string) bool {
+	if c.reach == 0 {
 		return false
 	}
-	through := func(of string, rest []string) bool {
-		list := str(c.at[of].step["in"])
-		rs, ok := refs(list)
-		if !ok || !aloneRe.MatchString(list) {
+	p, rest := c.named(head, rest, each)
+	return slices.ContainsFunc(c.secrets[p.command], func(secret []string) bool {
+		if len(secret) > len(p.path)+len(rest) {
 			return false
 		}
-		return slices.ContainsFunc(rs, func(r ref) bool {
-			return c.secret(r.head, append(slices.Clone(r.rest), rest...), c.at[of].each, seen+1)
-		})
-	}
-	if head == "item" {
-		return each != "" && through(each, rest)
-	}
-	s, ok := c.at[head]
-	if !ok || c.inst == nil {
-		return false
-	}
-	switch s.step["kind"] {
-	case "each":
-		return len(rest) > 0 && rest[0] == "item" && through(head, rest[1:])
-	case "action":
-		path := strings.Join(rest, ".")
-		return slices.ContainsFunc(c.inst.Commands[str(s.step["command"])].Secrets, func(x string) bool {
-			return path == x || strings.HasPrefix(path, x+".")
-		})
-	}
-	return false
+		for i, x := range secret {
+			if i < len(p.path) && p.path[i] != x || i >= len(p.path) && rest[i-len(p.path)] != x {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // value holds the values a text names; here is nil where the value is fixed.
@@ -264,7 +328,7 @@ func (c *checker) value(path string, v any, here []place) {
 	if !isText(v) {
 		return
 	}
-	rs, ok := refs(str(v))
+	rs, ok := c.refs(str(v))
 	if !ok {
 		c.say(path, "form")
 		return
@@ -282,7 +346,7 @@ func (c *checker) value(path string, v any, here []place) {
 				break
 			}
 		}
-		if c.secret(r.head, r.rest, each, 0) {
+		if c.secret(r.head, r.rest, each) {
 			c.say(path, "secret")
 		}
 	}
@@ -302,7 +366,24 @@ func (c *checker) form(path, name string, v any, here []place, kind string) {
 		}
 		name = n
 	}
-	k := append(strings.Split(name, ":"), "", "") // of a duration: the longest, and a kind with one of its own
+	// Where data leaves the platform is fixed, or what an admin set.
+	if n, ok := strings.CutSuffix(name, "+setting"); ok {
+		if text && strings.Contains(s, "{") {
+			switch rs, ok := c.refs(s); {
+			case ok && len(rs) == 1 && rs[0].head == "setting" && aloneRe.MatchString(s):
+				c.value(path, v, here)
+			case ok && len(rs) > 0:
+				c.say(path, "fixed")
+			default:
+				c.say(path, "form")
+			}
+			return
+		}
+		name = n
+	}
+	// Behind a text's length, or a duration's longest, a kind of step may stand:
+	// a text is a value in it, a duration has a longest of its own.
+	k := append(strings.Split(name, ":"), "", "")
 	yes := func(ok bool, code string) {
 		if !ok {
 			c.say(path, code)
@@ -319,6 +400,9 @@ func (c *checker) form(path, name string, v any, here []place, kind string) {
 			yes(!hasHidden(s), "hidden-sign")
 		} else {
 			yes(utf8.RuneCountInString(s) <= a, "range")
+			if kind != "" && k[2] == kind {
+				c.value(path, v, here)
+			}
 		}
 	case "word":
 		yes(text && slices.Contains(strings.Split(k[1], "|"), s), "form")
@@ -501,15 +585,15 @@ func (c *checker) foreign(from map[origin]bool, commands []string) bool {
 }
 
 // wroteIn says that a text a model wrote is among the values in v, itself or as
-// a script or another automation made of it.
+// a script made of it.
 func (c *checker) wroteIn(step M, v any) bool {
 	return c.wrote.value(v, c.at[str(step["id"])].each).text
 }
 
 // input holds an entry of "with": where its values come from. Another
 // automation is given nothing that stays with its service, so that its run has
-// nothing to remember; a command is given nothing of another service's, and
-// nothing a model wrote.
+// nothing to remember; a command is given nothing of another service's. Neither
+// is given a text a model wrote.
 func (c *checker) input(path string, step M, v any) {
 	each := c.at[str(step["id"])].each
 	switch step["kind"] {
@@ -521,32 +605,52 @@ func (c *checker) input(path string, step M, v any) {
 		if c.foreign(c.data.value(v, each).from, []string{str(step["command"])}) {
 			c.say(path, "other-service")
 		}
-		if c.wroteIn(step, v) {
-			c.say(path, "model-text")
-		}
+	default:
+		return
+	}
+	if c.wroteIn(step, v) {
+		c.say(path, "model-text")
 	}
 }
 
-// handed holds a script's calls to what the script is handed: the answers of the
-// steps before it go into no command they may not go into.
+// handed holds a script's calls to what the script holds: the answers of the
+// steps before it, and of its own calls, go into no command they may not go
+// into, and no text of a model is handed to a script that calls.
 func (c *checker) handed(path string, step M) {
-	if step["kind"] != "script" || c.inst == nil {
-		return
-	}
 	calls := []string{}
 	for _, call := range items(step["calls"]) {
 		calls = append(calls, str(call))
 	}
-	if c.foreign(c.data.of(c.data.given(str(step["id"]))).from, calls) {
-		c.say(path, "other-service")
+	if step["kind"] != "script" || len(calls) == 0 {
+		return
+	}
+	id := str(step["id"])
+	if c.inst != nil {
+		from := c.data.of(c.data.given(id)).from
+		for _, call := range calls {
+			c.data.command(from, call)
+		}
+		if c.foreign(from, calls) {
+			c.say(path, "other-service")
+		}
+	}
+	if c.wrote.of(c.wrote.given(id)).text {
+		c.say(path, "model-text")
 	}
 }
 
-// answered holds what an answer step gives a decision point: the outcome is one
-// of the point's, and no text of a model is in it or in the reason.
+// answered holds what an answer step gives a decision point: the reason carries
+// nothing that stays with another service than the point's, the outcome is one of
+// the point's, and no text of a model is in either.
 func (c *checker) answered(path, key string, step M, v any) {
 	if step["kind"] != "answer" {
 		return
+	}
+	id := str(step["id"])
+	if key == "reason" && c.inst != nil {
+		if held := c.held(c.data.value(v, c.at[id].each).from); len(held) > 0 && c.strays(id, held) {
+			c.say(path, "other-service")
+		}
 	}
 	if c.wroteIn(step, v) {
 		c.say(path, "model-text")
@@ -555,20 +659,30 @@ func (c *checker) answered(path, key string, step M, v any) {
 	if key != "outcome" || !ok || c.inst == nil {
 		return
 	}
-	if c.asked == nil {
-		c.asked = c.askings()
-	}
-	for _, a := range c.asked {
-		if a.leads[str(step["id"])] && !slices.Contains(a.outcomes, outcome) {
+	for _, a := range c.askings() {
+		if a.leads[id] && len(a.outcomes) > 0 && !slices.Contains(a.outcomes, outcome) {
 			c.say(path, "no-outcome")
 			return
 		}
 	}
 }
 
-// askings are the decision points that start the flow and whose outcomes are
-// known, each once for where it leads.
+// strays says that an answer of the step id takes data of one of the services to
+// a decision point of another.
+func (c *checker) strays(id string, services []string) bool {
+	return slices.ContainsFunc(c.askings(), func(a asking) bool {
+		return a.leads[id] && slices.ContainsFunc(a.services, func(to string) bool {
+			return slices.ContainsFunc(services, func(s string) bool { return s != to })
+		})
+	})
+}
+
+// askings are the decision points that start the flow, each once for where it
+// leads.
 func (c *checker) askings() []asking {
+	if c.asked != nil {
+		return c.asked
+	}
 	out, seen := []asking{}, map[[2]string]bool{}
 	for _, s := range c.starts {
 		s := s.(M)
@@ -577,9 +691,32 @@ func (c *checker) askings() []asking {
 			continue
 		}
 		seen[[2]string{point, next}] = true
-		if outcomes := c.outcomes(point); len(outcomes) > 0 {
-			out = append(out, asking{reached(c.top, []string{next}), outcomes})
+		a := asking{leads: reached(c.top, []string{next})}
+		if c.inst != nil {
+			a.outcomes, a.services = c.outcomes(point), c.services(point)
 		}
+		out = append(out, a)
+	}
+	c.asked = out
+	return out
+}
+
+// services are those a decision point is of: its first part, and of "*.<name>"
+// those of every point of that name. One nobody knows is of "", which no data is.
+func (c *checker) services(point string) []string {
+	name, every := strings.CutPrefix(point, "*.")
+	if !every {
+		of, _, _ := strings.Cut(point, ".")
+		return []string{of}
+	}
+	out := []string{}
+	for _, p := range sorted(c.inst.Points) {
+		if of, n, _ := strings.Cut(p, "."); n == name {
+			out = append(out, of)
+		}
+	}
+	if len(out) == 0 {
+		return []string{""}
 	}
 	return out
 }
@@ -740,6 +877,10 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 				if typ == "step" && key == "with" {
 					c.input(p, o, e)
 				}
+				// What is shown to admins holds no text of a model.
+				if typ == "step" && key == "show" && c.wroteIn(o, e) {
+					c.say(p, "model-text")
+				}
 			}
 		case "list":
 			es := items(v)
@@ -819,6 +960,10 @@ func (c *checker) together(typ string, o M, path string, l *level) {
 	case "parameter", "take":
 		c.typed(path, o)
 	case "field":
+		// A step's reason is the runner's word, never a part of an answer.
+		if o["name"] == "reason" {
+			c.say(path, "name")
+		}
 		if !inList("choice number text", o["type"]) {
 			return
 		}
@@ -967,6 +1112,14 @@ func Check(d Definition, inst *Installation) []Problem {
 		known = inst.Commands
 	}
 	c.data, c.wrote = c.tracer(known, false), c.tracer(known, true)
+	c.secrets, c.walked = map[string][][]string{}, map[string]part{}
+	for name, command := range known {
+		for _, secret := range command.Secrets {
+			parts := strings.Split(secret, ".")
+			c.secrets[name] = append(c.secrets[name], parts)
+			c.reach = max(c.reach, len(parts))
+		}
+	}
 	for _, p := range items(d["parameters"]) {
 		c.settings[str(p.(M)["name"])] = true
 	}

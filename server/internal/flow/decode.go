@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 )
 
 // ErrNoForm says that a definition has no code of its own: the form can't hold
@@ -42,13 +44,36 @@ func within(v any, deep int, left *int) bool {
 	return true
 }
 
+// exact says that the JSON is what it reads as: its texts whole, as Go puts
+// U+FFFD for half a pair and for a byte that is no UTF-8 and says nothing, and
+// no number written with an exponent.
+func exact(data []byte) bool {
+	if !utf8.Valid(data) || loneSurrogate(string(data)) {
+		return false
+	}
+	tokens := json.NewDecoder(bytes.NewReader(data))
+	tokens.UseNumber()
+	for {
+		t, err := tokens.Token()
+		if err != nil {
+			return true // the end: it was read once already
+		}
+		if n, ok := t.(json.Number); ok && strings.ContainsAny(string(n), "eE") {
+			return false
+		}
+	}
+}
+
 // Decode reads a definition given as JSON. It takes exactly those that have a
 // code: what Write writes of it reads back as the same data. A field the table
-// does not have, a value of another shape and a remark that is no line are
-// refused.
+// does not have, a value of another shape, a remark that is no line, a text that
+// is not whole and a number with an exponent are refused.
 func Decode(data []byte) (d Definition, err error) {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, fmt.Errorf("flow: the definition is no JSON object: %w", err)
+	}
+	if !exact(data) {
+		return nil, ErrNoForm
 	}
 	if left := mostValues; !within(d, 1, &left) {
 		return nil, ErrNoForm

@@ -13,7 +13,8 @@ import (
 
 // Fault is code that can't be read: the line and why, one of tab, open-quote,
 // text, number, quote, not-taken, list, indent, key, unknown-key, twice,
-// no-value, one-value, name-first, name, reserved, position and version.
+// no-value, one-value, name-first, name, reserved, position, version and
+// too-large.
 type Fault struct {
 	Line int    `json:"line"`
 	Code string `json:"code"`
@@ -43,6 +44,10 @@ var (
 // reserved are what a value can begin with beside a step's id: no start and no
 // step is called so.
 var reserved = map[string]bool{"start": true, "setting": true, "run": true, "item": true, "index": true, "results": true}
+
+// A name of a map or of a list's entry stands in the path of all that is in it,
+// so it is short: 200 signs at most.
+func tooLong(name string) bool { return utf8.RuneCountInString(name) > 200 }
 
 // tr takes the spaces off both ends: spaces alone, the same in every language.
 func tr(s string) string  { return strings.Trim(s, " ") }
@@ -159,6 +164,10 @@ func Parse(src string) (d Definition, lines Lines, err error) {
 			d, lines, err = nil, nil, f
 		}
 	}()
+	// Before anything is built of it: what reading costs grows with the code.
+	if len(src) > mostWritten {
+		fail(1, "too-large")
+	}
 	src = strings.TrimPrefix(src, "\ufeff") // the mark some editors put first
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	r := &reader{raws: strings.Split(src, "\n"), notes: M{}, ids: map[string]bool{}, lines: Lines{}}
@@ -568,6 +577,9 @@ func (r *reader) entries(layout bool, rest string, l *line, path string) M {
 	for r.cur != nil && r.cur.indent == column {
 		e := r.cur
 		key, v := keyOf(e.n, e.text)
+		if tooLong(key) {
+			fail(e.n, "name")
+		}
 		if _, ok := out[key]; ok {
 			fail(e.n, "twice")
 		}
@@ -628,7 +640,7 @@ func (r *reader) list(how, rest string, l *line, path string) []any {
 			fail(first.n, "name-first")
 		}
 		id, ok := text(v, first.n).(string)
-		if !ok || tr(id) == "" || (rule != "" && !idRe.MatchString(id)) {
+		if !ok || tr(id) == "" || tooLong(id) || (rule != "" && !idRe.MatchString(id)) {
 			fail(first.n, "name")
 		}
 		if rule == "id" && reserved[id] {
