@@ -158,7 +158,6 @@ export interface Edges { from: Set<Origin>; text: boolean; to: Node[] }
 /** What is in a value, followed to its end. */
 export interface Flows { from: Set<Origin>; text: boolean }
 
-const keyOf = (n: Node) => `${n.id}\u0000${n.part}`;
 const noEdges = (): Edges => ({ from: new Set(), text: false, to: [] });
 
 /**
@@ -171,8 +170,9 @@ export class Tracer {
   private known: M | undefined;
   private wrote: boolean;
   private start = new Set<Origin>(); // what started the run
-  private read = new Map<string, Edges>();
-  private done = new Map<string, Flows>();
+  private read = new Map<Node, Edges>();
+  private done = new Map<Node, Flows>();
+  private nodes = new Map<string, Map<string, Node>>(); // each node is one object
 
   constructor(g: Graph, known: M | undefined, wrote: boolean) {
     this.g = g;
@@ -181,6 +181,14 @@ export class Tracer {
     for (const s of g.starts) {
       for (const k of ['fact', 'point']) if (own(s, 'kind') === k) this.fact(this.start, str(own(s, k)));
     }
+  }
+
+  private one(id: string, part: string): Node {
+    let of = this.nodes.get(id);
+    if (!of) this.nodes.set(id, (of = new Map()));
+    let n = of.get(part);
+    if (!n) of.set(part, (n = { id, part }));
+    return n;
   }
 
   private fact(into: Set<Origin>, name: string): void {
@@ -199,13 +207,13 @@ export class Tracer {
     if (!s || first === 'reason') return null;
     switch (own(s.step, 'kind')) {
       case 'each':
-        if (first === 'item') return { id, part: 'item' };
-        return first === '' || first === 'results' ? { id, part: 'results' } : null;
+        if (first === 'item') return this.one(id, 'item');
+        return first === '' || first === 'results' ? this.one(id, 'results') : null;
       case 'model':
         // What a model wrote is its text parts; all it was asked is in each.
-        if (this.wrote) return first === '' || this.g.texts.get(id)!.has(first) ? { id, part: first } : null;
+        if (this.wrote) return first === '' || this.g.texts.get(id)!.has(first) ? this.one(id, first) : null;
     }
-    return { id, part: '' };
+    return this.one(id, '');
   }
 
   /** Adds what the values in v name to e; each is the each they are read in. */
@@ -222,7 +230,7 @@ export class Tracer {
           case 'index':
             break;
           case 'item':
-            if (each !== '') e.to.push({ id: each, part: 'item' });
+            if (each !== '') e.to.push(this.one(each, 'item'));
             break;
           case 'start':
             for (const o of this.start) e.from.add(o);
@@ -238,7 +246,7 @@ export class Tracer {
 
   /** Reads a node, once. */
   private edges(n: Node): Edges {
-    let e = this.read.get(keyOf(n));
+    let e = this.read.get(n);
     if (e) return e;
     e = noEdges();
     const s = this.g.at.get(n.id)!;
@@ -265,7 +273,7 @@ export class Tracer {
         e = this.given(n.id);
         for (const call of items(own(s.step, 'calls'))) this.command(e.from, str(call));
     }
-    this.read.set(keyOf(n), e);
+    this.read.set(n, e);
     return e;
   }
 
@@ -288,35 +296,33 @@ export class Tracer {
 
   /** What is in a node and in all it names; values may name each other in a circle. */
   private follow(n: Node): Flows {
-    let f = this.done.get(keyOf(n));
+    let f = this.done.get(n);
     if (f) return f;
     f = { from: new Set(), text: false };
-    const seen = new Set([keyOf(n)]);
+    const seen = new Set([n]);
     const todo = [n];
     while (todo.length) {
       const e = this.edges(todo.pop()!);
       for (const o of e.from) f.from.add(o);
       f.text ||= e.text;
       for (const m of e.to) {
-        const k = keyOf(m);
-        if (!seen.has(k)) {
-          seen.add(k);
+        if (!seen.has(m)) {
+          seen.add(m);
           todo.push(m);
         }
       }
     }
-    this.done.set(keyOf(n), f);
+    this.done.set(n, f);
     return f;
   }
 
   /** What is in all that e names. */
   of(e: Edges): Flows {
     const f: Flows = { from: new Set(e.from), text: e.text };
-    const seen = new Set<string>();
+    const seen = new Set<Node>();
     for (const n of e.to) {
-      const k = keyOf(n);
-      if (seen.has(k)) continue;
-      seen.add(k);
+      if (seen.has(n)) continue;
+      seen.add(n);
       const g = this.follow(n);
       for (const o of g.from) f.from.add(o);
       f.text ||= g.text;

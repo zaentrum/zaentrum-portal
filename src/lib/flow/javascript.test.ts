@@ -16,8 +16,14 @@ const step = 'flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: action\n    comman
 
 test('a number past 2^53 is refused, not rounded', () => {
   assert.equal(read('flow: 1\ntitle: 9007199254740991\n').title, 9007199254740991);
+  // One that a double holds exactly is past the bound too.
+  assert.deepStrictEqual(fault('flow: 1\ntitle: 9007199254740992\n'), { line: 2, code: 'number' });
   assert.deepStrictEqual(fault('flow: 1\ntitle: 9007199254740993\n'), { line: 2, code: 'number' });
   assert.deepStrictEqual(fault('flow: 1\ntitle: 1000000000000000000000\n'), { line: 2, code: 'number' });
+});
+
+test('a quoted text has its short escapes where there are some, as the server writes it', () => {
+  assert.equal(write({ flow: 1, title: 'a\tb "c" \\ \u0007 \u{e0041}' }), 'flow: 1\ntitle: "a\\tb \\"c\\" \\\\ \\u0007 \\U000e0041"\n');
 });
 
 test('-0 is refused', () => {
