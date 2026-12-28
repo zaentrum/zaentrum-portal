@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test src/lib/*.test.ts",
+    "test": "node --test src/lib/*.test.ts src/lib/flow/*.test.ts",
     "preview": "vite preview",
     "test:browser": "playwright test"
   },
