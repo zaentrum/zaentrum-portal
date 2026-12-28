@@ -10,7 +10,7 @@ import (
 
 // The signs that are not seen, or turn what stands around them: a script could
 // look like something else with one. The list is signs.json, a copy from
-// zaentrum/schemas, which the portal's reader holds to too. The code holds one
+// zaentrum/schemas, which the portal's reader holds to too. The writer writes one
 // only as an escape in quotes; a script that has one has a problem, and a remark
 // can't have one.
 
