@@ -340,8 +340,16 @@ func (t *AutomationTx) pauses(where, arg string) ([]AutomationPause, error) {
 	})
 }
 
-// Pause sets a pause; one that is there already stays as it is.
+// freeSpaceFloor is the platform's automation that pauses what fills the
+// library when the disk runs low.
+const freeSpaceFloor = "zaentrum.free-space-floor"
+
+// Pause sets a pause; one that is there already stays as it is. The free-space
+// floor takes no automation's pause: that one is no failure and sets nothing.
 func (t *AutomationTx) Pause(p AutomationPause) error {
+	if p.Name == freeSpaceFloor && p.Kind == "automation" {
+		return nil
+	}
 	_, err := t.tx.Exec(t.ctx, `INSERT INTO automation_pauses (name, by_kind, by_name, who, paused_at)
 		VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, p.Name, p.Kind, p.ByName, p.Who, p.At)
 	return err
@@ -353,15 +361,18 @@ func (t *AutomationTx) Resume(name string) error {
 	return err
 }
 
-// HandPauses gives the pauses the automation from set to the automation to.
-// One that to has set itself already stays one.
-func (t *AutomationTx) HandPauses(from, to string) error {
+// HandPauses gives the pauses the automation from set to the automation to,
+// with before those it set until then. One that to has set itself already stays
+// one.
+func (t *AutomationTx) HandPauses(from, to string, before *time.Time) error {
 	if _, err := t.tx.Exec(t.ctx, `INSERT INTO automation_pauses (name, by_kind, by_name, who, paused_at)
-		SELECT name, by_kind, $2, who, paused_at FROM automation_pauses WHERE by_kind = 'automation' AND by_name = $1 AND name <> $2
-		ON CONFLICT DO NOTHING`, from, to); err != nil {
+		SELECT name, by_kind, $2, who, paused_at FROM automation_pauses
+		WHERE by_kind = 'automation' AND by_name = $1 AND name <> $2 AND ($3::timestamptz IS NULL OR paused_at < $3)
+		ON CONFLICT DO NOTHING`, from, to, before); err != nil {
 		return err
 	}
-	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE by_kind = 'automation' AND by_name = $1`, from)
+	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses
+		WHERE by_kind = 'automation' AND by_name = $1 AND ($2::timestamptz IS NULL OR paused_at < $2)`, from, before)
 	return err
 }
 

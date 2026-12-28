@@ -46,6 +46,14 @@ func (a *API) automationRoutes(r chi.Router) {
 	r.Delete(one+"/draft", a.dropDraft)
 	r.Get(one+"/versions", a.listVersions)
 	r.Get(one+"/versions/{number:[0-9]+}", a.getVersion)
+	r.Get(one+"/changes", a.getChanges)
+	r.Post(one+"/publish", a.publishAutomation)
+	r.Post(one+"/approve", a.approveAutomation)
+	r.Post(one+"/withdraw", a.withdrawAutomation)
+	r.Post(one+"/pause", a.pauseAutomation)
+	r.Post(one+"/resume", a.resumeAutomation)
+	r.Patch(one+"/settings", a.setParameters)
+	r.Post(one+"/copy", a.copyAutomation)
 }
 
 // faultOf is the fault a reading of code came to, where it came to one.
@@ -157,7 +165,6 @@ func automationViewOf(tx *store.AutomationTx, row store.Automation, pauses []sto
 	number := row.LastNumber
 	if v.approval != nil {
 		number = v.approval.Number
-		v.changed = w.changedCommands(v.approval.Declared)
 	}
 	if number > 0 {
 		version, err := tx.Version(row.Name, number)
@@ -175,6 +182,9 @@ func automationViewOf(tx *store.AutomationTx, row store.Automation, pauses []sto
 		}
 	} else if row.Draft != nil {
 		v.def, _, _ = flow.Parse(*row.Draft) // nil where it has a fault
+	}
+	if v.approval != nil {
+		v.changed = w.changedCommands(v.approval.Declared, v.def)
 	}
 	return v, nil
 }
@@ -402,6 +412,9 @@ type automationDoc struct {
 	SavedAt         string          `json:"savedAt,omitempty"`
 	CommandsChanged []commandChange `json:"commandsChanged"`
 	CopiedFrom      *copiedView     `json:"copiedFrom"`
+	// PausedByOriginal answers a copy's first resume: what stays paused by its
+	// original, which is off and which the copy can't lift.
+	PausedByOriginal []namedOne `json:"pausedByOriginal,omitempty"`
 }
 
 // docOf is one automation's page.
@@ -448,7 +461,7 @@ func docOf(tx *store.AutomationTx, name string, world automationWorld, apps map[
 func copiedOf(tx *store.AutomationTx, row store.Automation, world automationWorld) (*copiedView, error) {
 	out := &copiedView{Name: row.CopiedFrom, Version: row.CopiedVersion}
 	original, err := tx.Get(row.CopiedFrom)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && !isOriginalOf(original, row) {
 		return out, nil
 	}
 	if err != nil {
@@ -510,7 +523,7 @@ func (a *API) getAutomation(w http.ResponseWriter, r *http.Request) {
 }
 
 // answerAutomation answers the automation's page.
-func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name string, status int) {
+func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name string, status int, more ...func(*automationDoc)) {
 	world := a.automationInstallation(r.Context())
 	apps := a.appTitles(r)
 	var out automationDoc
@@ -520,6 +533,9 @@ func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name stri
 	}); err != nil {
 		automationFailed(w, err)
 		return
+	}
+	for _, add := range more {
+		add(&out)
 	}
 	writeJSON(w, status, out)
 }

@@ -344,22 +344,25 @@ type commandChange struct {
 
 // changedCommands holds what was kept at an approval against what the commands
 // declare now. A command that is gone, or whose service didn't answer, is none
-// that changed.
-func (w automationWorld) changedCommands(declared string) []commandChange {
+// that changed. Where what was kept can't be read, every command d asks for
+// counts as changed.
+func (w automationWorld) changedCommands(declared string, d flow.Definition) []commandChange {
 	var kept map[string]keptCommand
-	if err := json.Unmarshal([]byte(declared), &kept); err != nil {
+	err := json.Unmarshal([]byte(declared), &kept)
+	unread := err != nil
+	if unread {
 		log.Printf("automations: what an approval kept of its commands can't be read: %v", err)
-		return nil
+		kept = map[string]keptCommand{}
+		for _, c := range flow.MayDo(d, w.inst).Commands {
+			kept[c.Name] = keptCommand{}
+		}
 	}
 	out := []commandChange{}
 	for name, old := range kept {
-		now, ok := w.kept[name]
-		if !ok {
-			continue
-		}
+		now, there := w.kept[name]
 		a, _ := json.Marshal(old)
 		b, _ := json.Marshal(now)
-		if !bytes.Equal(a, b) {
+		if unread || there && !bytes.Equal(a, b) {
 			out = append(out, commandChange{Command: name, Old: old, New: now})
 		}
 	}

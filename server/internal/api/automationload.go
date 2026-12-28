@@ -96,7 +96,7 @@ func checked(s shippedOne, w automationWorld, strict bool) (flow.Definition, *le
 // keep keeps a shipped one: the next version where its checksum is not the last
 // loaded. Two servers at once take turns at its row, so it is one version. With
 // after, it is kept only where the last loaded is still that one.
-func keep(tx *store.AutomationTx, s shippedOne, d flow.Definition, now time.Time, after *string) error {
+func keep(tx *store.AutomationTx, s shippedOne, d flow.Definition, w automationWorld, now time.Time, after *string) error {
 	title := titleOf(d)
 	if err := tx.Ensure(s.name, s.origin, title, now); err != nil {
 		return err
@@ -114,14 +114,26 @@ func keep(tx *store.AutomationTx, s shippedOne, d flow.Definition, now time.Time
 		}
 		return tx.Loaded(s.name, s.checksum)
 	}
-	if _, err := tx.AddVersion(store.AutomationVersion{Name: s.name, Code: flow.Write(d), Hash: flow.Hash(d),
-		Release: s.release, CreatedAt: now}); err != nil {
+	approval, err := tx.Approval(s.name)
+	if err != nil {
+		return err
+	}
+	number, err := tx.AddVersion(store.AutomationVersion{Name: s.name, Code: flow.Write(d), Hash: flow.Hash(d),
+		Release: s.release, CreatedAt: now})
+	if err != nil {
 		return err
 	}
 	if err := tx.Loaded(s.name, s.checksum); err != nil {
 		return err
 	}
-	return tx.SetTitle(s.name, title)
+	if err := tx.SetTitle(s.name, title); err != nil {
+		return err
+	}
+	// Whether the approval goes on to it.
+	if approval == nil {
+		return nil
+	}
+	return carry(tx, row, *approval, number, d, w)
 }
 
 // ─── the platform's own ──────────────────────────────────────────────────────
@@ -180,7 +192,7 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 		}
 		if why == nil {
 			if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
-				return keep(tx, one, d, a.clock(), nil)
+				return keep(tx, one, d, w, a.clock(), nil)
 			}); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -238,7 +250,7 @@ func (a *API) loadLeft(ctx context.Context, w automationWorld) error {
 			continue
 		}
 		if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
-			if err := keep(tx, l.one, d, a.clock(), &l.after); err != nil {
+			if err := keep(tx, l.one, d, w, a.clock(), &l.after); err != nil {
 				return err
 			}
 			return tx.SetLeftWhy(name, "")
@@ -413,7 +425,7 @@ func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
 			return err
 		}
 		for _, c := range next {
-			if err := keep(tx, c.one, c.d, now, nil); err != nil {
+			if err := keep(tx, c.one, c.d, job.w, now, nil); err != nil {
 				return fmt.Errorf("%s: %w", c.one.name, err)
 			}
 		}
@@ -476,6 +488,101 @@ func readShipped(ctx context.Context, address string, e declaredAutomation) ([]b
 
 // errUnreadable is a version whose code can't be read any more.
 var errUnreadable = errors.New("can't be read")
+
+// carry has the approval that holds go on to the version number, where d asks
+// for no new one: with who approved and when, and with what each command
+// declared then. row is the automation as it was before that version. An
+// approval of a version that can't be read, or whose kept declarations can't
+// be, goes on to none.
+func carry(tx *store.AutomationTx, row store.Automation, approval store.AutomationApproval, number int, d flow.Definition, w automationWorld) error {
+	approved, err := definitionOf(tx, row.Name, approval.Number)
+	if errors.Is(err, errUnreadable) {
+		return nil
+	}
+	if err != nil || !carries(row.Origin, approved, d, w) {
+		return err
+	}
+	kept, readable := stillKept(approval.Declared, d, w)
+	if !readable {
+		return nil
+	}
+	approval.Number, approval.Carried = number, true
+	approval.Declared, approval.DeclaredHash = declaredJSON(kept)
+	if err := tx.Approve(approval); err != nil {
+		return err
+	}
+	return pruneParameters(tx, row, d)
+}
+
+// stillKept is what was kept at an approval of the commands d still names;
+// readable is false where it can't be read.
+func stillKept(declared string, d flow.Definition, w automationWorld) (out map[string]keptCommand, readable bool) {
+	var all map[string]keptCommand
+	if err := json.Unmarshal([]byte(declared), &all); err != nil {
+		log.Printf("automations: what an approval kept of its commands can't be read: %v", err)
+		return nil, false
+	}
+	out = map[string]keptCommand{}
+	for _, c := range flow.MayDo(d, w.inst).Commands {
+		if kept, ok := all[c.Name]; ok {
+			out[c.Name] = kept
+		}
+	}
+	return out, true
+}
+
+// carries says that a new version goes on without an approval (section
+// Approving one): one whose meaning is the approved one's; and one of the
+// platform's own, after an update, unless it asks for a command, a point, a
+// start, a fact, an automation or a kind of data the approved one lacked, or no
+// longer says fills.
+func carries(origin string, approved, next flow.Definition, w automationWorld) bool {
+	if flow.Hash(approved) == flow.Hash(next) {
+		return true
+	}
+	if origin != "platform" {
+		return false
+	}
+	was, is := flow.MayDo(approved, w.inst), flow.MayDo(next, w.inst)
+	// What a question to a model holds can't be told where a service that says
+	// it didn't answer.
+	if len(is.Models) > 0 && len(w.silent(next)) > 0 {
+		return false
+	}
+	names := func(m flow.May) []string {
+		out := []string{}
+		for _, c := range m.Commands {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	within := func(has, had []string) bool {
+		return !slices.ContainsFunc(has, func(x string) bool { return !slices.Contains(had, x) })
+	}
+	return within(names(is), names(was)) && within(is.Points, was.Points) && within(is.Facts, was.Facts) &&
+		within(is.Automations, was.Automations) && within(is.Sends, was.Sends) && within(startsOf(next), startsOf(approved)) &&
+		(is.Fills || !was.Fills)
+}
+
+// startsOf are what starts a run, each by what it is held to: its kind, its
+// time, fact, point and automations. What it is called and where it leads is
+// none of it.
+func startsOf(d flow.Definition) []string {
+	out := []string{}
+	starts, _ := d["starts"].([]any)
+	for _, x := range starts {
+		s, _ := x.(flow.M)
+		asks := flow.M{}
+		for _, k := range []string{"kind", "cron", "fact", "where", "point", "of"} {
+			if v, ok := s[k]; ok {
+				asks[k] = v
+			}
+		}
+		b, _ := json.Marshal(asks)
+		out = append(out, string(b))
+	}
+	return out
+}
 
 // definitionOf is the definition of a version.
 func definitionOf(tx *store.AutomationTx, name string, number int) (flow.Definition, error) {
