@@ -224,6 +224,10 @@ func TestAutomationsPages(t *testing.T) {
 	p.e = newAutoEnv(t)
 	approvalPages(p)
 
+	// The palette, on a portal of its own.
+	p.e = newAutoEnv(t)
+	stepsPages(p)
+
 	// Every file there is of this test's.
 	files, err := os.ReadDir(autoPages)
 	if err != nil {

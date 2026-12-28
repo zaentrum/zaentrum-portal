@@ -101,13 +101,33 @@ type autoFake struct {
 	files      map[string]string
 	down       bool
 	asked      map[string]int
+	// gate, where it is set, keeps every answer back until it is closed.
+	gate chan struct{}
 	// call answers every other request, where it is set.
 	call http.HandlerFunc
+}
+
+// hold keeps the service's answers back until release is called.
+func (f *autoFake) hold() (release func()) {
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.gate = gate
+	f.mu.Unlock()
+	return sync.OnceFunc(func() { close(gate) })
 }
 
 func newAutoFake(t *testing.T) *autoFake {
 	f := &autoFake{files: map[string]string{}, asked: map[string]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		gate := f.gate
+		f.mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+			}
+		}
 		f.mu.Lock()
 		f.asked[r.URL.Path]++
 		file, ok := f.files[r.URL.Path]
@@ -362,7 +382,7 @@ func (e *autoEnv) code(key, code string) jsonMap {
 // routes the loader has caught up, as it does in the background.
 func (e *autoEnv) do(claims map[string]any, method, target string, body any) *httptest.ResponseRecorder {
 	e.t.Helper()
-	if !e.asleep && strings.HasPrefix(target, "/automations") {
+	if !e.asleep && strings.HasPrefix(target, "/automation") {
 		e.api.loadNow(context.Background())
 	}
 	var raw []byte

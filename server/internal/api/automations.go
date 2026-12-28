@@ -54,6 +54,7 @@ func (a *API) automationRoutes(r chi.Router) {
 	r.Post(one+"/resume", a.resumeAutomation)
 	r.Patch(one+"/settings", a.setParameters)
 	r.Post(one+"/copy", a.copyAutomation)
+	r.Get("/automation-steps", a.automationSteps)
 }
 
 // faultOf is the fault a reading of code came to, where it came to one.

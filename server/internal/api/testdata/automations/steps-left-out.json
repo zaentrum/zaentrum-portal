@@ -1,0 +1,498 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-steps",
+  "status": 200,
+  "body": {
+    "services": [
+      {
+        "service": "catalog",
+        "commands": [
+          {
+            "name": "catalog failed",
+            "summary": "the titles that failed",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": [
+              "log",
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "step",
+                "type": "string",
+                "required": false,
+                "summary": "step"
+              },
+              {
+                "name": "limit",
+                "type": "int",
+                "required": false,
+                "default": 50,
+                "summary": "limit"
+              },
+              {
+                "name": "offset",
+                "type": "int",
+                "required": false,
+                "summary": "offset"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "failed",
+                "columns": [
+                  {
+                    "path": "itemId",
+                    "label": "id"
+                  },
+                  {
+                    "path": "itemTitle",
+                    "label": "title"
+                  },
+                  {
+                    "path": "step",
+                    "label": "step"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "catalog retry",
+            "summary": "retries one failed title",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true,
+                "summary": "id"
+              },
+              {
+                "name": "step",
+                "type": "string",
+                "required": true,
+                "summary": "step"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "message"
+              }
+            ]
+          },
+          {
+            "name": "catalog retry all",
+            "summary": "retries every failed title",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "step",
+                "type": "string",
+                "required": false,
+                "summary": "step"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "message"
+              }
+            ]
+          },
+          {
+            "name": "catalog unhold",
+            "summary": "lets an original go again",
+            "changes": true,
+            "key": true,
+            "letsGo": true,
+            "data": [
+              "title"
+            ],
+            "plan": true,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true,
+                "summary": "id"
+              }
+            ],
+            "outputs": []
+          },
+          {
+            "name": "catalog rework matching",
+            "summary": "queues every title that matches",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [
+              "title"
+            ],
+            "plan": true,
+            "wait": true,
+            "inputs": [
+              {
+                "name": "search",
+                "type": "string",
+                "required": false,
+                "summary": "search"
+              },
+              {
+                "name": "kind",
+                "type": "string",
+                "required": false,
+                "values": [
+                  "episode",
+                  "movie"
+                ],
+                "summary": "kind"
+              },
+              {
+                "name": "rule",
+                "type": "list",
+                "required": false,
+                "values": [
+                  "not-packaged",
+                  "over-size-cap"
+                ],
+                "summary": "rule"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "message"
+              },
+              {
+                "path": "skippedTitles",
+                "label": "left out",
+                "columns": [
+                  {
+                    "path": "itemId",
+                    "label": "id"
+                  },
+                  {
+                    "path": "reason",
+                    "label": "why"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "catalog rules",
+            "summary": "what breaks the library's rules",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": [
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "sort",
+                "type": "string",
+                "required": false,
+                "values": [
+                  "size",
+                  "title"
+                ],
+                "default": "size",
+                "summary": "sort"
+              },
+              {
+                "name": "descending",
+                "type": "bool",
+                "required": false,
+                "default": true,
+                "summary": "descending"
+              },
+              {
+                "name": "rule",
+                "type": "list",
+                "required": false,
+                "values": [
+                  "not-packaged",
+                  "over-size-cap"
+                ],
+                "summary": "rule"
+              },
+              {
+                "name": "first",
+                "type": "int",
+                "required": false,
+                "default": 50,
+                "summary": "first"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "checkedTitles",
+                "label": "titles checked"
+              },
+              {
+                "path": "rows",
+                "label": "titles",
+                "columns": [
+                  {
+                    "path": "itemId",
+                    "label": "id"
+                  },
+                  {
+                    "path": "title",
+                    "label": "title"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "service": "example",
+        "title": "Example",
+        "commands": [
+          {
+            "name": "example items",
+            "summary": "items",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": [
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [],
+            "outputs": []
+          },
+          {
+            "name": "example sweep",
+            "summary": "sweep",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [],
+            "plan": false,
+            "wait": false,
+            "inputs": [],
+            "outputs": []
+          }
+        ]
+      },
+      {
+        "service": "portal",
+        "commands": [
+          {
+            "name": "portal storage",
+            "summary": "the volumes, what the library takes, the databases and the largest titles",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": [
+              "log",
+              "title"
+            ],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "limit",
+                "type": "int",
+                "required": false,
+                "default": 10,
+                "summary": "how many titles"
+              },
+              {
+                "name": "offset",
+                "type": "int",
+                "required": false,
+                "summary": "how many titles to pass over"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "measuringError"
+              },
+              {
+                "path": "volumes",
+                "columns": [
+                  {
+                    "path": "volume",
+                    "label": "volume"
+                  },
+                  {
+                    "path": "listedBytes",
+                    "label": "size"
+                  },
+                  {
+                    "path": "freeBytes",
+                    "label": "free"
+                  },
+                  {
+                    "path": "measured",
+                    "label": "measured"
+                  }
+                ]
+              },
+              {
+                "path": "library.packagesBytes"
+              },
+              {
+                "path": "library.originalsBytes"
+              },
+              {
+                "path": "library.extrasBytes"
+              },
+              {
+                "path": "otherBytes"
+              },
+              {
+                "path": "library.unsized"
+              },
+              {
+                "path": "databases",
+                "columns": [
+                  {
+                    "path": "label",
+                    "label": "database"
+                  },
+                  {
+                    "path": "bytes",
+                    "label": "size"
+                  }
+                ]
+              },
+              {
+                "path": "largest",
+                "columns": [
+                  {
+                    "path": "title",
+                    "label": "title"
+                  },
+                  {
+                    "path": "type",
+                    "label": "kind"
+                  },
+                  {
+                    "path": "totalBytes",
+                    "label": "total"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "portal automations pause",
+            "summary": "pauses an automation",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "name",
+                "type": "string",
+                "required": true,
+                "summary": "the automation, as owner.name"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "name",
+                "label": "automation"
+              },
+              {
+                "path": "state",
+                "label": "state"
+              }
+            ]
+          },
+          {
+            "name": "portal automations resume",
+            "summary": "resumes an automation",
+            "changes": true,
+            "key": true,
+            "letsGo": false,
+            "data": [],
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "name",
+                "type": "string",
+                "required": true,
+                "summary": "the automation, as owner.name"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "name",
+                "label": "automation"
+              },
+              {
+                "path": "state",
+                "label": "state"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "starts": [
+      "hand",
+      "schedule"
+    ],
+    "steps": [
+      "action",
+      "choose",
+      "wait",
+      "tell",
+      "end"
+    ],
+    "automations": [],
+    "points": [],
+    "facts": [],
+    "adapters": [],
+    "leftOut": [
+      {
+        "name": "catalog restore",
+        "why": "file-input"
+      },
+      {
+        "name": "catalog link",
+        "why": "secret-input"
+      },
+      {
+        "name": "catalog purge",
+        "why": "no-key"
+      },
+      {
+        "name": "catalog sweep originals",
+        "why": "not-a-read"
+      }
+    ],
+    "noAnswer": []
+  }
+}

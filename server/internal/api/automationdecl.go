@@ -293,12 +293,17 @@ func keptPlan(c Command) json.RawMessage {
 type automationWorld struct {
 	inst *flow.Installation
 	kept map[string]keptCommand
-	// commands are every command read, by its name, as it was declared.
+	// commands are every command read, by its name, as it was declared; order
+	// are their names in the order they were read.
 	commands map[string]automationCommand
+	order    []string
 	// unanswered are the services that didn't answer: their commands are not
-	// gone. unread: the installation could not be read at all.
+	// gone. unread: the installation could not be read at all. missing are
+	// those of unanswered whose commands are not known to be none: a platform
+	// service, or an addon installed with commands.
 	unanswered map[string]bool
 	unread     bool
+	missing    []string
 }
 
 // automationCommand is a command as a reading declared it: what the palette
@@ -333,6 +338,12 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 		kept: map[string]keptCommand{}, commands: map[string]automationCommand{}, unanswered: map[string]bool{}, unread: found == nil,
 	}
 	if found == nil {
+		for _, ad := range installed {
+			if d, ok := storedManifest(ad); ok && len(d.Commands) > 0 {
+				w.missing = append(w.missing, ad.Key)
+			}
+		}
+		slices.Sort(w.missing)
 		return w
 	}
 	answered := map[string]bool{}
@@ -362,6 +373,9 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 				held.Closed = "not-open"
 			}
 			w.inst.Commands[name] = held
+			if _, there := w.commands[name]; !there {
+				w.order = append(w.order, name)
+			}
 			w.commands[name] = automationCommand{Name: name, Service: key, Addon: addon,
 				Address: found.addons[key].address, Command: c, Said: said, Closed: closed}
 			kept := keptCommand{Service: key, Changes: held.Changes, Data: held.Data, LetsGo: held.LetsGo}
@@ -377,6 +391,7 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 	}
 	for name := range found.unread {
 		w.unanswered[name] = true
+		w.missing = append(w.missing, name)
 	}
 	// An app that was read and gave no descriptor says nothing of commands:
 	// none of its own is gone. Nor did an addon answer that was installed with
@@ -389,8 +404,11 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 	for _, ad := range installed {
 		if d, ok := storedManifest(ad); ok && len(d.Commands) > 0 && !answered[ad.Key] {
 			w.unanswered[ad.Key] = true
+			w.missing = append(w.missing, ad.Key)
 		}
 	}
+	slices.Sort(w.missing)
+	w.missing = slices.Compact(w.missing)
 	return w
 }
 

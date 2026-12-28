@@ -1,0 +1,263 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+)
+
+// The palette (chapter 23, R.C47): every step, with its form, that the
+// installation offers, by service, made from the declarations as they were
+// read last. Nothing of it is a list kept by hand.
+
+type paletteAnswer struct {
+	Services []paletteService `json:"services"`
+	// Starts and Steps are the kinds of start and of step the platform runs
+	// now.
+	Starts []string `json:"starts"`
+	Steps  []string `json:"steps"`
+	// The automations that start by flow, the decision points, the facts and
+	// the model adapters come with their slices.
+	Automations []any `json:"automations"`
+	Points      []any `json:"points"`
+	Facts       []any `json:"facts"`
+	Adapters    []any `json:"adapters"`
+	// LeftOut are the commands that say automation and are closed all the
+	// same; NoAnswer the services that didn't answer.
+	LeftOut  []paletteLeftOut `json:"leftOut"`
+	NoAnswer []string         `json:"noAnswer"`
+}
+
+type paletteService struct {
+	// Service is the name a flow writes its commands with; Title is an
+	// addon's app's.
+	Service  string           `json:"service"`
+	Title    string           `json:"title,omitempty"`
+	Commands []paletteCommand `json:"commands"`
+}
+
+type paletteCommand struct {
+	// Name is what a step writes as its command.
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+	Changes bool   `json:"changes"`
+	Key     bool   `json:"key"`
+	LetsGo  bool   `json:"letsGo"`
+	// Data is null where the command says nothing of its answer's data.
+	Data    []string        `json:"data"`
+	Plan    bool            `json:"plan"`
+	Wait    bool            `json:"wait"`
+	Inputs  []paletteInput  `json:"inputs"`
+	Outputs []paletteOutput `json:"outputs"`
+}
+
+type paletteInput struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"` // string, int, bool or list
+	Required bool   `json:"required"`
+	// Values are the words it takes, where it takes some alone; Default is
+	// written in them.
+	Values  []string        `json:"values,omitempty"`
+	Default json.RawMessage `json:"default,omitempty"`
+	Summary string          `json:"summary,omitempty"`
+}
+
+type paletteOutput struct {
+	// Path is a path of the answer the command's output names, "" for the
+	// answer itself.
+	Path  string `json:"path"`
+	Label string `json:"label,omitempty"`
+	// Columns are the paths of one entry, where the path holds a list.
+	Columns []paletteOutput `json:"columns,omitempty"`
+}
+
+type paletteLeftOut struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+// automationSteps answers GET /api/portal/automation-steps. It waits for no
+// service: it says what was read last.
+func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
+	world := a.automationInstallation(r.Context())
+	titles := a.appTitles(r)
+	starts, steps := flow.Kinds(automationsNotYet)
+	out := paletteAnswer{
+		Services: []paletteService{}, Starts: starts, Steps: steps,
+		Automations: []any{}, Points: []any{}, Facts: []any{}, Adapters: []any{},
+		LeftOut: []paletteLeftOut{}, NoAnswer: append([]string{}, world.missing...),
+	}
+	if world.unread {
+		// Nothing was read yet: none of the platform's configured services
+		// has answered.
+		if a.cfg.KatalogManagerURL != "" {
+			out.NoAnswer = append(out.NoAnswer, catalogServiceName)
+		}
+		if a.cfg.ChinoAPIURL != "" {
+			out.NoAnswer = append(out.NoAnswer, chinoServiceName)
+		}
+		slices.Sort(out.NoAnswer)
+	}
+	at := map[string]int{}
+	for _, name := range world.order {
+		c := world.commands[name]
+		switch {
+		case !c.Said:
+		case c.Closed != "":
+			out.LeftOut = append(out.LeftOut, paletteLeftOut{Name: name, Why: c.Closed})
+		default:
+			service, _, _ := strings.Cut(name, " ")
+			i, there := at[service]
+			if !there {
+				i = len(out.Services)
+				at[service] = i
+				s := paletteService{Service: service, Commands: []paletteCommand{}}
+				if c.Addon {
+					s.Title = titles[c.Service]
+				}
+				out.Services = append(out.Services, s)
+			}
+			out.Services[i].Commands = append(out.Services[i].Commands, paletteOf(c))
+		}
+	}
+	slices.SortStableFunc(out.Services, func(a, b paletteService) int { return strings.Compare(a.Service, b.Service) })
+	writeJSON(w, http.StatusOK, out)
+}
+
+// paletteOf is an open command as the palette says it.
+func paletteOf(c automationCommand) paletteCommand {
+	auto := c.Command.Auto
+	out := paletteCommand{
+		Name: c.Name, Summary: c.Command.Summary,
+		Changes: !reads(c.Command.Method, c.Command.Body), Key: auto.Key, LetsGo: auto.LetsGo, Data: auto.Data,
+		Wait: given(c.Command.Wait), Inputs: []paletteInput{}, Outputs: outputPaths(c.Command.Output, auto.Secrets),
+	}
+	var confirm struct {
+		Plan *declaredCall `json:"plan"`
+	}
+	out.Plan = given(c.Command.Confirm) && json.Unmarshal(c.Command.Confirm, &confirm) == nil && confirm.Plan != nil
+	page := commandPageOf(c.Command)
+	for _, p := range c.Command.Params {
+		in := paletteInput{Name: p.Name, Type: inputType(p), Required: p.Required, Summary: p.Summary}
+		values := inputValuesOf(p)
+		for _, v := range values {
+			in.Values = append(in.Values, v.Word)
+		}
+		if given(p.Default) {
+			in.Default = inWords(p.Default, values)
+		}
+		if p.Name == page.Size && !given(in.Default) {
+			in.Default = jsonValue(page.size())
+		}
+		out.Inputs = append(out.Inputs, in)
+	}
+	return out
+}
+
+// inWords is a declared default, which is written as it is sent, as a flow
+// writes it: by the words of the input's values.
+func inWords(sent json.RawMessage, values []inputValue) json.RawMessage {
+	word := func(v json.RawMessage) json.RawMessage {
+		for _, value := range values {
+			if string(canonicalJSON(value.Sent)) == string(canonicalJSON(v)) {
+				return jsonValue(value.Word)
+			}
+		}
+		return v
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(sent, &list) == nil {
+		for i, v := range list {
+			list[i] = word(v)
+		}
+		return jsonValue(list)
+	}
+	return word(sent)
+}
+
+// answerShape is one part of how an answer is shown: a table, fields,
+// sentences, or parts one after another.
+type answerShape struct {
+	Title   string  `json:"title"`
+	Items   *string `json:"items"`
+	Columns []struct {
+		Heading string `json:"heading"`
+		Path    string `json:"path"`
+	} `json:"columns"`
+	Fields []struct {
+		Label string `json:"label"`
+		Path  string `json:"path"`
+	} `json:"fields"`
+	Lines []struct {
+		Text string `json:"text"`
+	} `json:"lines"`
+	Sections []answerShape `json:"sections"`
+}
+
+// linePlaceholder is a path of the answer a sentence names, without how it is
+// written ("{size|bytes}").
+var linePlaceholder = regexp.MustCompile(`\{([^{}|]+)(?:\|[^{}]*)?\}`)
+
+// outputPaths are the paths a command's output names, each with its label,
+// once each, but its secrets.
+func outputPaths(declared json.RawMessage, secrets []string) []paletteOutput {
+	out := []paletteOutput{}
+	var o answerShape
+	if !given(declared) || json.Unmarshal(declared, &o) != nil {
+		return out
+	}
+	secret := func(path string) bool {
+		return slices.ContainsFunc(secrets, func(s string) bool {
+			return s == "" || path == s || strings.HasPrefix(path, s+".")
+		})
+	}
+	at := map[string]int{}
+	add := func(entry paletteOutput) {
+		if secret(entry.Path) {
+			return
+		}
+		if i, there := at[entry.Path]; there {
+			if out[i].Label == "" {
+				out[i].Label = entry.Label
+			}
+			if out[i].Columns == nil {
+				out[i].Columns = entry.Columns
+			}
+			return
+		}
+		at[entry.Path] = len(out)
+		out = append(out, entry)
+	}
+	var walk func(o answerShape)
+	walk = func(o answerShape) {
+		if o.Items != nil || len(o.Columns) > 0 {
+			list := paletteOutput{Label: o.Title}
+			if o.Items != nil {
+				list.Path = *o.Items
+			}
+			for _, c := range o.Columns {
+				if !secret(strings.TrimPrefix(list.Path+"."+c.Path, ".")) {
+					list.Columns = append(list.Columns, paletteOutput{Path: c.Path, Label: c.Heading})
+				}
+			}
+			add(list)
+		}
+		for _, f := range o.Fields {
+			add(paletteOutput{Path: f.Path, Label: f.Label})
+		}
+		for _, l := range o.Lines {
+			for _, m := range linePlaceholder.FindAllStringSubmatch(l.Text, -1) {
+				add(paletteOutput{Path: m[1]})
+			}
+		}
+		for _, s := range o.Sections {
+			walk(s)
+		}
+	}
+	walk(o)
+	return out
+}
