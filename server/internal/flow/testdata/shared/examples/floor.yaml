@@ -1,0 +1,128 @@
+# Keeps room on the library's disk.
+flow: 1
+title: free-space floor
+
+starts:
+  - id: measured
+    kind: measured
+    next: read-floor
+  - id: before-encode
+    kind: point
+    point: catalog.before-encode
+    next: read-room
+
+steps:
+  - id: read-floor
+    kind: action
+    command: portal storage
+    retry:
+      times: 3
+      wait: 1m
+      longest: 10m
+    next: read-automations
+
+  - id: read-automations
+    kind: action
+    command: portal automations
+    next: which-side
+
+  - id: which-side
+    kind: choose
+    value: "{read-floor.floor.state}"
+    cases:
+      - name: below
+        is: [below]
+        next: hold-back
+      - name: above
+        is: [above]
+        next: let-go
+    otherwise: not-measured
+
+  - id: hold-back
+    kind: each
+    in: "{read-automations.automations}"
+    on-failure: go-on
+    first: fills
+    steps:
+      - id: fills
+        kind: choose
+        value: "{item.fills}"
+        cases:
+          - name: fills the library
+            is: [true]
+            next: pause
+      - id: pause # one an admin paused stays the admin's
+        kind: action
+        command: portal automations pause
+        with:
+          name: "{item.name}"
+
+  - id: let-go
+    kind: each
+    in: "{read-automations.automations}"
+    on-failure: go-on
+    first: fills-too
+    steps:
+      - id: fills-too
+        kind: choose
+        value: "{item.fills}"
+        cases:
+          - name: fills the library
+            is: [true]
+            next: resume
+      - id: resume
+        kind: action
+        command: portal automations resume
+        with:
+          name: "{item.name}"
+
+  # The disk was not measured for more than 3 hours.
+  - id: not-measured
+    kind: end
+    outcome: failed
+    reason: no-answer
+
+  # A question is answered from the same figure.
+  - id: read-room
+    kind: action
+    command: portal storage
+    next: room
+
+  - id: room
+    kind: choose
+    value: "{read-room.floor.state}"
+    cases:
+      - name: below
+        is: [below]
+        next: later
+      - name: above
+        is: [above]
+        next: now
+    otherwise: not-measured
+
+  - id: later
+    kind: answer
+    outcome: later
+    reason: below-floor
+
+  - id: now
+    kind: answer
+    outcome: now
+
+layout:
+  measured: [0, 60]
+  before-encode: [0, 440]
+  read-floor: [200, 60]
+  read-automations: [400, 60]
+  which-side: [600, 60]
+  hold-back: [810, 0, 400, 150]
+  fills: [16, 48]
+  pause: [216, 48]
+  let-go: [810, 180, 400, 150]
+  fills-too: [16, 48]
+  resume: [216, 48]
+  not-measured: [810, 370]
+  read-room: [200, 440]
+  room: [400, 440]
+  later: [600, 390]
+  now: [600, 500]

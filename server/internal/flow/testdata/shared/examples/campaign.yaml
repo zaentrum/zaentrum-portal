@@ -1,0 +1,153 @@
+# Encodes again what today's rules would make otherwise.
+# At night only, and never below the floor.
+flow: 1
+title: re-encode campaign
+titles:
+  de: "Kampagne: neu kodieren"
+  zh: 重新编码
+fills: true
+campaign: true
+runs:
+  at-once: 1
+
+parameters:
+  - name: batch
+    label: titles in a batch
+    type: int
+    default: 20 # one night does about 60
+    least: 1
+    most: 200
+  - name: longest
+    label: longest wait for a package
+    type: duration
+    default: 12h
+
+starts:
+  - id: nightly
+    kind: schedule
+    cron: 0 22 * * *
+    next: look
+  - id: by-hand
+    kind: hand
+    next: look
+
+steps:
+  # The disk and the list are read at the same time.
+  - id: look
+    kind: parallel
+    branches:
+      - name: disk
+        first: read-disk
+        steps:
+          - id: read-disk
+            kind: action
+            command: portal storage
+      - name: titles
+        first: read-titles
+        steps:
+          - id: read-titles
+            kind: action
+            command: catalog rules
+            with:
+              # the largest first: they free the most
+              limit: "{setting.batch}"
+              order: size
+            retry:
+              times: 3
+              wait: 1m
+              longest: 30m
+    next: enough-room
+    failed: tell-failed
+
+  - id: enough-room
+    kind: choose
+    value: "{read-disk.floor.state}"
+    cases:
+      - name: below the floor
+        is: [below]
+        next: tell-full
+    otherwise: batch
+
+  - id: batch
+    kind: each
+    in: "{read-titles.items}"
+    at-once: 2
+    most: 200
+    on-failure: go-on
+    gives: "{encode.state}"
+    progress:
+      done: "{batch.done}"
+      of: "{read-titles.total}"
+    first: encode
+    steps:
+      - id: encode
+        kind: action
+        command: catalog reencode
+        with:
+          id: "{item.id}"
+        next: packaged
+      - id: packaged
+        kind: wait
+        fact: catalog.step.ended
+        where:
+          itemId: "{item.id}"
+          outcome: [done, skipped]
+          step: package
+        limit: "{setting.longest}"
+        late: hold-back # the next night takes it again
+      - id: hold-back
+        kind: script
+        calls: [catalog titles]
+        code: |
+          def run(input):
+              # a "#" in a script is the script's own
+              title = input["item"]
+              if title["tries"] > 2:
+                  return {"again": False}
+
+              return {"again": True, "why": 'late: %s' % title["id"]}
+    next: more-tonight
+    failed: tell-failed
+
+  - id: more-tonight
+    kind: choose
+    value: "{batch.left}"
+    cases:
+      - name: more titles
+        least: 1
+        next: look # back to the start of the round
+
+  - id: tell-full
+    kind: tell
+    show:
+      free: "{read-disk.floor.freePercent} %"
+      state: "{read-disk.floor.state}"
+
+  - id: tell-failed
+    kind: tell
+    show:
+      reason: "{look.reason}"
+    next: stop
+
+  - id: stop
+    kind: end
+    outcome: failed
+    reason: refused
+
+# Where the steps stand on the drawing.
+layout:
+  nightly: [0, 0]
+  by-hand: [0, 120]
+  look: [260, 0, 380, 300]
+  read-disk: [24, 56]
+  read-titles: [24, 176]
+  enough-room: [720, 80]
+  batch: [980, 0, 660, 240]
+  encode: [24, 56]
+  packaged: [240, 56]
+  hold-back: [456, 56]
+  more-tonight: [1720, 80]
+  tell-full: [980, 320]
+  tell-failed: [260, 360]
+  stop: [520, 360]
+# end
