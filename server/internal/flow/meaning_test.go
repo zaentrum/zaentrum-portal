@@ -421,7 +421,7 @@ steps:
 	}
 	want := `[
 	{"kind":"new","new":true,"path":"fills"},
-	{"kind":"order","new":["c","a","d"],"old":["a","c","d"],"path":"steps"},
+	{"kind":"order","new":["c","a","new","d"],"old":["a","b","c","d"],"path":"steps"},
 	{"kind":"changed","new":1,"old":null,"path":"steps/c/show/n"},
 	{"kind":"changed","new":"{start.other}","old":"{start.list}","path":"steps/a/in"},
 	{"kind":"gone","old":2,"path":"steps/a/at-once"},
@@ -436,6 +436,39 @@ steps:
 	]`
 	if a, b := asJSON(t, got), asJSON(t, []byte(want)); a != b {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Where a new entry stands is part of the meaning, so it is part of the lines:
+// put first and put last never read the same.
+func TestWhereANewEntryStandsIsALine(t *testing.T) {
+	read := func(cases string) Definition {
+		d, _, err := Parse("flow: 1\ntitle: x\nsteps:\n  - id: a\n    kind: choose\n    value: 1\n    cases:\n" + cases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	const one, two, any = "      - name: one\n        is: [1]\n", "      - name: two\n        is: [2]\n", "      - name: any\n        set: true\n"
+	old := read(one + two)
+	lines := func(next Definition) string {
+		data, err := json.Marshal(Changes(old, next))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	first, between, last := lines(read(any+one+two)), lines(read(one+any+two)), lines(read(one+two+any))
+	if first == last || between == last || first == between {
+		t.Errorf("the same lines:\n%s\n%s\n%s", first, between, last)
+	}
+	for _, c := range []struct {
+		got   string
+		order bool
+	}{{first, true}, {between, true}, {last, false}, {lines(read(one)), false}, {lines(read(two + one)), true}} {
+		if strings.Contains(c.got, `"kind":"order"`) != c.order {
+			t.Errorf("an order line %v: %s", c.order, c.got)
+		}
 	}
 }
 

@@ -170,8 +170,24 @@ func (d *differ) list(typ, name, path string, a, b []any) {
 		}
 		return out
 	}
-	if was, is := common(first, y), common(then, x); !reflect.DeepEqual(was, is) {
-		d.out = append(d.out, Change{Path: path, Kind: "order", Old: was, New: is})
+	// A line for the order wherever a kept or a new entry stands elsewhere than
+	// behind those that were there: without one, a new entry put first would read
+	// as one put last.
+	plain := common(first, y)
+	for _, k := range then {
+		if _, ok := x[k]; !ok {
+			plain = append(plain, k)
+		}
+	}
+	listed := func(order []string) []any {
+		out := make([]any, len(order))
+		for i, k := range order {
+			out[i] = k
+		}
+		return out
+	}
+	if is := listed(then); !reflect.DeepEqual(plain, is) {
+		d.out = append(d.out, Change{Path: path, Kind: "order", Old: listed(first), New: is})
 	}
 	// The newer order, each entry that is gone after the one it stood behind.
 	after := map[string][]string{}
