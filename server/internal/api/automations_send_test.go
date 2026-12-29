@@ -82,6 +82,18 @@ func TestATargetThatIsNoPathGoesNowhere(t *testing.T) {
 	}
 }
 
+// A written request is sent to the service of its command alone.
+func TestARequestOfAnotherServiceIsNotSent(t *testing.T) {
+	e := newCallEnv(t)
+	run := e.approved("catalog hold")
+	request := e.prepared(run, "catalog hold", map[string]any{"id": "01"})
+	request.Service = "example"
+	end := e.api.sendCall(context.Background(), request, run, e.api.automationMayCall)
+	if _, ok := end.(callNotMade); !ok || len(e.calls()) != 0 {
+		t.Errorf("ended %#v, %d calls", end, len(e.calls()))
+	}
+}
+
 // A value in a path goes as zae sends it; one that is no part of a path stays
 // refused, and so does one that walks it.
 func TestAValueInAPathGoesAsZaeSendsIt(t *testing.T) {

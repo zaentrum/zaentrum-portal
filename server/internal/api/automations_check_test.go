@@ -67,7 +67,13 @@ func TestACallIsHeldToACurrentReading(t *testing.T) {
 		fail.Store(true)
 		e.catalog.serve(changed)
 		before := len(e.calls())
+		// The reading that fails makes nothing ready: a plan is read with a
+		// pass as well.
+		if _, end := e.api.prepareCall(context.Background(), run, "catalog find", nil, e.api.automationMayCall); end != callEnd(callUnread{"catalog"}) {
+			t.Errorf("%s: made ready, %#v", name, end)
+		}
 		// Twice: the reading that failed, and what the cache keeps of it.
+		e.catalog.serve(changed)
 		for range 2 {
 			if end := e.call(run, "catalog find", nil); end != (callUnread{"catalog"}) {
 				t.Errorf("%s: %#v", name, end)
