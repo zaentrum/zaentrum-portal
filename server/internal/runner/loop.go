@@ -152,6 +152,7 @@ type Loop struct {
 	looked time.Time // only the loop's own goroutine uses these
 	minute time.Time
 	known  map[int64]*approval // those that stand
+	stands string              // the database's numbers as they were seen last
 
 	// at stands between the steps; a test stops there, or has a write look lost.
 	at func(point string) error
@@ -273,7 +274,8 @@ func sorted(err error) error {
 	var own ownFault
 	var said *pgconn.PgError
 	switch {
-	case err == nil, errors.As(err, &own), errors.Is(err, store.ErrHoldLost), errors.Is(err, store.ErrNotFound):
+	case err == nil, errors.As(err, &own), errors.Is(err, store.ErrHoldLost), errors.Is(err, store.ErrNotFound),
+		errors.Is(err, store.ErrRestored):
 		return err
 	case errors.As(err, &said) && !slices.Contains([]string{"08", "25", "40", "53", "55", "57", "58"}, said.Code[:min(2, len(said.Code))]):
 		return err
@@ -397,7 +399,9 @@ func (l *Loop) turn() {
 	var err error
 	if full := time.Since(l.looked) >= l.pace.look; full {
 		l.looked = time.Now()
-		err = errors.Join(l.words(), l.times(), l.takeUp())
+		if err = l.home(); err == nil {
+			err = errors.Join(l.words(), l.times(), l.takeUp())
+		}
 	} else {
 		now := l.now()
 		l.begin(func(h *holding) bool { return !h.due.IsZero() && !now.Before(h.due) })
@@ -408,6 +412,32 @@ func (l *Loop) turn() {
 	if err != nil && l.stopped.Err() == nil {
 		log.Printf("automations: the runner looks again in %s: %v", l.pace.look, err)
 	}
+}
+
+// home deals with a restore. After one, whoever met it, what was known of the
+// database is read again; the runs held here are of before, and none can be
+// written.
+func (l *Loop) home() error {
+	var stands string
+	if err := l.db(func(ctx context.Context) (err error) {
+		stands, _, err = Meet(ctx, l.Store)
+		return err
+	}); err != nil {
+		return err
+	}
+	if l.stands != "" && stands != l.stands {
+		clear(l.known)
+		l.minute = time.Time{}
+		l.mu.Lock()
+		for h := range l.runs {
+			if !h.busy {
+				delete(l.runs, h)
+			}
+		}
+		l.mu.Unlock()
+	}
+	l.stands = stands
+	return nil
 }
 
 // begin has the runs that wait and that there is something to do for worked on.
@@ -620,8 +650,8 @@ func (l *Loop) times() error {
 		standing[v.Approval] = true
 		if err := l.timesOf(v, now, changed); isAway(err) {
 			return err
-		} else if errors.Is(err, errAgain) {
-			again = true
+		} else if errors.Is(err, errAgain) || errors.Is(err, store.ErrRestored) {
+			again = true // after a restore, once it is dealt with
 		} else if err != nil {
 			log.Printf("automations: %s, version %d, could not be started by its schedules: %v", v.Name, v.Number, err)
 		}

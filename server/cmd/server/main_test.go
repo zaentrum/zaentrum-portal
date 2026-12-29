@@ -75,6 +75,10 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing begins before the database is known to be no restored one.
+	if _, _, err := runner.Meet(ctx, st); err != nil {
+		t.Fatal(err)
+	}
 	d, _, err := flow.Parse(waits)
 	if err != nil {
 		t.Fatal(err)

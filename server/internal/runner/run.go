@@ -37,8 +37,14 @@ type Asked struct {
 
 // Begin begins a run, in the change that found it may: it waits for its place.
 // One past those that may wait is written as a run that failed, and over is
-// true. Began says either in the log, after the change.
+// true. Began says either in the log, after the change. In a database that was
+// restored none begins, ErrRestored, until that is dealt with (Meet).
 func Begin(tx *store.AutomationTx, a Asked) (id string, over bool, err error) {
+	if home, err := tx.AtHome(); err != nil {
+		return "", false, err
+	} else if !home {
+		return "", false, store.ErrRestored
+	}
 	f := NewFlow(a.Def, nil)
 	start, ok := f.starts[a.Start]
 	if !ok {
@@ -153,6 +159,12 @@ const mostNamed = 20
 // EndAll ends every run that has not ended, as stopped, and answers how many.
 func EndAll(ctx context.Context, st *store.Store, reason string) (int64, error) {
 	runs, err := st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry)
+	named(runs, reason)
+	return int64(len(runs)), err
+}
+
+// named says in the process's log which runs ended at once, stopped.
+func named(runs []store.HeldRun, reason string) {
 	for i, r := range runs {
 		if i == mostNamed {
 			log.Printf("automations: %d runs ended in all: stopped, %s", len(runs), reason)
@@ -160,7 +172,22 @@ func EndAll(ctx context.Context, st *store.Store, reason string) (int64, error) 
 		}
 		ended(r.ID, r.Automation, "stopped", reason)
 	}
-	return int64(len(runs)), err
+}
+
+// restored is the reason of a run that a restore ended.
+const restored = "restored"
+
+// Meet deals with a restore, where there was one since the database was written
+// last: every run that has not ended is stopped and every automation paused,
+// once, whoever looks first. It is looked at as portal-api starts and as long
+// as it runs, whether the runner is on or off.
+func Meet(ctx context.Context, st *store.Store) (home string, met bool, err error) {
+	out, met, err := st.MeetRestore(ctx, End("stopped", restored, "").stored().Entry)
+	if err == nil && met {
+		named(out.Runs, restored)
+		log.Printf("automations: the database was restored: %d runs stopped, %d automations paused until an admin resumes them", len(out.Runs), out.Paused)
+	}
+	return out.Home, met, err
 }
 
 // Texts reads the run's long texts.

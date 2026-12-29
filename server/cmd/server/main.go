@@ -139,6 +139,12 @@ func run() error {
 	// is open (a browser cannot attach a bearer to a module import / <link>),
 	// everything else requires a signed-in user.
 	registry := api.New(st, cfg, opSvc, tap, br)
+	// A database that was restored since it was written last: every run that
+	// goes on is stopped and every automation paused, before anything may
+	// begin and before a request is answered.
+	if err := registry.MeetRestore(bgCtx); err != nil {
+		return err
+	}
 	registry.Register(r, authMW)
 	// The key an addon's passes are signed with, read now and again every half
 	// minute, so a key replaced in its Secret is taken up. Stops with bgCtx.

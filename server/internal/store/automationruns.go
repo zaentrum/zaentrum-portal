@@ -211,7 +211,7 @@ func (s *Store) WriteRun(ctx context.Context, run HeldRun, fn func(at time.Time,
 		var at time.Time
 		var last int
 		err := tx.QueryRow(ctx, `UPDATE automation_runs SET held_at = clock_timestamp()
-			WHERE id = $1 AND hold = $2 AND ended_at IS NULL RETURNING held_at, last_entry`, run.ID, run.Hold).Scan(&at, &last)
+			WHERE id = $1 AND hold = $2 AND ended_at IS NULL AND `+atHome+` RETURNING held_at, last_entry`, run.ID, run.Hold).Scan(&at, &last)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrHoldLost
 		}
@@ -256,7 +256,7 @@ func (s *Store) TakePlace(ctx context.Context, by string, held []HeldRun) (run H
 				SELECT r.id, r.hold, r.begun, r.automation, r.at_once, r.asked_at, r.number,
 					row_number() OVER (PARTITION BY r.automation, r.begun ORDER BY r.asked_at, r.number) AS turn
 				FROM automation_runs r
-				WHERE r.ended_at IS NULL AND r.waits_for = 'place' AND (r.begun OR NOT `+pausedRuns+` AND `+overRuns+` = '')
+				WHERE r.ended_at IS NULL AND r.waits_for = 'place' AND (r.begun OR NOT `+pausedRuns+` AND `+overRuns+` = '') AND `+atHome+`
 			), going AS (
 				SELECT automation, count(*) AS n FROM automation_runs WHERE ended_at IS NULL AND begun GROUP BY automation
 			), next AS (
@@ -309,7 +309,7 @@ func (s *Store) TakeUp(ctx context.Context, by string, mine []string) (run HeldR
 		UPDATE automation_runs SET hold = hold + 1, held_by = $1, held_at = clock_timestamp()
 		WHERE id = (SELECT r.id FROM automation_runs r
 			WHERE r.ended_at IS NULL AND (r.held_at IS NULL OR r.held_at < clock_timestamp() - `+heldFor+`) AND (r.begun OR `+overRuns+` <> '')
-				AND r.id <> ALL ($2::text[])
+				AND r.id <> ALL ($2::text[]) AND `+atHome+`
 			ORDER BY r.number LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id, hold, faults, automation`, by, mine).Scan(&run.ID, &run.Hold, &run.Faults, &run.Automation)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -351,7 +351,7 @@ func (s *Store) LetRunsGo(ctx context.Context, held []HeldRun, fault bool) error
 	ids, holds := heldLists(held)
 	_, err := s.pool.Exec(ctx, `
 		WITH `+heldRuns+`
-		UPDATE automation_runs r SET held_at = NULL, held_by = '', faults = faults + CASE WHEN $3 THEN 1 ELSE 0 END
+		UPDATE automation_runs r SET held_at = NULL, held_by = '', let_go = clock_timestamp(), faults = faults + CASE WHEN $3 THEN 1 ELSE 0 END
 		FROM mine WHERE r.id = mine.id`, ids, holds, fault)
 	return err
 }
@@ -403,7 +403,11 @@ func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
 // JSON of the end each log gets. Whoever holds one writes nothing any more. It
 // answers the runs it ended.
 func (s *Store) EndRuns(ctx context.Context, reason, entry string) ([]HeldRun, error) {
-	rows, err := s.pool.Query(ctx, `
+	return endRuns(ctx, s.pool, reason, entry)
+}
+
+func endRuns(ctx context.Context, on querier, reason, entry string) ([]HeldRun, error) {
+	rows, err := on.Query(ctx, `
 		WITH open AS (
 			SELECT id FROM automation_runs WHERE ended_at IS NULL ORDER BY id FOR NO KEY UPDATE
 		), ending AS (

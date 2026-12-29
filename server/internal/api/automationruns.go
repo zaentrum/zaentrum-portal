@@ -43,7 +43,11 @@ func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
 	for {
 		wait := every
 		use, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err := runner.EndAll(use, a.autos, "switched-off")
+		// A restore is dealt with while the runner is off too.
+		err := a.MeetRestore(use)
+		if err == nil {
+			_, err = runner.EndAll(use, a.autos, "switched-off")
+		}
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -58,6 +62,16 @@ func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// MeetRestore deals with a restore of the database, where there was one
+// (runner.Meet). portal-api does it as it starts, before anything may begin.
+func (a *API) MeetRestore(ctx context.Context) error {
+	if a.autos == nil {
+		return nil
+	}
+	_, _, err := runner.Meet(ctx, a.autos)
+	return err
 }
 
 func (a *API) newRunner() *runner.Loop {

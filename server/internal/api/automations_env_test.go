@@ -25,6 +25,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth/authtest"
 	"github.com/zaentrum/zaentrum-portal/server/internal/config"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -85,6 +86,10 @@ func autoStore(t *testing.T) *store.Store {
 	}
 	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
 		t.Fatal(err)
+	}
+	// The first start writes the database's numbers, as portal-api does.
+	if _, met, err := runner.Meet(ctx, st); err != nil || met {
+		t.Fatalf("the first start: %v %v", met, err)
 	}
 	// No app of the seed is read for a descriptor.
 	if _, err := st.Pool().Exec(ctx, `UPDATE apps SET proxy_url = ''`); err != nil {

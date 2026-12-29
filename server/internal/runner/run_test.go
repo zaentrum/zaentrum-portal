@@ -64,6 +64,10 @@ func runnerStore(t *testing.T) *store.Store {
 	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
 		t.Fatal(err)
 	}
+	// The first start writes the database's numbers, as portal-api does.
+	if _, met, err := Meet(ctx, st); err != nil || met {
+		t.Fatalf("the first start: %v %v", met, err)
+	}
 	return st
 }
 
