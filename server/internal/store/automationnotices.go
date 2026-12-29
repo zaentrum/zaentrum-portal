@@ -91,13 +91,20 @@ const ToldKept = 90 * 24 * time.Hour
 const keptNotices = ` FROM automation_notices n LEFT JOIN automation_notice_seen s ON s.notice = n.id AND s.sub = $1
 	WHERE n.at >= $2`
 
-// ToldNotices are the newest limit of the notices told at since or later, for
-// the admin sub, the newest first; more where there are older ones, and unseen
-// counts all that sub has not seen with as many as they have.
-func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, limit int) (all []ToldNotice, more bool, unseen int, err error) {
+// ToldNotices are the newest of the notices told at since or later, for the
+// admin sub, the newest first: at most limit of them, and none after the one
+// with which their values reach most bytes. more where there are older ones
+// than those, and unseen counts all that sub has not seen with as many as they
+// have.
+func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, limit, most int) (all []ToldNotice, more bool, unseen int, err error) {
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT n.id::text, n.automation, n.title, n.step, n.shows, n.run, n.at, n.count, coalesce(s.count >= n.count, false)`+
-			keptNotices+` ORDER BY n.at DESC, n.id LIMIT $3`, sub, since, limit+1)
+		// The sizes are added up first: what is past the bound is not read.
+		rows, err := tx.Query(ctx, `SELECT n.id::text, n.automation, n.title, n.step, n.shows, n.run, n.at, n.count, coalesce(s.count >= n.count, false)
+			FROM (SELECT id, sum(octet_length(shows)) OVER (ORDER BY at DESC, id) - octet_length(shows) AS before
+				FROM automation_notices WHERE at >= $2 ORDER BY at DESC, id LIMIT $3) w
+			JOIN automation_notices n ON n.id = w.id
+			LEFT JOIN automation_notice_seen s ON s.notice = n.id AND s.sub = $1
+			WHERE w.before < $4 ORDER BY n.at DESC, n.id`, sub, since, limit, most)
 		if err != nil {
 			return err
 		}
@@ -110,12 +117,25 @@ func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, li
 		if err != nil {
 			return err
 		}
-		if more = len(all) > limit; more {
-			all = all[:limit]
+		var kept int
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+notSeen+`)`+keptNotices, sub, since).Scan(&kept, &unseen); err != nil {
+			return err
 		}
-		return tx.QueryRow(ctx, `SELECT count(*)`+keptNotices+` AND (s.count IS NULL OR s.count < n.count)`, sub, since).Scan(&unseen)
+		more = len(all) < kept
+		return nil
 	})
 	return all, more, unseen, err
+}
+
+// notSeen says of a notice n that the admin has not seen it with as many as it
+// has now.
+const notSeen = `(s.count IS NULL OR s.count < n.count)`
+
+// UnseenNotices counts the notices told at since or later that sub has not
+// seen.
+func (s *Store) UnseenNotices(ctx context.Context, sub string, since time.Time) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*)`+keptNotices+` AND `+notSeen, sub, since).Scan(&n)
+	return n, err
 }
 
 // SeeNotice marks a notice seen by sub, with the number it has now. ErrNotFound
@@ -139,7 +159,7 @@ func (s *Store) SeeAllNotices(ctx context.Context, sub string, since time.Time) 
 	err = s.pool.QueryRow(ctx, `
 		WITH marked AS (
 			INSERT INTO automation_notice_seen (notice, sub, count, at)
-			SELECT n.id, $1, n.count, clock_timestamp()`+keptNotices+` AND (s.count IS NULL OR s.count < n.count)
+			SELECT n.id, $1, n.count, clock_timestamp()`+keptNotices+` AND `+notSeen+`
 			ON CONFLICT (notice, sub) DO UPDATE SET count = greatest(automation_notice_seen.count, EXCLUDED.count), at = EXCLUDED.at
 			RETURNING 1)
 		SELECT count(*) FROM marked`, sub, since).Scan(&n)

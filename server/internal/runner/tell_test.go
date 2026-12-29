@@ -17,7 +17,7 @@ import (
 func TestTellShowsValues(t *testing.T) {
 	b := newLab(t)
 	b.start(b.st, nil)
-	long := strings.Repeat("é", 700) // 1400 bytes
+	long := "a" + strings.Repeat("é", 700) // 1401 bytes
 	b.svc.say = func(Calling) Outcome {
 		return Outcome{Kind: Answered, Answer: `{"n":12345678901234567890,"word":"<b>","long":"` + long + `","list":[1,2],"token":"set",
 			"many":[` + strings.Repeat(`"x",`, 400) + `"x"]}`}
@@ -44,7 +44,7 @@ func TestTellShowsValues(t *testing.T) {
 	if got := b.ends(id); got != "done" {
 		t.Fatalf("%s:\n%s", got, b.log(id))
 	}
-	all, more, unseen, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10)
+	all, more, unseen, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
 	if err != nil || more || unseen != 1 || len(all) != 1 {
 		t.Fatalf("%v %v %d %+v", err, more, unseen, all)
 	}
@@ -67,8 +67,8 @@ func TestTellShowsValues(t *testing.T) {
 	want := []string{
 		`half=null value-missing false 0`,
 		`list=[1,2]  false 0`,
-		// 512 of its 700 signs are 1024 bytes.
-		`long="ééééééé… of 1026  true 1400`,
+		// The 1024th byte is the first of a sign, which goes whole.
+		`long="aéééééé… of 1025  true 1401`,
 		`many="[\"x\",… of 1538  true 1605`,
 		`missing=null value-missing false 0`,
 		`number=12345678901234567890  false 0`,
@@ -99,7 +99,7 @@ func TestATellOfARunThatIsGone(t *testing.T) {
 		t.Fatalf("%s:\n%s", got, b.log(id))
 	}
 	exec(t, b.st, `DELETE FROM automation_runs WHERE id = $1`, id)
-	all, _, _, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10)
+	all, _, _, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
 	if err != nil || len(all) != 1 || all[0].Run != nil || all[0].Count != 1 {
 		t.Fatalf("%v %+v", err, all)
 	}
@@ -114,16 +114,17 @@ const tellOnce = `  - id: a
 
 // teller is a run without a row of work, whose entries tell at the times asked.
 type teller struct {
-	t    *testing.T
-	st   *store.Store
-	name string
-	run  store.HeldRun
+	t     *testing.T
+	st    *store.Store
+	name  string
+	title string
+	run   store.HeldRun
 }
 
 func newTeller(t *testing.T, st *store.Store, name string) *teller {
 	t.Helper()
 	id := begin(t, st, approved(t, st, name, flowText(tellOnce)))
-	return &teller{t: t, st: st, name: name, run: store.HeldRun{ID: id}}
+	return &teller{t: t, st: st, name: name, title: "a title", run: store.HeldRun{ID: id}}
 }
 
 var toldPaths int
@@ -135,7 +136,7 @@ func (x *teller) at(at time.Time, times int) {
 		toldPaths++
 		path := fmt.Sprintf("t:%d", toldPaths)
 		if err := x.st.WriteRun(context.Background(), x.run, func(_ time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
-			told := &store.Told{Automation: x.name, Title: "a title", Step: "once", Path: path, Shows: `[]`}
+			told := &store.Told{Automation: x.name, Title: x.title, Step: "once", Path: path, Shows: `[]`}
 			return []store.RunEntry{{Number: last + 1, At: at, Kind: "step", Entry: "{}", Told: told}},
 				store.RunRow{State: "running", Begun: true}, nil
 		}); err != nil {
@@ -173,10 +174,21 @@ func TestTheHourOfTelling(t *testing.T) {
 	if is := other.is(); is != "1" {
 		t.Errorf("another automation's is %s", is)
 	}
-	// 1 µs before the hour is over the first 20 still count.
+	// 1 µs before the hour is over the first 20 still count. The one of the
+	// further ones says when the last was told, and what the automation was
+	// called then.
+	a.title = "a new title"
 	a.at(began.Add(time.Hour-time.Microsecond), 1)
 	if is := a.is(); is != ones+" 41+" {
 		t.Errorf("before the hour's edge: %s", is)
+	}
+	var last string
+	var at, since time.Time
+	if err := st.Pool().QueryRow(context.Background(), `SELECT title, at, since FROM automation_notices WHERE more`).Scan(&last, &at, &since); err != nil {
+		t.Fatal(err)
+	}
+	if last != "a new title" || !at.Equal(began.Add(time.Hour-time.Microsecond)) || !since.Equal(began.Add(time.Minute)) {
+		t.Errorf("the further ones are %q, told %s to %s", last, since.UTC(), at.UTC())
 	}
 	// At the hour they don't: 41 of the last 60 minutes are left, so it is one
 	// of the further ones all the same.

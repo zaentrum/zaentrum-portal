@@ -18,8 +18,12 @@ import (
 //	POST /automation-notices/{id}/read  one, seen by the admin who asks
 //	POST /automation-notices/read-all   every one kept
 
-// noticesShown is how many notices one answer holds.
-const noticesShown = 500
+// An answer holds no more than noticesShown notices, and ends before it would
+// pass mostNoticesBytes as it is written; one notice is always answered.
+const (
+	noticesShown     = 500
+	mostNoticesBytes = 1 << 20
+)
 
 type toldView struct {
 	ID         string          `json:"id"`
@@ -37,15 +41,27 @@ type toldView struct {
 func (a *API) toldSince() time.Time { return a.clock().Add(-store.ToldKept) }
 
 func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
-	all, more, unseen, err := a.autos.ToldNotices(r.Context(), caller(r), a.toldSince(), noticesShown)
+	all, more, unseen, err := a.autos.ToldNotices(r.Context(), caller(r), a.toldSince(), noticesShown, mostNoticesBytes)
 	if err != nil {
 		automationFailed(w, err)
 		return
 	}
-	out := make([]toldView, len(all))
-	for i, n := range all {
-		out[i] = toldView{ID: n.ID, Automation: n.Automation, Title: n.Title, Step: n.Step, Shows: n.Shows, Run: n.Run, At: n.At,
-			Count: n.Count, Seen: n.Seen}
+	// Each is written on its own, to count what it takes: a value's text can
+	// be six times as long in JSON.
+	out := []json.RawMessage{}
+	size := 128 // what stands around them
+	for _, n := range all {
+		b, err := json.Marshal(toldView{ID: n.ID, Automation: n.Automation, Title: n.Title, Step: n.Step, Shows: n.Shows, Run: n.Run,
+			At: n.At, Count: n.Count, Seen: n.Seen})
+		if err != nil {
+			automationFailed(w, err)
+			return
+		}
+		if size += len(b) + 1; size > mostNoticesBytes && len(out) > 0 {
+			more = true
+			break
+		}
+		out = append(out, b)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notices": out, "more": more, "unseen": unseen})
 }
@@ -57,7 +73,7 @@ func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {
 	}
 	var unseen int
 	if err == nil {
-		_, _, unseen, err = a.autos.ToldNotices(r.Context(), caller(r), a.toldSince(), 0)
+		unseen, err = a.autos.UnseenNotices(r.Context(), caller(r), a.toldSince())
 	}
 	if err != nil {
 		automationFailed(w, err)

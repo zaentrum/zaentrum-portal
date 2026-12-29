@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -33,6 +34,67 @@ func toldPages(p *pages) {
 	p.take("notice-read", 200, "POST", "/automation-notices/22222222-2222-2222-2222-222222222222/read", nil)
 	p.take("notice-none", 404, "POST", "/automation-notices/33333333-3333-3333-3333-333333333333/read", nil)
 	p.take("notices-read-all", 200, "POST", "/automation-notices/read-all", nil)
+}
+
+// An answer holds 500 notices and ends before 1 MiB, as it is written; more
+// says that there are older ones, and one notice is always answered.
+func TestAnAnswerOfNoticesEndsAtItsBounds(t *testing.T) {
+	e := newAutoEnv(t)
+	ctx := context.Background()
+	// there leaves so many notices, each showing a value of so many of a
+	// letter; "<" takes six bytes in JSON.
+	there := func(notices int, letter string, size int) {
+		t.Helper()
+		if _, err := e.st.Pool().Exec(ctx, `DELETE FROM automation_notices`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.Pool().Exec(ctx, `INSERT INTO automation_notices (automation, title, step, shows, path, since, at)
+			SELECT 'own.a', 'a', 's', '[{"name":"v","value":"' || repeat($2, $3) || '"}]', 't:' || i,
+				'2026-03-01T08:00:00Z'::timestamptz + make_interval(secs => i), '2026-03-01T08:00:00Z'::timestamptz + make_interval(secs => i)
+			FROM generate_series(1, $1) i`, notices, letter, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		notices int
+		letter  string
+		size    int
+		shown   int
+		more    bool
+		// within says that the answer holds to 1 MiB: not the one that has a
+		// single notice past it.
+		within bool
+	}{
+		{500, "a", 1, 500, false, true},
+		{501, "a", 1, 500, true, true},
+		{20, "a", 100 << 10, 10, true, true},
+		{5, "<", 40 << 10, 4, true, true},
+		{4, "<", 40 << 10, 4, false, true},
+		{1, "<", 300 << 10, 1, false, false},
+		{2, "<", 300 << 10, 1, true, false},
+	} {
+		there(c.notices, c.letter, c.size)
+		rec := e.do(adminOne, "GET", "/automation-notices", nil)
+		var out struct {
+			Notices []jsonMap
+			More    bool
+			Unseen  int
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 {
+			t.Fatal(rec.Code, err)
+		}
+		if len(out.Notices) != c.shown || out.More != c.more || out.Unseen != c.notices || (rec.Body.Len() <= 1<<20) != c.within {
+			t.Errorf("%d of %d %q: %d shown, more %v, %d unseen, %d bytes", c.notices, c.size, c.letter,
+				len(out.Notices), out.More, out.Unseen, rec.Body.Len())
+		}
+	}
+	// What the database reads ends with the values' bytes too, not after all of
+	// them.
+	there(20, "a", 100<<10)
+	all, more, _, err := e.st.ToldNotices(ctx, "one", time.Time{}, 500, 1<<20)
+	if err != nil || len(all) != 11 || !more {
+		t.Errorf("read %d, more %v, %v", len(all), more, err)
+	}
 }
 
 // Each admin has a notice read or not for themselves, and unread again once
@@ -72,6 +134,20 @@ func TestNoticesAreReadByEachAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(adminOne, "one more came", "2 41:false 1:false")
+	e.as(adminOne, 200, "POST", many, nil)
+	want(adminOne, "read again", "1 41:true 1:false")
+	// A mark never goes down: one read with fewer, after one read with more.
+	if _, err := e.st.Pool().Exec(ctx, `UPDATE automation_notice_seen SET count = 50`); err != nil {
+		t.Fatal(err)
+	}
+	e.as(adminOne, 200, "POST", many, nil)
+	var mark int
+	if err := e.st.Pool().QueryRow(ctx, `SELECT count FROM automation_notice_seen`).Scan(&mark); err != nil || mark != 50 {
+		t.Errorf("the mark is %d, %v", mark, err)
+	}
+	if _, err := e.st.Pool().Exec(ctx, `UPDATE automation_notice_seen SET count = 40`); err != nil {
+		t.Fatal(err)
+	}
 	if got := e.as(adminTwo, 200, "POST", "/automation-notices/read-all", nil); got["read"] != 2.0 {
 		t.Errorf("read all: %v", got)
 	}
