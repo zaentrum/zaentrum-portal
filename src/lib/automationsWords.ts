@@ -203,6 +203,22 @@ export const words = {
     checksum: 'checksum: different',
     'too-large': 'flow: too large',
   } as Record<string, string>,
+  // automations.run.reason.*, those a flow may end with.
+  reason: {
+    refused: 'refused',
+    'no-answer': 'no answer',
+    'value-missing': 'value missing',
+    'command-changed': 'command changed',
+    'answer-too-large': 'answer too large',
+    'selection-changed': 'selection changed',
+    'script-error': 'script error',
+    'over-limit': 'over its limit',
+    'not-declared': 'not declared',
+    'ended-early': 'ended early',
+    'runner-stopped': 'runner stopped',
+    'no-adapter': 'no adapter',
+    'not-approved': 'not approved',
+  } as Record<string, string>,
   fault: {
     tab: 'tab: not allowed',
     'open-quote': 'quote: not closed',
@@ -271,6 +287,8 @@ export const words = {
     drop: 'drop draft',
     saveFailed: 'draft: not saved',
     by: 'changed by',
+    // Saved over by no one: the draft was dropped or published meanwhile.
+    changed: 'draft: changed',
     theirs: 'take theirs',
     mine: 'keep mine',
     list: 'list',

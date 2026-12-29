@@ -63,7 +63,7 @@ test('the steps stand in the order of the flow, numbered, a frame’s in it', ()
       ['first', 1, ['first.floor.state']],
       ['each-one', 2, ['first.rows']],
       ['inner', 3, ['15 minutes']],
-      ['last', 4, ['failed', 'no-answer']],
+      ['last', 4, ['failed', 'no answer']],
       // Nothing leads to it: it comes last.
       ['alone', 5, ['catalog failed']],
     ],
@@ -79,6 +79,58 @@ test('the steps stand in the order of the flow, numbered, a frame’s in it', ()
 test('a way back is followed once', () => {
   const list = listOf(definition('flow: 1\ntitle: x\n\nstarts:\n  - id: go\n    kind: hand\n    next: a\n\nsteps:\n  - id: a\n    kind: action\n    next: b\n\n  - id: b\n    kind: action\n    next: a\n'));
   assert.deepEqual(list.map((e) => e.id), ['go', 'a', 'b']);
+});
+
+const ids = (code: string) => allOf(listOf(definition(code))).map((e) => e.id);
+
+test('a step that several branches lead to is numbered after the last of them', () => {
+  const code = `flow: 1
+title: x
+
+starts:
+  - id: go
+    kind: hand
+    next: ask
+
+steps:
+  - id: ask
+    kind: choose
+    value: "{go.by}"
+    cases:
+      - name: one
+        is: [one]
+        next: join
+      - name: two
+        is: [two]
+        next: two
+    otherwise: three
+
+  - id: join
+    kind: action
+    next: after
+
+  - id: after
+    kind: action
+
+  - id: two
+    kind: action
+    next: join
+
+  - id: three
+    kind: action
+    next: join
+`;
+  assert.deepEqual(ids(code), ['go', 'ask', 'two', 'three', 'join', 'after']);
+});
+
+test('two starts that meet: what each leads to stands before what both lead to', () => {
+  const code = 'flow: 1\ntitle: x\n\nstarts:\n  - id: go\n    kind: hand\n    next: a\n\n  - id: night\n    kind: schedule\n    next: b\n\nsteps:\n  - id: a\n    kind: action\n    next: c\n\n  - id: c\n    kind: action\n\n  - id: b\n    kind: action\n    next: c\n';
+  assert.deepEqual(ids(code), ['go', 'night', 'a', 'b', 'c']);
+});
+
+test('a frame’s steps stand in the order from its first', () => {
+  const code = 'flow: 1\ntitle: x\n\nstarts:\n  - id: go\n    kind: hand\n    next: rows\n\nsteps:\n  - id: rows\n    kind: each\n    in: "{go.rows}"\n    first: one\n    steps:\n      - id: two\n        kind: action\n\n      - id: one\n        kind: action\n        next: two\n';
+  assert.deepEqual(ids(code), ['go', 'rows', 'one', 'two']);
 });
 
 test('a value alone in braces is shown without them', () => {

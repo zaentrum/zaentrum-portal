@@ -388,6 +388,24 @@ button.flow-list__row {
 .flow-list__to {
   overflow-wrap: anywhere;
 }
+/* a problem's words wrap where the window is small or the text large */
+.flow-list__mark,
+.flow-list__mark .nc-status {
+  max-width: 100%;
+}
+.flow-list__mark .nc-status,
+.flow__problems .nc-status {
+  white-space: normal;
+  height: auto;
+  min-height: 1.25rem;
+  padding-block: 3px;
+}
+.flow-list__mark .nc-status__text,
+.flow__problems .nc-status__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1rem;
+}
 .flow-list__branch > .flow-list__case {
   display: block;
   margin-inline-start: var(--s-4, 16px);

@@ -23,23 +23,42 @@ export interface Entry {
 }
 
 // ordered are the steps of a level: those the flow reaches from `from`, each
-// exit followed to its end before the next, then the others as the code has
-// them.
+// exit followed as far as it goes before the next, a step that several lead to
+// once the last of them stands before it; then the others as the code has them.
 function ordered(steps: M[], from: string[]): M[] {
   const byID = new Map(steps.map((s) => [str(own(s, 'id')), s]));
-  const seen = new Set<string>();
+  // The ways on from each step reached, without any that leads back into it.
+  const ways = new Map<string, string[]>();
+  const open = new Set<string>();
+  const walk = (id: string) => {
+    const on: string[] = [];
+    ways.set(id, on);
+    open.add(id);
+    for (const { to } of exitsOf(byID.get(id)!, false)) {
+      if (to === undefined || !byID.has(to) || open.has(to) || on.includes(to)) continue;
+      on.push(to);
+      if (!ways.has(to)) walk(to);
+    }
+    open.delete(id);
+  };
+  const roots = [...new Set(from.filter((id) => byID.has(id)))];
+  for (const id of roots) if (!ways.has(id)) walk(id);
+  // How many of the ways into a step have not been listed yet.
+  const waiting = new Map<string, number>();
+  for (const on of ways.values()) for (const id of on) waiting.set(id, (waiting.get(id) ?? 0) + 1);
+  const todo = roots.filter((id) => !waiting.has(id)).reverse();
   const out: M[] = [];
-  const todo = [...from].reverse();
   while (todo.length) {
     const id = todo.pop()!;
-    const step = byID.get(id);
-    if (!step || seen.has(id)) continue;
-    seen.add(id);
-    out.push(step);
-    const next = exitsOf(step, false).flatMap((e) => (e.to === undefined ? [] : [e.to]));
-    for (let i = next.length - 1; i >= 0; i--) todo.push(next[i]);
+    out.push(byID.get(id)!);
+    const free = ways.get(id)!.filter((next) => {
+      const left = waiting.get(next)! - 1;
+      waiting.set(next, left);
+      return left === 0;
+    });
+    todo.push(...free.reverse());
   }
-  return [...out, ...steps.filter((s) => !seen.has(str(own(s, 'id'))))];
+  return [...out, ...steps.filter((s) => !ways.has(str(own(s, 'id'))))];
 }
 
 // A value as a card shows it: one that stands alone in braces without them,
@@ -74,7 +93,10 @@ function callsOf(s: M, start: boolean): string[] {
       const d = durationOf(own(s, 'for'));
       return lines(d ? `${d.n} ${words.unit[d.unit]}` : shown(own(s, 'for')));
     }
-    case 'end':
+    case 'end': {
+      const reason = shown(own(s, 'reason'));
+      return lines(shown(own(s, 'outcome')), Object.hasOwn(words.reason, reason) ? words.reason[reason] : reason);
+    }
     case 'answer':
       return lines(shown(own(s, 'outcome')), shown(own(s, 'reason')));
     default:

@@ -69,7 +69,7 @@ export interface FlowListProps {
 // The view list (R.C46): each start and step with its number, its kind, its
 // title, what it calls, its problems and where each exit leads.
 export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, grey }: FlowListProps) {
-  const names = new Map(allOf(list).map((e) => [e.id, e.title ?? e.id]));
+  const entriesById = new Map(allOf(list).map((e) => [e.id, { number: e.number, title: e.title ?? e.id }]));
 
   const keys = (id: string) => (event: KeyboardEvent) => {
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
@@ -106,20 +106,21 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, g
               <Status state={m.hint ? 'warning' : 'error'}>{m.word}</Status>
             </span>
           ))}
-        {e.exits.map(
-          (x) =>
-            x.to !== undefined && (
-              <span key={x.id} className="flow-list__exit">
-                <span className={x.id.startsWith('case:') ? 'flow-list__case' : 'flow-list__field'}>
-                  {x.id.startsWith('case:') ? <Data text={x.name} /> : (words.exit[x.name] ?? x.name)}
-                </span>
-                <ArrowRight aria-hidden size={12} />
-                <span className="flow-list__to">
-                  <Data text={names.get(x.to) ?? x.to} />
-                </span>
+        {e.exits.map((x) => {
+          const to = x.to === undefined ? undefined : entriesById.get(x.to);
+          return (
+            <span key={x.id} className="flow-list__exit">
+              <span className={x.id.startsWith('case:') ? 'flow-list__case' : 'flow-list__field'}>
+                {x.id.startsWith('case:') ? <Data text={x.name} /> : (words.exit[x.name] ?? x.name)}
               </span>
-            ),
-        )}
+              <ArrowRight aria-hidden size={12} />
+              <span className="flow-list__to">
+                {to?.number !== undefined && `${to.number} `}
+                {x.to === undefined ? '—' : <Data text={to?.title ?? x.to} />}
+              </span>
+            </span>
+          );
+        })}
       </span>
     </>
   );
