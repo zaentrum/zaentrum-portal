@@ -12,6 +12,7 @@
 //   old       a portal-api from before automations
 //   slow      nothing is answered
 //   runs      automations with runs (see “runs” below)
+//   drawing   runs with what their drawing is made from (see below)
 //
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
@@ -136,6 +137,19 @@ const RUN_FILES = [
 ];
 const runId = (n) => String(n).padStart(32, '0');
 const factsOf = ({ automation, title, input, steps, total, ...facts }) => facts;
+
+// ?automations=drawing: the runs whose drawing the server's answer files hold,
+// each file under the id it holds. As the server does, a run's page carries the
+// flow with drawing=1 alone, and the marks with drawing.
+const DRAWING_FILES = ['failed', 'going', 'waiting', 'removed', 'start', 'unread'].map((f) => `run-drawing-${f}`);
+
+function drawnPage(body, searchParams) {
+  const page = runPage(body, searchParams);
+  const drawing = searchParams.get('drawing');
+  if (drawing !== '1') delete page.definition;
+  if (!drawing) delete page.marks;
+  return page;
+}
 
 // The documents behind the list: the one the files hold, and others made from
 // it, each with its row, two that start by hand otherwise.
@@ -292,6 +306,10 @@ export function automationsMock() {
     }
     if (mode === 'slow') return true;
     if (palette) return send(200, paletteOf(req));
+    if (run && mode === 'drawing') {
+      const found = DRAWING_FILES.map((f) => answer(f).body).find((b) => b.id === decodeURIComponent(run[1]));
+      return found ? send(200, drawnPage(found, searchParams)) : file('run-none');
+    }
     if (run) return serveRun(searchParams, send, file, decodeURIComponent(run[1]), !!run[2]);
 
     if (!states.has(mode)) states.set(mode, mode === 'runs' ? runsStanding() : standing(mode));

@@ -262,6 +262,13 @@ stopped as withdrawn; `…15` stands in own.done's list and shows `…01`'s step
 
     http://localhost:8792/?view=shell&at=/automations/own.done&automations-on=1&automations=runs
 
+`automations=drawing` holds the runs whose drawing the answer files hold, each
+with its flow (`drawing=1`) and its marks: `…01` without a step yet, `…02`
+failed, `…03` going on, `…04` waiting, `…05` done, `…06` with a flow that can't
+be read:
+
+    http://localhost:8792/?view=shell&at=/automations/own.round/runs/00000000000000000000000000000002&automations-on=1&automations=drawing
+
 The editor is at `at=/automations/<full name>/edit` for one of the
 installation's own. The mock holds each draft with its revision, as the server
 does, and lists a saved draft's problems with the front end's own check. The
