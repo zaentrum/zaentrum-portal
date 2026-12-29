@@ -652,7 +652,7 @@ func TestWhatAProgressKeeps(t *testing.T) {
 	if long, ok := held["start.long"]; !ok || long != nil || len(held["start.fits"]) != mostDetails {
 		t.Errorf("held are %d and %d bytes", len(held["start.fits"]), len(long))
 	}
-	if p := g.run.State.Progress; string(p.Of) != "null" ||len(p.Done) != mostDetails {
+	if p := g.run.State.Progress; string(p.Of) != "null" || len(p.Done) != mostDetails {
 		t.Errorf("shown are %d and %d bytes", len(p.Done), len(p.Of))
 	}
 }
