@@ -1,8 +1,8 @@
 // The fields of the editor's forms (R.C46). A form writes only what was set: a
 // field not touched stays out of the flow, and an emptied one goes out. A value
 // a field can't show is shown as it is written and kept until it is changed.
-import { useId, useState } from 'react';
-import type { ReactNode } from 'react';
+import { cloneElement, useId, useState } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Button, Checkbox, Field, IconButton, Input, Select, Switch } from '@nalet/design-system';
 import { Braces, X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
@@ -95,10 +95,21 @@ export function Named({ value }: { value: Given }) {
   );
 }
 
+// Field hands its child the label's id and what is wrong. Where the control
+// stands with something beside it, those go to the control, not to the box.
+function Beside({ className, control, children, ...field }: { className: string; control: ReactElement; children?: ReactNode }) {
+  return (
+    <span className={className}>
+      {cloneElement(control, field)}
+      {children}
+    </span>
+  );
+}
+
 // A value the field has no control for: as it is written, to be taken out.
 function AsWritten({ id, value, onSet, label }: { id: string; value: unknown; onSet: (v: unknown) => void; label: string }) {
   return (
-    <span className="flow-field__written">
+    <span className="flow-field__written" role="group" aria-label={label}>
       <code id={id} tabIndex={0} className="automations__data automations__exact">
         {valueText(value)}
       </code>
@@ -169,10 +180,8 @@ export function NumberValue(props: FieldProps) {
             onBlur={onLeave}
           />
         ) : isValue(value) && props.values ? (
-          <span className="flow-field__written">
-            <span id={id}>
-              <Holding value={value} values={props.values} />
-            </span>
+          <span className="flow-field__written" role="group" aria-label={label}>
+            <Holding value={value} values={props.values} />
             <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
               <X aria-hidden size={14} />
             </IconButton>
@@ -215,14 +224,16 @@ export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOf
     <Framed {...props}>
       {(id) =>
         value === undefined || typeof value === 'boolean' ? (
-          <span className="flow-field__written">
-            <Switch id={id} checked={value === true} onChange={(e) => onSet(e.target.checked || keepOff ? e.target.checked : undefined)} />
+          <Beside
+            className="flow-field__written"
+            control={<Switch checked={value === true} onChange={(e) => onSet(e.target.checked || keepOff ? e.target.checked : undefined)} />}
+          >
             {keepOff && value !== undefined && (
               <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
                 <X aria-hidden size={14} />
               </IconButton>
             )}
-          </span>
+          </Beside>
         ) : (
           <AsWritten id={id} value={value} onSet={onSet} label={label} />
         )
@@ -244,17 +255,20 @@ export function DurationValue(props: FieldProps) {
     <Framed {...props}>
       {(id) =>
         value === undefined || held ? (
-          <span className="flow-field__duration">
-            <Input
-              id={id}
-              inputMode="numeric"
-              value={n}
-              onChange={(e) => {
-                const typed = e.target.value.replace(/\D/g, '').slice(0, 6);
-                onSet(typed === '' ? undefined : `${Number(typed)}${shown}`);
-              }}
-              onBlur={onLeave}
-            />
+          <Beside
+            className="flow-field__duration"
+            control={
+              <Input
+                inputMode="numeric"
+                value={n}
+                onChange={(e) => {
+                  const typed = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  onSet(typed === '' ? undefined : `${Number(typed)}${shown}`);
+                }}
+                onBlur={onLeave}
+              />
+            }
+          >
             <Select
               aria-label={`${label}: ${words.unit[shown]}`}
               value={shown}
@@ -264,7 +278,7 @@ export function DurationValue(props: FieldProps) {
                 if (held) onSet(`${held.n}${e.target.value}`);
               }}
             />
-          </span>
+          </Beside>
         ) : (
           <AsWritten id={id} value={value} onSet={onSet} label={label} />
         )
@@ -283,10 +297,8 @@ export function ListValue({ choices, ...props }: FieldProps & { choices?: string
       {(id) =>
         lines === null && isValue(value) && props.values ? (
           // The whole list as a value from before.
-          <span className="flow-field__written">
-            <span id={id}>
-              <Holding value={value} values={props.values} />
-            </span>
+          <span className="flow-field__written" role="group" aria-label={label}>
+            <Holding value={value} values={props.values} />
             <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
               <X aria-hidden size={14} />
             </IconButton>
