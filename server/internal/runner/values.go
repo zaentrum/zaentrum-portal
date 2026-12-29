@@ -99,19 +99,15 @@ func (v *values) ref(ref flow.Ref) (json.RawMessage, error) {
 // pick is what stands at a path of a JSON text, and nil where nothing does,
 // null among it. A path goes through maps alone.
 func pick(text string, path []string) json.RawMessage {
-	at := json.RawMessage(text)
-	for _, name := range path {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(at, &m) != nil {
-			return nil
-		}
-		at = m[name]
-	}
-	at = bytes.TrimSpace(at)
-	if len(at) == 0 || string(at) == "null" || !json.Valid(at) {
+	raw := []byte(text)
+	if !json.Valid(raw) {
 		return nil
 	}
-	return at
+	at := At(raw, path)
+	if len(at) == 0 || string(at) == "null" {
+		return nil
+	}
+	return bytes.Clone(at) // and the text can go
 }
 
 // decode reads JSON with the digits of its numbers kept.

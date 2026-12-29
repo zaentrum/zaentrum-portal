@@ -258,6 +258,12 @@ func TestTheWaitOfACommand(t *testing.T) {
 	}
 	c.Hold, c.Approval = hold.Hold, row.Approval
 	s, ctx := runnerServices{e.api}, context.Background()
+	at := func(path string) (json.RawMessage, error) {
+		if path == "job" {
+			return json.RawMessage(`"j7"`), nil
+		}
+		return nil, nil
+	}
 
 	for _, x := range []struct {
 		until, failed any
@@ -287,17 +293,17 @@ func TestTheWaitOfACommand(t *testing.T) {
 		}
 		serve(wait)
 		e.saying(saidJSON(200, `{"data":{"done":`+x.read+`}}`))
-		o, more := s.Look(ctx, c, `{"id":"x"}`, `{"job":"j7"}`)
+		o, more := s.Look(ctx, c, `{"id":"x"}`, at)
 		if o.Kind != x.kind || more != x.more || o.Answer != x.read {
 			t.Errorf("%v of %s: %+v, more %v", wait, x.read, o, more)
 		}
 	}
 	e.saying(saidJSON(503, `{}`))
-	if o, _ := s.Look(ctx, c, `{"id":"x"}`, `{}`); o.Kind != runner.NoAnswer {
+	if o, _ := s.Look(ctx, c, `{"id":"x"}`, at); o.Kind != runner.NoAnswer {
 		t.Errorf("no answer: %+v", o)
 	}
 	e.saying(saidJSON(403, `{"code":"gone"}`))
-	if o, more := s.Look(ctx, c, `{"id":"x"}`, `{}`); o.Kind != runner.Refused || o.Code != "gone" || more {
+	if o, more := s.Look(ctx, c, `{"id":"x"}`, at); o.Kind != runner.Refused || o.Code != "gone" || more {
 		t.Errorf("a read that is refused: %+v", o)
 	}
 	for limit, want := range map[any]time.Duration{nil: time.Hour, "20m": 20 * time.Minute, "3h": time.Hour, 90: 90 * time.Second, "x": time.Hour} {
@@ -316,7 +322,7 @@ func TestTheWaitOfACommand(t *testing.T) {
 	serve(jobWait)
 	before := len(e.calls())
 	c.Hold--
-	if o, _ := s.Look(ctx, c, `{"id":"x"}`, `{}`); o.Kind != runner.Held {
+	if o, _ := s.Look(ctx, c, `{"id":"x"}`, at); o.Kind != runner.Held {
 		t.Errorf("a read under an older hold: %+v", o)
 	}
 	if _, o, ok := s.Prepare(ctx, c, `{"id":"x"}`); ok || o.Kind != runner.Held {
@@ -347,7 +353,7 @@ func TestTheWaitOfACommand(t *testing.T) {
 	if o := s.Send(ctx, c, p.Request); o.Kind != runner.Silent {
 		t.Errorf("a call while the addons are unlisted: %+v", o)
 	}
-	if o, more := s.Look(ctx, c, `{"id":"x"}`, `{}`); o.Kind != runner.Silent || more {
+	if o, more := s.Look(ctx, c, `{"id":"x"}`, at); o.Kind != runner.Silent || more {
 		t.Errorf("a read while the addons are unlisted: %+v", o)
 	}
 	if n := len(e.calls()); n != before {
@@ -377,7 +383,7 @@ func TestTheRunnerIsOff(t *testing.T) {
 	done := make(chan struct{})
 	table := func(from, to string) {
 		t.Helper()
-		if _, err := e.st.Pool().Exec(ctx, `ALTER TABLE `+from+` RENAME TO `+to); err != nil {
+		if _, err := e.st.Pool().Exec(context.Background(), `ALTER TABLE `+from+` RENAME TO `+to); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -398,6 +404,33 @@ func TestTheRunnerIsOff(t *testing.T) {
 	}
 	cancel()
 	<-done
+
+	// The runs are ended as often as the two say, and that is once a minute.
+	if endEvery != time.Minute || endAgain != 5*time.Second {
+		t.Errorf("ended every %s, and again after %s", endEvery, endAgain)
+	}
+	defer func(every, again time.Duration) { endEvery, endAgain = every, again }(endEvery, endAgain)
+	endEvery, endAgain = 50*time.Millisecond, 5*time.Millisecond
+	stop = e.running()
+	defer stop()
+	for range 2 {
+		if got := e.ended(id); got != "stopped switched-off" {
+			t.Error(got)
+		}
+		id = e.beginRun("own.mine")
+	}
+	stop()
+	id = e.beginRun("own.mine")
+	table("automation_runs", "gone")
+	endEvery = time.Hour
+	stop = e.running()
+	defer stop()
+	time.Sleep(20 * time.Millisecond)
+	table("gone", "automation_runs")
+	if got := e.ended(id); got != "stopped switched-off" {
+		t.Error(got)
+	}
+	stop()
 	if n := len(e.calls()); n != 0 {
 		t.Errorf("%d calls", n)
 	}

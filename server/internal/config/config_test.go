@@ -103,6 +103,18 @@ func TestRC2MailFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// The runner of the automations is off unless it is switched on, and the
+// platform's time zone is taken as it is given.
+func TestAutomationsFromTheEnvironment(t *testing.T) {
+	for raw, want := range map[string]bool{"": false, "true": true, "false": false, "maybe": false} {
+		t.Setenv("PORTAL_AUTOMATIONS_ENABLED", raw)
+		t.Setenv("PORTAL_TIME_ZONE", "Europe/Zurich")
+		if c := Load(); c.AutomationsEnabled != want || c.TimeZone != "Europe/Zurich" {
+			t.Errorf("PORTAL_AUTOMATIONS_ENABLED=%q: %v, zone %q", raw, c.AutomationsEnabled, c.TimeZone)
+		}
+	}
+}
+
 // The catalog manager the setup checklist reads is the bundled one unless
 // named — and "-" names none.
 func TestKatalogManagerURL(t *testing.T) {

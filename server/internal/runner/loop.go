@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -40,20 +41,26 @@ type Calling struct {
 type Prepared struct{ Request, Key, Plan string }
 
 // Services are the one way out of the runner. Each of them asks, right before a
-// pass is signed, whether the run may go on and is still held.
+// pass is signed, whether the run may go on and is still held. Of what a service
+// answers they read no more than Long bytes before they TakeTurn.
 type Services interface {
 	// Prepare makes the request of a call and asks its plan; with are the inputs
 	// as JSON. ok is false where there is none: the outcome says why.
 	Prepare(ctx context.Context, c Calling, with string) (p Prepared, o Outcome, ok bool)
 	// Send sends a prepared request.
 	Send(ctx context.Context, c Calling, request string) Outcome
-	// Limit is how long the end of what the command began is waited for; ok is
-	// false where the command has no such wait, or none could be read.
+	// Limit is how long the end of what the command begins is to be waited for,
+	// asked before it is called; ok is false where the command has no such wait,
+	// or none could be read.
 	Limit(ctx context.Context, c Calling) (limit time.Duration, o Outcome, ok bool)
-	// Look makes that wait's read once; answer is the call's own. more says that
-	// what is waited for has not come.
-	Look(ctx context.Context, c Calling, with, answer string) (o Outcome, more bool)
+	// Look makes that wait's read once; answered is what stands at a path of the
+	// call's own answer, nil where nothing does. more says that what is waited
+	// for has not come.
+	Look(ctx context.Context, c Calling, with string, answered AnsweredAt) (o Outcome, more bool)
 }
+
+// AnsweredAt reads a value of a call's answer, by its path.
+type AnsweredAt func(path string) (json.RawMessage, error)
 
 // Gate is how many of the runner's statements are at the database at once: the
 // others wait for each other here, and the portal's pages for none of them. A
@@ -90,6 +97,10 @@ type Config struct {
 	// Settings are the parameters' values of a definition, by what is kept of
 	// them.
 	Settings func(d flow.Definition, kept string) map[string]any
+	// Changed reads what the commands declare now, and answers what says of an
+	// approval which of its commands are declared otherwise. A service that can't
+	// be read has none that are.
+	Changed func(ctx context.Context) func(declared string, d flow.Definition) []string
 }
 
 // pace is how often the loop does what it does.
@@ -97,14 +108,23 @@ type pace struct {
 	look  time.Duration // at the words about each run, at runs to take, at the schedules
 	keep  time.Duration // telling the holds again
 	read  time.Duration // of the wait's read
+	one   time.Duration // what one such read gets, whatever its command says
 	calls time.Duration // what a call under way gets when the process stops
 	end   time.Duration // and when the last hold is let go
 }
 
-var usual = pace{look: 5 * time.Second, keep: 20 * time.Second, read: 5 * time.Second, calls: 12 * time.Second, end: 14 * time.Second}
+var usual = pace{look: 5 * time.Second, keep: 20 * time.Second, read: 5 * time.Second, one: 30 * time.Second, calls: 12 * time.Second, end: 14 * time.Second}
 
 // mostLooks is how many reads of waits are made at once.
 const mostLooks = 10
+
+// mostTaken is how many runs are taken up before the loop looks at the others
+// again.
+const mostTaken = 100
+
+// readingNow is how long the commands' declarations may take before a schedule's
+// start.
+const readingNow = 5 * time.Second
 
 // mostFaults is how often in a row the runner may fail on a run.
 const mostFaults = 3
@@ -116,6 +136,7 @@ type Loop struct {
 	pace  pace
 	wake  chan struct{}
 	looks chan struct{}
+	long  chan struct{} // the turn of what is long (turn.go)
 
 	mu   sync.Mutex
 	runs map[*holding]bool
@@ -129,7 +150,7 @@ type Loop struct {
 
 	looked time.Time // only the loop's own goroutine uses these
 	minute time.Time
-	known  map[int64][]timed // the schedules of an approval
+	known  map[int64]*approval // those that stand
 
 	// at stands between the steps; a test stops there, or has a write look lost.
 	at func(point string) error
@@ -141,12 +162,14 @@ type holding struct {
 	run  *Run // nil until its log was read
 	busy bool // a goroutine works on it; the loop leaves it alone
 	// due is when there is something to do though nobody says a word.
-	due time.Time
+	due  time.Time
+	turn *turn // while it is worked on
 
-	// While the end of an action is waited for.
-	following    bool
-	with, answer string
-	lastRead     string
+	// While the end of an action is waited for: the step's inputs, where they are
+	// short, and the values of the call's answer its command's wait names. What is
+	// long isn't kept between two reads.
+	with     string
+	answered map[string]json.RawMessage
 }
 
 // New is a loop that doesn't run yet.
@@ -154,7 +177,7 @@ func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks),
-		runs: map[*holding]bool{}, known: map[int64][]timed{}}
+		long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l
 }
@@ -292,7 +315,14 @@ func (l *Loop) keepOn(idle <-chan struct{}) {
 	}
 }
 
-func (l *Loop) keep() bool {
+// keep is false where the holds could not be told; a fault in it ends nothing.
+func (l *Loop) keep() (told bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			told = false
+			log.Printf("automations: the holds could not be told again, for a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))
+		}
+	}()
 	if l.point("keep") != nil {
 		return false
 	}
@@ -440,15 +470,27 @@ func (l *Loop) words() error {
 	return nil
 }
 
-// takeUp takes the runs nobody holds.
+// takeUp takes the runs nobody holds, but none that is worked on here: with the
+// database away for a while its hold is old, and its call still under way. After
+// so many the turn goes on, and the next one comes at once.
 func (l *Loop) takeUp() error {
-	for l.stopped.Err() == nil {
+	mine := []string{}
+	l.mu.Lock()
+	for h := range l.runs {
+		mine = append(mine, h.ID)
+	}
+	l.mu.Unlock()
+	for n := 0; l.stopped.Err() == nil; n++ {
+		if n == mostTaken {
+			l.looked = time.Time{}
+			return nil
+		}
 		var run store.HeldRun
 		var ok bool
 		err := l.point("take up")
 		if err == nil {
 			err = l.db(func(ctx context.Context) (err error) {
-				run, ok, err = l.Store.TakeUp(ctx, l.by)
+				run, ok, err = l.Store.TakeUp(ctx, l.by, mine)
 				return err
 			})
 		}
@@ -529,8 +571,18 @@ type timed struct {
 // errAgain is a start that is looked at again within its minute.
 var errAgain = errors.New("the approval changed meanwhile")
 
+// approval is one that stands, as far as its schedules need it.
+type approval struct {
+	declared string
+	def      flow.Definition
+	starts   []timed
+	// waits: the log says that its automation waits for another.
+	waits bool
+}
+
 // times starts the runs whose time is in this minute. A minute that could not
-// be looked at whole is looked at again while it lasts.
+// be looked at whole is looked at again while it lasts, by another portal-api
+// where this one stops.
 func (l *Loop) times() error {
 	var approved []store.StandingVersion
 	var now time.Time
@@ -545,58 +597,111 @@ func (l *Loop) times() error {
 	if minute.Equal(l.minute) {
 		return nil
 	}
-	known, again := map[int64][]timed{}, false
+	standing, again := map[int64]bool{}, false
+	changed := sync.OnceValue(func() func(string, flow.Definition) []string {
+		ctx, cancel := context.WithTimeout(l.stopped, readingNow)
+		defer cancel()
+		return l.Changed(ctx)
+	})
 	for _, v := range approved {
-		starts, ok := l.known[v.Approval]
-		if !ok {
-			var err error
-			if starts, err = l.schedules(v); isAway(err) {
-				return err
-			} else if err != nil {
-				log.Printf("automations: the schedules of %s, version %d, can't be read: %v", v.Name, v.Number, err)
-			}
-		}
-		known[v.Approval] = starts
-		if v.Paused {
-			continue
-		}
-		for _, s := range starts {
-			at, ok := s.schedule.Meets(now, l.Zone)
-			if !ok {
-				continue
-			}
-			if err := l.start(v, s.start, at); isAway(err) {
-				return err
-			} else if errors.Is(err, errAgain) {
-				again = true
-			} else if err != nil {
-				log.Printf("automations: %s, version %d, could not be started by %s: %v", v.Name, v.Number, s.start, err)
-			}
+		standing[v.Approval] = true
+		if err := l.timesOf(v, now, changed); isAway(err) {
+			return err
+		} else if errors.Is(err, errAgain) {
+			again = true
+		} else if err != nil {
+			log.Printf("automations: %s, version %d, could not be started by its schedules: %v", v.Name, v.Number, err)
 		}
 	}
-	l.known = known
-	if !again {
+	for id := range l.known {
+		if !standing[id] {
+			delete(l.known, id)
+		}
+	}
+	if !again && l.stopped.Err() == nil {
 		l.minute = minute
 	}
 	return nil
 }
 
-// schedules are the starts of a version that come by a schedule.
-func (l *Loop) schedules(v store.StandingVersion) ([]timed, error) {
+// timesOf starts the runs of one automation. A fault in it holds up no other.
+func (l *Loop) timesOf(v store.StandingVersion, now time.Time, changed func() func(string, flow.Definition) []string) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = ownFault{fmt.Errorf("a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))}
+		}
+	}()
+	a := l.known[v.Approval]
+	if a == nil {
+		if a, err = l.schedules(v); isAway(err) || errors.Is(err, errAgain) {
+			return err
+		}
+		l.known[v.Approval] = a // without a start where they can't be read
+		if err != nil {
+			return err
+		}
+	}
+	if v.Paused {
+		return nil
+	}
+	looked := false
+	for _, s := range a.starts {
+		at, ok := s.schedule.Meets(now, l.Zone)
+		// One approved within a minute starts with the next, whenever the minute
+		// is looked at.
+		if !ok || !v.ApprovedAt.Before(at) {
+			continue
+		}
+		if !looked {
+			looked = true
+			if names := changed()(a.declared, a.def); len(names) > 0 {
+				if !a.waits {
+					log.Printf("automations: %s, version %d, waits for an approval and starts nothing: declared otherwise than when it was approved: %s",
+						v.Name, v.Number, strings.Join(names, ", "))
+				}
+				a.waits = true
+				return nil
+			}
+			a.waits = false
+		}
+		if l.stopped.Err() != nil {
+			return nil
+		}
+		if came := l.start(v, s.start, at); isAway(came) {
+			return came
+		} else if came != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", s.start, came))
+		}
+	}
+	return err
+}
+
+// schedules reads the starts of a version that come by a schedule. After an
+// error the approval has none.
+func (l *Loop) schedules(v store.StandingVersion) (*approval, error) {
 	var version store.AutomationVersion
+	a := &approval{}
 	if err := l.db(func(ctx context.Context) error {
-		return l.Store.ReadAutomations(ctx, func(tx *store.AutomationTx) (err error) {
+		return l.Store.ReadAutomations(ctx, func(tx *store.AutomationTx) error {
+			id, p, err := tx.StandingApproval(v.Name)
+			if err != nil {
+				return err
+			}
+			if id != v.Approval {
+				return ownFault{errAgain}
+			}
+			a.declared = p.Declared
 			version, err = tx.Version(v.Name, v.Number)
 			return err
 		})
 	}); err != nil {
-		return nil, err
+		return a, err
 	}
 	d, _, err := flow.Parse(version.Code)
 	if err != nil {
-		return nil, err
+		return a, err
 	}
-	out := []timed{}
+	starts := []timed{}
 	for id, start := range NewFlow(d, nil).starts {
 		if start["kind"] != "schedule" {
 			continue
@@ -604,12 +709,13 @@ func (l *Loop) schedules(v store.StandingVersion) ([]timed, error) {
 		cron, _ := start["cron"].(string)
 		s, err := ParseSchedule(cron)
 		if err != nil {
-			return nil, err
+			return a, err
 		}
-		out = append(out, timed{id, s})
+		starts = append(starts, timed{id, s})
 	}
-	slices.SortFunc(out, func(a, b timed) int { return strings.Compare(a.start, b.start) })
-	return out, nil
+	slices.SortFunc(starts, func(a, b timed) int { return strings.Compare(a.start, b.start) })
+	a.def, a.starts = d, starts
+	return a, nil
 }
 
 // start makes the run of a schedule's time, in one change with the time's row:

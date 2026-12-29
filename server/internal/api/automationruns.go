@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -25,9 +26,13 @@ func (a *API) RunRuns(ctx context.Context) {
 	case a.cfg.AutomationsEnabled:
 		a.newRunner().Run(ctx)
 	default:
-		a.endRuns(ctx, time.Minute, 5*time.Second)
+		a.endRuns(ctx, endEvery, endAgain)
 	}
 }
+
+// How often the runs that go on are ended while the runner is off, and how soon
+// again where that failed. Variables, so that a test is short.
+var endEvery, endAgain = time.Minute, 5 * time.Second
 
 // endRuns ends the runs that go on, each time in one statement: every so often,
 // and again sooner where it failed.
@@ -35,7 +40,7 @@ func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
 	for {
 		wait := every
 		use, cancel := context.WithTimeout(ctx, 30*time.Second)
-		n, err := runner.EndAll(use, a.autos, "switched-off")
+		_, err := runner.EndAll(use, a.autos, "switched-off")
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -43,8 +48,6 @@ func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
 		case err != nil:
 			log.Printf("automations: switched off, and the runs that go on could not be ended, again in %s: %v", again, err)
 			wait = again
-		case n > 0:
-			log.Printf("automations: %d runs ended: switched-off", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -59,7 +62,20 @@ func (a *API) newRunner() *runner.Loop {
 	if !ok {
 		log.Printf("automations: PORTAL_TIME_ZONE %q is no zone of the time zone database: the schedules go by UTC", a.cfg.TimeZone)
 	}
-	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a}, Gate: a.runGate, Zone: zone, Settings: settingsOf})
+	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a}, Gate: a.runGate, Zone: zone, Settings: settingsOf,
+		Changed: a.changedNow})
+}
+
+// changedNow reads the installation, and answers what says of an approval which
+// of its commands are declared otherwise now, as the check of a call says it.
+func (a *API) changedNow(ctx context.Context) func(declared string, d flow.Definition) []string {
+	world := a.callWorld(ctx)
+	return func(declared string, d flow.Definition) (names []string) {
+		for _, c := range world.changedCommands(declared, d) {
+			names = append(names, c.Command)
+		}
+		return names
+	}
 }
 
 // settingsOf are the parameters' values of a definition, by their names.
@@ -81,8 +97,8 @@ func runOfCall(c runner.Calling) automationRun {
 	return automationRun{Automation: c.Automation, Version: c.Version, Approval: c.Approval, Run: c.Run, Step: c.Step, Call: c.Call, Hold: c.Hold}
 }
 
-// may is portal-api's check, and the runner's own beside it: the run is still
-// held under the number the call names, and nothing ended it.
+// may is portal-api's check, which sees a pause, and the runner's own beside it:
+// the run is still held under the number the call names, and nothing ended it.
 func (s runnerServices) may(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
 	var end callEnd
 	if err := s.a.runGate.Do(ctx, func(ctx context.Context) error {
@@ -90,12 +106,9 @@ func (s runnerServices) may(ctx context.Context, run automationRun, world automa
 		if err != nil {
 			return err
 		}
-		switch w, held := words[run.Run]; {
-		case !held || w.Over != "":
+		if w, held := words[run.Run]; !held || w.Over != "" {
 			end = callBlocked{"stopped"}
-		case w.Paused:
-			end = callBlocked{"paused"}
-		default:
+		} else {
 			end = s.a.automationMayCall(ctx, run, world, command)
 		}
 		return nil
@@ -220,7 +233,7 @@ func (s runnerServices) Limit(ctx context.Context, c runner.Calling) (time.Durat
 
 // Look makes the wait's read once, with a pass of its own, and judges it as zae
 // does: failed is asked only where until holds.
-func (s runnerServices) Look(ctx context.Context, c runner.Calling, with, answer string) (o runner.Outcome, more bool) {
+func (s runnerServices) Look(ctx context.Context, c runner.Calling, with string, answered runner.AnsweredAt) (o runner.Outcome, more bool) {
 	run := runOfCall(c)
 	world, command, wait, end := s.waitOf(ctx, run, c.Command)
 	if end != nil {
@@ -238,25 +251,31 @@ func (s runnerServices) Look(ctx context.Context, c runner.Calling, with, answer
 	if end != nil {
 		return outcomeOf(run, end, true), false
 	}
-	is, err := decodedJSON(read)
-	if err != nil {
+	if !json.Valid(read) {
 		return runner.Outcome{Kind: runner.NoAnswer}, false
 	}
-	called, _ := decodedJSON([]byte(answer))
-	o = runner.Outcome{Kind: runner.Answered, Answer: string(withoutSecrets(read, command.Command.Auto.Secrets))}
+	holds := func(w planStop) bool {
+		filled, err := ofAnswer(w, answered)
+		if err != nil {
+			return false // the runner knows, and reads again
+		}
+		return filled.holds(read, values)
+	}
+	o = runner.Outcome{Kind: runner.Answered}
 	switch {
-	case wait.Until != nil && !ofAnswer(*wait.Until, called).holds(is, values):
-		return o, true
-	case wait.Failed != nil && (wait.Failed.Set != nil || len(wait.Failed.Is) > 0 || len(wait.Failed.Not) > 0) &&
-		ofAnswer(*wait.Failed, called).holds(is, values):
+	case wait.Until != nil && !holds(*wait.Until):
+		more = true
+	case wait.Failed != nil && (wait.Failed.Set != nil || len(wait.Failed.Is) > 0 || len(wait.Failed.Not) > 0) && holds(*wait.Failed):
 		o.Kind = runner.Refused
 	}
-	return o, false
+	o.Answer = string(withoutSecrets(read, command.Command.Auto.Secrets))
+	return o, more
 }
 
 // ofAnswer puts the values of the call's own answer into a condition: a value
 // "{answer.<path>}" stands for what the answer holds there.
-func ofAnswer(w planStop, answer any) planStop {
+func ofAnswer(w planStop, answered runner.AnsweredAt) (planStop, error) {
+	var failed error
 	put := func(raw json.RawMessage) json.RawMessage {
 		if len(raw) == 0 {
 			return raw
@@ -272,11 +291,13 @@ func ofAnswer(w planStop, answer any) planStop {
 		for i, e := range list {
 			text, _ := e.(string)
 			if path, ok := strings.CutPrefix(text, "{answer."); ok && strings.HasSuffix(path, "}") {
-				list[i] = atPath(answer, strings.TrimSuffix(path, "}"))
+				is, err := answered(strings.TrimSuffix(path, "}"))
+				failed = errors.Join(failed, err)
+				list[i], _ = decodedJSON(is)
 			}
 		}
 		return jsonValue(list)
 	}
 	w.Is, w.Not = put(w.Is), put(w.Not)
-	return w
+	return w, failed
 }

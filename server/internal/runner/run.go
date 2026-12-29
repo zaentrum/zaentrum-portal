@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -145,9 +146,20 @@ func (r *Run) Write(ctx context.Context, st *store.Store, hold store.HeldRun, en
 	})
 }
 
-// EndAll ends every run that has not ended, as stopped.
+// mostNamed is how many runs that ended at once are named in the process's log.
+const mostNamed = 20
+
+// EndAll ends every run that has not ended, as stopped, and answers how many.
 func EndAll(ctx context.Context, st *store.Store, reason string) (int64, error) {
-	return st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry)
+	runs, err := st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry)
+	for i, r := range runs {
+		if i == mostNamed {
+			log.Printf("automations: %d runs ended in all: stopped, %s", len(runs), reason)
+			break
+		}
+		ended(r.ID, r.Automation, "stopped", reason)
+	}
+	return int64(len(runs)), err
 }
 
 // Texts reads the run's long texts.

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -68,6 +69,8 @@ type HeldRun struct {
 	ID     string
 	Hold   int64
 	Faults int // how often the runner failed on it since its last entry
+	// Automation is the run's, for the log lines.
+	Automation string
 }
 
 // StandingApproval is the approval that holds, as Approval has it, with its id;
@@ -86,10 +89,11 @@ func (t *AutomationTx) StandingApproval(name string) (int64, AutomationApproval,
 
 // StandingVersion is an automation whose version is approved.
 type StandingVersion struct {
-	Name     string
-	Number   int
-	Approval int64
-	Paused   bool
+	Name       string
+	Number     int
+	Approval   int64
+	ApprovedAt time.Time
+	Paused     bool
 }
 
 // StandingVersions are the automations that are there and approved, by name, each
@@ -99,7 +103,7 @@ func (s *Store) StandingVersions(ctx context.Context) (all []StandingVersion, at
 		return nil, at, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (a.name) a.name, p.number, p.id, EXISTS (SELECT 1 FROM automation_pauses z WHERE z.name = a.name)
+		SELECT DISTINCT ON (a.name) a.name, p.number, p.id, p.approved_at, EXISTS (SELECT 1 FROM automation_pauses z WHERE z.name = a.name)
 		FROM automations a JOIN automation_approvals p ON p.name = a.name AND p.withdrawn_at IS NULL
 		WHERE a.removed_at IS NULL ORDER BY a.name, p.id DESC`)
 	if err != nil {
@@ -182,7 +186,7 @@ func addEntries(ctx context.Context, tx pgx.Tx, run HeldRun, entries []RunEntry,
 // Where it fails, whether it was written may not be known: the log is read again
 // before anything else is done.
 func (s *Store) WriteRun(ctx context.Context, run HeldRun, fn func(at time.Time, last int) ([]RunEntry, RunRow, error)) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	return s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
 		var at time.Time
 		var last int
 		err := tx.QueryRow(ctx, `UPDATE automation_runs SET held_at = clock_timestamp()
@@ -222,7 +226,7 @@ const placeLock int64 = 0x7a61656e706c6163 // "zaenplac"
 // where there is none to give. The place is an entry of the run's log.
 func (s *Store) TakePlace(ctx context.Context, by string, held []HeldRun) (run HeldRun, entry RunEntry, ok bool, err error) {
 	ids, holds := heldLists(held)
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err = s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, placeLock); err != nil {
 			return err
 		}
@@ -248,8 +252,8 @@ func (s *Store) TakePlace(ctx context.Context, by string, held []HeldRun) (run H
 				last_entry = r.last_entry + 1, state = 'running', waits_for = '', until = NULL, asked_at = NULL,
 				begun = true, place = true, faults = 0
 			FROM taken WHERE r.id = taken.id AND r.hold = taken.hold AND r.ended_at IS NULL AND r.waits_for = 'place'
-			RETURNING r.id, r.hold, r.last_entry, r.held_at`, by, Places, ids, holds).
-			Scan(&run.ID, &run.Hold, &entry.Number, &entry.At)
+			RETURNING r.id, r.hold, r.automation, r.last_entry, r.held_at`, by, Places, ids, holds).
+			Scan(&run.ID, &run.Hold, &run.Automation, &entry.Number, &entry.At)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -273,15 +277,20 @@ func heldLists(held []HeldRun) (ids []string, holds []int64) {
 }
 
 // TakeUp takes a run that has begun and that nobody holds, with the next number;
-// and one that hasn't begun but is over, so that somebody ends it. ok is false
-// where there is none.
-func (s *Store) TakeUp(ctx context.Context, by string) (run HeldRun, ok bool, err error) {
+// and one that hasn't begun but is over, so that somebody ends it. It passes over
+// mine, the ids of the runs by still works on, though its holds are old: a call
+// of theirs may be under way. ok is false where there is none.
+func (s *Store) TakeUp(ctx context.Context, by string, mine []string) (run HeldRun, ok bool, err error) {
+	if mine == nil {
+		mine = []string{} // nothing is among NULL, and nothing beside it
+	}
 	err = s.pool.QueryRow(ctx, `
 		UPDATE automation_runs SET hold = hold + 1, held_by = $1, held_at = clock_timestamp()
 		WHERE id = (SELECT r.id FROM automation_runs r
 			WHERE r.ended_at IS NULL AND (r.held_at IS NULL OR r.held_at < clock_timestamp() - `+heldFor+`) AND (r.begun OR `+overRuns+` <> '')
+				AND r.id <> ALL ($2::text[])
 			ORDER BY r.number LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, hold, faults`, by).Scan(&run.ID, &run.Hold, &run.Faults)
+		RETURNING id, hold, faults, automation`, by, mine).Scan(&run.ID, &run.Hold, &run.Faults, &run.Automation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return run, false, nil
 	}
@@ -369,19 +378,25 @@ func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
 }
 
 // EndRuns ends every run that has not ended, in one statement: entry is the
-// JSON of the end each log gets. Whoever holds one writes nothing any more.
-func (s *Store) EndRuns(ctx context.Context, reason, entry string) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
+// JSON of the end each log gets. Whoever holds one writes nothing any more. It
+// answers the runs it ended.
+func (s *Store) EndRuns(ctx context.Context, reason, entry string) ([]HeldRun, error) {
+	rows, err := s.pool.Query(ctx, `
 		WITH open AS (
 			SELECT id FROM automation_runs WHERE ended_at IS NULL ORDER BY id FOR NO KEY UPDATE
 		), ending AS (
 			UPDATE automation_runs r SET hold = hold + 1, last_entry = last_entry + 1, state = 'stopped', reason = $1, waits_for = '',
 				until = NULL, place = false, asked_at = NULL, ended_at = clock_timestamp()
-			FROM open WHERE r.id = open.id RETURNING r.id, last_entry, ended_at, hold
+			FROM open WHERE r.id = open.id RETURNING r.id, r.number, last_entry, ended_at, hold, faults, automation
+		), logged AS (
+			INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
+			SELECT id, last_entry, ended_at, 'end', hold, $2 FROM ending
 		)
-		INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
-		SELECT id, last_entry, ended_at, 'end', hold, $2 FROM ending`, reason, entry)
-	return tag.RowsAffected(), err
+		SELECT id, hold, faults, automation FROM ending ORDER BY number`, reason, entry)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[HeldRun])
 }
 
 const runCols = `id, automation, version, approval, start, started_by, began_at, state, reason, waits_for, until, step, progress,
@@ -418,10 +433,17 @@ func (s *Store) RunLog(ctx context.Context, id string, fn func(RunEntry) error) 
 
 // RunText is one long text of a run's log.
 func (s *Store) RunText(ctx context.Context, id string, number int, part string) (string, error) {
-	var body string
-	err := s.pool.QueryRow(ctx, `SELECT body FROM automation_run_texts WHERE run = $1 AND number = $2 AND part = $3`, id, number, part).Scan(&body)
+	body, _, err := s.RunTextUpTo(ctx, id, number, part, math.MaxInt64)
+	return body, err
+}
+
+// RunTextUpTo is that text where it has no more than most bytes; all is false
+// where it has, and then it is not read.
+func (s *Store) RunTextUpTo(ctx context.Context, id string, number int, part string, most int64) (body string, all bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT CASE WHEN size <= $4 THEN body ELSE '' END, size <= $4 FROM automation_run_texts
+		WHERE run = $1 AND number = $2 AND part = $3`, id, number, part, most).Scan(&body, &all)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return body, err
+	return body, all, err
 }

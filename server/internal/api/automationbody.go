@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
 // The one request a call of a declared command is, filled from the declaration
@@ -305,8 +307,17 @@ func decodedJSON(raw []byte) (any, error) {
 	return v, nil
 }
 
-// atPath is what stands at a dotted path of a value, nil where nothing does.
+// atPath is what stands at a dotted path of a value, nil where nothing does. Of
+// an answer as it was read, a json.RawMessage, no more than that is decoded.
 func atPath(v any, path string) any {
+	if raw, ok := v.(json.RawMessage); ok {
+		var names []string
+		if path != "" {
+			names = strings.Split(path, ".")
+		}
+		at, _ := decodedJSON(runner.At(raw, names))
+		return at
+	}
 	if path == "" {
 		return v
 	}
@@ -631,30 +642,50 @@ func withoutSecrets(answer json.RawMessage, secrets []string) json.RawMessage {
 	if len(secrets) == 0 {
 		return answer
 	}
-	v, err := decodedJSON(answer)
-	if err != nil {
+	if !json.Valid(answer) || slices.Contains(secrets, "") {
 		return json.RawMessage("null")
 	}
-	var drop func(v any, path []string)
-	drop = func(v any, path []string) {
-		switch x := v.(type) {
-		case []any:
-			for _, e := range x {
-				drop(e, path)
-			}
-		case map[string]any:
-			if len(path) == 1 {
-				delete(x, path[0])
-			} else {
-				drop(x[path[0]], path[1:])
-			}
-		}
-	}
+	paths := [][]string{}
 	for _, s := range secrets {
-		if s == "" {
-			return json.RawMessage("null")
-		}
-		drop(v, strings.Split(s, "."))
+		paths = append(paths, strings.Split(s, "."))
 	}
-	return encodedBody(v)
+	return appendWithout(make([]byte, 0, len(answer)), answer, paths)
+}
+
+// appendWithout writes a JSON value without what stands at the paths.
+func appendWithout(out, value []byte, paths [][]string) []byte {
+	value = bytes.TrimSpace(value)
+	if len(paths) == 0 || value[0] != '{' && value[0] != '[' {
+		return append(out, value...)
+	}
+	first := true
+	next := func() {
+		if !first {
+			out = append(out, ',')
+		}
+		first = false
+	}
+	out = append(out, value[0])
+	runner.Parts(value, func(name, part []byte) {
+		if name == nil {
+			next()
+			out = appendWithout(out, part, paths)
+			return
+		}
+		var under [][]string
+		is := runner.Name(name)
+		for _, path := range paths {
+			switch {
+			case path[0] != is:
+			case len(path) == 1:
+				return
+			default:
+				under = append(under, path[1:])
+			}
+		}
+		next()
+		out = append(append(out, name...), ':')
+		out = appendWithout(out, part, under)
+	})
+	return append(out, value[len(value)-1])
 }

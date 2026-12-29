@@ -107,6 +107,7 @@ type Current struct {
 	// was done. Request is its entry.
 	Open    bool
 	Request int
+	Wait    time.Duration // for the end of what it begins
 	// Lost: a try of it was sent and nobody knows its answer, whatever comes of
 	// the tries after it.
 	Lost bool
@@ -191,6 +192,14 @@ func (r *Run) Apply(e Entry) error {
 	case kindCall:
 		c.Call, c.Open, c.Flying, c.Request = e.Call, true, true, e.Number
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
+		c.Wait = MostFollow
+		if e.Wait != "" {
+			d, err := time.ParseDuration(e.Wait)
+			if err != nil {
+				return fmt.Errorf("run %s: entry %d waits for %q", r.ID, e.Number, e.Wait)
+			}
+			c.Wait = d
+		}
 	case kindAgain:
 		c.Flying, c.before, c.Sent = true, c.Sent, e.At
 		if c.First.IsZero() {

@@ -222,8 +222,12 @@ func (a *API) publishAutomation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		approved, err := a.approvedAt(tx)
+		if err != nil {
+			return err
+		}
 		if err := tx.Approve(store.AutomationApproval{Name: name, Number: number, Declared: declared, DeclaredHash: declaredHash,
-			By: by, At: now}); err != nil {
+			By: by, At: approved}); err != nil {
 			return err
 		}
 		if err := tx.DropDraft(name, by, now); err != nil {
@@ -245,6 +249,15 @@ func (a *API) publishAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.answerAutomation(w, r, name, http.StatusOK)
+}
+
+// approvedAt is the time of an approval, by the database's clock: the runner
+// holds a schedule's minute to it, whichever portal-api took the approval.
+func (a *API) approvedAt(tx *store.AutomationTx) (time.Time, error) {
+	if a.now != nil {
+		return a.now(), nil
+	}
+	return tx.Now()
 }
 
 // approveAutomation approves a version that waits for an approval: the newest,
@@ -306,8 +319,12 @@ func (a *API) approveAutomation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		approved, err := a.approvedAt(tx)
+		if err != nil {
+			return err
+		}
 		if err := tx.Approve(store.AutomationApproval{Name: name, Number: v.Number, Declared: declared, DeclaredHash: declaredHash,
-			By: callerName(r), At: a.clock()}); err != nil {
+			By: callerName(r), At: approved}); err != nil {
 			return err
 		}
 		return pruneParameters(tx, row, d)

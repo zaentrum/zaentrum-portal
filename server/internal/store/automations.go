@@ -77,9 +77,26 @@ type AutomationTx struct {
 	lock bool
 }
 
+// automationIdle is how long a transaction on the automations and their runs may
+// stand without a statement. A portal-api that loses its power says no more, and
+// its locks would stay for as long as the network takes to notice.
+const automationIdle = "10s"
+
+// automationTx runs fn in a transaction of that isolation level. Every one on
+// these tables is begun here.
+func (s *Store) automationTx(ctx context.Context, level string, fn func(pgx.Tx) error) error {
+	begin := "BEGIN ISOLATION LEVEL " + level + "; SET LOCAL idle_in_transaction_session_timeout = '" + automationIdle + "'"
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{BeginQuery: begin}, fn)
+}
+
+const (
+	onePicture = "REPEATABLE READ READ ONLY"
+	aChange    = "READ COMMITTED"
+)
+
 // ReadAutomations runs fn on one picture of the tables.
 func (s *Store) ReadAutomations(ctx context.Context, fn func(*AutomationTx) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	return s.automationTx(ctx, onePicture, func(tx pgx.Tx) error {
 		return fn(&AutomationTx{tx: tx, ctx: ctx})
 	})
 }
@@ -87,7 +104,7 @@ func (s *Store) ReadAutomations(ctx context.Context, fn func(*AutomationTx) erro
 // ChangeAutomations runs fn in one transaction: what it reads of an automation
 // with Get is locked until it ends, so two changes of one take turns.
 func (s *Store) ChangeAutomations(ctx context.Context, fn func(*AutomationTx) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	return s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
 		return fn(&AutomationTx{tx: tx, ctx: ctx, lock: true})
 	})
 }

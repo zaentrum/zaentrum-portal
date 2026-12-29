@@ -246,11 +246,11 @@ func TestRandomRunsInTheDatabase(t *testing.T) {
 func TestHolds(t *testing.T) {
 	st, ctx := runnerStore(t), context.Background()
 	id := begin(t, st, approved(t, st, "own.a", flowText(oneAction)))
-	if _, ok, err := st.TakeUp(ctx, "two"); ok || err != nil {
+	if _, ok, err := st.TakeUp(ctx, "two", nil); ok || err != nil {
 		t.Fatalf("a run that waits for its first place is taken up: %v", err)
 	}
 	first, _ := place(t, st, "one")
-	if _, ok, _ := st.TakeUp(ctx, "two"); ok {
+	if _, ok, _ := st.TakeUp(ctx, "two", nil); ok {
 		t.Fatal("a run that is held is taken up")
 	}
 	kept, err := st.KeepRuns(ctx, []store.HeldRun{first, {ID: "none", Hold: 1}})
@@ -259,11 +259,11 @@ func TestHolds(t *testing.T) {
 	}
 	run := held(t, st, id)
 	exec(t, st, `UPDATE automation_runs SET held_at = clock_timestamp() - interval '59 seconds'`)
-	if _, ok, _ := st.TakeUp(ctx, "two"); ok {
+	if _, ok, _ := st.TakeUp(ctx, "two", nil); ok {
 		t.Fatal("taken up after 59 seconds")
 	}
 	exec(t, st, `UPDATE automation_runs SET held_at = clock_timestamp() - interval '61 seconds'`)
-	second, ok, err := st.TakeUp(ctx, "two")
+	second, ok, err := st.TakeUp(ctx, "two", nil)
 	if err != nil || !ok || second.ID != id || second.Hold != first.Hold+1 {
 		t.Fatalf("%+v %v %v", second, ok, err)
 	}
@@ -281,7 +281,7 @@ func TestHolds(t *testing.T) {
 	if words, _, _ := st.RunWords(ctx, []store.HeldRun{first}); len(words) != 0 {
 		t.Error("the older hold is told of the run")
 	}
-	if _, ok, _ := st.TakeUp(ctx, "three"); ok {
+	if _, ok, _ := st.TakeUp(ctx, "three", nil); ok {
 		t.Error("the older hold let the run go")
 	}
 	if got := held(t, st, id).State.Last; got != 2 {
@@ -293,7 +293,7 @@ func TestHolds(t *testing.T) {
 		if err := st.LetRunsGo(ctx, []store.HeldRun{second}, true); err != nil {
 			t.Fatal(err)
 		}
-		if second, ok, _ = st.TakeUp(ctx, "two"); !ok || second.Faults != want {
+		if second, ok, _ = st.TakeUp(ctx, "two", nil); !ok || second.Faults != want {
 			t.Fatalf("%+v %v, want %d faults", second, ok, want)
 		}
 	}
@@ -304,7 +304,7 @@ func TestHolds(t *testing.T) {
 	if err := st.LetRunsGo(ctx, []store.HeldRun{second}, false); err != nil {
 		t.Fatal(err)
 	}
-	if second, _, _ = st.TakeUp(ctx, "two"); second.Faults != 0 {
+	if second, _, _ = st.TakeUp(ctx, "two", nil); second.Faults != 0 {
 		t.Errorf("%d faults after an entry", second.Faults)
 	}
 
@@ -714,13 +714,13 @@ func TestWhyARunIsOver(t *testing.T) {
 	}
 	// One that has not begun is taken up only to end it.
 	id := begin(t, st, approved(t, st, "own.waits", flowText(oneAction)))
-	if _, ok, _ := st.TakeUp(ctx, "one"); ok {
+	if _, ok, _ := st.TakeUp(ctx, "one", nil); ok {
 		t.Error("taken up without a reason")
 	}
 	if _, err := st.StopRun(ctx, id, "second"); err != nil {
 		t.Fatal(err)
 	}
-	if run, ok, _ := st.TakeUp(ctx, "one"); !ok || run.ID != id || word(run).Over != "by-admin" {
+	if run, ok, _ := st.TakeUp(ctx, "one", nil); !ok || run.ID != id || word(run).Over != "by-admin" {
 		t.Errorf("%+v %v", run, ok)
 	}
 }
@@ -788,7 +788,7 @@ func TestTenThousandWait(t *testing.T) {
 		FROM automation_runs, generate_series(1, 100000) n WHERE id = 'x1'`)
 	exec(t, st, `ANALYZE automation_runs`)
 	began = time.Now()
-	if run, ok, err := st.TakeUp(context.Background(), "one"); ok || err != nil {
+	if run, ok, err := st.TakeUp(context.Background(), "one", nil); ok || err != nil {
 		t.Errorf("%+v is taken up, %v", run, err)
 	}
 	t.Logf("nothing to take up, beside 100,000 that ended, in %s", time.Since(began))

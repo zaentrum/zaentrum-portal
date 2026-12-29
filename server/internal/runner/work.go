@@ -2,10 +2,12 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -62,6 +64,8 @@ func (l *Loop) workOn(h *holding) {
 // false where it ended or is another's.
 func (l *Loop) carry(h *holding) (waits bool, err error) {
 	h.due = time.Time{}
+	l.short(h)
+	defer func() { h.turn.done() }()
 	if h.Faults >= mostFaults {
 		return false, l.giveUp(h)
 	}
@@ -71,6 +75,8 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		}
 	}
 	for l.stopped.Err() == nil {
+		// What was done last is written, and nothing long of it is held.
+		l.short(h)
 		// Before each step and each call: may it go on?
 		if err := l.point("look"); err != nil {
 			return false, sorted(err)
@@ -102,12 +108,12 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			}
 			continue
 		}
-		a, err := h.run.Next(now, l.texts(h.run))
+		a, err := h.run.Next(now, l.texts(h))
 		if err != nil {
 			return false, err
 		}
 		if a.Do != Follow {
-			h.following, h.with, h.answer, h.lastRead = false, "", "", ""
+			h.with, h.answered = "", nil
 		}
 		switch a.Do {
 		case Nothing:
@@ -144,10 +150,29 @@ func (l *Loop) open(id string) (r *Run, err error) {
 	return r, err
 }
 
-func (l *Loop) texts(r *Run) Load {
+// short gives the run's turn at what is long back: it holds nothing long now.
+func (l *Loop) short(h *holding) {
+	if h.turn != nil {
+		h.turn.done()
+	}
+	h.turn = newTurn(l.long)
+}
+
+// texts loads the run's texts, a long one in the run's turn.
+func (l *Loop) texts(h *holding) Load {
 	return func(entry int, part string) (text string, err error) {
+		all := false
+		if err = l.db(func(ctx context.Context) (err error) {
+			text, all, err = l.Store.RunTextUpTo(ctx, h.ID, entry, part, Long)
+			return err
+		}); err != nil || all {
+			return text, err
+		}
+		if err := TakeTurn(h.turn.in(l.calls)); err != nil {
+			return "", away{err}
+		}
 		err = l.db(func(ctx context.Context) (err error) {
-			text, err = l.Store.RunText(ctx, r.ID, entry, part)
+			text, err = l.Store.RunText(ctx, h.ID, entry, part)
 			return err
 		})
 		return text, err
@@ -167,12 +192,12 @@ func (l *Loop) write(h *holding, entries ...Entry) error {
 		return err
 	}
 	if s := &h.run.State; s.Ended != "" {
-		l.ended(h.ID, h.run.Automation, s.Ended, s.Reason)
+		ended(h.ID, h.Automation, s.Ended, s.Reason)
 	}
 	return nil
 }
 
-func (l *Loop) ended(id, automation, state, reason string) {
+func ended(id, automation, state, reason string) {
 	if reason != "" {
 		state += ", " + reason
 	}
@@ -197,7 +222,7 @@ func (l *Loop) giveUp(h *holding) error {
 		})
 	})
 	if err == nil {
-		l.ended(h.ID, "an automation", "failed", runnerStopped)
+		ended(h.ID, h.Automation, "failed", runnerStopped)
 	}
 	return err
 }
@@ -210,16 +235,39 @@ func (h *holding) calling(a Action) Calling {
 
 // until is the time a call has: to the end of the step's limit, and for as long
 // as the process lasts.
-func (l *Loop) until(late time.Time) (context.Context, context.CancelFunc) {
+func (l *Loop) until(h *holding, late time.Time) (context.Context, context.CancelFunc) {
+	ctx := h.turn.in(l.calls)
 	if late.IsZero() {
-		return context.WithCancel(l.calls)
+		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(l.calls, late.Sub(l.now()))
+	return Within(ctx, late.Sub(l.now()))
 }
 
 // call makes a new call: prepared, written, sent, and what came back written.
 func (l *Loop) call(h *holding, a Action) (waits bool, err error) {
-	ctx, cancel := l.until(a.Late)
+	p, wait, waits, err := l.prepare(h, a)
+	if p == nil || err != nil {
+		return waits, err
+	}
+	e, fits := h.run.Ready(p.Key, p.Plan, p.Request)
+	if fits && a.UntilDone {
+		e.Wait = wait.String()
+	}
+	if err := l.write(h, e); err != nil || !fits {
+		return false, err
+	}
+	request := p.Request
+	if p, e = nil, (Entry{}); len(request) <= Long && len(a.With) <= Long {
+		// A long plan is written, and no other run waits for this one's call.
+		l.short(h)
+	}
+	return l.send(h, a, request)
+}
+
+// prepare makes a call ready, and is nil where there is none to send: what came
+// of it is written then.
+func (l *Loop) prepare(h *holding, a Action) (_ *Prepared, wait time.Duration, waits bool, err error) {
+	ctx, cancel := l.until(h, a.Late)
 	defer cancel()
 	c, asked := h.calling(a), l.now()
 	var p Prepared
@@ -227,26 +275,23 @@ func (l *Loop) call(h *holding, a Action) (waits bool, err error) {
 	ok := true
 	if a.UntilDone {
 		// One that can't be waited for is not called.
-		_, o, ok = l.Services.Limit(ctx, c)
+		wait, o, ok = l.Services.Limit(ctx, c)
 	}
 	if ok {
 		p, o, ok = l.Services.Prepare(ctx, c, a.With)
 	}
 	if err := l.point("prepared"); err != nil {
-		return false, sorted(err)
+		return nil, 0, false, sorted(err)
 	}
 	if !ok {
 		o.Plan, o.Sent = true, asked
-		return l.came(h, o)
+		waits, err = l.came(h, o)
+		return nil, 0, waits, err
 	}
 	if l.stopped.Err() != nil {
-		return true, nil
+		return nil, 0, true, nil
 	}
-	e, fits := h.run.Ready(p.Key, p.Plan, p.Request)
-	if err := l.write(h, e); err != nil || !fits {
-		return false, err
-	}
-	return l.send(h, a, p.Request)
+	return &p, wait, false, nil
 }
 
 // send sends a request that is in the log.
@@ -254,7 +299,7 @@ func (l *Loop) send(h *holding, a Action, request string) (waits bool, err error
 	if err := l.point("send"); err != nil {
 		return false, sorted(err)
 	}
-	ctx, cancel := l.until(a.Late)
+	ctx, cancel := l.until(h, a.Late)
 	defer cancel()
 	o := l.Services.Send(ctx, h.calling(a), request)
 	if err := l.point("sent"); err != nil {
@@ -266,7 +311,7 @@ func (l *Loop) send(h *holding, a Action, request string) (waits bool, err error
 // came writes what came of a plan or a call.
 func (l *Loop) came(h *holding, o Outcome) (waits bool, err error) {
 	now := l.now()
-	entries, err := h.run.Came(o, now, l.texts(h.run))
+	entries, err := h.run.Came(o, now, l.texts(h))
 	if err == nil && len(entries) > 0 {
 		err = l.write(h, entries...)
 	}
@@ -282,70 +327,84 @@ func (l *Loop) came(h *holding, o Outcome) (waits bool, err error) {
 // follow waits for the end of what the step's call began: a read every few
 // seconds, for which the run keeps no place.
 func (l *Loop) follow(h *holding, a Action, now time.Time) (waits bool, err error) {
-	c := h.calling(a)
+	s := &h.run.State
 	if !a.Begun {
-		ctx, cancel := l.until(a.Late)
-		defer cancel()
-		limit, o, ok := l.Services.Limit(ctx, c)
-		switch {
-		case ok:
-		case o.Kind == Never:
-			entries, err := h.run.Followed(o, l.texts(h.run))
-			if err != nil {
-				return false, err
-			}
-			return false, l.write(h, entries...)
-		default:
-			limit = MostFollow // it can't be read now, and is read by and by
-		}
-		return false, l.write(h, h.run.Following(limit, l.now()))
+		return false, l.write(h, h.run.Following(s.Cur.Wait, l.now()))
 	}
-	if !h.following {
-		s := &h.run.State
-		load := l.texts(h.run)
-		h.with = "{}"
-		if with, _ := h.run.Flow.steps[s.Cur.Step]["with"].(flow.M); len(with) > 0 {
-			if h.with, err = load(s.Cur.Entry, partGiven); err != nil {
+	again := func() {
+		if h.due = now.Add(l.pace.read); now.Before(a.Until) && a.Until.Before(h.due) {
+			h.due = a.Until
+		}
+	}
+	load, with := l.texts(h), h.with
+	if with == "" {
+		with = "{}"
+		if x, _ := h.run.Flow.steps[s.Cur.Step]["with"].(flow.M); len(x) > 0 {
+			if with, err = load(s.Cur.Entry, partGiven); err != nil {
 				return false, err
 			}
 		}
-		if h.answer, err = load(s.Answers[s.Cur.Step], partAnswer); err != nil {
-			return false, err
+		if len(with) <= Long {
+			h.with = with
 		}
-		h.following = true
 	}
 	select {
 	case l.looks <- struct{}{}:
-	case <-l.stopped.Done():
+	default:
+		// The run waits for no place among the reads: a stop, a pause and its
+		// limit are seen all the same.
+		again()
 		return true, nil
 	}
+	var text string
+	var lost error
 	o, more := func() (Outcome, bool) {
 		defer func() { <-l.looks }()
-		end := time.Time{}
+		most := l.pace.one
 		if now.Before(a.Until) {
-			end = a.Until
+			most = min(most, a.Until.Sub(now))
 		}
-		ctx, cancel := l.until(end)
+		ctx, cancel := Within(h.turn.in(l.calls), most)
 		defer cancel()
-		return l.Services.Look(ctx, c, h.with, h.answer)
+		return l.Services.Look(ctx, h.calling(a), with, func(path string) (json.RawMessage, error) {
+			if is, ok := h.answered[path]; ok {
+				return is, nil
+			}
+			if text == "" {
+				if text, lost = load(s.Answers[s.Cur.Step], partAnswer); lost != nil {
+					return nil, lost
+				}
+			}
+			var names []string
+			if path != "" {
+				names = strings.Split(path, ".")
+			}
+			is := pick(text, names)
+			if len(is) > Long {
+				is = nil // nothing waits for a value that long
+			}
+			if h.answered == nil {
+				h.answered = map[string]json.RawMessage{}
+			}
+			h.answered[path] = is
+			return is, nil
+		})
 	}()
-	if o.Answer != "" {
-		h.lastRead = o.Answer
+	if lost != nil {
+		return false, lost
 	}
 	if more || o.Kind == NoAnswer || o.Kind == Silent || o.Kind == Held {
 		if l.stopped.Err() != nil {
 			return true, nil
 		}
 		if now = l.now(); now.Before(a.Until) {
-			h.due = now.Add(l.pace.read)
-			if a.Until.Before(h.due) {
-				h.due = a.Until
-			}
+			again()
 			return true, nil
 		}
-		o = Outcome{Kind: NoAnswer, Answer: h.lastRead}
+		// Late: what this read brought is the last there is.
+		o = Outcome{Kind: NoAnswer, Answer: o.Answer}
 	}
-	entries, err := h.run.Followed(o, l.texts(h.run))
+	entries, err := h.run.Followed(o, load)
 	if err != nil {
 		return false, err
 	}

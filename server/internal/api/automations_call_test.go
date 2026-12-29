@@ -546,7 +546,7 @@ func TestASecretIsNowhereInWhatACallGivesBack(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 
 	e.saying(saidJSON(200, `{"data":{"done":{"url":"/a","token":"`+secret+`","list":[{"key":"`+secret+`","n":1}],"count":2}}}`))
-	answeredAs(t, e.call(run, "catalog link", nil), `{"count":2,"list":[{"n":1}],"url":"/a"}`)
+	answeredAs(t, e.call(run, "catalog link", nil), `{"url":"/a","list":[{"n":1}],"count":2}`)
 	e.saying(func(w http.ResponseWriter, c tookCall) {
 		if strings.Contains(c.body, "query Rotated") {
 			saidJSON(200, `{"data":{"done":{"token":"`+secret+`","count":2}}}`)(w, c)

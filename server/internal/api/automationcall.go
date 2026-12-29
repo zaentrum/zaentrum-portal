@@ -22,6 +22,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
 	"github.com/zaentrum/zaentrum-portal/server/internal/redact"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -291,15 +292,17 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 		if end != nil {
 			return nil, end
 		}
-		var err error
-		if plan, err = decodedJSON(answer); err != nil {
+		if !json.Valid(answer) {
 			return nil, callNoAnswer{}
 		}
-		prepared.Plan = withoutSecrets(answer, secrets)
-	}
-	// A plan that was answered and gives nothing to go by ends the command:
-	// nothing is sent. To stop or to bind by it, it has to be an object.
-	if _, object := plan.(map[string]any); confirm.Plan != nil && plan == nil || (confirm.Stop != nil || confirm.Bind != nil) && !object {
+		answer = bytes.TrimSpace(answer)
+		plan, prepared.Plan = answer, withoutSecrets(answer, secrets)
+		// A plan that was answered and gives nothing to go by ends the command:
+		// nothing is sent. To stop or to bind by it, it has to be an object.
+		if !given(answer) || (confirm.Stop != nil || confirm.Bind != nil) && answer[0] != '{' {
+			return nil, callRefused{Code: codeRefused}
+		}
+	} else if confirm.Stop != nil || confirm.Bind != nil {
 		return nil, callRefused{Code: codeRefused}
 	}
 	if confirm.Stop != nil && confirm.Stop.holds(plan, values) {
@@ -482,7 +485,8 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 	if timeout <= 0 || timeout > mostCallTimeout {
 		timeout = defaultCallTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	// Without the time a long answer waits for its turn.
+	ctx, cancel := runner.Within(ctx, timeout)
 	defer cancel()
 	// The address is put together from its parts, the service's scheme and
 	// host and the request's path and query: a written target can name no
@@ -535,11 +539,39 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 		return callNoAnswer{}
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, mostAnswer+1))
+	body, err := readAnswer(ctx, resp.Body, resp.ContentLength)
 	if err != nil {
 		return callNoAnswer{}
 	}
 	return shape.end(resp.StatusCode, body)
+}
+
+// readAnswer reads an answer of the size it is said to have, -1 where that isn't
+// known, to one byte past mostAnswer. A long one is read in the run's turn, into
+// one piece.
+func readAnswer(ctx context.Context, answer io.Reader, size int64) ([]byte, error) {
+	head, err := io.ReadAll(io.LimitReader(answer, runner.Long+1))
+	if err != nil || len(head) <= runner.Long {
+		return head, err
+	}
+	if err := runner.TakeTurn(ctx); err != nil {
+		return nil, err
+	}
+	if size < 0 || size > mostAnswer {
+		size = mostAnswer + 1
+	}
+	body := make([]byte, size)
+	n := copy(body, head)
+	for n < len(body) {
+		more, err := answer.Read(body[n:])
+		if n += more; err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err // cut off: not what the service said
+		}
+	}
+	return body[:n], nil
 }
 
 // servicePrefix is what stands before a command's path at its service: the
@@ -596,13 +628,12 @@ func (a *API) callSelf(out *http.Request, shape answerForm) callEnd {
 	if a.self == nil {
 		return callNotMade{errors.New("portal-api serves no route")}
 	}
-	deadline, _ := out.Context().Deadline()
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer context.AfterFunc(out.Context(), cancel)()
-	out = out.WithContext(ctx)
+	answer := &ownAnswer{heldAnswer: heldAnswer{header: http.Header{}}, ctx: out.Context()}
+	out = out.WithContext(endsWith{ctx, out.Context()})
 	out.RequestURI = out.URL.RequestURI()
-	answer := &heldAnswer{header: http.Header{}}
 	done := make(chan bool, 1)
 	go func() {
 		ok := false
@@ -624,6 +655,33 @@ func (a *API) callSelf(out *http.Request, shape answerForm) callEnd {
 		return callNoAnswer{}
 	}
 	return shape.end(answer.status(), answer.body.Bytes())
+}
+
+// endsWith says of's deadline, which may move while the run waits for its turn.
+type endsWith struct {
+	context.Context
+	of context.Context
+}
+
+func (c endsWith) Deadline() (time.Time, bool) { return c.of.Deadline() }
+
+// ownAnswer keeps what a handler writes for a run, to one byte past mostAnswer,
+// and what is long of it in the run's turn.
+type ownAnswer struct {
+	heldAnswer
+	ctx context.Context
+}
+
+func (o *ownAnswer) Write(b []byte) (int, error) {
+	if o.body.Len()+len(b) > runner.Long {
+		if err := runner.TakeTurn(o.ctx); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := o.heldAnswer.Write(b[:min(len(b), mostAnswer+1-o.body.Len())]); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // heldAnswer keeps what a handler writes.

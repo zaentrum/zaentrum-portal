@@ -69,6 +69,9 @@ type Entry struct {
 	Call int        `json:"call,omitempty"`
 	Key  string     `json:"key,omitempty"`
 	Sent *time.Time `json:"sent,omitempty"` // of a plan: it has no entry before
+	// Wait is how long the end of what the call begins is waited for, as the
+	// command said before it was sent: "20m0s". Nobody is asked for it after.
+	Wait string `json:"wait,omitempty"`
 
 	Came    string `json:"came,omitempty"`
 	Code    string `json:"code,omitempty"`    // the service's

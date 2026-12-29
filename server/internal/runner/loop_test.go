@@ -27,6 +27,8 @@ type lab struct {
 	t   *testing.T
 	st  *store.Store
 	svc *services
+	// changed are the commands declared otherwise than an approval kept them.
+	changed func(declared string, d flow.Definition) []string
 }
 
 // labDSN names the test's database, through address where one is given. The
@@ -99,6 +101,10 @@ type services struct {
 	lost func(c Calling, sends int) bool
 	look func(c Calling, n int) (Outcome, bool)
 	wait func(c Calling) (time.Duration, Outcome, bool)
+	// In place of all that, with the context a call and a read have.
+	send  func(ctx context.Context, c Calling) *Outcome
+	reads func(ctx context.Context, c Calling, with string, answered AnsweredAt) (Outcome, bool)
+	long  func(ctx context.Context) string // the plan
 }
 
 // ofLoop are the services as one loop reaches them.
@@ -119,7 +125,7 @@ func (s *services) check(c Calling) bool {
 	return held && w.Over == "" && !w.Paused
 }
 
-func (s ofLoop) Prepare(_ context.Context, c Calling, with string) (Prepared, Outcome, bool) {
+func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, Outcome, bool) {
 	if !s.check(c) {
 		return Prepared{}, Outcome{Kind: Held}, false
 	}
@@ -131,7 +137,11 @@ func (s ofLoop) Prepare(_ context.Context, c Calling, with string) (Prepared, Ou
 			return Prepared{}, o, false
 		}
 	}
-	return Prepared{Request: `{"with":` + with + `}`, Key: keyOf(c), Plan: `{"count":2}`}, Outcome{}, true
+	p := Prepared{Request: `{"with":` + with + `}`, Key: keyOf(c), Plan: `{"count":2}`}
+	if s.long != nil {
+		p.Plan = s.long(ctx)
+	}
+	return p, Outcome{}, true
 }
 
 func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
@@ -140,6 +150,11 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	}
 	if s.at("service") != nil {
 		return Outcome{Kind: NoAnswer}
+	}
+	if s.send != nil {
+		if o := s.send(ctx, c); o != nil {
+			return *o
+		}
 	}
 	key := keyOf(c)
 	var kept, approval bool
@@ -186,9 +201,12 @@ func (s ofLoop) Limit(_ context.Context, c Calling) (time.Duration, Outcome, boo
 	return 10 * time.Minute, Outcome{}, true
 }
 
-func (s ofLoop) Look(_ context.Context, c Calling, with, answer string) (Outcome, bool) {
+func (s ofLoop) Look(ctx context.Context, c Calling, with string, answered AnsweredAt) (Outcome, bool) {
 	if !s.check(c) {
 		return Outcome{Kind: Held}, false
+	}
+	if s.reads != nil {
+		return s.reads(ctx, c, with, answered)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -205,17 +223,30 @@ type running struct {
 	stop func()
 }
 
-var quick = pace{look: 10 * time.Millisecond, keep: 10 * time.Millisecond, read: 5 * time.Second, calls: 300 * time.Millisecond, end: 5 * time.Second}
+var quick = pace{look: 10 * time.Millisecond, keep: 10 * time.Millisecond, read: 5 * time.Second, one: 300 * time.Millisecond, calls: 300 * time.Millisecond, end: 5 * time.Second}
 
 // start runs a loop as one more portal-api does; st is its way to the database.
 func (b *lab) start(st *store.Store, at func(string) error) running {
+	b.t.Helper()
+	return b.startAt(quick, st, at)
+}
+
+func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running {
 	b.t.Helper()
 	if at == nil {
 		at = func(string) error { return nil }
 	}
 	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Gate: NewGate(), Zone: time.UTC,
-		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5} }})
-	l.pace, l.at = quick, at
+		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5} },
+		Changed: func(context.Context) func(string, flow.Definition) []string {
+			return func(declared string, d flow.Definition) []string {
+				if b.changed == nil {
+					return nil
+				}
+				return b.changed(declared, d)
+			}
+		}})
+	l.pace, l.at = pace, at
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
