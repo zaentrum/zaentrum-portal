@@ -43,8 +43,10 @@ export default function ToldEntry({ told, age, onOpen }: { told: Told; age: stri
           ) : (
             told.shows.map((v, i) => (
               <span className="nb__value" key={i}>
-                <bdi className="nb__key">{shown(flat(v.name))}</bdi> <bdi>{valueOf(v)}</bdi>
-                {v.cut && <span className="nb__key"> {words.run.cut(logSize(v.size ?? 0))}</span>}
+                <bdi className="nb__key">{shown(flat(v.name))}</bdi>{' '}
+                {/* Before the value: four lines would hide it behind a long one. */}
+                {v.cut && <span className="nb__key">{words.run.cut(logSize(v.size ?? 0))} </span>}
+                <bdi>{valueOf(v)}</bdi>
               </span>
             ))
           )}
