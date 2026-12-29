@@ -386,13 +386,17 @@ button.flow__title:focus-visible {
   flex-direction: column;
   gap: var(--s-3, 12px);
 }
+/* The head of a form, as figure 7 has it. */
 .flow-form__kind {
   display: flex;
   align-items: center;
   gap: var(--s-2, 8px);
   margin: 0;
   padding-inline-end: 2.5rem;
-  color: var(--fg-muted);
+  color: var(--fg);
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 /* Side by side where there is room for two. */
 .flow-form__row {
@@ -482,13 +486,32 @@ button.flow__title:focus-visible {
 .flow-field {
   min-width: 0;
 }
+/* The control with its button beside it, at the control's own height; what it
+   names stands 4 px under it, as a field's help text. */
+.flow-field__control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
 .flow-field__line {
   display: flex;
   align-items: flex-end;
   gap: var(--s-2, 8px);
+  min-width: 0;
+}
+.flow-field__line > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.flow-field__under {
+  display: block;
+  color: var(--fg-dim);
+  font-family: var(--ff-ui);
+  font-size: 0.75rem;
+  line-height: 1.4;
 }
 .flow-field__body {
-  flex: 1;
   min-width: 0;
 }
 .flow-field__values {
@@ -517,13 +540,6 @@ button.flow__title:focus-visible {
   flex-wrap: wrap;
   gap: 2px 8px;
   overflow-wrap: anywhere;
-}
-.flow-field__held {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  color: var(--fg-muted);
 }
 .flow-field__written {
   display: flex;

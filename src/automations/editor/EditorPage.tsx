@@ -17,6 +17,7 @@ import { entries, own, str, type Definition } from '../../lib/flow/form';
 import { Refused as NotTaken, removeStep } from '../../lib/flow/model';
 import { parse } from '../../lib/flow/read';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
+import { namer } from '../../lib/from';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
@@ -168,7 +169,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     return answer ? answer.problems : problemsOf(read.definition, read.lines, palette.data);
   }, [read, answer, palette.data]);
   const marks = useMemo(() => (definition && !fault && !blank ? marksOf(definition, problems) : []), [definition, fault, blank, problems]);
-  const list = useMemo(() => (definition ? listOf(definition) : []), [definition]);
+  // A value from before and a decision point as the drawing says them.
+  const list = useMemo(() => (definition ? listOf(definition, namer(definition, palette.data ?? null)) : []), [definition, palette.data]);
   const count = marks.filter((m) => !m.hint).length;
   // The palette says what did not answer; without one, the save's answer does.
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];

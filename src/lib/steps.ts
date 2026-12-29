@@ -1,7 +1,7 @@
 // The palette and what it adds (R.C46): the kinds of start, the flow's own
-// kinds and each service's commands, as the palette's answer names them and in
-// that order. No list of kinds or commands is the page's own. Pure, so npm test
-// runs it under node.
+// kinds and each service's commands, as the palette's answer names them. No
+// list of kinds or commands is the page's own; the flow's own kinds stand in
+// the order of figure 6. Pure, so npm test runs it under node.
 import { actionName } from './automations.ts';
 import { words } from './automationsWords.ts';
 import { exitsOf, type Point } from './flow/drawing.ts';
@@ -28,9 +28,17 @@ export interface Group {
   items: Listed[];
 }
 
+// The order of the flow's own kinds on the palette, as figure 6 has them.
+const FLOW_ORDER = ['choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'flow', 'model', 'answer', 'end'];
+const placeOfKind = (kind: string) => {
+  const at = FLOW_ORDER.indexOf(kind);
+  return at < 0 ? FLOW_ORDER.length : at;
+};
+
 // The flow's own kinds are those the answer names beside an action, which is
-// listed by its command.
-const flowKinds = (palette: Palette) => palette.steps.filter((k) => k !== 'action');
+// listed by its command. The page orders them and leaves none out: a kind the
+// figure doesn't have comes after those it has, in the answer's order.
+const flowKinds = (palette: Palette) => palette.steps.filter((k) => k !== 'action').sort((a, b) => placeOfKind(a) - placeOfKind(b));
 
 const serviceTitle = (s: PaletteService) => s.title || s.service;
 

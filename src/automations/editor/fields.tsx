@@ -57,8 +57,23 @@ export function useTyped(is: string) {
   };
 }
 
+// The control of a field with its button beside it, and what it names under it.
+// What Field hands its child, the label's id and what is wrong, goes to the
+// control.
+function Row({ control, button, under, ...field }: { control: ReactElement; button?: ReactNode; under?: ReactNode }) {
+  return (
+    <span className="flow-field__control">
+      <span className="flow-field__line">
+        {cloneElement(control, field)}
+        {button}
+      </span>
+      {under}
+    </span>
+  );
+}
+
 // A field's label and, where one may name a value from before, its button.
-function Framed({ label, error, required, values, onSet, children }: FieldProps & { children: (id: string, remove: () => void) => ReactNode }) {
+function Framed({ label, error, required, values, onSet, under, children }: FieldProps & { under?: ReactNode; children: (id: string, remove: () => void) => ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const { key, land } = useLines();
@@ -80,21 +95,19 @@ function Framed({ label, error, required, values, onSet, children }: FieldProps 
         e.currentTarget.querySelector<HTMLElement>('[aria-expanded]')?.focus();
       }}
     >
-      <div className="flow-field__line">
-        <Field label={label} htmlFor={id} required={required} error={error} className="flow-field__body">
-          {children(id, () => write(undefined)) as React.ReactElement}
-        </Field>
-        {values && (
-          <IconButton
-            label={`${label}: ${words.edit.value}`}
-            size="sm"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <Braces aria-hidden size={16} />
-          </IconButton>
-        )}
-      </div>
+      <Field label={label} htmlFor={id} required={required} error={error} className="flow-field__body">
+        <Row
+          control={children(id, () => write(undefined)) as ReactElement}
+          button={
+            values && (
+              <IconButton label={`${label}: ${words.edit.value}`} size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+                <Braces aria-hidden size={16} />
+              </IconButton>
+            )
+          }
+          under={under}
+        />
+      </Field>
       {open && (
         <div className="flow-field__values">
           {GROUPS.map((group) => {
@@ -173,11 +186,11 @@ function AsWritten({ id, value, onRemove, label }: { id: string; value: unknown;
 
 // The name of the value a field holds, where it holds one from before. Where
 // the field doesn't show the value itself and it has no name, it stands as
-// written.
-function Holding({ value, values, always = false }: { value: unknown; values?: () => Given[]; always?: boolean }) {
+// written. under: the field shows the value, and its name stands below it.
+function Holding({ value, values, always = false, under = false }: { value: unknown; values?: () => Given[]; always?: boolean; under?: boolean }) {
   if (!values || !isValue(value)) return null;
   const named = namedBy(values(), value);
-  if (named) return <Named value={named} />;
+  if (named) return under ? <span className="flow-field__under"><Named value={named} /></span> : <Named value={named} />;
   return always ? <code className="automations__data automations__exact">{written(value)}</code> : null;
 }
 
@@ -211,24 +224,15 @@ export function TextValue({ scalar = false, ...props }: FieldProps & { scalar?: 
     onLeave?.();
   };
   return (
-    <Framed {...props} error={said ?? props.error}>
+    // What it names stands under it: the field keeps its width.
+    <Framed {...props} error={said ?? props.error} under={fits && <Holding under value={value} values={props.values} />}>
       {(id, remove) =>
-        fits ? (
-          // What it names stands under it: the field keeps its width.
-          <Beside
-            className="flow-field__held"
-            control={
-              many ? (
-                <Textarea rows={3} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
-              ) : (
-                <Input value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
-              )
-            }
-          >
-            <Holding value={value} values={props.values} />
-          </Beside>
-        ) : (
+        !fits ? (
           <AsWritten id={id} value={value} onRemove={remove} label={label} />
+        ) : many ? (
+          <Textarea rows={3} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+        ) : (
+          <Input value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
         )
       }
     </Framed>

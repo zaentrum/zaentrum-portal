@@ -28,6 +28,12 @@ test('the palette is the answer’s: the starts, the flow’s own kinds, then ea
   assert.ok(!groupsOf({ ...palette, starts: ['hand'], steps: ['action'], services: [] }).some((g) => g.key === 'flow'));
 });
 
+test('the flow’s own kinds stand in the figure’s order, and one it doesn’t have comes after them', () => {
+  const steps = ['end', 'brand-new', 'action', 'answer', 'model', 'flow', 'script', 'tell', 'ask', 'wait', 'parallel', 'each', 'other-new', 'choose'];
+  const flow = groupsOf({ ...palette, steps }).find((g) => g.key === 'flow')!;
+  assert.deepEqual(flow.items.map((l) => l.key.slice('step:'.length)), ['choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'flow', 'model', 'answer', 'end', 'brand-new', 'other-new']);
+});
+
 test('the search finds a command, its summary and its service', () => {
   const found = (s: string) => groupsOf(palette, s).flatMap((g) => g.items.map((l) => l.key));
   assert.ok(found('retry').includes('command:catalog retry all'));

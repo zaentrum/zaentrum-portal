@@ -310,6 +310,37 @@ for (const [width, beside] of [
   });
 }
 
+test('R.C46 as figures 6 and 7 have them: a form’s head, a value’s name under its field, tidy as its neighbours', async ({ page }) => {
+  await holds(
+    page,
+    'flow: 1\ntitle: looks\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: some\n\nsteps:\n  - id: some\n    kind: choose\n    value: "{run.id}"\n    cases:\n      - name: some\n        set: true\n',
+  );
+  await open(page);
+  const style = (of: ReturnType<typeof button>, names: string[]) => of.evaluate((el, names) => names.map((n) => getComputedStyle(el).getPropertyValue(n)), names);
+  const looks = ['background-color', 'border-top-color', 'border-top-width', 'color'];
+  expect(await style(button(page, 'tidy'), looks)).toEqual(await style(button(page, 'all in view'), looks));
+
+  await card(page, 'some').click();
+  const head = form(page).locator('.flow-form__kind');
+  await expect(head).toHaveText('choice');
+  expect(await style(head, ['font-family', 'font-size', 'color'])).toEqual([expect.stringMatching(/^"?JetBrains Mono/), '13px', 'rgb(230, 230, 230)']);
+
+  // The value's name: a field's help text, 4 px under the field.
+  const field = form(page).getByRole('textbox', { name: 'value', exact: true });
+  const named = form(page).locator('.flow-field__under');
+  await expect(named).toHaveText('id');
+  // The field as it is seen: its frame, where the control stands in one.
+  const of = await field.evaluate((el) => (el.closest('.nc-input') ?? el).getBoundingClientRect().toJSON() as { y: number; height: number });
+  const [under, braces] = [(await named.boundingBox())!, (await button(page, 'value: value').boundingBox())!];
+  expect(Math.round(under.y - (of.y + of.height))).toBe(4);
+  for (const part of [named, named.locator('.flow-named bdi').last()]) {
+    expect(await style(part, ['font-family', 'font-size', 'color'])).toEqual([expect.stringMatching(/^"?Inter/), '12px', 'rgb(123, 133, 151)']);
+  }
+  // The button stands at the field's own height, not beside the name.
+  expect(Math.abs(braces.y + braces.height - (of.y + of.height))).toBeLessThanOrEqual(1);
+  expect(braces.y).toBeGreaterThanOrEqual(of.y - 1);
+});
+
 test('R.C46 a card says a value from before as the form does, and a decision point by its title', async ({ page }) => {
   await holds(page, FLOOR);
   // The palette as it declares what the flow's two reading commands answer.
@@ -334,9 +365,18 @@ test('R.C46 a card says a value from before as the form does, and a decision poi
   await card(page, 'fills').click();
   await expect(form(page).locator('.flow-named').first()).toHaveText(/^item·fills$/);
 
+  // The view list says each of them the same.
+  const listed = (id: string) => main(page).locator(`button[data-flow-id="${id}"] .flow-list__calls`);
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+  await expect(listed('which-side')).toHaveText('read-floor · floor.state');
+  await expect(listed('fills')).toHaveText('item · fills');
+  await expect(listed('before-encode')).toHaveText('catalog.before-encode');
+
   points = [{ service: 'catalog', name: 'before-encode', label: 'before the first encode' }];
   await page.reload();
   await expect(detail('before-encode')).toHaveText('before the first encode');
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+  await expect(listed('before-encode')).toHaveText('before the first encode');
 });
 
 test('R.C46 the frames of the specification’s flow stand apart, and no card of it on another', async ({ page }) => {

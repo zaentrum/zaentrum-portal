@@ -217,7 +217,7 @@ export default function Drawing(props: DrawingProps) {
       tools={
         <>
           {!readOnly && (
-            <Button size="sm" onClick={() => onChange(tidy)}>
+            <Button variant="ghost" size="sm" onClick={() => onChange(tidy)}>
               {words.edit.tidy}
             </Button>
           )}
