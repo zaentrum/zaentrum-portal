@@ -459,8 +459,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                 </Heading>
                 <div className="flow__kinds">
                   {palette.data.starts.map((of) => (
-                    <Button key={of} onClick={() => add({ of: 'start', kind: of })}>
-                      <KindIcon kind={of} start /> {kindWord(of, true)}
+                    <Button key={of} leading={<KindIcon kind={of} start />} onClick={() => add({ of: 'start', kind: of })}>
+                      {kindWord(of, true)}
                     </Button>
                   ))}
                 </div>

@@ -134,13 +134,19 @@ export function TextValue(props: FieldProps) {
     <Framed {...props}>
       {(id) =>
         value === undefined || typeof value === 'string' ? (
-          <Input
-            id={id}
-            value={typeof value === 'string' ? value : ''}
-            onChange={(e) => onSet(e.target.value === '' ? undefined : e.target.value)}
-            onBlur={onLeave}
-            trailing={<Holding value={value} values={props.values} />}
-          />
+          // What it names stands under it: the field keeps its width.
+          <Beside
+            className="flow-field__held"
+            control={
+              <Input
+                value={typeof value === 'string' ? value : ''}
+                onChange={(e) => onSet(e.target.value === '' ? undefined : e.target.value)}
+                onBlur={onLeave}
+              />
+            }
+          >
+            <Holding value={value} values={props.values} />
+          </Beside>
         ) : (
           <AsWritten id={id} value={value} onSet={onSet} label={label} />
         )

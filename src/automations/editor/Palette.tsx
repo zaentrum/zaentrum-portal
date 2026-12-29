@@ -62,11 +62,19 @@ export function Palette({
             <Data text={group.title} />
           </span>
           {group.items.map((listed) => (
-            <Button key={listed.key} variant="ghost" size="sm" title={listed.summary && shown(listed.summary)} onClick={() => add(listed.item)}>
-              <KindIcon
-                kind={listed.item.of === 'command' ? 'action' : listed.item.kind}
-                start={listed.item.of === 'start'}
-              />
+            <Button
+              key={listed.key}
+              variant="ghost"
+              size="sm"
+              title={listed.summary && shown(listed.summary)}
+              onClick={() => add(listed.item)}
+              leading={
+                <KindIcon
+                  kind={listed.item.of === 'command' ? 'action' : listed.item.kind}
+                  start={listed.item.of === 'start'}
+                />
+              }
+            >
               <Data text={listed.label} />
             </Button>
           ))}

@@ -276,7 +276,7 @@ export function ScheduleFields(form: Form) {
       ) : (
         cron !== '' && (
           <dl className="flow-form__facts">
-            <dt>{words.schedule.written}</dt>
+            <dt className="automations__label">{words.schedule.written}</dt>
             <dd className="automations__data">{cron}</dd>
           </dl>
         )

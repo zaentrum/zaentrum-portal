@@ -220,6 +220,11 @@
   border: 0;
   border-top: 1px solid var(--border);
 }
+.flow-form__group > legend {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
 .flow-form__entry {
   display: flex;
   flex-direction: column;
@@ -293,6 +298,13 @@
   flex-wrap: wrap;
   gap: 2px 8px;
   overflow-wrap: anywhere;
+}
+.flow-field__held {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--fg-muted);
 }
 .flow-field__written {
   display: flex;
