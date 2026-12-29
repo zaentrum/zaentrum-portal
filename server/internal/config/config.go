@@ -3,6 +3,7 @@
 package config
 
 import (
+	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -161,7 +162,16 @@ type Config struct {
 	// TimeZone is the zone the automations' schedules are read in, by its name in
 	// the time zone database; UTC without it.
 	TimeZone string // PORTAL_TIME_ZONE
+	// RunsKeptDays is how long the automations' runs are kept after their end
+	// (spec.automations.runsKeptDays): 7 to 365, 90 without the variable.
+	RunsKeptDays int // PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS
 }
+
+// The least, the most and the usual of RunsKeptDays.
+const (
+	LeastRunsKeptDays, MostRunsKeptDays = 7, 365
+	usualRunsKeptDays                   = 90
+)
 
 func env(keys ...string) string {
 	for _, k := range keys {
@@ -278,7 +288,24 @@ func Load() Config {
 
 		AutomationsEnabled: envBool(false, "PORTAL_AUTOMATIONS_ENABLED"),
 		TimeZone:           env("PORTAL_TIME_ZONE"),
+		RunsKeptDays:       runsKeptDays(env("PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS")),
 	}
+}
+
+// runsKeptDays is the variable's number of days. Of one that is none from 7 to
+// 365 the usual one is taken, so that no typing error has runs deleted early,
+// and the log says so.
+func runsKeptDays(raw string) int {
+	if raw == "" {
+		return usualRunsKeptDays
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < LeastRunsKeptDays || n > MostRunsKeptDays {
+		log.Printf("automations: PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS %q is no number from %d to %d: runs are kept %d days",
+			raw, LeastRunsKeptDays, MostRunsKeptDays, usualRunsKeptDays)
+		return usualRunsKeptDays
+	}
+	return n
 }
 
 // envPort is a port from 1 to 65535; anything else is 0, which reads as the

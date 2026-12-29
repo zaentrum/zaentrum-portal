@@ -179,6 +179,9 @@ func run() error {
 	// Notices past their retention go now and every hour. Stops with bgCtx.
 	log.Printf("notices: kept %s, a person's newest %d", cfg.NoticeRetention, store.NoticesKept)
 	go registry.RunNoticeSweep(bgCtx)
+	// The log of the automations' runs: cut and deleted once an hour, whether
+	// the runner is on or off. Stops with bgCtx.
+	go registry.RunKeeping(bgCtx)
 	// The platform's alerts: its status read every 60 seconds, their mails
 	// on a loop of their own. Stops with bgCtx.
 	alertsDone := make(chan struct{})

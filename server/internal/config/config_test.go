@@ -28,6 +28,17 @@ func TestNoticeRetention(t *testing.T) {
 // CLI's — whichever client the CLI is told to sign in as, so a renamed CLI
 // client keeps working for admin commands. Set, the list is exactly what was
 // given.
+func TestRunsKeptDays(t *testing.T) {
+	for raw, want := range map[string]int{
+		"": 90, "7": 7, "30": 30, "365": 365, "6": 90, "366": 90, "0": 90, "-1": 90, "7d": 90, "many": 90,
+	} {
+		t.Setenv("PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS", raw)
+		if got := Load().RunsKeptDays; got != want {
+			t.Errorf("PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS=%q: %d, want %d", raw, got, want)
+		}
+	}
+}
+
 func TestAdminClients(t *testing.T) {
 	for _, c := range []struct {
 		name, admin, cli string

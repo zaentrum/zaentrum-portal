@@ -149,9 +149,18 @@ func (t *AutomationTx) TimeMade(name, start string, at time.Time, run string) er
 
 // AddRun begins a run with its first entries, which it is not held for.
 func (t *AutomationTx) AddRun(n NewAutomationRun, entries []RunEntry, row RunRow) error {
-	if _, err := t.tx.Exec(t.ctx, `INSERT INTO automation_run_flows (sum, code, declared) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-		n.Sum, n.Code, n.Declared); err != nil {
-		return err
+	// The row is held until the run that names it is there: the keeping of the
+	// log takes the rows no run names, and passes over a held one.
+	for held := false; !held; {
+		if _, err := t.tx.Exec(t.ctx, `INSERT INTO automation_run_flows (sum, code, declared) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+			n.Sum, n.Code, n.Declared); err != nil {
+			return err
+		}
+		tag, err := t.tx.Exec(t.ctx, `SELECT 1 FROM automation_run_flows WHERE sum = $1 FOR KEY SHARE`, n.Sum)
+		if err != nil {
+			return err
+		}
+		held = tag.RowsAffected() == 1
 	}
 	if _, err := t.tx.Exec(t.ctx, `
 		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, started_by, began_at, last_entry, state)
