@@ -166,6 +166,12 @@ test('R.C46 what is typed shows in the drawing and the list once the keys rest, 
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect.poll(() => fieldText(page)).toBe(write(removeStep(parse(typed).definition!, 'again')));
   await expect(button(page, 'redo')).toBeDisabled();
+  // Ctrl does as well as the platform's own key, and Shift with a small "z", as
+  // Caps Lock makes it, is redo and no second undo.
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => fieldText(page)).toBe(typed);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(() => fieldText(page)).toBe(write(removeStep(parse(typed).definition!, 'again')));
 });
 
 test('R.C46 Enter keeps the indent, Tab leaves the field, pasted tabs are taken and have their fault', async ({ page }) => {

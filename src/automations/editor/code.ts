@@ -3,7 +3,7 @@
 // behind their lines. It holds no history of its own: undo and redo are the
 // editor's, over all views. What another view changed is written into it line
 // by line, so that the cursor and what is folded stay.
-import { Annotation, ChangeSet, EditorSelection, EditorState, StateEffect, StateField, type Extension, type TransactionSpec } from '@codemirror/state';
+import { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type TransactionSpec } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -290,6 +290,17 @@ export class CodeView {
       noteField,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', translate: 'no' }),
+      // Undo and redo as the page reads them. The keymap takes a small "z" with
+      // Shift held, as Caps Lock makes it, for undo.
+      Prec.high(
+        EditorView.domEventHandlers({
+          keydown: (event) => {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return false;
+            event.preventDefault();
+            return event.shiftKey ? redo() : undo();
+          },
+        }),
+      ),
       keymap.of([
         { key: 'Mod-z', run: undo, shift: redo, preventDefault: true },
         { key: 'Mod-y', run: redo, preventDefault: true },
