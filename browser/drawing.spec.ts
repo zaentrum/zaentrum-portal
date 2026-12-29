@@ -371,16 +371,25 @@ test('R.C46 a step asked for is forgotten once something else is done', async ({
   // Typing in the search, scrolling the palette, zooming and moving the drawing
   // keep it.
   await ask();
+  // Asked for, the palette offers no start: the request is seen to stand after
+  // each of these.
+  const stands = (after: string) => expect(palette(page).getByRole('group', { name: 'start' }), after).toHaveCount(0);
   await page.keyboard.type('ite');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+  await stands('typing');
   await palette(page).hover();
   await page.mouse.wheel(0, 200);
+  await stands('scrolling');
   await canvas(page).getByRole('button', { name: 'zoom out' }).click();
+  await stands('zooming');
   // By its ground, in the corner where no card stands: a card moved is a change
   // to the flow.
   const box = (await canvas(page).boundingBox())!;
   const at = { x: box.x + 30, y: box.y + 30 };
   await drag(page, at, { x: at.x + 60, y: at.y + 30 });
+  await stands('moving the drawing');
   await canvas(page).getByRole('button', { name: 'all in view' }).click();
+  await stands('all in view');
   expect(await added()).toContain('failed: items');
 
   // Another admin's draft taken ends it.
@@ -587,8 +596,14 @@ test('R.C46 a flow with a fault takes no change on the drawing', async ({ page }
   await card(page, 'again').hover({ trial: true });
   const where = (await places(page)).again;
   const from = await middle(page, card(page, 'again'));
-  await drag(page, from, { x: from.x, y: from.y + 100 });
+  // Not even while it is held, and no port offers a connection.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y + 100, { steps: 5 });
   expect((await places(page)).again).toBe(where);
+  await page.mouse.up();
+  expect((await places(page)).again).toBe(where);
+  await expect(canvas(page).locator('.react-flow__handle.connectable')).toHaveCount(0);
   await card(page, 'again').focus();
   await page.keyboard.press('Delete');
   await expect(cards(page)).toHaveCount(3);
