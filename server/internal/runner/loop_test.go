@@ -821,6 +821,10 @@ func TestSchedulesStart(t *testing.T) {
 	b.is("within the minute", `SELECT count(*) = 3 FROM automation_runs`)
 	exec(t, b.st, `INSERT INTO automation_run_stops (run, by_name, at) SELECT id, 'x', now() FROM automation_runs ON CONFLICT DO NOTHING`)
 	b.is("ended", `SELECT bool_and(ended_at IS NOT NULL) FROM automation_runs`)
+	// It ended within its minute: whoever looks at that minute now makes none.
+	two = b.start(b.st, nil)
+	none("the same minute, after its run ended", 3)
+	two.stop()
 
 	for i, c := range [][2]string{
 		{`INSERT INTO automation_pauses (name, by_kind, paused_at) VALUES ('own.a', 'admin', now())`, `DELETE FROM automation_pauses`},
