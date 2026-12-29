@@ -54,6 +54,9 @@ type paletteCommand struct {
 	Wait    bool            `json:"wait"`
 	Inputs  []paletteInput  `json:"inputs"`
 	Outputs []paletteOutput `json:"outputs"`
+	// PlanOutputs are the paths of its plan's answer, where the plan says how
+	// that is shown.
+	PlanOutputs []paletteOutput `json:"planOutputs,omitempty"`
 }
 
 type paletteInput struct {
@@ -129,15 +132,15 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 				}
 				out.Services = append(out.Services, s)
 			}
-			out.Services[i].Commands = append(out.Services[i].Commands, paletteOf(c))
+			out.Services[i].Commands = append(out.Services[i].Commands, paletteOf(c, world))
 		}
 	}
 	slices.SortStableFunc(out.Services, func(a, b paletteService) int { return strings.Compare(a.Service, b.Service) })
 	writeJSON(w, http.StatusOK, out)
 }
 
-// paletteOf is an open command as the palette says it.
-func paletteOf(c automationCommand) paletteCommand {
+// paletteOf is an open command of the installation w as the palette says it.
+func paletteOf(c automationCommand, w automationWorld) paletteCommand {
 	auto := c.Command.Auto
 	out := paletteCommand{
 		Name: c.Name, Summary: c.Command.Summary,
@@ -149,6 +152,9 @@ func paletteOf(c automationCommand) paletteCommand {
 		Plan *declaredCall `json:"plan"`
 	}
 	out.Plan = given(c.Command.Confirm) && json.Unmarshal(c.Command.Confirm, &confirm) == nil && confirm.Plan != nil
+	if out.Plan {
+		out.PlanOutputs = planOutputs(c, *confirm.Plan, w)
+	}
 	page := commandPageOf(c.Command)
 	for _, p := range c.Command.Params {
 		in := paletteInput{Name: p.Name, Type: inputType(p), Required: p.Required, Summary: p.Summary}
@@ -165,6 +171,28 @@ func paletteOf(c automationCommand) paletteCommand {
 		out.Inputs = append(out.Inputs, in)
 	}
 	return out
+}
+
+// planOutputs are the paths of the answer of a command's plan: those of the
+// plan's own output, else of the output it borrows with as from another command
+// of the service, as zae prints it. The command's secrets are left out, and
+// those of the command borrowed from.
+func planOutputs(c automationCommand, plan declaredCall, w automationWorld) []paletteOutput {
+	secrets := c.Command.Auto.Secrets
+	declared := plan.Output
+	var own answerShape
+	if !given(declared) || json.Unmarshal(declared, &own) != nil || !own.saysSomething() {
+		service, _, _ := strings.Cut(c.Name, " ")
+		other, there := w.commands[service+" "+plan.As]
+		if plan.As == "" || !there {
+			return nil
+		}
+		declared = other.Command.Output
+		if other.Command.Auto != nil {
+			secrets = slices.Concat(secrets, other.Command.Auto.Secrets)
+		}
+	}
+	return outputPaths(declared, secrets)
 }
 
 // inWords is a declared default, which is written as it is sent, as a flow
@@ -205,6 +233,11 @@ type answerShape struct {
 		Text string `json:"text"`
 	} `json:"lines"`
 	Sections []answerShape `json:"sections"`
+}
+
+// saysSomething is whether an output has a part, as zae asks it.
+func (o answerShape) saysSomething() bool {
+	return o.Items != nil || len(o.Columns) > 0 || len(o.Fields) > 0 || len(o.Lines) > 0 || len(o.Sections) > 0
 }
 
 // linePlaceholder is a path of the answer a sentence names, without how it is

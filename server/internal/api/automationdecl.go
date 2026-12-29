@@ -151,6 +151,8 @@ type declaredCall struct {
 	Path   string          `json:"path"`
 	Body   json.RawMessage `json:"body"`
 	As     string          `json:"as"`
+	// Output is how its answer is shown, where it says so itself.
+	Output json.RawMessage `json:"output"`
 }
 
 func (c *declaredCall) reads() bool {
