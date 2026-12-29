@@ -578,7 +578,9 @@ test('R.C46 a value picked that the field holds already: the focus goes there at
   await row(page, 'look').click();
   await button(page, 'a: value').click();
   await form(page).locator('.flow-field__values').getByRole('button', { name: 'term' }).click();
-  await expect(text(page, 'a')).toBeFocused();
+  // Looked at once, without waiting: a focus that comes with a later drawing of
+  // the page is the fault.
+  expect(await text(page, 'a').evaluate((el) => el === document.activeElement)).toBe(true);
   await text(page, 'title').click();
   await page.keyboard.type('xyz');
   await expect(text(page, 'title')).toBeFocused();
