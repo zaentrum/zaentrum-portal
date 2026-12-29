@@ -81,6 +81,16 @@ test('R.C52 the step selected at the opening: the one that failed, else the one 
   assert.equal(openingStep('waiting', rows(row('b', 'waiting', 2), row('a', 'done', 1)), drawn), 'b');
   assert.equal(openingStep('done', rows(row('gone', 'done', 2), row('a', 'done', 1)), drawn), 'a');
   assert.equal(openingStep('waiting', [], drawn), null);
+  // A step that is paused is where the run is, as one that waits.
+  assert.equal(openingStep('paused', rows(row('d', 'done', 3), row('b', 'paused', 2)), drawn), 'b');
+  // The marks have the steps a page of rows no longer reaches.
+  const held = [mark('a', { state: 'failed', began: time(1) }), mark('gone', { began: time(5) }), mark('c', { began: time(3) }), mark('d', { began: time(4) })];
+  assert.equal(openingStep('failed', rows(row('d', 'done', 3)), drawn, held), 'a');
+  assert.equal(openingStep('done', [], drawn, held), 'd');
+  assert.equal(openingStep('running', [], drawn, [mark('a', { state: 'paused' }), mark('c', { began: time(3) })]), 'a');
+  // Of several that failed the newest, an end only where no other did.
+  assert.equal(openingStep('failed', [], drawn, [mark('a', { state: 'failed', began: time(1) }), mark('c', { state: 'failed', began: time(2) }), mark('d', { state: 'failed', began: time(3) })]), 'c');
+  assert.equal(openingStep('done', [], drawn, []), null);
 });
 
 test('R.C52 a step is read anew only where its path, state, end or count changed', () => {

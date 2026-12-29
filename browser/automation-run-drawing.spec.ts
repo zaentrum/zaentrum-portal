@@ -74,9 +74,9 @@ const marked = (of: string, state: string, exits: string[], more: object = {}) =
 });
 
 // A run of a flow made here: its steps, and what it came to.
-const made = (page: Page, steps: object[], marks: any[], more: object = {}) =>
+const made = (page: Page, steps: object[], marks: any[], more: object = {}, texts: (step: string, own: boolean) => object = () => ({})) =>
   served(page, (body, at) => {
-    const rows = [...marks].reverse().map((m) => row(m.path, m.state));
+    const rows = [...marks].reverse().map((m) => row(m.path, m.state, texts(m.step, at.searchParams.has('step'))));
     if (at.searchParams.has('step')) {
       body.steps = rows.filter((r) => r.path === at.searchParams.get('step'));
       return;
@@ -286,6 +286,8 @@ test('R.C52 the step below as figure 12 has it: two columns from 1024 pixels, on
   const columns = step(page).locator('.automations__stepcols').first();
   await expect(columns.locator(':scope > :first-child dt')).toHaveText(['command', 'reason', 'started']);
   await expect(columns.locator(':scope > :last-child')).toContainText('id: refused');
+  // What it was given stands before the service's own sentence, as in the figure.
+  await expect(columns.locator(':scope > :last-child .automations__label')).toHaveText(['given', 'details']);
   const sides = () => columns.evaluate((el) => Array.from(el.children, (c) => c.getBoundingClientRect()).map((b) => ({ x: b.x, y: b.y, right: b.right, bottom: b.bottom })));
   for (const width of [1024, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -386,6 +388,210 @@ test('R.C52 200 steps open within 2 seconds, with the selected step in the middl
     return [Math.abs(b.x + b.width / 2 - (c.x + c.width / 2)), Math.abs(b.y + b.height / 2 - (c.y + c.height / 2))];
   });
   expect(Math.max(...off)).toBeLessThan(2);
+});
+
+const chain = (ids: string[]) => ids.map((id, i) => ({ id, kind: 'tell', ...(ids[i + 1] ? { next: ids[i + 1] } : null) }));
+const running = { state: 'running', ended: undefined };
+const middleOf = (page: Page, of: string) =>
+  card(page, of).evaluate((el) => {
+    const c = el.closest('.nc-canvas')!.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return Math.max(Math.abs(b.x + b.width / 2 - (c.x + c.width / 2)), Math.abs(b.y + b.height / 2 - (c.y + c.height / 2)));
+  });
+
+test('R.C52 a long run: the step that failed is selected, though the page of rows ends before it', async ({ page }) => {
+  await made(page, chain(['a', 'b', 'c']), [marked('a', 'failed', ['next']), marked('b', 'done', ['next']), marked('c', 'done', [])], {
+    state: 'failed',
+    reason: 'refused',
+    steps: [row('c:1', 'done')],
+    total: 3,
+    next: 1,
+  });
+  await openRun(page, DONE, 'own.short');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('a');
+  await expect(step(page)).toContainText('started');
+});
+
+test('R.C52 a step called constructor is drawn as any other', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (e) => errors.push(e));
+  await made(page, chain(['a', 'constructor']), [marked('a', 'done', ['next']), marked('constructor', 'done', [])], { state: 'done' });
+  await openRun(page, DONE, 'own.short');
+  await expect(card(page, 'constructor')).toBeVisible();
+  await expect(card(page, 'a')).toBeVisible();
+  await card(page, 'constructor').click();
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('constructor');
+  expect(errors).toEqual([]);
+});
+
+test('R.C52 back from steps the selected step stands in the middle', async ({ page }) => {
+  const ids = Array.from({ length: 200 }, (_, i) => `s${i}`);
+  await made(page, chain(ids), ids.slice(0, 150).map((s, i) => marked(s, i === 149 ? 'failed' : 'done', i === 149 ? [] : ['next'])), { state: 'failed' });
+  await openRun(page, FAILED);
+  await expect(card(page, 's149')).toBeInViewport();
+  await card(page, 's20').focus();
+  await page.keyboard.press('Enter');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('s20');
+  await tab(page, 'steps').click();
+  await tab(page, 'drawing').click();
+  await expect.poll(() => middleOf(page, 's20')).toBeLessThan(2);
+});
+
+test('R.C52 one step stays selected: space on it and escape say nothing', async ({ page }) => {
+  await openRun(page, FAILED);
+  await expect(card(page, 's3')).toHaveAttribute('aria-label', /, selected/);
+  await card(page, 's3').focus();
+  const said = canvas(page).locator('.nc-sr-only[role="status"]');
+  for (const key of ['Space', 'Escape']) {
+    await page.keyboard.press(key);
+    // The canvas says what it says a moment after the key.
+    await page.waitForTimeout(400);
+    expect(await said.textContent()).toBe('');
+    await expect(card(page, 's3')).toHaveAttribute('aria-label', /, selected/);
+  }
+  await card(page, 's1').focus();
+  await page.keyboard.press('Space');
+  await expect(said).toContainText('s1');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('s1');
+});
+
+test('R.C52 the drawing’s code can’t be loaded: the steps, the step selected and stop stay', async ({ page }) => {
+  await page.route(/RunDrawing/, outlasting((route) => route.abort()));
+  await openRun(page, GOING, 'own.going');
+  await expect(main(page).locator('.nc-strip').filter({ hasText: "couldn't load the automations" })).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'try again' })).toBeVisible();
+  await expect(step(page)).toContainText('id: hang');
+  await expect(main(page).getByRole('button', { name: 'stop', exact: true })).toBeVisible();
+  await tab(page, 'steps').click();
+  await expect(main(page).locator('.automations__steps tbody tr[data-key]')).toHaveCount(2);
+});
+
+test('R.C52 a title with a sign that turns the direction is shown as its code', async ({ page }) => {
+  await made(page, [{ id: 'a', kind: 'tell', title: 'ab\u202ecd' }], [marked('a', 'done', [])], { state: 'done' });
+  await openRun(page, DONE, 'own.short');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('ab\\u202ecd');
+});
+
+test('R.C52 the next step’s text starts at its beginning', async ({ page }) => {
+  const long = (of: string) => ({ answer: { text: Array.from({ length: 500 }, (_, i) => `${of} ${i}`).join('\n'), size: 4000, cut: false } });
+  await made(page, chain(['a', 'b']), [marked('a', 'done', ['next']), marked('b', 'done', [])], { state: 'done' }, long);
+  await openRun(page, DONE, 'own.short');
+  const pre = step(page).locator('pre');
+  await card(page, 'a').click();
+  await expect(pre).toContainText('a 499');
+  await pre.evaluate((el) => (el.scrollTop = 2000));
+  await card(page, 'b').click();
+  await expect(pre).toContainText('b 499');
+  expect(await pre.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('R.C52 widened again: the drawing waits for the marks of now', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  const marks: any[] = [marked('a', 'running', [], running)];
+  await made(page, chain(['a', 'b']), marks, { state: 'running' });
+  let gate: Promise<void> | undefined;
+  await page.route(
+    (url) => url.searchParams.has('drawing'),
+    outlasting(async (route) => {
+      await gate;
+      await route.fallback();
+    }),
+  );
+  await openRun(page, DONE, 'own.short');
+  await expect(card(page, 'a')).toHaveAttribute('aria-label', /, running/);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(canvas(page)).toHaveCount(0);
+  marks.splice(0, 1, marked('a', 'done', ['next']), marked('b', 'running', [], running));
+  await page.clock.fastForward(5_000);
+  await expect(main(page).locator('.automations__steps tbody tr[data-key]')).toHaveCount(2);
+  let answer = () => {};
+  gate = new Promise<void>((done) => (answer = done));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(500);
+  await expect(canvas(page)).toHaveCount(0);
+  answer();
+  await expect(card(page, 'b')).toHaveAttribute('aria-label', /, running/);
+});
+
+test('R.C52 the run goes on: the ways it took are drawn, the step selected at the opening stays', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  const marks: any[] = [marked('a', 'running', [], running)];
+  await made(page, chain(['a', 'b']), marks, { state: 'running' });
+  await openRun(page, DONE, 'own.short');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('a');
+  await expect(wire(page, 'a:next')).not.toHaveClass(/is-taken/);
+  marks.splice(0, 1, marked('a', 'done', ['next']), marked('b', 'running', [], running));
+  await page.clock.fastForward(5_000);
+  await expect(card(page, 'b')).toHaveAttribute('aria-label', /, running/);
+  await expect(wire(page, 'a:next')).toHaveClass(/is-taken/);
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('a');
+});
+
+test('R.C52 a read without marks leaves the drawing’s marks', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  let bare = false;
+  await served(page, (body) => {
+    if (bare) delete body.marks;
+  });
+  const all = reads(page);
+  await openRun(page, GOING, 'own.going');
+  await expect(mark(page, 's0')).toHaveText('2 s');
+  bare = true;
+  const before = pages(all).length;
+  await page.clock.fastForward(5_000);
+  await expect.poll(() => pages(all).length).toBeGreaterThan(before);
+  await page.waitForTimeout(300);
+  await expect(mark(page, 's0')).toHaveText('2 s');
+});
+
+test('R.C52 a step’s whole texts: an answer for a step let go is thrown away, and they stay while read again', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  const marks: any[] = [marked('a', 'done', ['next']), marked('b', 'done', [])];
+  await made(page, chain(['a', 'b']), marks, { state: 'running' }, (of, own) => ({ answer: own ? { text: `whole of ${of}`, size: 99, cut: false } : { text: 'beginning', size: 99, cut: true } }));
+  const gates = new Map<string, () => void>();
+  let hold: string | undefined;
+  await page.route(
+    (url) => url.searchParams.has('step'),
+    outlasting(async (route) => {
+      const of = new URL(route.request().url()).searchParams.get('step')!;
+      if (of === hold) await new Promise<void>((done) => gates.set(of, done));
+      await route.fallback();
+    }),
+  );
+  await openRun(page, DONE, 'own.short');
+  await card(page, 'b').click();
+  await expect(step(page)).toContainText('whole of b');
+  hold = 'a:1';
+  await card(page, 'a').click();
+  await expect.poll(() => gates.has('a:1')).toBe(true);
+  await card(page, 'b').click();
+  await expect(step(page)).toContainText('whole of b');
+  const late = page.waitForResponse((r) => r.url().includes('step=a'));
+  gates.get('a:1')!();
+  await late;
+  await page.waitForTimeout(300);
+  await expect(step(page)).toContainText('whole of b');
+
+  hold = 'b:1';
+  gates.clear();
+  marks[1] = { ...marks[1], times: 2 };
+  await page.clock.fastForward(5_000);
+  await expect.poll(() => gates.has('b:1')).toBe(true);
+  await expect(step(page)).toContainText('whole of b');
+  // Let go and waited for, so that nothing is under way as the page closes.
+  const last = page.waitForResponse((r) => r.url().includes('step=b'));
+  gates.get('b:1')!();
+  await last;
+  await page.waitForTimeout(300);
+});
+
+test('R.C52 a drawing that can be read as a whole is not zoomed to the step', async ({ page }) => {
+  await openRun(page, FAILED);
+  await expect(card(page, 's3')).toBeVisible();
+  await page.waitForTimeout(500);
+  // The whole flow is in view: the selected step, its last, is not put in the middle.
+  for (const of of ['by-hand', 's0', 's1', 's2', 's3']) await expect(card(page, of)).toBeInViewport({ ratio: 1 });
+  expect(await middleOf(page, 's3')).toBeGreaterThan(50);
 });
 
 for (const [width, size] of [[768, '100%'], [1024, '100%'], [1280, '100%'], [1920, '100%'], [768, '200%'], [1280, '200%']] as const) {

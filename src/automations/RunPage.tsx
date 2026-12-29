@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Tabs } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useParams } from 'react-router-dom';
-import { refusalOf, type Doc } from '../lib/automations';
+import { refusalOf, shown, type Doc } from '../lib/automations';
 import {
   asText,
   failedRows,
@@ -35,6 +35,7 @@ import { drawing } from '../lib/flow/drawing';
 import { loadedAnew } from '../lib/loadedAnew';
 import type { Palette, PaletteCommand } from '../lib/palette';
 import { openingStep, sightOf } from '../lib/runDrawing';
+import { LoadBoundary } from '../shell/LoadBoundary';
 import { Dialog } from './Dialogs';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
@@ -79,7 +80,8 @@ function Run({ id }: { id: string }) {
 
   // The drawing, where the flow can be read and the window is wide enough.
   const definition = data?.definition ?? null;
-  const drawn = !narrow && definition !== null;
+  // After a window was narrow, only once the marks are read anew.
+  const drawn = !narrow && definition !== null && !data?.old;
   const [view, setView] = useState<View>('drawing');
   const shape = useMemo(() => (definition ? drawing(definition) : null), [definition]);
   // An elapsed time counts from when the step began to the newest read.
@@ -88,7 +90,7 @@ function Run({ id }: { id: string }) {
     [shape, data],
   );
   const opening = useRef<string | null>(null);
-  if (drawn && shape && data && opening.current === null) opening.current = openingStep(data.facts.state, rows, shape);
+  if (drawn && shape && data && opening.current === null) opening.current = openingStep(data.facts.state, rows, shape, data.marks);
   const [chosen, setChosen] = useState<string | null>(null);
   const selected = chosen ?? opening.current;
   const mark = drawn ? data?.marks?.find((m) => m.step === selected) : undefined;
@@ -190,9 +192,25 @@ function Run({ id }: { id: string }) {
 
       {drawn && view === 'drawing' && (
         <>
-          <Suspense fallback={<Loading blocks={[6]} />}>
-            <RunDrawing definition={definition!} palette={palette.data ?? null} run={sight!} selected={selected} middle={opening.current} onSelect={setChosen} />
-          </Suspense>
+          {/* Without its code the steps, the step selected and stop stay. */}
+          <LoadBoundary
+            instead={
+              <Banner
+                state="error"
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
+                    {words.tryAgain}
+                  </Button>
+                }
+              >
+                {words.failed}
+              </Banner>
+            }
+          >
+            <Suspense fallback={<Loading blocks={[6]} />}>
+              <RunDrawing definition={definition!} palette={palette.data ?? null} run={sight!} selected={selected} middle={selected} onSelect={setChosen} />
+            </Suspense>
+          </LoadBoundary>
           {selected !== null && (
             <Step
               card={[...shape!.cards, ...shape!.frames].find((c) => c.id === selected)}
@@ -351,7 +369,7 @@ function Step({
   // The list's page may end inside a step: its own read then holds more of it.
   const inTurn = [...(held.length && held.length >= own.length ? held : own)].reverse();
   return (
-    <Card name="step" heading={card?.title ?? id} action={mark && <RunStatus state={mark.state} />}>
+    <Card name="step" heading={shown(card?.title ?? id)} action={mark && <RunStatus state={mark.state} />}>
       {mark &&
         (inTurn.length === 0 ? (
           problem ? (
@@ -473,29 +491,48 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
     ...(why ? [why] : []),
     ...(below ? [{ name: words.run.started, value: <time dateTime={row.began}>{dateText(row.began)}</time> }] : []),
   ];
-  const rest = (
+  const tried = tries.length > 0 && (
+    <div className="automations__box">
+      <span className="automations__label">{words.run.tries}</span>
+      <Rows<Try>
+        label={words.run.tries}
+        rows={tries}
+        rowKey={(t) => t.at}
+        columns={[
+          { header: words.run.time, cell: (t) => <time dateTime={t.at}>{stepTime(t.at, began)}</time> },
+          { header: words.field.state, cell: (t) => <span className="automations__word">{tryWord(t)}</span> },
+          ...(tries.some((t) => t.details) ? [{ header: words.details, cell: (t: Try) => <span className="automations__data">{t.details ?? '—'}</span> }] : []),
+        ]}
+      />
+    </div>
+  );
+  const sentence = details && <Box heading={words.details} text={details} />;
+  const passed = (
     <>
-      {tries.length > 0 && (
-        <div className="automations__box">
-          <span className="automations__label">{words.run.tries}</span>
-          <Rows<Try>
-            label={words.run.tries}
-            rows={tries}
-            rowKey={(t) => t.at}
-            columns={[
-              { header: words.run.time, cell: (t) => <time dateTime={t.at}>{stepTime(t.at, began)}</time> },
-              { header: words.field.state, cell: (t) => <span className="automations__word">{tryWord(t)}</span> },
-              ...(tries.some((t) => t.details) ? [{ header: words.details, cell: (t: Try) => <span className="automations__data">{t.details ?? '—'}</span> }] : []),
-            ]}
-          />
-        </div>
-      )}
-      {details && <Box heading={words.details} text={details} />}
-      {!whole.row && trouble}
       {given && <Text heading={words.run.given} of={given} />}
       {answer && <Text heading={words.run.answer} of={answer} />}
-      {followed && <Text heading={words.run.untilDone} of={followed} />}
-      {whole.row && trouble}
+    </>
+  );
+  const until = followed && <Text heading={words.run.untilDone} of={followed} />;
+  // Below the drawing what went in and came out stands first (figure 12).
+  const rest = (
+    <>
+      {below ? (
+        <>
+          {passed}
+          {sentence}
+          {tried}
+        </>
+      ) : (
+        <>
+          {tried}
+          {sentence}
+          {!whole.row && trouble}
+          {passed}
+        </>
+      )}
+      {until}
+      {(below || whole.row) && trouble}
     </>
   );
   const said = facts.length > 0 && <Facts items={facts} />;

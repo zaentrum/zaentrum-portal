@@ -18,7 +18,7 @@ export interface RunDrawingProps {
   palette: Palette | null;
   run: Sight;
   selected: string | null;
-  // The step selected when the page opened.
+  // The step that stands in the middle as the drawing comes: the one selected.
   middle: string | null;
   onSelect: (id: string) => void;
 }
@@ -26,9 +26,17 @@ export interface RunDrawingProps {
 export default function RunDrawing({ definition, palette, run, selected, middle, onSelect }: RunDrawingProps) {
   const reach = useRef<Reach>(null);
   return (
-    // A press selects, as the space key and enter do.
+    // A press selects, as the space key and enter do. One step is always
+    // selected: what would let it go, the space key on it and escape, does
+    // nothing and says nothing.
     <div
       className="automations__drawing"
+      onKeyDownCapture={(event) => {
+        const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
+        if (event.key !== 'Escape' && !(event.key === ' ' && id !== undefined && id === selected)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onClick={(event) => {
         const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
         if (id !== undefined) onSelect(id);

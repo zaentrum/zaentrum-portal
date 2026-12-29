@@ -101,6 +101,8 @@ export interface Run {
   // it can't be read, and the newest marks.
   definition?: Definition | null;
   marks?: RunMark[];
+  // The marks are of before the window was narrow.
+  old?: boolean;
 }
 
 // useRun is one run with its steps. While the page is seen and the run goes on
@@ -171,7 +173,8 @@ export function useRun(id: string, draws: boolean) {
     // the steps begun since have moved.
     let cursor: number | null = next ?? null;
     if (before && top) cursor = before.next === null || next === undefined ? null : Math.max(before.next + first.total - before.total, next);
-    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks });
+    const old = !drawing.current || (drawn === undefined && !!held.current?.old);
+    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks, old });
   }, [page, commit, alive]);
 
   const read = useCallback(() => {
@@ -196,10 +199,15 @@ export function useRun(id: string, draws: boolean) {
     return watch(read);
   }, [read, watch]);
 
-  // A window made wider asks once.
+  // A window made wider asks once; what was read for the drawing before it was
+  // narrow is not shown again until then.
   const was = useRef(draws);
   useEffect(() => {
     if (draws && !was.current) void read();
+    else if (!draws && held.current) {
+      held.current = { ...held.current, old: true };
+      setData(held.current);
+    }
     was.current = draws;
   }, [draws, read]);
 

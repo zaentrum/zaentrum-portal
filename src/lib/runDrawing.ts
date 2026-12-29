@@ -76,11 +76,18 @@ export const redExit = (exit: string): boolean => exit === 'failed' || exit === 
 const AT = ['running', 'waiting', 'paused'];
 
 // The step selected when the page opens: the one that failed where the run
-// did, else the one the run is at, else the one that began last. rows are the
-// run's, the newest first; only a step the flow has is taken.
-export function openingStep(state: string, rows: Keyed[], drawn: Drawing): string | null {
-  const there = new Set([...drawn.cards, ...drawn.frames].map((c) => c.id));
-  const its = rows.filter((r) => there.has(r.row.step));
+// did, else the one the run is at, else the one that began last. The marks have
+// every step the run came to; without them it is chosen from rows, the newest
+// first, which a page holds only so far. Only a step the flow has is taken.
+export function openingStep(state: string, rows: Keyed[], drawn: Drawing, marks?: RunMark[]): string | null {
+  const there = new Map([...drawn.cards, ...drawn.frames].map((c) => [c.id, c.kind]));
+  // A mark as a row: of each step the last time it began, the newest first.
+  const marked = marks
+    ?.slice()
+    .reverse()
+    .map((m) => ({ key: m.path, row: { path: m.path, step: m.step, visit: m.times, kind: there.get(m.step) ?? '', name: m.step, state: m.state, began: m.began } }))
+    .sort((a, b) => Date.parse(b.row.began) - Date.parse(a.row.began));
+  const its = (marked ?? rows).filter((r) => there.has(r.row.step));
   const failed = state === 'failed' ? failedRows(its)[0] : undefined;
   return (failed ?? its.find((r) => AT.includes(r.row.state)) ?? its[0])?.row.step ?? null;
 }

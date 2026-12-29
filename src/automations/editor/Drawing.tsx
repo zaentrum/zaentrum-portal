@@ -195,8 +195,9 @@ export default function Drawing(props: DrawingProps) {
     })));
     return { cards, frames };
   }, [shownAt, calls, marks, remarks, selected, run]);
-  const cards = useMemo(() => still.cards.map((c) => (dragged[c.id] ? { ...c, position: dragged[c.id] } : c)), [still, dragged]);
-  const frames = useMemo(() => still.frames.map((f) => (dragged[f.id] ? { ...f, position: dragged[f.id] } : f)), [still, dragged]);
+  // Own keys only: constructor is a step's id too.
+  const cards = useMemo(() => still.cards.map((c) => (Object.hasOwn(dragged, c.id) ? { ...c, position: dragged[c.id] } : c)), [still, dragged]);
+  const frames = useMemo(() => still.frames.map((f) => (Object.hasOwn(dragged, f.id) ? { ...f, position: dragged[f.id] } : f)), [still, dragged]);
   const went = run && [...run.taken].join(' ');
   // In a run a connection taken is bright, and red by failed or late; the
   // others are grey.
