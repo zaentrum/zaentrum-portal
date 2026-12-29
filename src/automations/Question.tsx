@@ -26,6 +26,7 @@ import {
   type Said,
 } from '../lib/automations';
 import { words } from '../lib/automationsWords';
+import type { DraftDoc } from '../lib/draft';
 import { entries, own, str } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
 import { Comparison, draftSource, versionSource } from './Comparison';
@@ -74,12 +75,14 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
   const lost = useRef(false);
   // The whole flow is compared, in the question's place, from the script that
   // was asked about. Back, its button has the focus again.
-  const [comparing, setComparing] = useState(false);
+  // code: the draft's, as it was asked about; null for a version's question.
+  const [compared, setCompared] = useState<{ code: string | null } | null>(null);
   const [from, setFrom] = useState<string | null>(null);
   const compareButton = useRef<HTMLButtonElement>(null);
+  const opening = useRef(false);
   useEffect(() => {
-    if (!comparing) compareButton.current?.focus();
-  }, [comparing]);
+    if (!compared) compareButton.current?.focus();
+  }, [compared]);
 
   // The question of a version, or with null of the draft, with the number that
   // publishing would give it.
@@ -186,33 +189,57 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
   const blocked =
     !asked || sending || !!asked.fault || asked.problems.length > 0 || asked.noAnswer.length > 0 || (asked.person && !person);
 
-  // What is compared: the approved version, and what is asked about.
+  // What is compared: the approved version, and what is asked about. Where the
+  // server's draft is another one by now, or gone, it is not shown as that: the
+  // question is asked anew, as publishing does it.
+  async function openCompare(script: string) {
+    if (!asked || sending || opening.current) return;
+    setRefused(null);
+    let code: string | null = null;
+    if (publishing) {
+      opening.current = true;
+      try {
+        const draft = await send<DraftDoc>(`${path}/draft`);
+        if (draft.code === null || draft.revision !== asked.revision) {
+          setAsked(null);
+          setPerson(false);
+          setOutdated(true);
+          return await read(null);
+        }
+        code = draft.code;
+      } catch (e) {
+        return setRefused(failed(words.action.compare, e));
+      } finally {
+        opening.current = false;
+      }
+    }
+    setFrom(script);
+    setCompared({ code });
+  }
   const against = asked?.against ?? null;
-  const later = !asked || against === null ? null : publishing ? draftSource(send, path) : versionSource(send, path, asked.version!);
-  const compare = later
-    ? (script: string) => (
-        <Button
-          ref={script === from ? compareButton : undefined}
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setFrom(script);
-            setComparing(true);
-          }}
-        >
-          {words.action.compare}
-        </Button>
-      )
-    : undefined;
+  const later =
+    !asked || against === null || !compared
+      ? null
+      : compared.code === null
+        ? versionSource(send, path, asked.version!)
+        : { ...draftSource(send, path), load: () => Promise.resolve(compared.code!) };
+  const compare =
+    against !== null
+      ? (script: string) => (
+          <Button ref={script === from ? compareButton : undefined} variant="ghost" size="sm" onClick={() => void openCompare(script)}>
+            {words.action.compare}
+          </Button>
+        )
+      : undefined;
 
   return (
     <>
-    {comparing && later && (
-      <Comparison title={doc.title} name={doc.name} sources={[versionSource(send, path, against!), later]} older={String(against)} later={later.id} onClose={() => setComparing(false)} />
+    {later && (
+      <Comparison title={doc.title} name={doc.name} sources={[versionSource(send, path, against!), later]} older={String(against)} later={later.id} onClose={() => setCompared(null)} />
     )}
     <Modal
       // One dialog at a time: what was asked and ticked stays meanwhile.
-      open={!comparing}
+      open={!compared}
       sheet={false}
       width={880}
       className="automations__dialog"

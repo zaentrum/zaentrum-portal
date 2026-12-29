@@ -4,9 +4,58 @@
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, lineNumbers, type ViewUpdate } from '@codemirror/view';
 import { MergeView, unifiedMergeView } from '@codemirror/merge';
-import { colours, special } from '../editor/code';
+import { unseen } from '../../lib/codeText';
+import { colours, special, unseenSign } from '../editor/code';
 
 const FOLDED = { margin: 3, minSize: 4 };
+
+// One after the other, the library draws the lines that went by itself, past
+// what shows the signs that can't be seen: they are written there too.
+const signs = ViewPlugin.fromClass(
+  class {
+    constructor(view: EditorView) {
+      this.write(view);
+    }
+    update(update: ViewUpdate) {
+      this.write(update.view);
+    }
+    write(view: EditorView) {
+      view.requestMeasure({
+        key: this,
+        read: () => {
+          const found: Text[] = [];
+          for (const went of Array.from(view.dom.querySelectorAll('.cm-deletedChunk'))) {
+            const texts = document.createTreeWalker(went, NodeFilter.SHOW_TEXT);
+            while (texts.nextNode()) if (unseen().test((texts.currentNode as Text).data)) found.push(texts.currentNode as Text);
+          }
+          return found;
+        },
+        write: (found) => {
+          for (const text of found) {
+            const parts: (string | Node)[] = [];
+            let at = 0;
+            for (const sign of text.data.matchAll(unseen())) {
+              parts.push(text.data.slice(at, sign.index), unseenSign(sign[0].codePointAt(0)!));
+              at = sign.index + sign[0].length;
+            }
+            text.replaceWith(...parts, text.data.slice(at));
+          }
+        },
+      });
+    }
+  },
+);
+
+// One after the other. The library would fold a run of more than 2,000 lines
+// that went, in its own words, and lose characters where it is opened: every run
+// is drawn whole.
+function unified(original: string): Extension {
+  const merge = unifiedMergeView({ original, mergeControls: false, collapseUnchanged: FOLDED });
+  for (const part of merge as unknown as { value?: { deletedChunkMaxLines?: number } }[]) {
+    if (part.value?.deletedChunkMaxLines !== undefined) part.value.deletedChunkMaxLines = Infinity;
+  }
+  return [merge, signs];
+}
 
 // The fold of equal lines calls itself a button: here it takes the focus, and
 // Enter or the space bar press it.
@@ -62,7 +111,7 @@ export function comparison(host: HTMLElement, older: Compared, later: Compared, 
     : new EditorView({
         parent: host,
         doc: later.code,
-        extensions: [...read(`${older.label} → ${later.label}`), unifiedMergeView({ original: older.code, mergeControls: false, collapseUnchanged: FOLDED })],
+        extensions: [...read(`${older.label} → ${later.label}`), unified(older.code)],
       });
   const press = (event: KeyboardEvent) => {
     const fold = event.target as HTMLElement;

@@ -24,9 +24,9 @@ async function saved(page: Page, code: string) {
   expect((await page.request.put('/api/portal/automations/own.mine/draft', { data: { code, revision } })).status()).toBe(200);
 }
 // The code of each version, by its number.
-const codes = (page: Page, of: Record<number, string>) =>
+const codes = (page: Page, of: Record<number, string>, name = 'own.mine') =>
   page.route(
-    '**/api/portal/automations/own.mine/versions/*',
+    `**/api/portal/automations/${name}/versions/*`,
     outlasting((route) => {
       const number = Number(route.request().url().split('/').pop());
       return route.fulfill({ json: { number, code: of[number] } });
@@ -123,6 +123,35 @@ test('R.C53 under 1,024 pixels the two stand one after the other', async ({ page
   await expect(dialog(page).locator('.cm-editor')).toHaveCount(1);
   await expect(dialog(page).locator('.cm-deletedChunk')).toContainText('title: told 8');
   await expect(dialog(page).locator('.cm-changedLine')).toHaveText('    title: told again');
+  // The line that went has its −, the one that came its +.
+  const signs = (at: string) => dialog(page).locator(at).evaluateAll((all) => all.map((el) => getComputedStyle(el, '::before').content));
+  expect(await signs('.cm-deletedChunk div.cm-deletedLine')).toEqual(['"−"']);
+  expect(await signs('.cm-changedLine')).toEqual(['"+"']);
+});
+
+test('R.C53 under 1,024 pixels the lines that went show the signs that can’t be seen', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  const hidden = 'title: "x\u202eevil\u202c so\u00adft no\u00a0break sep\u2028end"';
+  await codes(page, { 1: `flow: 1\n${hidden}\n`, 2: 'flow: 1\ntitle: plain\n' });
+  await itsPage(page, 'versions');
+  await compare(page);
+  const went = dialog(page).locator('.cm-deletedChunk div.cm-deletedLine');
+  await expect(went.locator('.cm-unseen')).toHaveText(['\\u202e', '\\u202c', '\\u00ad', '\\u00a0', '\\u2028']);
+  await expect(went).toHaveText('title: "x\\u202eevil\\u202c so\\u00adft no\\u00a0break sep\\u2028end"');
+});
+
+test('R.C53 under 1,024 pixels a run of more than 2,000 lines that went is drawn whole', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  const kept = Array.from({ length: 30 }, (_, i) => `kept${i}: ${i}`);
+  const gone = Array.from({ length: 2100 }, (_, i) => `gone${i}: ${i}`);
+  await codes(page, { 1: [...kept, ...gone, 'tail: 1', ''].join('\n'), 2: [...kept, 'came: 1', 'tail: 1', ''].join('\n') });
+  await itsPage(page, 'versions');
+  await compare(page);
+  const went = dialog(page).locator('.cm-deletedChunk div.cm-deletedLine');
+  await expect(went).toHaveCount(2100);
+  expect(await went.allTextContents()).toEqual(gone);
+  // The equal lines alone are folded, and in no words but ours.
+  await expect(dialog(page).locator('.cm-collapsedLines')).toHaveText(['⋯ 27']);
 });
 
 test('R.C53 on the drawing the later one is marked new and changed, and what is gone is listed with its exits', async ({ page }) => {
@@ -146,6 +175,77 @@ test('R.C53 on the drawing the later one is marked new and changed, and what is 
   // Gone is `other` now, which the list says by its title.
   await expect(gone).toContainText('told');
   await expect(gone).not.toContainText('only');
+});
+
+// Two frames: `each-one` over `list`, and what `more` adds behind it.
+const framed = (list: string, more = '') => `flow: 1
+title: mine
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: each-one
+
+steps:
+  - id: each-one
+    kind: each
+    in: "{by-hand.${list}}"
+    first: again
+    steps:
+      - id: again
+        kind: action
+        command: catalog retry all
+${more}`;
+const SECOND = `    next: each-two
+
+  - id: each-two
+    kind: each
+    in: "{by-hand.items}"
+    first: once
+    steps:
+      - id: once
+        kind: action
+        command: catalog failed
+`;
+
+test('R.C53 a frame that is new or changed says so on the drawing', async ({ page }) => {
+  await codes(page, { 1: framed('items'), 2: framed('others', SECOND) });
+  await itsPage(page, 'versions');
+  await compare(page);
+  await tab(page, 'drawing').click();
+  const card = (id: string) => dialog(page).locator(`.react-flow__node[data-nc-card="${id}"]`);
+  await expect(card('each-one')).toContainText('changed');
+  await expect(card('each-two')).toContainText('new');
+  // What stands in a frame as before has no word of its own.
+  await expect(card('again')).toContainText('catalog retry all');
+  await expect(card('again')).not.toContainText(/new|changed/);
+});
+
+test('R.C53 compare offers the older versions the page doesn’t hold', async ({ page }) => {
+  // The page holds the newest one alone; the other is read for the choice.
+  await page.route(
+    '**/api/portal/automations/own.mine',
+    outlasting(async (route) => {
+      const doc = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...doc, versions: doc.versions.slice(0, 1) } });
+    }),
+  );
+  await itsPage(page, 'versions');
+  await compare(page);
+  await expect(dialog(page).getByRole('combobox', { name: 'old' }).locator('option')).toHaveText(['version 2', 'version 1']);
+});
+
+test('R.C53 a draft that is gone meanwhile is refused, not compared as empty', async ({ page }) => {
+  await itsPage(page, 'versions');
+  await saved(page, OTHER);
+  await page.reload();
+  await expect(versions(page)).toBeVisible();
+  const { revision } = await draft(page);
+  expect((await page.request.delete(`/api/portal/automations/own.mine/draft?revision=${revision}`)).status()).toBe(200);
+  await compare(page);
+  await expect(banner(page, 'compare: failed')).toBeVisible();
+  await expect(dialog(page).locator('.cm-editor')).toHaveCount(0);
+  await expect(inDialog(page, 'export: draft')).toBeDisabled();
 });
 
 test('R.C53 below 768 pixels there is the code and no drawing', async ({ page }) => {
@@ -179,15 +279,48 @@ test('R.C53 another’s save is compared with what stands on the page, before on
   await expect(asks).toBeVisible();
 });
 
-test('R.C53 compare at a script of the question opens the whole flow, and leaves the question as it was', async ({ page }) => {
-  await page.route(
-    '**/api/portal/automations/own.mine/changes',
+// The question of `name` with a script among what changed.
+const scripted = (page: Page, name = 'own.mine') =>
+  page.route(
+    `**/api/portal/automations/${name}/changes*`,
     outlasting(async (route) => {
       const body = await (await route.fetch()).json();
       const script = { path: 'steps/only/code', kind: 'script', lines: [{ kind: 'went', text: 'a = 1' }, { kind: 'came', text: 'a = 2' }] };
       await route.fulfill({ json: { ...body, changes: [...body.changes, script] } });
     }),
   );
+
+test('R.C53 compare in the question of an approval puts the version that waits beside the approved one', async ({ page }) => {
+  await scripted(page, 'zaentrum.set');
+  await codes(page, { 1: long('told 8'), 2: long('told again') }, 'zaentrum.set');
+  await page.goto(address('/automations/zaentrum.set', 'paused'));
+  await button(page, 'approve').click();
+  await inDialog(page, 'compare').click();
+  await expect(fact(page, 'old')).toHaveText('version 1');
+  await expect(fact(page, 'new')).toHaveText('version 2');
+  await expect(older(page)).toContainText('title: told 8');
+  await expect(later(page)).toContainText('title: told again');
+  await page.keyboard.press('Escape');
+  await expect(inDialog(page, 'compare')).toBeFocused();
+});
+
+test('R.C53 a draft saved meanwhile is not compared as the one asked about: the question is asked anew', async ({ page }) => {
+  await scripted(page);
+  await page.goto(address('/automations/own.mine/edit', 'publish-next'));
+  await button(page, 'publish').click();
+  await expect(inDialog(page, 'compare')).toBeVisible();
+  const { code } = await draft(page);
+  await saved(page, code.replace('title: mine', 'title: theirs'));
+  await inDialog(page, 'compare').click();
+  await expect(banner(page, 'question: outdated')).toBeVisible();
+  await expect(dialog(page).locator('.cm-editor')).toHaveCount(0);
+  // Asked anew, what is compared is what is asked about now.
+  await inDialog(page, 'compare').click();
+  await expect(later(page)).toContainText('title: theirs');
+});
+
+test('R.C53 compare at a script of the question opens the whole flow, and leaves the question as it was', async ({ page }) => {
+  await scripted(page);
   await page.goto(address('/automations/own.mine/edit', 'publish-next'));
   await button(page, 'publish').click();
   await dialog(page).getByRole('textbox', { name: 'note' }).fill('kept');
@@ -341,6 +474,30 @@ test('R.C53 a file over 1 MiB and one that is no text are refused; one with a fa
   await inDialog(page, 'import').click();
   await expect(tab(page, 'code')).toBeVisible();
   await expect(main(page)).toContainText('tab: not allowed');
+});
+
+test('R.C53 a file read too late is not taken in place of the one chosen after it', async ({ page }) => {
+  await itsPage(page, 'versions');
+  await menu(page, 'automation: mine', 'import');
+  // The first file's reading waits until it is let go; the second is read at once.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function (this: File) {
+      File.prototype.arrayBuffer = read;
+      return new Promise<ArrayBuffer>((done) => {
+        Object.assign(window, { letGo: async () => done(await read.call(this)) });
+      });
+    };
+  });
+  await chooser(page).setInputFiles(file(long('too late')));
+  await chooser(page).setInputFiles(file(OTHER));
+  await expect(inDialog(page, 'import')).toBeEnabled();
+  await page.evaluate(async () => {
+    await (window as unknown as { letGo: () => Promise<void> }).letGo();
+    await new Promise((done) => setTimeout(done));
+  });
+  await inDialog(page, 'import').click();
+  await expect.poll(() => draft(page).then((d) => d.code)).toBe(OTHER);
 });
 
 test('R.C53 one that isn’t the installation’s own has export and no import', async ({ page }) => {

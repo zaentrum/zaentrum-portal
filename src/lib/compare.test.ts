@@ -54,6 +54,8 @@ test('R.C53 code is compared without layout', () => {
   assert.equal(withoutLayout(OLDER), withoutLayout(OLDER.replace(/\n/g, '\r\n')));
   // What stands behind the places stays.
   assert.equal(withoutLayout('flow: 1\nlayout:\n  a: [0, 0]\ntitle: x\n'), 'flow: 1\ntitle: x\n');
+  // Spaces at the end of a line are the line's: in a text of "|" they differ.
+  assert.equal(withoutLayout('code: |\n  a  \n  b\t\n'), 'code: |\n  a  \n  b\t\n');
   assert.equal(withoutLayout(''), '');
 });
 

@@ -19,7 +19,7 @@ export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said
   const drafted = doc.from === 'own' && doc.draft;
 
   // A removed one has no action.
-  if (doc.state === 'removed' || doc.versions.length + (drafted ? 1 : 0) < 2) return null;
+  if (doc.state === 'removed' || doc.versionsTotal + (drafted ? 1 : 0) < 2) return null;
 
   // The page holds the newest ones; the older are read for the choice.
   async function open() {

@@ -2,6 +2,7 @@
 // admins' banner and the question of a script. The comparison itself is loaded
 // once it is opened.
 import { lazy, Suspense } from 'react';
+import { ApiError } from '../lib/api';
 import { words } from '../lib/automationsWords';
 import type { DraftDoc } from '../lib/draft';
 import { loadedAnew } from '../lib/loadedAnew';
@@ -26,9 +27,14 @@ export const versionSource = (send: Send, path: string, version: number): Source
   load: async () => (await send<{ code: string }>(`${path}/versions/${version}`)).code,
 });
 
-// The draft as the server holds it.
+// The draft as the server holds it. One that is gone is refused, never compared
+// as an empty flow.
 export const draftSource = (send: Send, path: string): Source => ({
   id: 'draft',
   label: words.field.draft,
-  load: async () => (await send<DraftDoc>(`${path}/draft`)).code ?? '',
+  load: async () => {
+    const { code } = await send<DraftDoc>(`${path}/draft`);
+    if (code === null) throw new ApiError(409, JSON.stringify({ error: 'no-draft' }));
+    return code;
+  },
 });

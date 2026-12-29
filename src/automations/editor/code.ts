@@ -306,16 +306,15 @@ const MOVES: KeyBinding[] = [
   { key: 'Enter', run: keepIndent, shift: keepIndent },
 ];
 
-export const special = highlightSpecialChars({
-  specialChars: unseen(),
-  // As every page writes a sign that can't be seen.
-  render: (code) => {
-    const span = document.createElement('span');
-    span.className = 'cm-unseen';
-    span.textContent = code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
-    return span;
-  },
-});
+// As every page writes a sign that can't be seen.
+export function unseenSign(code: number): HTMLElement {
+  const span = document.createElement('span');
+  span.className = 'cm-unseen';
+  span.textContent = code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  return span;
+}
+
+export const special = highlightSpecialChars({ specialChars: unseen(), render: unseenSign });
 
 // The field outlives its place on the page: what stands in it, its cursor and
 // what is folded are kept while another view is shown, and the element is made
