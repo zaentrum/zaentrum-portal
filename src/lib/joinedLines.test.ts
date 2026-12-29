@@ -17,7 +17,9 @@ const ALLOWED: [file: string, line: string][] = [
   // A search field's placeholder.
   ['debug/KafkaConsole.tsx', 'placeholder='],
   // Worded so by the specification (portal/people.md, the limits column, and
-  // portal/operations.md, the backups summary), which changes first.
+  // portal/operations.md, the backups summary and a run's text that was cut),
+  // which changes first.
+  ['lib/automationsWords.ts', 'cut: (size: string)'],
   ['lib/peopleWords.ts', 'join:'],
   ['lib/backups.ts', "].join(' · ');"],
   ['lib/backups.ts', 'claim.freeBytes === null'],
