@@ -339,7 +339,7 @@ test('R.C46 an action’s form is in the order of figure 7', async ({ page }) =>
   const order = await form(page)
     .locator('.flow-form :is(legend, label, dt, .nc-facts__name)')
     .allTextContents();
-  const at = (word: string) => order.findIndex((t) => t.replace('*', '').trim() === word);
+  const at = (word: string) => order.findIndex((t) => t.replaceAll('*', '').trim() === word);
   const found = ['id', 'title', 'command', 'inputs', 'exits', 'try again', 'limit', 'progress', 'remark'].map(at);
   expect(found, order.join(' | ')).toEqual([...found].sort((a, b) => a - b));
   expect(found).not.toContain(-1);
