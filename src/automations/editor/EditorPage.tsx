@@ -203,13 +203,19 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     focusOn(to);
   });
 
+  // The form takes room from the drawing: a step opened stays in view. Two
+  // frames on, the drawing knows its new width.
+  const show = (id: string) => requestAnimationFrame(() => requestAnimationFrame(() => canvas.current?.reveal(id)));
+
   // The entry's card or row; the title where there is none.
   function focusOn(id: string) {
     const h1 = () => pageRef.current?.querySelector<HTMLElement>('h1')?.focus();
     if (id === '') h1();
     // The canvas gives a card its focus once it is drawn.
-    else if (view === 'drawing' && !narrow) canvas.current?.focus(id);
-    else {
+    else if (view === 'drawing' && !narrow) {
+      canvas.current?.focus(id);
+      show(id);
+    } else {
       const row = rowOf(id);
       if (row) row.focus();
       else h1();
@@ -501,33 +507,41 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
       <div className="flow__frame">
         <div className="flow__work">
-          {forms && palette.data && (
+          {/* The palette's room is kept while it is read: the drawing is brought
+              into view once, at the width it has. */}
+          {forms && (palette.data || !palette.problem) && (
             <div className={unfolded ? 'flow__steps flow__steps--open' : 'flow__steps'}>
-              <Button
-                className="flow__fold"
-                size="sm"
-                aria-expanded={unfolded}
-                onClick={() => {
-                  setPending(null);
-                  setUnfolded(!unfolded);
-                  seek.current = !unfolded;
-                }}
-              >
-                <Plus aria-hidden size={14} /> {words.edit.steps}
-              </Button>
-              <Palette
-                palette={palette.data}
-                asked={pending !== null}
-                onAdd={add}
-                onBack={() => {
-                  setPending(null);
-                  setUnfolded(false);
-                  // Back to where the step was asked from. It stands on the page
-                  // already: nothing may be drawn anew to take the focus there.
-                  focusOn(pending?.id ?? selected ?? '');
-                }}
-                searchRef={search}
-              />
+              {palette.data ? (
+                <>
+                  <Button
+                    className="flow__fold"
+                    size="sm"
+                    aria-expanded={unfolded}
+                    onClick={() => {
+                      setPending(null);
+                      setUnfolded(!unfolded);
+                      seek.current = !unfolded;
+                    }}
+                  >
+                    <Plus aria-hidden size={14} /> {words.edit.steps}
+                  </Button>
+                  <Palette
+                    palette={palette.data}
+                    asked={pending !== null}
+                    onAdd={add}
+                    onBack={() => {
+                      setPending(null);
+                      setUnfolded(false);
+                      // Back to where the step was asked from. It stands on the page
+                      // already: nothing may be drawn anew to take the focus there.
+                      focusOn(pending?.id ?? selected ?? '');
+                    }}
+                    searchRef={search}
+                  />
+                </>
+              ) : (
+                <Loading blocks={[6]} />
+              )}
             </div>
           )}
 
@@ -552,7 +566,14 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               />
             </div>
           ) : (
-            <div className="flow__list">
+            // A press on a card, not the end of a drag, opens its form.
+            <div
+              className="flow__list"
+              onClick={(event) => {
+                const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
+                if (id !== undefined) show(id);
+              }}
+            >
               {definition && (
                 <Drawing
                   handle={canvas}
@@ -563,6 +584,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   onChange={(change) => session.change(change)}
                   // On the empty drawing a press beside closes the form.
                   onSelect={(id) => (id === null ? setSelected(null) : select(id))}
+                  onOpen={(id) => {
+                    select(id);
+                    show(id);
+                  }}
                   onAdd={(id) => ask({ id })}
                   onDrop={drop}
                   onOpenEnd={(end) => ask({ id: end.from, exit: end.exit, at: end.position })}

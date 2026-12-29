@@ -1,7 +1,7 @@
 // R.C46, the editor's view drawing, in a real browser: the cards and their
 // connections, what is dragged, dropped, connected and taken out by mouse and
 // by key, and a flow of 200 steps.
-import { expect, test, type Page } from './test';
+import { expect, outlasting, test, type Page, type Route } from './test';
 
 const main = (page: Page) => page.getByRole('main');
 const canvas = (page: Page) => main(page).locator('.flow__drawing');
@@ -84,6 +84,70 @@ test('R.C46 the drawing: a card for each start and step, its connections, and a 
   // What is selected stays selected from view to view.
   await page.getByRole('tab', { name: 'list', exact: true }).click();
   await expect(main(page).locator('button[data-flow-id="look"]')).toHaveAttribute('aria-current', 'true');
+});
+
+// Five cards in a row: a flow that fills the drawing.
+const WIDE = `flow: 1
+title: my sweep
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: one
+
+steps:
+  - id: one
+    kind: action
+    command: catalog failed
+    next: two
+  - id: two
+    kind: action
+    command: catalog retry all
+    next: three
+  - id: three
+    kind: action
+    command: catalog rules
+    next: four
+  - id: four
+    kind: end
+
+layout:
+  by-hand: [0, 0]
+  one: [260, 0]
+  two: [520, 0]
+  three: [780, 0]
+  four: [1040, 0]
+`;
+
+// Whether a card lies whole inside the drawing, from side to side.
+async function inside(page: Page, of: string) {
+  const around = (await canvas(page).boundingBox())!;
+  const box = (await card(page, of).boundingBox())!;
+  return box.x >= around.x && box.x + box.width <= around.x + around.width;
+}
+
+test('R.C46 the whole flow is in view however late the palette is, and stays where a form takes room', async ({ page }) => {
+  await holds(page, WIDE);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(
+    '**/api/portal/automation-steps',
+    outlasting(async (route: Route) => {
+      await held;
+      await route.fallback();
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await open(page);
+  await card(page, 'four').hover({ trial: true });
+  release();
+  await expect(search(page)).toBeVisible();
+  for (const of of ['by-hand', 'four']) await expect.poll(() => inside(page, of)).toBe(true);
+
+  // Its form beside the drawing: what was pressed is in what is left.
+  await card(page, 'four').click();
+  await expect(form(page)).toBeVisible();
+  await expect.poll(() => inside(page, 'four')).toBe(true);
 });
 
 test('R.C46 a command dragged from the palette stands where it is let go', async ({ page }) => {

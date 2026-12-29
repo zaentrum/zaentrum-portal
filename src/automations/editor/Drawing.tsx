@@ -36,6 +36,8 @@ export interface DrawingProps {
   readOnly: boolean;
   onChange: (change: (d: Definition) => Definition) => void;
   onSelect: (id: string | null) => void;
+  // A card opened by Enter or a double press.
+  onOpen: (id: string) => void;
   onAdd: (after: string) => void;
   onDrop: (drop: CanvasDrop) => void;
   onOpenEnd: (end: CanvasOpenEnd) => void;
@@ -44,7 +46,7 @@ export interface DrawingProps {
   empty?: ReactNode;
 }
 
-export default function Drawing({ definition, marks, selected, readOnly, onChange, onSelect, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
+export default function Drawing({ definition, marks, selected, readOnly, onChange, onSelect, onOpen, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
   const shownAt = useMemo(() => drawn(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
   const remarks = useMemo(() => remarksOf(definition), [definition]);
@@ -162,7 +164,7 @@ export default function Drawing({ definition, marks, selected, readOnly, onChang
       connections={connections}
       readOnly={readOnly}
       onChange={change}
-      onOpen={onSelect}
+      onOpen={onOpen}
       onAdd={onAdd}
       onDrop={onDrop}
       onOpenEnd={onOpenEnd}
