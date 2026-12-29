@@ -35,6 +35,19 @@ func TestRC47AnOutputIsAPathOfTheAnswer(t *testing.T) {
 	}
 }
 
+// Before the first reading is made, the palette names the catalog among the
+// services that did not answer.
+func TestRC47BeforeTheFirstReadingTheCatalogHasNotAnswered(t *testing.T) {
+	e := newAutoEnv(t)
+	release := e.catalog.hold()
+	defer release()
+	e.asleep = true
+	got := e.must(200, "GET", "/automation-steps", nil)["noAnswer"].([]any)
+	if !reflect.DeepEqual(got, []any{"catalog"}) {
+		t.Errorf("noAnswer %v", got)
+	}
+}
+
 // An app that was switched off is not asked: the palette names it as no
 // service that did not answer.
 func TestRC47ASwitchedOffAppDidNotFailToAnswer(t *testing.T) {

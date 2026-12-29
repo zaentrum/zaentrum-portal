@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
 // portal-api's own commands an automation may call, the pass it takes for
@@ -390,6 +392,11 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 	if got := e.pausedBy("own.other"); len(got) != 0 || e.keys() != 0 {
 		t.Errorf("paused by %v, %d keys", got, e.keys())
 	}
+	// A read takes no key but the call's own either.
+	read := e.signed(passFor("portal storage", "GET", "/storage", ""))
+	if rec := sent(e.h, "GET", "/storage", "", "Authorization", read, keyHeader, "another"); rec.Code != 403 {
+		t.Errorf("a read with another key: %d %s", rec.Code, rec.Body)
+	}
 	// A test reads.
 	test := passFor("portal storage", "GET", "/storage", "")
 	test.Test = true
@@ -610,6 +617,129 @@ func TestNoInternalTextLeavesWithAPassOrAKey(t *testing.T) {
 	only("no signing keys", sent(e.h, "GET", "/storage", "", "Authorization", good), 503, "unavailable")
 }
 
+// An automation that was removed is not paused.
+func TestARemovedAutomationIsNotPaused(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	if _, err := e.st.Pool().Exec(context.Background(), `UPDATE automations SET removed_at = now() WHERE name = 'own.other'`); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.passed(e.h, "pause", nil)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"removed"`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 {
+		t.Errorf("paused by %v", got)
+	}
+}
+
+// The work of a keyed call goes on where whoever asked for it leaves.
+func TestAKeyedCallGoesOnWithoutItsCaller(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	ctx := context.Background()
+	lock, err := e.st.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(ctx)
+	if _, err := lock.Exec(ctx, `SELECT 1 FROM automations WHERE name = 'own.other' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	asking, leave := context.WithCancel(ctx)
+	defer leave()
+	req := httptest.NewRequest("POST", "/api/portal/automations/own.other/pause", nil).WithContext(asking)
+	req.Header.Set("Authorization", "Bearer "+e.iss.Token(t, adminOne))
+	req.Header.Set(keyHeader, "mine-1")
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		done <- rec
+	}()
+	for deadline := time.Now().Add(10 * time.Second); e.keys() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no key was written")
+		}
+	}
+	leave()
+	// Long enough for a call that ends with its caller to have ended.
+	time.Sleep(200 * time.Millisecond)
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := <-done; rec.Code != 200 {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if got := e.pausedBy("own.other"); !slices.Equal(got, []string{"admin"}) {
+		t.Errorf("paused by %v", got)
+	}
+}
+
+// A person's keys are their own: another's same key is another call.
+func TestEachPersonHasKeysOfTheirOwn(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	for i, admin := range []map[string]any{adminOne, adminTwo} {
+		rec := sent(e.h, "POST", "/automations/own.other/pause", "",
+			"Authorization", "Bearer "+e.iss.Token(t, admin), keyHeader, "the same")
+		if got := e.pausedBy("own.other"); rec.Code != 200 || !slices.Equal(got, []string{"admin"}) {
+			t.Errorf("admin %d: %d %s, paused by %v", i+1, rec.Code, rec.Body, got)
+		}
+		e.must(200, "POST", "/automations/own.other/resume", nil)
+	}
+	if n := e.keys(); n != 2 {
+		t.Errorf("%d keys", n)
+	}
+}
+
+// A call that stopped on a fault broke off: whatever it had written, its
+// answer is not kept, and it is not done again.
+func TestACallThatStoppedOnAFaultBrokeOff(t *testing.T) {
+	e := newCallEnv(t)
+	done := 0
+	call := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.api.once(rec, httptest.NewRequest("POST", "/api/portal/x", nil), "person:x", "k", "portal automations pause",
+			func(w http.ResponseWriter, _ *http.Request) {
+				done++
+				writeJSON(w, http.StatusOK, pausedAs{Name: "half"})
+				panic("a fault")
+			})
+		return rec
+	}
+	for i := range 2 {
+		if rec := call(); rec.Code != 500 || strings.TrimSpace(rec.Body.String()) != `{"error":"key-broken-off"}` {
+			t.Errorf("call %d: %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	if done != 1 {
+		t.Errorf("done %d times", done)
+	}
+}
+
+// What a run keeps of its key is its own to write: another holder's answer,
+// word that it runs or breaking off changes nothing.
+func TestAKeyIsItsHoldersToAnswer(t *testing.T) {
+	e := newCallEnv(t)
+	ctx := context.Background()
+	k := store.CommandKey{Caller: "person:x", Key: "k", Command: "portal automations pause", Request: "r"}
+	take := func(holder, want string) {
+		t.Helper()
+		got, _, err := e.st.TakeCommandKey(ctx, k, holder)
+		if err != nil || got != want {
+			t.Errorf("%s: %s %v, want %s", holder, got, err, want)
+		}
+	}
+	take("first", store.KeyTaken)
+	if err := errors.Join(
+		e.st.AnswerCommandKey(ctx, k.Caller, k.Key, "second", store.KeyedAnswer{Status: 200, ContentType: "x", Body: []byte("x")}),
+		e.st.BreakCommandKey(ctx, k.Caller, k.Key, "second")); err != nil {
+		t.Fatal(err)
+	}
+	take("third", store.KeyRunning)
+}
+
 // Keys past their 7 days go without a call that names one, whatever the switch
 // says; one whose work still runs stays.
 func TestExpiredKeysAreSwept(t *testing.T) {
@@ -662,8 +792,10 @@ func TestAPersonsKeyIsKeptForAPause(t *testing.T) {
 	if got := e.pausedBy("own.other"); len(got) != 0 {
 		t.Errorf("done a second time: paused by %v", got)
 	}
-	if rec := pause(""); rec.Code != 400 {
-		t.Errorf("an empty key: %d %s", rec.Code, rec.Body)
+	for name, key := range map[string]string{"empty": "", "too long": strings.Repeat("k", mostKey+1), "with a control": "a\x01b"} {
+		if rec := pause(key); rec.Code != 400 {
+			t.Errorf("a key %s: %d %s", name, rec.Code, rec.Body)
+		}
 	}
 	e.must(200, "POST", "/automations/own.other/pause", nil)
 	if got := e.pausedBy("own.other"); !slices.Equal(got, []string{"admin"}) || e.keys() != 1 {
