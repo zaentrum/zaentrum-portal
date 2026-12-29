@@ -10,7 +10,11 @@ import {
   changeLines,
   labelsOf,
   leftOutWhy,
+  mayPublish,
+  newestVersion,
   newIn,
+  publication,
+  wasPublished,
   placeOf,
   shown,
   isLong,
@@ -60,6 +64,41 @@ test('a yes sends back what the question showed', () => {
   assert.deepEqual(approval(q, false), { version: 2, hash: q.hash, declared: q.declared });
   assert.deepEqual(approval({ ...q, person: true }, true), { version: 2, hash: q.hash, declared: q.declared, person: true });
   assert.deepEqual(approval({ ...q, outside: true }, false), { version: 2, hash: q.hash, declared: q.declared, outside: true });
+});
+
+test('publishing sends back the draft’s revision and what the question showed', () => {
+  const q = answer<Question>('changes-first');
+  // The body the server's own test sends for it.
+  const sent = (JSON.parse(readFileSync(new URL('../../server/internal/api/testdata/automations/published.json', import.meta.url), 'utf8')) as { sent: object }).sent;
+  assert.deepEqual(publication(q, false, 'first'), sent);
+  assert.deepEqual(publication({ ...q, person: true, outside: true }, true, ''), { revision: 2, hash: q.hash, declared: q.declared, person: true, outside: true });
+});
+
+test('a publishing whose answer was lost is known by the version it made', () => {
+  const doc = answer<Doc>('published');
+  const [{ note }] = doc.versions;
+  assert.equal(newestVersion(doc), 1);
+  assert.equal(newestVersion({ versions: [] }), 0);
+  const asked = { version: 1, hash: doc.hash, note };
+  assert.equal(wasPublished(doc, asked), true);
+  // Not one that was there before, of another meaning, or with another note.
+  assert.equal(wasPublished(doc, { ...asked, version: 2 }), false);
+  assert.equal(wasPublished(doc, { ...asked, hash: 'other' }), false);
+  assert.equal(wasPublished(doc, { ...asked, note: 'other' }), false);
+});
+
+test('publish is off with a fault, a problem, something unsaved, nothing new, or no start and step', () => {
+  const { definition } = answer<Question>('changes-first');
+  const may = { fault: false, unsaved: false, problems: 0, drafted: true, same: false, definition };
+  assert.equal(mayPublish(may), true);
+  assert.equal(mayPublish({ ...may, fault: true }), false);
+  assert.equal(mayPublish({ ...may, unsaved: true }), false);
+  assert.equal(mayPublish({ ...may, problems: 1 }), false);
+  assert.equal(mayPublish({ ...may, drafted: false }), false);
+  assert.equal(mayPublish({ ...may, same: true }), false);
+  assert.equal(mayPublish({ ...may, definition: null }), false);
+  assert.equal(mayPublish({ ...may, definition: { ...definition!, starts: {} } }), false);
+  assert.equal(mayPublish({ ...may, definition: { ...definition!, steps: {} } }), false);
 });
 
 test('the number of steps counts those in frames, and no start', () => {

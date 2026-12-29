@@ -128,6 +128,16 @@ export const words = {
   },
   range: (least: string, most: string) => `allowed: ${least} to ${most}`,
   saved: 'saved',
+  // automations.publish.*, the question of publishing.
+  publish: {
+    title: (title: string) => `publish ${title}`,
+    publish: 'publish',
+    note: 'note',
+    version: 'version',
+    same: 'changes: none',
+  },
+  // automations.versions.*: a version that comes back.
+  versions: { take: 'take as draft' },
   // A run's state word, for an action that did not come through.
   runFailed: 'failed',
   reasonLine: (line: number) => `line ${line}`,

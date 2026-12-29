@@ -269,10 +269,14 @@ be read:
 
     http://localhost:8792/?view=shell&at=/automations/own.round/runs/00000000000000000000000000000002&automations-on=1&automations=drawing
 
-The editor is at `at=/automations/<full name>/edit` for one of the
-installation's own. The mock holds each draft with its revision, as the server
+The editor is at `at=/automations/<full name>/edit`; any other automation's
+flow is read there. The mock holds each draft with its revision, as the server
 does, and lists a saved draft's problems with the front end's own check. The
 cookie `mock-who=` names who saves, so two browsers play two admins.
+`automations=publish-first` holds a draft that was never published,
+`publish-next` a published automation with a draft that changes a step, and
+`versions` the same with both published; publishing makes the draft the newest
+version.
 `palette=unanswered` leaves a service out as one that did not answer, and
 `palette=leftout` names commands the palette leaves out:
 

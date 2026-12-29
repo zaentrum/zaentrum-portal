@@ -32,7 +32,7 @@ import { problemsOf } from '../src/lib/palette.ts';
 const DIR = new URL('../server/internal/api/testdata/automations/', import.meta.url);
 const answer = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, DIR), 'utf8'));
 
-const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9]*)`))?.[1] ?? '';
+const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9-]*)`))?.[1] ?? '';
 
 const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
 const paletteOf = (req) => answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
@@ -149,6 +149,57 @@ function drawnPage(body, searchParams) {
   if (drawing !== '1') delete page.definition;
   if (!drawing) delete page.marks;
   return page;
+}
+
+// ─── publishing ──────────────────────────────────────────────────────────────
+// ?automations=publish-first: a draft of the installation's own that was never
+// published; publish-next: a published one with a draft that changes a step;
+// versions: the same once both are published. What the question of the draft and
+// publishing answer is what the files hold.
+function publishingStanding(mode) {
+  const first = answer('changes-first').body;
+  const next = answer('changes-next').body;
+  const published = answer('published').body;
+  const version = (number, note) => ({ ...published.versions[0], number, note, hash: number === 1 ? first.hash : next.hash });
+  const doc =
+    mode === 'publish-first'
+      ? { ...published, version: null, versions: [], versionsTotal: 0, state: 'draft', draft: true, approvedBy: null, approvedOn: null, hash: '', definition: first.definition }
+      : mode === 'publish-next'
+        ? { ...published, draft: true }
+        : { ...published, version: 2, versions: [version(2, ''), version(1, published.versions[0].note)], versionsTotal: 2, hash: next.hash, definition: next.definition };
+  const saved = { savedBy: 'first', savedAt: '2026-03-01T09:08:00Z' };
+  const draft =
+    mode === 'versions'
+      ? { code: null, revision: 5 }
+      : { code: write((mode === 'publish-first' ? first : next).definition), revision: (mode === 'publish-first' ? first : next).revision, ...saved };
+  const list = answer('list-none').body;
+  return {
+    list: { ...list, automations: [rowOf(doc)] },
+    docs: new Map([[doc.name, doc]]),
+    drafts: new Map([[doc.name, draft]]),
+    question: mode === 'publish-first' ? 'changes-first' : 'changes-next',
+    codes: { 1: write(first.definition), 2: write(next.definition) },
+  };
+}
+
+// The automation once its draft is its newest version.
+function publishedDoc(doc, asked, body) {
+  const file = answer('published').body;
+  const number = (doc.versions[0]?.number ?? 0) + 1;
+  const versions = [{ ...file.versions[0], number, note: body.note ?? '', hash: asked.hash }, ...doc.versions];
+  return {
+    ...doc,
+    version: number,
+    versions,
+    versionsTotal: versions.length,
+    draft: false,
+    state: doc.pausedBy.length ? 'paused' : 'on',
+    approvedBy: file.approvedBy,
+    approvedOn: file.approvedOn,
+    definition: asked.definition,
+    mayDo: asked.mayDo,
+    hash: asked.hash,
+  };
 }
 
 // The documents behind the list: the one the files hold, and others made from
@@ -312,8 +363,9 @@ export function automationsMock() {
     }
     if (run) return serveRun(searchParams, send, file, decodeURIComponent(run[1]), !!run[2]);
 
-    if (!states.has(mode)) states.set(mode, mode === 'runs' ? runsStanding() : standing(mode));
-    const { list, docs, drafts } = states.get(mode);
+    const publishes = ['publish-first', 'publish-next', 'versions'].includes(mode);
+    if (!states.has(mode)) states.set(mode, mode === 'runs' ? runsStanding() : publishes ? publishingStanding(mode) : standing(mode));
+    const { list, docs, drafts, question: asksOfDraft, codes } = states.get(mode);
     const name = at[1] && decodeURIComponent(at[1]);
     const action = at[2];
     if (name === 'settings' && req.method === 'PATCH') {
@@ -366,12 +418,30 @@ export function automationsMock() {
     }
     if (req.method === 'GET' && action === 'versions') {
       const { body } = answer('version');
-      return send(200, { ...body, number: Number(at[3]), code: write(doc.definition), definition: doc.definition });
+      const code = codes?.[at[3]] ?? write(doc.definition);
+      return send(200, { ...body, number: Number(at[3]), code, definition: parse(code).definition });
     }
     if (req.method === 'GET' && !action) return send(200, doc);
     if (req.method === 'GET' && action === 'changes') {
+      if (searchParams.get('version') === null && asksOfDraft) {
+        const held = drafts.get(name);
+        if (held.code === null) return file('publish-no-draft');
+        return send(200, { ...answer(asksOfDraft).body, revision: held.revision });
+      }
       const question = QUESTIONS[`${name} ${searchParams.get('version')}`];
       return question ? file(question) : send(404, { error: 'no-version' });
+    }
+    if (req.method === 'POST' && action === 'publish') {
+      const body = await readBody(req);
+      const held = drafts.get(name);
+      // The revision first, as the server holds it: a second try after a lost
+      // answer finds another.
+      if (body.revision !== held?.revision) return send(409, { error: 'changed-meanwhile', values: { by: held?.savedBy ?? '', at: held?.savedAt ?? '' } });
+      if (held.code === null) return file('publish-no-draft');
+      const next = publishedDoc(doc, answer(asksOfDraft).body, body);
+      docs.set(name, next);
+      drafts.set(name, { code: null, revision: held.revision + 1, ...saved() });
+      return send(200, next);
     }
     if (req.method === 'DELETE' && !action) {
       docs.delete(name);

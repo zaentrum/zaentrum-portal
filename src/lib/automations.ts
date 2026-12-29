@@ -93,6 +93,8 @@ export interface Version {
   by: string;
   at: string;
   note: string;
+  // The meaning's hash, as the question of publishing names it.
+  hash?: string;
   fault?: Fault;
 }
 export interface Named {
@@ -136,6 +138,8 @@ export interface Question {
   name: string;
   title: string;
   version: number | null;
+  // The draft's revision, which publishing names.
+  revision?: number;
   against: number | null;
   definition: Definition | null;
   fault: Fault | null;
@@ -190,6 +194,32 @@ export function approval(q: Question, person: boolean) {
     ...(q.outside || q.mayDo?.models.length ? { outside: q.outside } : {}),
     ...(q.person ? { person } : {}),
   };
+}
+
+// ─── publishing ──────────────────────────────────────────────────────────────
+
+// The body of publishing (R.C46): the yes to what the question showed, with the
+// revision of the draft it was asked of, and the note where there is one.
+export function publication(q: Question, person: boolean, note: string) {
+  const { version: _, ...yes } = approval(q, person);
+  return { revision: q.revision, ...yes, ...(note ? { note } : {}) };
+}
+
+// The number of the newest version; 0 before the first.
+export const newestVersion = (doc: Pick<Doc, 'versions'>): number => doc.versions.reduce((n, v) => Math.max(n, v.number), 0);
+
+// Whether a publishing that got no answer was done all the same: the version it
+// would have made is there, of the meaning and with the note it was sent with.
+export function wasPublished(doc: Pick<Doc, 'versions'>, asked: { version: number; hash: string; note: string }): boolean {
+  return doc.versions.some((v) => v.number >= asked.version && v.hash === asked.hash && v.note === asked.note);
+}
+
+// Whether publish can be pressed. Nothing is published with a fault or a
+// problem, with something not saved, without a start and a step, or where
+// nothing differs from the version that runs.
+export function mayPublish(s: { fault: boolean; unsaved: boolean; problems: number; drafted: boolean; same: boolean; definition: Definition | null }): boolean {
+  if (s.fault || s.unsaved || s.problems > 0 || !s.drafted || s.same) return false;
+  return entries(own(s.definition, 'starts')).length > 0 && entries(own(s.definition, 'steps')).length > 0;
 }
 
 // ─── refusals ────────────────────────────────────────────────────────────────

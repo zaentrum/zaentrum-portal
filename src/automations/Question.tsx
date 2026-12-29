@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Banner, Button, Checkbox, Facts, Heading, Modal, Status } from '@nalet/design-system';
+import { Badge, Banner, Button, Checkbox, Facts, Heading, Input, Modal, Status } from '@nalet/design-system';
+import { press, unanswered } from '../lib/automationRuns';
 import {
   actionName,
   approval,
   changeLines,
   labelsOf,
+  newestVersion,
   newIn,
+  publication,
+  wasPublished,
   parameterText,
   placeOf,
   refusalOf,
@@ -24,19 +28,24 @@ import { words } from '../lib/automationsWords';
 import { entries, own, str } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
 import { Data, FullName, Loading, Rows, Seen, Value, useSend } from './parts';
+import { wait } from './runParts';
 
 interface Props {
   doc: Doc;
+  // With it the draft is asked about and published (R.C46): the revision of the
+  // draft the page shows. Without it the question is approve's.
+  publish?: number;
   onClose: () => void;
-  // The automation as it is now: approved, or as a refusal found it.
+  // The automation as it is now: approved, published, or as a refusal found it.
   onDoc: (doc: Doc) => void;
-  // Nothing waits any more.
-  onOutdated: () => void;
+  // Nothing waits for an approval any more.
+  onOutdated?: () => void;
 }
 
-// Question is approve's question (R.C30): what the version may do and what
-// changed, and a yes for exactly that.
-export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
+// Question is approve's question (R.C30), and publishing's: what the version may
+// do and what changed, and a yes for exactly that.
+export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
+  const publishing = publish !== undefined;
   const send = useSend();
   const latest = useRef(send);
   useEffect(() => {
@@ -51,22 +60,81 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
   const [outdated, setOutdated] = useState(false);
   const [person, setPerson] = useState(false);
   const [sending, setSending] = useState(false);
+  const [note, setNote] = useState('');
+  // The draft is gone: there is nothing left to ask.
+  const [gone, setGone] = useState(false);
   const first = useRef(waitingVersion(doc));
+  const shownAt = useRef(publish);
+  // A publishing got no answer.
+  const lost = useRef(false);
 
+  // The question of a version, or with null of the draft, with the number that
+  // publishing would give it.
   const read = useCallback(
-    async (version: number) => {
+    async (version: number | null) => {
       try {
-        setAsked(await latest.current<Asked>(`${path}/changes?version=${version}`));
+        let next = await latest.current<Asked>(`${path}/changes${version === null ? '' : `?version=${version}`}`);
+        if (version === null) next = { ...next, version: newestVersion(await latest.current<Doc>(path)) + 1 };
+        // Another saved after the draft the page shows.
+        if (shownAt.current !== undefined && next.revision !== shownAt.current) setOutdated(true);
+        shownAt.current = undefined;
+        setAsked(next);
         setProblem(null);
       } catch (e) {
-        setProblem(problemOf(e));
+        if (refusalOf(e)?.code === 'no-draft') {
+          setOutdated(true);
+          setGone(true);
+        } else setProblem(problemOf(e));
       }
     },
     [path],
   );
   useEffect(() => {
-    if (first.current !== null) void read(first.current);
+    if (publishing) void read(null);
+    else if (first.current !== null) void read(first.current);
   }, [read]);
+
+  const failed = (action: string, e: unknown): Said => {
+    const refusal = refusalOf(e);
+    return refusal ? saidOf(action, refusal) : { message: `${action}: ${words.runFailed}`, detail: problemOf(e).message };
+  };
+
+  // One key for a press: what got no answer is sent once more under it. A
+  // second one never makes a second version: the draft it names is gone by then.
+  async function publishDraft() {
+    if (!asked || sending) return;
+    setSending(true);
+    setRefused(null);
+    const sent = { version: asked.version!, hash: asked.hash, note: note.trim() };
+    const body = JSON.stringify(publication(asked, person, sent.note));
+    try {
+      const done = await press(
+        (key) =>
+          latest.current<Doc>(`${path}/publish`, { method: 'POST', headers: { 'Idempotency-Key': key }, body }).catch((e: unknown) => {
+            if (unanswered(e)) lost.current = true;
+            throw e;
+          }),
+        wait,
+      );
+      onDoc(done);
+    } catch (e) {
+      // A call whose answer was lost may have done it.
+      if (lost.current) {
+        const now = await latest.current<Doc>(path).catch(() => null);
+        if (now && wasPublished(now, sent)) return onDoc(now);
+      }
+      const refusal = refusalOf(e);
+      if (refusal?.code === 'changed-meanwhile' || refusal?.code === 'no-draft') {
+        setAsked(null);
+        setPerson(false);
+        setOutdated(true);
+        if (refusal.values.by) setRefused(failed(words.publish.publish, e));
+        await read(null);
+      } else setRefused(failed(words.publish.publish, e));
+    } finally {
+      setSending(false);
+    }
+  }
 
   async function approve() {
     if (!asked || sending) return;
@@ -84,7 +152,7 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
           const now = await send<Doc>(path);
           onDoc(now);
           const version = waitingVersion(now);
-          if (version === null) return onOutdated();
+          if (version === null) return onOutdated?.();
           setOutdated(true);
           if (refusal.values.by) setRefused(saidOf(words.action.approve, refusal));
           await read(version);
@@ -92,7 +160,7 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
           setProblem(problemOf(again));
         }
       } else {
-        setRefused(refusal ? saidOf(words.action.approve, refusal) : { message: `${words.action.approve}: ${words.runFailed}`, detail: problemOf(e).message });
+        setRefused(failed(words.action.approve, e));
       }
     } finally {
       setSending(false);
@@ -111,7 +179,7 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
       className="automations__dialog"
       onClose={sending ? () => {} : onClose}
       closeOnBackdrop={false}
-      title={<Data text={words.approve.title(doc.title)} />}
+      title={<Data text={publishing ? words.publish.title(doc.title) : words.approve.title(doc.title)} />}
       footer={
         <>
           {asked?.person && (
@@ -120,8 +188,8 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
           <Button variant="ghost" disabled={sending} onClick={onClose}>
             {words.action.cancel}
           </Button>
-          <Button variant="primary" loading={sending} disabled={blocked} onClick={() => void approve()}>
-            {words.action.approve}
+          <Button variant="primary" loading={sending} disabled={blocked} onClick={() => void (publishing ? publishDraft() : approve())}>
+            {publishing ? words.publish.publish : words.action.approve}
           </Button>
         </>
       }
@@ -142,7 +210,11 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
             )}
           </Seen>
         )}
-        {asked ? <Asks asked={asked} /> : !problem && <Loading blocks={[3, 4]} />}
+        {asked ? (
+          <Asks asked={asked} note={publishing ? <Input aria-label={words.publish.note} value={note} maxLength={120} autoComplete="off" onChange={(e) => setNote(e.target.value)} /> : undefined} />
+        ) : (
+          !problem && !gone && <Loading blocks={[3, 4]} />
+        )}
       </div>
     </Modal>
   );
@@ -167,7 +239,11 @@ function tagged<R>(rows: R[], isNew: (row: R) => boolean) {
   return rows.some(isNew) ? [{ header: '', cell: (row: R) => (isNew(row) ? <NewTag /> : null) }] : [];
 }
 
-function Asks({ asked }: { asked: Asked }) {
+// note: publishing's field, which stands beside the version.
+function Asks({ asked, note }: { asked: Asked; note?: React.ReactNode }) {
+  // What publishing asks where the meaning is the approved one's (R.C46).
+  const same = note !== undefined && asked.against !== null && asked.changes.length === 0;
+  const [sameName, sameValue] = words.publish.same.split(': ');
   const may = asked.mayDo;
   const came = newIn(asked);
   const starts = startsOf(asked.definition);
@@ -197,6 +273,7 @@ function Asks({ asked }: { asked: Asked }) {
         items={[
           { name: words.field.name, value: <FullName name={asked.name} /> },
           { name: words.field.version, value: asked.version },
+          ...(note === undefined ? [] : [{ name: words.publish.note, value: note }]),
           ...(asked.against === null ? [] : [{ name: words.field.approved, value: asked.against }]),
           ...(may ? [{ name: words.approve.fills, value: yesNo(may.fills) }] : []),
         ]}
@@ -300,6 +377,7 @@ function Asks({ asked }: { asked: Asked }) {
       {scripts.map((c) => (
         <Script key={c.path} change={c} step={placeOf(c.path, labels).of} />
       ))}
+      {same && <Facts items={[{ name: sameName, value: sameValue }]} />}
     </>
   );
 }
