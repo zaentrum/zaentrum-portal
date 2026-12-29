@@ -443,8 +443,9 @@ for (const size of [100, 200]) {
     const head = card(page, 'every').locator('.nc-canvas__framehead');
     await expect(head.locator(`[title="${LONG}"]`)).toHaveCount(1);
     expect(await head.locator('.nc-canvas-text__title').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    // The list stays in sight beside it.
+    // The list stays in sight beside it, whole.
     await expect(head.locator('.nc-canvas-text__detail')).toBeInViewport({ ratio: 0.5 });
+    expect(await head.locator('.nc-canvas-text__detail').evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth > 0)).toBe(true);
   });
 }
 
@@ -668,6 +669,9 @@ test('R.C46 200 steps: the page opens within 2 seconds, and a card’s drag stay
   const busy = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration')!.value * 1000;
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
+  // Its first moves select the card and open its form: not the drag's.
+  for (let i = 1; i <= 5; i++) await page.mouse.move(from.x + i * 2, from.y + 6);
+  await expect(form(page)).toBeVisible();
   const worked = await busy();
   for (let i = 0; i < 90; i++) await page.mouse.move(from.x + (i % 30) * 2, from.y + 6 + (i % 20));
   const move = ((await busy()) - worked) / 90;
