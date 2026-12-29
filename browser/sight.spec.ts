@@ -250,3 +250,32 @@ for (const width of [768, 1280, 1920]) {
   });
 }
 
+test('R.C46 a card says a value from before as the form does, and a decision point by its title', async ({ page }) => {
+  await holds(page, FLOOR);
+  // The palette as it declares what the flow's two reading commands answer.
+  let points: unknown[] = [];
+  await page.route('**/api/portal/automation-steps', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const portal = json.services.find((s: { service: string }) => s.service === 'portal');
+    const storage = portal.commands.find((c: { name: string }) => c.name === 'portal storage');
+    storage.outputs.push({ path: 'floor.state' });
+    portal.commands.push({ ...storage, name: 'portal automations', inputs: [], outputs: [{ path: 'automations', columns: [{ path: 'fills' }, { path: 'name' }] }] });
+    json.points = points;
+    await route.fulfill({ response, json });
+  });
+  await open(page);
+  const detail = (id: string) => card(page, id).locator('.nc-canvas-text__detail').first();
+  await expect(detail('which-side')).toHaveText('read-floor · floor.state');
+  await expect(detail('fills')).toHaveText('item · fills');
+  // No title in the palette: the point's id.
+  await expect(detail('before-encode')).toHaveText('catalog.before-encode');
+  // The form of the step says the same.
+  await card(page, 'fills').click();
+  await expect(form(page).locator('.flow-named').first()).toHaveText(/^item·fills$/);
+
+  points = [{ service: 'catalog', name: 'before-encode', label: 'before the first encode' }];
+  await page.reload();
+  await expect(detail('before-encode')).toHaveText('before the first encode');
+});
+

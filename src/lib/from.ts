@@ -156,6 +156,28 @@ export function valuesFor(d: Definition, id: string, field: Field, palette: Pale
 // What a value alone in braces names among those listed.
 export const namedBy = (values: Given[], value: unknown): Given | undefined => values.find((v) => v.value === value);
 
+// How a card says what stands in a field: a value from before as the forms name
+// it, its step and its path; of a start, the decision point's title. Nothing
+// where there is no such name: the card shows it as it is written.
+export function namer(d: Definition, palette: Palette | null): (id: string, value: unknown) => string | undefined {
+  const g = new Graph(d);
+  const commands = new Map((palette?.services ?? []).flatMap((s) => s.commands).map((c) => [c.name, c]));
+  const points = new Map<string, string>();
+  for (const point of entries(palette?.points)) {
+    const [service, name, title] = [str(own(point, 'service')), str(own(point, 'name')), str(own(point, 'label')) || str(own(point, 'title'))];
+    if (!name || !title) continue;
+    points.set(name, title);
+    if (service) points.set(`${service}.${name}`, title);
+  }
+  return (id, value) => {
+    if (typeof value !== 'string') return undefined;
+    if (!g.at.has(id)) return points.get(value);
+    if (!/^\{[^{}]+\}$/.test(value)) return undefined;
+    const its = namedBy(candidates(d, id, g, commands, false), value);
+    return its && [its.of, its.label].filter(Boolean).join(' · ');
+  };
+}
+
 export const GROUPS: { key: Given['group']; title: string }[] = [
   { key: 'start', title: words.edit.start },
   { key: 'parameters', title: words.part.parameters },

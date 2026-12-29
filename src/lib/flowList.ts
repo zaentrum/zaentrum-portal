@@ -70,13 +70,18 @@ export function shown(v: unknown): string {
   return /^\{[^{}]+\}$/.test(text) ? text.slice(1, -1) : text;
 }
 
+// How a field of an entry is said, where not as it is written.
+export type Say = (id: string, value: unknown) => string | undefined;
+
 // What a start or a step calls, asks or is held to, a line each.
-function callsOf(s: M, start: boolean): string[] {
+function callsOf(s: M, start: boolean, say?: Say): string[] {
   const lines = (...values: string[]) => values.filter(Boolean);
   const kind = str(own(s, 'kind'));
+  const said = (field: string) => say?.(str(own(s, 'id')), own(s, field)) ?? shown(own(s, field));
   if (start) {
     if (kind === 'schedule') return lines(isText(own(s, 'cron')) ? scheduleText(str(own(s, 'cron'))) : '');
-    return lines(shown(own(s, kind === 'point' ? 'point' : kind === 'fact' ? 'fact' : 'of')));
+    if (kind === 'point') return lines(said('point'));
+    return lines(shown(own(s, kind === 'fact' ? 'fact' : 'of')));
   }
   switch (kind) {
     case 'action':
@@ -84,28 +89,29 @@ function callsOf(s: M, start: boolean): string[] {
     case 'flow':
       return lines(str(own(s, 'flow')));
     case 'choose':
-      return lines(shown(own(s, 'value')));
+      return lines(said('value'));
     case 'each':
+      // As written: a frame's head names the step the list is of.
       return lines(shown(own(s, 'in')));
     case 'wait': {
-      if (Object.hasOwn(s, 'fact')) return lines(shown(own(s, 'fact')));
-      if (Object.hasOwn(s, 'until')) return lines(shown(own(s, 'until')));
+      if (Object.hasOwn(s, 'fact')) return lines(said('fact'));
+      if (Object.hasOwn(s, 'until')) return lines(said('until'));
       const d = durationOf(own(s, 'for'));
-      return lines(d ? `${d.n} ${words.unit[d.unit]}` : shown(own(s, 'for')));
+      return lines(d ? `${d.n} ${words.unit[d.unit]}` : said('for'));
     }
     case 'end': {
       // Why a run ends is the runner's own word; an answer's is any text.
-      const reason = shown(own(s, 'reason'));
-      return lines(shown(own(s, 'outcome')), Object.hasOwn(words.reason, reason) ? words.reason[reason] : reason);
+      const reason = said('reason');
+      return lines(said('outcome'), Object.hasOwn(words.reason, reason) ? words.reason[reason] : reason);
     }
     case 'answer':
-      return lines(shown(own(s, 'outcome')), shown(own(s, 'reason')));
+      return lines(said('outcome'), said('reason'));
     default:
       return [];
   }
 }
 
-export function listOf(d: Definition): Entry[] {
+export function listOf(d: Definition, say?: Say): Entry[] {
   let number = 0;
   const entry = (s: M, start: boolean): Entry => {
     const title = own(s, 'title');
@@ -115,7 +121,7 @@ export function listOf(d: Definition): Entry[] {
       start,
       kind: str(own(s, 'kind')),
       ...(isText(title) ? { title } : null),
-      calls: callsOf(s, start),
+      calls: callsOf(s, start, say),
       exits: exitsOf(s, start),
     };
     if (start || !isFrame(s)) return out;

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { check } from './flow/check.ts';
 import { clone, type Definition, type M } from './flow/form.ts';
-import { fieldAt, namedBy, valuesFor, type Field } from './from.ts';
+import { fieldAt, namedBy, namer, valuesFor, type Field } from './from.ts';
 import { installationOf, type Palette } from './palette.ts';
 
 const palette = (JSON.parse(readFileSync(new URL('../../server/internal/api/testdata/automations/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
@@ -61,6 +61,20 @@ test('the start’s and the parameters’ come first, then the steps before, eac
   assert.ok(steps.every((v) => v.of === 'read the failed' && v.value.startsWith('{look.')), JSON.stringify(steps));
   assert.equal(namedBy(listed, '{setting.who}')!.label, 'who');
   assert.equal(namedBy(listed, 'own.sweep'), undefined);
+});
+
+test('a card is told a value from before by its step and path, and a decision point by its title', () => {
+  const say = namer(flow, palette);
+  const listed = valuesFor(flow, 'hold', fieldAt.input('name'), palette).find((v) => v.group === 'steps')!;
+  assert.equal(say('hold', listed.value), `read the failed · ${listed.label}`);
+  assert.equal(say('hold', '{start.term}'), 'search term');
+  // As written where nothing of that name is there, and for any other text.
+  assert.equal(say('hold', '{gone.thing}'), undefined);
+  assert.equal(say('hold', 'plain'), undefined);
+  // A start: the point's title where the palette has one.
+  const points = [{ service: 'catalog', name: 'before-encode', label: 'before the first encode' }];
+  assert.equal(namer(flow, { ...palette, points })('at-point', 'catalog.before-encode'), 'before the first encode');
+  assert.equal(say('at-point', 'catalog.before-encode'), undefined);
 });
 
 test('what may not stand there is not listed', () => {

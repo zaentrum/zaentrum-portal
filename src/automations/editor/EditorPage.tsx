@@ -654,6 +654,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                 <Drawing
                   sight={sight}
                   definition={definition}
+                  palette={palette.data ?? null}
                   marks={marks}
                   selected={flowOpen ? null : selected}
                   connection={connection}

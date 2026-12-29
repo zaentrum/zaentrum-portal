@@ -29,6 +29,8 @@ const ALLOWED: [file: string, line: string][] = [
   // The outcome and the reason under an answer's and an end's title, as figure
   // 6 of portal/operations.md draws them.
   ['automations/editor/Drawing.tsx', "lines.join(' · ')"],
+  // The same value from before on its card (figure 6).
+  ['lib/from.ts', "[its.of, its.label].filter(Boolean).join(' · ')"],
   // A dash within a sentence of the setup steps and of the dialogs.
   ['invite/InvitePage.tsx', 'here, and on the TV and phone apps'],
   ['lib/setup.ts', 'Copy your files into'],

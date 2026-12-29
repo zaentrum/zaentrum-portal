@@ -22,6 +22,8 @@ import { CARD_WIDTH, drawing, type Card, type Point } from '../../lib/flow/drawi
 import type { Definition } from '../../lib/flow/form';
 import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
+import { namer } from '../../lib/from';
+import type { Palette } from '../../lib/palette';
 import { KindIcon, kindWord } from '../FlowList';
 import Reach, { type Sight } from './reach';
 
@@ -34,6 +36,8 @@ const line = (text: string, whole = text) => <bdi title={shown(whole)}>{shown(te
 
 export interface DrawingProps {
   definition: Definition;
+  // For what a value from before and a decision point are called.
+  palette: Palette | null;
   marks: Mark[];
   // One thing at most is selected: an entry or a connection.
   selected: string | null;
@@ -57,11 +61,11 @@ export interface DrawingProps {
 }
 
 export default function Drawing(props: DrawingProps) {
-  const { definition, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
+  const { definition, palette, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
   const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty } = props;
   const handle = useRef<CanvasHandle>(null);
   const shownAt = useMemo(() => drawing(definition), [definition]);
-  const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
+  const calls = useMemo(() => new Map(allOf(listOf(definition, namer(definition, palette))).map((e) => [e.id, e.calls])), [definition, palette]);
   const remarks = useMemo(() => remarksOf(definition), [definition]);
   const [dragged, setDragged] = useState<Record<string, Point>>({});
 
