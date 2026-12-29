@@ -76,10 +76,10 @@ test('publishing sends back the draft’s revision and what the question showed'
 
 test('a publishing whose answer was lost is known by the version it made', () => {
   const doc = answer<Doc>('published');
-  const [{ note }] = doc.versions;
+  const [{ note, hash }] = doc.versions;
   assert.equal(newestVersion(doc), 1);
   assert.equal(newestVersion({ versions: [] }), 0);
-  const asked = { version: 1, hash: doc.hash, note };
+  const asked = { version: 1, hash: hash!, note };
   assert.equal(wasPublished(doc, asked), true);
   // Not one that was there before, of another meaning, or with another note.
   assert.equal(wasPublished(doc, { ...asked, version: 2 }), false);
