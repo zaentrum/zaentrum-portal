@@ -71,6 +71,9 @@ export function CaseFields(form: Form) {
   const cases = entries(own(entry, 'cases'));
   const names = cases.map((c) => str(c.name));
   const write = (next: M[], group: string) => form.set('cases', next.length ? next : undefined, group);
+  // The way chosen for a case that holds nothing to compare with yet: the flow
+  // has no word for it until there is a value.
+  const [chosen, setChosen] = useState<Record<number, How>>({});
   return (
     <>
       <TextValue {...form.field('value', true)} label={words.fieldOf.value} required />
@@ -78,9 +81,10 @@ export function CaseFields(form: Form) {
         <legend>{words.fieldOf.cases}</legend>
         {cases.map((c, i) => {
           const name = str(c.name);
-          const how = howOf(c);
+          const how = ['is', 'not', 'least', 'most', 'set'].some((k) => Object.hasOwn(c, k)) ? howOf(c) : (chosen[i] ?? 'set');
           const at = `cases/${name}`;
           const put = (next: M, group: string) => write(cases.map((x, n) => (n === i ? next : x)), `cases/${i}/${group}`);
+          const way = (to: How) => setChosen((now) => ({ ...now, [i]: to }));
           // One way of holding it at a time: another takes the place of the one before.
           const held = (to: How, value: unknown): M => {
             const { is, not, least, most, set, next, ...rest } = c;
@@ -97,7 +101,10 @@ export function CaseFields(form: Form) {
                 aria-label={`${name}: ${words.fieldOf.value}`}
                 value={how}
                 options={HOW.map((h) => ({ value: h, label: words.edit.case[h] }))}
-                onChange={(e) => put(held(e.target.value as How, undefined), 'how')}
+                onChange={(e) => {
+                  way(e.target.value as How);
+                  put(held(e.target.value as How, undefined), 'how');
+                }}
               />
               {(how === 'is' || how === 'not') && (
                 <ListValue
@@ -105,14 +112,32 @@ export function CaseFields(form: Form) {
                   value={own(c, how) === undefined ? undefined : items(own(c, how)).map(String)}
                   error={form.error(`${at}/${how}`)}
                   onLeave={form.leftField}
-                  onSet={(value) => put(held(how, value === undefined ? undefined : typeof value === 'string' ? [value] : (value as string[]).map((x, n) => scalarOf(x, items(own(c, how))[n]))), how)}
+                  onSet={(value) => {
+                    way(how);
+                    put(held(how, value === undefined ? undefined : typeof value === 'string' ? [value] : (value as string[]).map((x, n) => scalarOf(x, items(own(c, how))[n]))), how);
+                  }}
                   values={() => valuesFor(definition, id, fieldAt.held(i, name, how), palette)}
                 />
               )}
               {(how === 'least' || how === 'most') && (
-                <NumberValue label={words.edit.case[how]} value={own(c, how)} error={form.error(`${at}/${how}`)} onLeave={form.leftField} onSet={(value) => put(held(how, value), how)} />
+                <NumberValue
+                  label={words.edit.case[how]}
+                  value={own(c, how)}
+                  error={form.error(`${at}/${how}`)}
+                  onLeave={form.leftField}
+                  onSet={(value) => {
+                    way(how);
+                    put(held(how, value), how);
+                  }}
+                />
               )}
-              <Remove of={name} onClick={() => write(cases.filter((_, n) => n !== i), 'cases')} />
+              <Remove
+                of={name}
+                onClick={() => {
+                  setChosen({});
+                  write(cases.filter((_, n) => n !== i), 'cases');
+                }}
+              />
             </div>
           );
         })}
@@ -208,7 +233,8 @@ const DAYS = [1, 2, 3, 4, 5, 6, 0];
 // A schedule: every day, week or month at a time, or its written form.
 export function ScheduleFields(form: Form) {
   const cron = str(own(form.entry, 'cron'));
-  const read = everyOf(cron);
+  // One with nothing written yet starts at every day, its time still to be given.
+  const read: Every = cron === '' ? { every: 'day', time: '' } : everyOf(cron);
   const [other, setOther] = useState(false);
   const every: Every['every'] = other ? 'other' : read.every;
   const set = (value: unknown) => form.set('cron', value);
@@ -223,7 +249,7 @@ export function ScheduleFields(form: Form) {
           onChange={(e) => {
             const to = e.target.value as Every['every'];
             setOther(to === 'other');
-            if (to !== 'other') set(cronOf({ every: to, time, on: 1 }));
+            if (to !== 'other') set(cronOf({ every: to, time: time || '00:00', on: 1 }));
           }}
         />
       </Field>
@@ -236,7 +262,7 @@ export function ScheduleFields(form: Form) {
                 ? DAYS.map((d) => ({ value: String(d), label: words.schedule.weekdays[d] }))
                 : Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))
             }
-            onChange={(e) => set(cronOf({ every, time, on: Number(e.target.value) }))}
+            onChange={(e) => set(cronOf({ every, time: time || '00:00', on: Number(e.target.value) }))}
           />
         </Field>
       )}
@@ -248,10 +274,12 @@ export function ScheduleFields(form: Form) {
       {every === 'other' ? (
         <TextValue {...form.field('cron')} label={words.schedule.written} />
       ) : (
-        <dl className="flow-form__facts">
-          <dt>{words.schedule.written}</dt>
-          <dd className="automations__data">{cron}</dd>
-        </dl>
+        cron !== '' && (
+          <dl className="flow-form__facts">
+            <dt>{words.schedule.written}</dt>
+            <dd className="automations__data">{cron}</dd>
+          </dl>
+        )
       )}
       {every !== 'other' && form.error('cron') && <span className="flow-form__problem">{form.error('cron')}</span>}
     </>
