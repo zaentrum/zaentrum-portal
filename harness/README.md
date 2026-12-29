@@ -247,6 +247,14 @@ tile:
     http://localhost:8792/?view=shell&at=/automations                  # off
     http://localhost:8792/?view=shell&at=/automations&automations-on=1&automations=paused
 
+`automations=runs` holds the automations whose runs the server's answer files
+show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
+hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`
+waiting, `…06` paused, which **stop** stops, `…07` and `…08` failed, `…09` with
+a text that was cut, `…10` in the list):
+
+    http://localhost:8792/?view=shell&at=/automations/own.done&automations-on=1&automations=runs
+
 The editor is at `at=/automations/<full name>/edit` for one of the
 installation's own. The mock holds each draft with its revision, as the server
 does, and lists a saved draft's problems with the front end's own check. The

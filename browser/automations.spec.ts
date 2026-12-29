@@ -164,9 +164,12 @@ test('R.C38 an automation’s page: what it is, may do, its steps and its versio
   await expect(card(page, 'sent to a model')).toContainText('none');
   // Nothing of what comes later is shown, not as off either. The platform's
   // own is opened to read, never edited.
-  for (const later of ['run now', 'runs', 'edit', 'compare', 'new', 'import', 'export', 'publish']) {
+  for (const later of ['edit', 'compare', 'new', 'import', 'export', 'publish', 'try', 'test', 'run again']) {
     await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
   }
+  // It starts by hand, and no run of it is in the files.
+  await expect(button(page, 'run now')).toHaveCount(1);
+  await expect(card(page, 'runs')).toContainText('no runs yet');
   await expect(card(page, 'flow').getByRole('button', { name: 'open', exact: true })).toHaveCount(1);
   await expect(main(page).getByRole('tab')).toHaveCount(0);
   await expect(main(page).getByRole('switch')).toHaveCount(0);

@@ -11,6 +11,7 @@
 //   down      portal-api does not answer
 //   old       a portal-api from before automations
 //   slow      nothing is answered
+//   runs      automations with runs (see “runs” below)
 //
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
@@ -111,12 +112,87 @@ const QUESTIONS = { 'zaentrum.set 2': 'changes-newer', 'zaentrum.set 1': 'change
 
 const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.stringify(b, Object.keys(b ?? {}).sort());
 
+// ─── runs ────────────────────────────────────────────────────────────────────
+// ?automations=runs: the automations whose runs the server's answer files hold,
+// each with its runs, a run with its steps, stop and a start by hand. What a
+// start answers is the run that the files hold as ended.
+const RUN_FILES = ['run-done', 'run-going', 'run-waiting-place', 'run-waiting-time', 'run-waiting-action', 'run-paused', 'run-failed', 'run-failed-no-answer', 'run-cut-answer'];
+const runId = (n) => String(n).padStart(32, '0');
+const factsOf = ({ automation, title, input, steps, total, ...facts }) => facts;
+
+// The documents behind the list: the one the files hold, and others made from
+// it, each with its row, two that start by hand otherwise.
+function runsStanding() {
+  const list = answer('list-runs').body;
+  const held = answer('automation-runs').body;
+  const hand = (starts) => ({ ...held.definition, starts });
+  const docs = new Map(list.automations.map((row) => [row.name, { ...held, ...row }]));
+  docs.set('own.done', held);
+  const plain = (id, title) => ({ kind: 'hand', id, ...(title ? { title } : null), next: 's0' });
+  if (docs.has('own.long')) docs.set('own.long', { ...docs.get('own.long'), definition: hand([plain('by-hand')]) });
+  docs.set('own.two', { ...held, name: 'own.two', title: 'two starts', lastRun: null, nextRun: null, definition: hand([plain('all', 'everything'), plain('one', 'one title')]) });
+  return { list, docs, drafts: new Map() };
+}
+
+// A run's page: the steps in pages that count how often a step began.
+function runPage(body, searchParams) {
+  const visits = [];
+  for (const row of body.steps) {
+    if (visits.at(-1)?.[0].path === row.path) visits.at(-1).push(row);
+    else visits.push([row]);
+  }
+  const limit = Number(searchParams.get('limit') ?? 50);
+  const offset = Number(searchParams.get('offset') ?? 0);
+  return { ...body, steps: visits.slice(offset, offset + limit).flat() };
+}
+
+function runsOf(name) {
+  if (name === 'own.done') return answer('runs').body;
+  const runs = RUN_FILES.map((f) => answer(f).body)
+    .filter((b) => b.automation === name)
+    .map(factsOf);
+  return { runs, total: runs.length };
+}
+
 export function automationsMock() {
   const states = new Map();
+  // The runs that were stopped here.
+  const stopped = new Map();
+
+  function serveRun(searchParams, send, file, id, stop) {
+    const n = Number(id);
+    const name = id === runId(n) && (n === 10 ? 'run-done' : RUN_FILES[n - 1]);
+    if (!name) return file(stop ? 'run-stop-none' : 'run-none');
+    const body = stopped.get(id) ?? { ...answer(name).body, id };
+    if (!stop) return send(200, runPage(body, searchParams));
+    if (['done', 'stopped', 'failed'].includes(body.state)) return file('run-stop-ended');
+    if (n === 6) {
+      stopped.set(id, answer('run-stopped').body);
+      return file('run-stop');
+    }
+    const next = { ...body, state: 'stopped', reason: 'by-admin', stoppedBy: 'harness', stoppedAt: new Date().toISOString(), ended: new Date().toISOString() };
+    delete next.waitsFor;
+    delete next.until;
+    stopped.set(id, next);
+    return send(200, next);
+  }
+
+  function startRun(req, doc, body, send, file) {
+    if (cookie(req, 'mock-automations-on') !== '1') return file('start-off');
+    if (doc.state === 'waiting') return file('start-not-approved');
+    if (doc.state === 'paused') return file('start-paused');
+    if (doc.state === 'removed') return file('start-removed');
+    const hands = (doc.definition?.starts ?? []).filter((s) => s.kind === 'hand');
+    if (hands.length === 0) return file('start-no-hand');
+    if (hands.length > 1 && !body?.start) return file('start-needed');
+    return send(201,{ ...answer('run-started').body, automation: doc.name, title: doc.title });
+  }
+
   return async function serveAutomations(req, res, pathname, searchParams, readBody) {
     const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?(?:\/(\d+))?$/.exec(pathname);
+    const run = /^\/api\/portal\/automation-runs\/([^/]+)(\/stop)?$/.exec(pathname);
     const palette = pathname === '/api/portal/automation-steps';
-    if (!at && !palette) return false;
+    if (!at && !palette && !run) return false;
     const mode = cookie(req, 'mock-automations');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -139,8 +215,9 @@ export function automationsMock() {
     }
     if (mode === 'slow') return true;
     if (palette) return send(200, paletteOf(req));
+    if (run) return serveRun(searchParams, send, file, decodeURIComponent(run[1]), !!run[2]);
 
-    if (!states.has(mode)) states.set(mode, standing(mode));
+    if (!states.has(mode)) states.set(mode, mode === 'runs' ? runsStanding() : standing(mode));
     const { list, docs, drafts } = states.get(mode);
     const name = at[1] && decodeURIComponent(at[1]);
     const action = at[2];
@@ -198,7 +275,9 @@ export function automationsMock() {
       list.automations = list.automations.filter((a) => a.name !== name);
       return send(204, null);
     }
+    if (action === 'runs') return send(200, mode === 'runs' ? runsOf(name) : answer('runs-none').body);
     const body = await readBody(req);
+    if (action === 'start') return startRun(req, doc, body, send, file);
     if (action === 'approve') {
       if (doc.state !== 'waiting' && doc.newer === null) return file('approve-not-waiting');
       const approved = answer('approved');
