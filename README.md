@@ -510,6 +510,8 @@ password's Secret) and `PORTAL_PUBLIC_URL`. the operator sets them from `spec.ma
 - a run goes with its log 90 days after it ended, or as many as `PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS` says (7 to 365; the operator sets it from `spec.automations.runsKeptDays`); one that ran to its end stays while an older failed one does.
 - a long text of a log, as what a step was given, a request or an answer, is whole until the run ended, 7 days more where it failed, and is then cut to 64 KiB.
 - a notice of what an automation told is kept 90 days after it was last told, which nothing sets otherwise.
+- a restore that brings the data alone into a database that already has its numbers is not seen: `pause` before it, or delete the row of `automation_home` after it.
+- while the server's number can't be read, a restore into another server that gives the same numbers is not seen.
 
 ## alerts
 

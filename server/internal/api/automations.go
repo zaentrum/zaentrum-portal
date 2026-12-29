@@ -356,12 +356,20 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// A restore's pause on a removed one, removed since, is left out.
+		removed := map[string]bool{}
+		for _, row := range rows {
+			removed[row.Name] = row.RemovedAt != nil
+		}
 		of := map[string][]store.AutomationPause{}
 		for _, p := range pauses {
-			of[p.Name] = append(of[p.Name], p)
 			if p.Kind == "restore" {
+				if removed[p.Name] {
+					continue
+				}
 				out.PausedByRestore++
 			}
+			of[p.Name] = append(of[p.Name], p)
 		}
 		last, err := tx.LastRuns("")
 		if err != nil {

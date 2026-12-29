@@ -425,7 +425,7 @@ func (l *Loop) home() error {
 	}); err != nil {
 		return err
 	}
-	if l.stands != "" && stands != l.stands {
+	if l.stands != "" && !store.SameHome(l.stands, stands) {
 		clear(l.known)
 		l.minute = time.Time{}
 		l.mu.Lock()

@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.sweep/start",
+  "status": 409,
+  "body": {
+    "error": "restored"
+  }
+}

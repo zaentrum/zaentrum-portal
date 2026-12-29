@@ -32,12 +32,19 @@ func restorePages(p *pages) {
 	e := p.e
 	t := e.t
 	t.Helper()
+	// The list shows each one's last run, with an id and moments of the database.
+	p.normal = sameEachTime()
+	defer func() { p.normal = nil }()
 	ctx := context.Background()
 	sweep, guard := e.kept("sweep", "sweeping"), e.kept("guard", "guarding")
 	e.must(200, "POST", "/automations/"+guard+"/pause", nil)
 	id := begunRun(t, e.st, sweep)
 	// The database is put back from a set: it is another one.
 	runSQL(t, e.st, `UPDATE automation_home SET database_oid = '1'`)
+	// Until it is dealt with, nothing is started.
+	e.api.cfg.AutomationsEnabled = true
+	p.take("start-restored", 409, "POST", "/automations/"+sweep+"/start", nil)
+	e.api.cfg.AutomationsEnabled = false
 	if err := e.api.MeetRestore(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -49,7 +49,13 @@
         ],
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:00:00Z",
-        "lastRun": null,
+        "lastRun": {
+          "id": "00000000000000000000000000000001",
+          "state": "stopped",
+          "reason": "restored",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
         "nextRun": null
       }
     ],

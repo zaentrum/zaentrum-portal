@@ -191,6 +191,55 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 	is("the run is free", `SELECT held_at IS NULL FROM automation_runs`)
 }
 
+// A restored database is dealt with before the process serves anything: where
+// that fails, it does not start.
+func TestARestoreIsMetBeforeAnythingStarts(t *testing.T) {
+	dsn, ctx := ownDatabase(t), context.Background()
+	st, err := store.New(ctx, dsn, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Migrate(ctx, db.Migrations, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runner.Meet(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool().Exec(ctx, `INSERT INTO automations (name, origin, title) VALUES ('own.a', 'own', 'sample');
+		UPDATE automation_home SET database_oid = '1';
+		CREATE FUNCTION no_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no pause'; END $$;
+		CREATE TRIGGER no_pause BEFORE INSERT ON automation_pauses EXECUTE FUNCTION no_pause()`); err != nil {
+		t.Fatal(err)
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(free.Addr().String())
+	free.Close()
+	var said bytes.Buffer
+	p := exec.Command(os.Args[0])
+	p.Stdout, p.Stderr = &said, &said
+	p.Env = []string{asPortalAPI + "=1", "SERVER_PORT=" + port, "PG_URL=" + dsn, "AUTH_DISABLED=true",
+		"PORTAL_KATALOG_MANAGER_URL=-", "PORTAL_KATALOG_API_URL=-"}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- p.Wait() }()
+	select {
+	case err := <-ended:
+		if err == nil || !strings.Contains(said.String(), "no pause") {
+			t.Errorf("the process ended with %v:\n%s", err, &said)
+		}
+	case <-time.After(10 * time.Second):
+		_ = p.Process.Kill()
+		<-ended
+		t.Errorf("the process started beside a restore that was not dealt with:\n%s", &said)
+	}
+}
+
 // What doesn't close holds up neither the others nor the process.
 func TestCloseWithin(t *testing.T) {
 	never, other := make(chan bool), make(chan bool, 1)

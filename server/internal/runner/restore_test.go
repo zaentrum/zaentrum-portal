@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -31,6 +33,41 @@ func (b *lab) meet() bool {
 		b.t.Fatal(err)
 	}
 	return met
+}
+
+// remade has a table made anew with what it held, as a restore of a set leaves
+// it: under its name, with another number.
+func (b *lab) remade(table string) {
+	b.t.Helper()
+	exec(b.t, b.st, `ALTER TABLE `+table+` RENAME TO remade_before;
+		CREATE TABLE `+table+` (LIKE remade_before INCLUDING ALL);
+		INSERT INTO `+table+` OVERRIDING SYSTEM VALUE SELECT * FROM remade_before;
+		DROP TABLE remade_before CASCADE`)
+}
+
+// outside is a connection beside the store's, for a test that holds rows.
+func (b *lab) outside() *pgx.Conn {
+	b.t.Helper()
+	conn, err := pgx.ConnectConfig(context.Background(), b.st.Pool().Config().ConnConfig)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+// waiting returns once so many wait for a lock.
+func (b *lab) waiting(on *pgx.Conn, many int) {
+	b.t.Helper()
+	for began, waiting := time.Now(), 0; waiting < many; time.Sleep(5 * time.Millisecond) {
+		if err := on.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			b.t.Fatal(err)
+		}
+		if time.Since(began) > 10*time.Second {
+			b.t.Fatal("they never waited")
+		}
+	}
 }
 
 // pauses are the pauses, each automation's by whom.
@@ -84,16 +121,7 @@ func TestARestoreIsDealtWithOnce(t *testing.T) {
 
 	// Many at once deal with it once. The automations are held until two of
 	// them wait for a lock, so that they are at it together.
-	outside := func() *pgx.Conn {
-		t.Helper()
-		conn, err := pgx.ConnectConfig(ctx, b.st.Pool().Config().ConnConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = conn.Close(context.Background()) })
-		return conn
-	}
-	holding, watching := outside(), outside()
+	holding, watching := b.outside(), b.outside()
 	hold, err := holding.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -114,15 +142,7 @@ func TestARestoreIsDealtWithOnce(t *testing.T) {
 			}
 		}()
 	}
-	for began, waiting := time.Now(), 0; waiting < 2; time.Sleep(5 * time.Millisecond) {
-		if err := watching.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if time.Since(began) > 10*time.Second {
-			t.Fatal("they never waited")
-		}
-	}
+	b.waiting(watching, 2)
 	if err := hold.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -172,17 +192,195 @@ func TestWhatIsARestoreAtTheFirstLook(t *testing.T) {
 	if got := b.pauses(); got != "own.new:restore own.sample:restore" {
 		t.Errorf("the pauses are %s", got)
 	}
+	// What was written is the server's number with the others.
+	var written bool
+	scan(t, b.st, &written, `SELECT system_id <> '' AND system_id = automation_server() FROM automation_home`)
+	if !written {
+		t.Error("the server's number is not written")
+	}
 }
 
-// Each of the three numbers alone tells a restore.
+// Each of the numbers alone tells a restore.
 func TestEachNumberTellsARestore(t *testing.T) {
 	b := newLab(t)
 	approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n"))
-	for _, column := range []string{"database_oid", "table_oid", "system_id"} {
+	for _, column := range []string{"database_oid", "table_oid", "runs_oid", "approvals_oid", "system_id"} {
 		exec(t, b.st, `UPDATE automation_home SET `+column+` = '1'`)
 		if !b.meet() {
 			t.Errorf("another %s is no restore", column)
 		}
+	}
+}
+
+// A clean restore of a set from before the numbers leaves them as they are and
+// makes the other tables anew.
+func TestATableMadeAnewIsARestore(t *testing.T) {
+	b := newLab(t)
+	approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n"))
+	for _, table := range []string{"automation_approvals", "automation_runs", "automation_home"} {
+		b.remade(table)
+		if !b.meet() {
+			t.Errorf("%s made anew is no restore", table)
+		}
+		if b.meet() {
+			t.Errorf("%s: met again", table)
+		}
+	}
+}
+
+// A removed automation gets no pause.
+func TestARestorePausesNoRemovedOne(t *testing.T) {
+	b := newLab(t)
+	code := flowText("  - id: a\n    kind: action\n    command: catalog do\n")
+	approved(t, b.st, "own.sample", code)
+	approved(t, b.st, "own.removed", code)
+	exec(t, b.st, `UPDATE automations SET removed_at = clock_timestamp() WHERE name = 'own.removed'`)
+	b.putBack()
+	if !b.meet() || b.pauses() != "own.sample:restore" {
+		t.Errorf("the pauses are %s", b.pauses())
+	}
+}
+
+// Until a restore is dealt with, no run of before it goes on for a pass.
+func TestNoRunGoesOnForAPassAfterARestore(t *testing.T) {
+	b := newLab(t)
+	ctx := context.Background()
+	id := begin(t, b.st, approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n")))
+	going := func() bool {
+		t.Helper()
+		going, err := b.st.RunGoing(ctx, id, "own.sample")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return going
+	}
+	if !going() {
+		t.Fatal("the run does not go on")
+	}
+	b.putBack()
+	if going() {
+		t.Error("a run of before a restore goes on")
+	}
+}
+
+// Dealing with a restore takes the automations before their runs, as every
+// change of the two does.
+func TestARestoreTakesTheAutomationsFirst(t *testing.T) {
+	b := newLab(t)
+	ctx := context.Background()
+	begin(t, b.st, approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n")))
+	b.putBack()
+	holding, watching := b.outside(), b.outside()
+	hold, err := holding.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM automations FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	met := make(chan error, 1)
+	go func() {
+		_, _, err := Meet(ctx, b.st)
+		met <- err
+	}()
+	b.waiting(watching, 1)
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM automation_runs WHERE ended_at IS NULL FOR UPDATE NOWAIT`); err != nil {
+		t.Errorf("the restore holds runs before it has the automations: %v", err)
+	}
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-met; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// quietLoop is a loop that nothing runs, to take a step of it alone.
+func (b *lab) quietLoop() *Loop {
+	return New(Config{Store: b.st, Gate: NewGate(), Zone: time.UTC,
+		Settings: func(flow.Definition, string) map[string]any { return M{} },
+		Changed: func(context.Context) func(string, flow.Definition) []string {
+			return func(string, flow.Definition) []string { return nil }
+		}})
+}
+
+// After a restore, met by the loop or by another, what it knew of the database
+// is read again; a server's number that was filled in is no restore.
+func TestTheLoopForgetsWhatItKnewAfterARestore(t *testing.T) {
+	b := newLab(t)
+	approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n"))
+	l := b.quietLoop()
+	look := func() {
+		t.Helper()
+		if err := l.home(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look()
+	for what, restored := range map[string]func(){
+		"met by the loop": func() { b.remade("automation_home") },
+		"met by another": func() {
+			b.remade("automation_home")
+			if !b.meet() {
+				t.Fatal("no restore")
+			}
+		},
+	} {
+		idle, busy := &holding{}, &holding{busy: true}
+		l.known[1], l.minute, l.runs = &approval{}, time.Now(), map[*holding]bool{idle: true, busy: true}
+		restored()
+		look()
+		if len(l.known) != 0 || !l.minute.IsZero() || len(l.runs) != 1 || !l.runs[busy] {
+			t.Errorf("%s: it knows %d approvals, the minute %v, %d runs", what, len(l.known), l.minute, len(l.runs))
+		}
+	}
+	// The numbers as they were seen without the server's.
+	l.stands = l.stands[:strings.LastIndex(l.stands, " ")+1]
+	l.known[1], l.minute = &approval{}, time.Now()
+	look()
+	if len(l.known) != 1 || l.minute.IsZero() {
+		t.Error("the server's number filled in was taken for a restore")
+	}
+}
+
+// Where the look for a restore fails, the turn goes no further.
+func TestALoopWaitsForTheLookForARestore(t *testing.T) {
+	b := newLab(t)
+	approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n"))
+	exec(t, b.st, `CREATE FUNCTION no_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no pause'; END $$;
+		CREATE TRIGGER no_pause BEFORE INSERT ON automation_pauses EXECUTE FUNCTION no_pause()`)
+	b.putBack()
+	l := b.quietLoop()
+	l.turn()
+	if !l.minute.IsZero() {
+		t.Error("the schedules were looked at though the restore was not dealt with")
+	}
+}
+
+// A minute whose start a restore refused is looked at again.
+func TestAMinuteARestoreRefusedIsLookedAtAgain(t *testing.T) {
+	b := newLab(t)
+	approved(t, b.st, "own.sample", "flow: 1\ntitle: sample\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: a\n"+
+		"  - id: every\n    kind: schedule\n    cron: \"* * * * *\"\n    next: a\n\nsteps:\n  - id: a\n    kind: action\n    command: catalog do\n")
+	b.putBack()
+	l := b.quietLoop()
+	if err := l.times(); err != nil || !l.minute.IsZero() {
+		t.Errorf("the minute %v, %v", l.minute, err)
+	}
+	var runs int
+	scan(t, b.st, &runs, `SELECT count(*) FROM automation_runs`)
+	if runs != 0 {
+		t.Errorf("%d runs began", runs)
+	}
+	// And the start is one of this minute once the database is at home.
+	b.meet()
+	exec(t, b.st, `DELETE FROM automation_pauses`)
+	if err := l.times(); err != nil || l.minute.IsZero() {
+		t.Errorf("after it: the minute %v, %v", l.minute, err)
+	}
+	scan(t, b.st, &runs, `SELECT count(*) FROM automation_runs`)
+	if runs != 1 {
+		t.Errorf("%d runs began", runs)
 	}
 }
 
@@ -194,6 +392,7 @@ func TestWhatIsNoRestore(t *testing.T) {
 	var file, after string
 	scan(t, b.st, &file, `SELECT pg_relation_filenode('automation_home')::text`)
 	for _, q := range []string{`VACUUM FULL automation_home`, `REINDEX TABLE automation_home`, `CLUSTER automation_home USING automation_home_pkey`,
+		`VACUUM FULL automation_runs`, `VACUUM FULL automation_approvals`, `REINDEX TABLE automation_runs`,
 		`ALTER TABLE automation_home ALTER COLUMN system_id TYPE varchar`, `ALTER TABLE automation_home ALTER COLUMN system_id TYPE text`,
 		`ANALYZE`} {
 		exec(t, b.st, q)
@@ -240,6 +439,28 @@ func TestTheServersNumberIsLeftOut(t *testing.T) {
 	exec(t, b.st, `UPDATE automation_home SET system_id = ''`)
 	if b.meet() {
 		t.Error("numbers written without the server's were taken for a restore")
+	}
+	// Read again, it is filled in.
+	var filled bool
+	scan(t, b.st, &filled, `SELECT system_id <> '' AND system_id = automation_server() FROM automation_home`)
+	if !filled {
+		t.Error("the server's number is not filled in")
+	}
+	// Filled in, they are the numbers of before: the loop and the alerts take
+	// it for no restore. They are written as one text, the server's last.
+	now, _, err := Meet(ctx, b.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := now[:strings.LastIndex(now, " ")+1]
+	if !store.SameHome(before, now) || store.SameHome(now, before) || store.SameHome(before, "1"+now) {
+		t.Errorf("before the number was filled in %q, after %q", before, now)
+	}
+	// Not where another number is another one: that is a restore.
+	approved(t, b.st, "own.sample", flowText("  - id: a\n    kind: action\n    command: catalog do\n"))
+	exec(t, b.st, `UPDATE automation_home SET system_id = '', database_oid = '1'`)
+	if !b.meet() {
+		t.Error("another database without the server's number was no restore")
 	}
 }
 

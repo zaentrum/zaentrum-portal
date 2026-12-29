@@ -395,10 +395,12 @@ func (t *AutomationTx) Pause(p AutomationPause) error {
 	return err
 }
 
-// Resume lifts every pause of the automation.
+// Resume lifts every pause of the automation, an admin's resume.
 func (t *AutomationTx) Resume(name string) error {
-	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1`, name)
-	return err
+	if _, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1`, name); err != nil {
+		return err
+	}
+	return t.resumedNow([]string{name})
 }
 
 // ResumeOwn lifts the pause the automation by set on the automation name, and

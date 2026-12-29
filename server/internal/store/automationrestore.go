@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -27,21 +28,39 @@ const homeLock int64 = 0x7a61656e686f6d65 // "zaenhome"
 const atHome = `automation_at_home()`
 
 // numbers writes what the database is now.
-const numbers = `INSERT INTO automation_home (database_oid, table_oid, system_id)
-	SELECT (SELECT oid::text FROM pg_database WHERE datname = current_database()), 'automation_home'::regclass::oid::text, automation_server()
-	ON CONFLICT (one) DO UPDATE SET database_oid = EXCLUDED.database_oid, table_oid = EXCLUDED.table_oid, system_id = EXCLUDED.system_id`
+const numbers = `INSERT INTO automation_home (database_oid, table_oid, runs_oid, approvals_oid, system_id)
+	SELECT (SELECT oid::text FROM pg_database WHERE datname = current_database()), 'automation_home'::regclass::oid::text,
+		'automation_runs'::regclass::oid::text, 'automation_approvals'::regclass::oid::text, automation_server()
+	ON CONFLICT (one) DO UPDATE SET database_oid = EXCLUDED.database_oid, table_oid = EXCLUDED.table_oid,
+		runs_oid = EXCLUDED.runs_oid, approvals_oid = EXCLUDED.approvals_oid, system_id = EXCLUDED.system_id`
+
+// unfilled says that the server's number could not be read when the others were
+// written, and can be now.
+const unfilled = `(EXISTS (SELECT 1 FROM automation_home WHERE system_id = '') AND automation_server() <> '')`
+
+// fillIn writes it then, where all the others are the database's: that is no
+// restore.
+const fillIn = `UPDATE automation_home SET system_id = automation_server() WHERE system_id = '' AND ` + atHome
 
 // Restored is what a look at the numbers came to.
 type Restored struct {
-	// Home are the numbers as they are written now: they change with a
-	// restore, whoever met it, and with nothing else.
+	// Home are the numbers as they are written now: SameHome says of two
+	// looks whether a restore lies between them.
 	Home   string
 	Runs   []HeldRun // those a restore that was met ended
 	Paused int       // the automations it paused
 }
 
-// written are the numbers as one text, "" where none are.
-const written = `coalesce((SELECT database_oid || ' ' || table_oid || ' ' || system_id FROM automation_home), '')`
+// written are the numbers as one text, "" where none are; the server's is last.
+const written = `coalesce((SELECT database_oid || ' ' || table_oid || ' ' || runs_oid || ' ' || approvals_oid || ' ' || system_id
+	FROM automation_home), '')`
+
+// SameHome says of the numbers of an earlier look and of a later one that no
+// restore was met between them: they are the same, or the server's number alone
+// was filled in.
+func SameHome(before, now string) bool {
+	return before == now || strings.HasSuffix(before, " ") && strings.HasPrefix(now, before)
+}
 
 // AtHome says whether the database is the one the numbers are of.
 func (t *AutomationTx) AtHome() (home bool, err error) {
@@ -50,13 +69,24 @@ func (t *AutomationTx) AtHome() (home bool, err error) {
 }
 
 // MeetRestore looks at the numbers. Where they are the database's, or were
-// never written in one that has neither an approval nor a run, met is false.
+// never written in one that has neither an approval nor a run, met is false; a
+// server's number that was left out is filled in then, once it can be read.
 // Else it was a restore: every run that has not ended is stopped, restored, with
-// entry as the end of its log; every automation has the restore's pause beside
-// those it had; and the numbers are written anew; all in one transaction.
+// entry as the end of its log; every automation that is there has the restore's
+// pause beside those it had; and the numbers are written anew; all in one
+// transaction.
 func (s *Store) MeetRestore(ctx context.Context, entry string) (out Restored, met bool, err error) {
-	var home bool
-	if err := s.pool.QueryRow(ctx, `SELECT `+atHome+`, `+written).Scan(&home, &out.Home); err != nil || home {
+	var home, fill bool
+	if err := s.pool.QueryRow(ctx, `SELECT `+atHome+`, `+written+`, `+unfilled).Scan(&home, &out.Home, &fill); err != nil {
+		return out, false, err
+	}
+	if home {
+		if fill {
+			if _, err := s.pool.Exec(ctx, fillIn); err != nil {
+				return out, false, err
+			}
+			err = s.pool.QueryRow(ctx, `SELECT `+written).Scan(&out.Home)
+		}
 		return out, false, err
 	}
 	err = s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
@@ -86,7 +116,7 @@ func (s *Store) MeetRestore(ctx context.Context, entry string) (out Restored, me
 			}
 			out.Runs = runs
 			tag, err := tx.Exec(ctx, `INSERT INTO automation_pauses (name, by_kind, by_name, who, paused_at)
-				SELECT name, 'restore', '', '', clock_timestamp() FROM automations ON CONFLICT DO NOTHING`)
+				SELECT name, 'restore', '', '', clock_timestamp() FROM automations WHERE removed_at IS NULL ON CONFLICT DO NOTHING`)
 			if err != nil {
 				return err
 			}
@@ -114,8 +144,17 @@ func (t *AutomationTx) RestorePaused() ([]string, error) {
 }
 
 // ResumeRestored lifts the restore's pause on the automations of those names,
-// and no other pause.
+// and no other pause. It is an admin's resume of each.
 func (t *AutomationTx) ResumeRestored(names []string) error {
-	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE by_kind = 'restore' AND name = ANY($1)`, names)
+	if _, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE by_kind = 'restore' AND name = ANY($1)`, names); err != nil {
+		return err
+	}
+	return t.resumedNow(names)
+}
+
+// resumedNow keeps that an admin resumed the automations now: what failed
+// before is not told again.
+func (t *AutomationTx) resumedNow(names []string) error {
+	_, err := t.tx.Exec(t.ctx, `UPDATE automations SET resumed_last_at = clock_timestamp() WHERE name = ANY($1)`, names)
 	return err
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"log"
 	"net/http"
 
@@ -51,7 +52,9 @@ func (a *API) resumeRestored(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, name := range names {
 			row, err := tx.Get(name)
-			if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue // gone since it was named
+			} else if err != nil {
 				return err
 			}
 			pauses, err := tx.Pauses(name)

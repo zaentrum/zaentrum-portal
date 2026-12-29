@@ -180,10 +180,10 @@ func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]Sh
 
 // RunGoing says that the run is one of the automation's, has not ended and may
 // go on: none that an admin stopped, whose approval is withdrawn or whose
-// automation is removed, also before whoever holds it has ended it. A paused one
-// goes on.
+// automation is removed, also before whoever holds it has ended it, nor one of
+// before a restore, also before that is dealt with. A paused one goes on.
 func (s *Store) RunGoing(ctx context.Context, id, automation string) (going bool, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT r.ended_at IS NULL AND (`+overRuns+`) = '' FROM automation_runs r
+	err = s.pool.QueryRow(ctx, `SELECT r.ended_at IS NULL AND (`+overRuns+`) = '' AND `+atHome+` FROM automation_runs r
 		WHERE r.id = $1 AND r.automation = $2`, id, automation).Scan(&going)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
