@@ -15,7 +15,7 @@ import { codeOf, controlsOf, leftOver, levelOf, pathOf, runsNow } from '../../li
 import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
 import { refusal, type Editor, type Form } from './form';
-import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, SwitchValue, TextValue, useTyped } from './fields';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped } from './fields';
 import { CaseFields, EndFields, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 
 export function StepForm(form: Form) {
@@ -90,6 +90,13 @@ function IdField({ definition, id, change, onRenamed }: Form) {
   const typed = kept.of === id ? kept.typed : id;
   const setTyped = (value: string) => setKept({ of: id, typed: value });
   const [error, setError] = useState<string | undefined>();
+  if (useAlone()) {
+    return (
+      <Said label={words.fieldOf.id}>
+        <Data text={id} />
+      </Said>
+    );
+  }
   const take = () => {
     if (typed === id) return setError(undefined);
     try {
@@ -145,6 +152,8 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
   // Said of the service: it didn't answer. While the palette is being read
   // first, nothing is said yet.
   const noAnswer = unanswered && (form.silent.includes(name.split(' ', 1)[0]) || form.unread);
+  // Read alone, the inputs that stand there and no others.
+  const inputs = (useAlone() ? 0 : declared.length) > 0 || Object.keys(given).length > 0;
   return (
     <>
       <Facts
@@ -179,7 +188,7 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
           ...(command ? [{ id: 'changes', name: words.approve.changes, value: command.changes ? words.approve.yes : words.approve.no }] : []),
         ]}
       />
-      {(declared.length > 0 || Object.keys(given).length > 0) && (
+      {inputs && (
         <fieldset className="flow-form__group">
           <legend>{words.fieldOf.with}</legend>
           {declared.map((i) => {
@@ -218,6 +227,7 @@ function Progress(form: Form) {
     onSet: (value: unknown, typed?: boolean) => form.set('progress', within(progress, name, value), typed ? `progress/${name}` : undefined),
     values: () => valuesFor(definition, id, fieldAt.progress(name), palette),
   });
+  if (useAlone() && !own(entry, 'progress')) return null;
   return (
     <fieldset className="flow-form__group">
       <legend>{words.fieldOf.progress}</legend>
@@ -238,6 +248,7 @@ function Retry(form: Form) {
     error: form.error(`retry/${name}`),
     onSet: (value: unknown, typed?: boolean) => form.set('retry', within(retry, name, value), typed ? `retry/${name}` : undefined),
   });
+  if (useAlone() && !own(form.entry, 'retry')) return null;
   return (
     <fieldset className="flow-form__group">
       <legend>{words.fieldOf.retry}</legend>
@@ -253,6 +264,7 @@ function Retry(form: Form) {
 // A select for each exit, with the steps of the same level, “—” and new step.
 function Exits({ definition, id, entry, start, change, onNewStep, error }: Form) {
   const level = levelOf(definition, id);
+  const alone = useAlone();
   return (
     <fieldset className="flow-form__group">
       <legend>{words.edit.exits}</legend>
@@ -261,6 +273,13 @@ function Exits({ definition, id, entry, start, change, onNewStep, error }: Form)
         const label = words.exit[exit.name] ?? exit.name;
         const at = exit.id.startsWith('case:') ? `cases/${exit.name}/next` : exit.id;
         const known = level.some((s) => s.id === exit.to);
+        if (alone) {
+          return (
+            <Said key={exit.id} label={label} error={error(at)}>
+              {exit.to === undefined ? '—' : <Data text={level.find((s) => s.id === exit.to)?.title ?? exit.to} />}
+            </Said>
+          );
+        }
         return (
           <Field key={exit.id} label={label} error={error(at)}>
             <Select
@@ -295,6 +314,13 @@ export function Remark({ definition, path, change, leftField }: Editor & { path:
   const note = own(own(definition, 'notes'), path) as Note | undefined;
   const text = [...(note?.above ?? []), ...(note?.beside === undefined ? [] : [note.beside])].join('\n');
   const { typed, said, keep } = useTyped(text);
+  if (useAlone()) {
+    return text === '' ? null : (
+      <Said className="flow-form__remark" label={words.fieldOf.remark}>
+        <Data text={text} />
+      </Said>
+    );
+  }
   return (
     <Field className="flow-form__remark" label={words.fieldOf.remark} error={said}>
       <Textarea

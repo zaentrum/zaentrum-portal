@@ -44,8 +44,10 @@ export interface DrawingProps {
   // One thing at most is selected: an entry or a connection.
   selected: string | null;
   connection: string | null;
-  // The flow as the code last could be read takes no change.
+  // The drawing takes no change; grey: it is the flow as the code last could be
+  // read, not as it stands.
   readOnly: boolean;
+  grey?: boolean;
   onChange: (change: (d: Definition) => Definition) => void;
   onSelect: (id: string) => void;
   onLetGo: (id: string) => void;
@@ -69,7 +71,7 @@ export interface DrawingProps {
 
 export default function Drawing(props: DrawingProps) {
   const { definition, palette, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
-  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, run, middle } = props;
+  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, grey, run, middle } = props;
   // In a run a card stays the same object while nothing of it changes: the
   // marks are read anew every 5 seconds.
   const kept = useRef(new WeakMap<Card, { as: string; drawn: unknown }>());
@@ -242,7 +244,7 @@ export default function Drawing(props: DrawingProps) {
   return (
     <Canvas
       ref={handle}
-      className={readOnly && !run ? 'flow__drawing flow__drawing--grey' : 'flow__drawing'}
+      className={grey && !run ? 'flow__drawing flow__drawing--grey' : 'flow__drawing'}
       empty={empty}
       label={words.part.flow}
       cards={cards}

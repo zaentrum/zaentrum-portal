@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { callPortal } from '../../lib/api';
 import { refusalOf, type Doc } from '../../lib/automations';
-import type { DraftDoc, DraftIo, Kept } from '../../lib/draft';
+import { Draft, type DraftDoc, type DraftIo, type Kept } from '../../lib/draft';
 import { write } from '../../lib/flow/write';
 import { HeldDrafts } from '../../lib/heldDrafts';
 import { SEND_MS } from '../parts';
@@ -65,6 +65,18 @@ export function keptOf(name: string, who: string): Kept | null {
   } catch {
     return null;
   }
+}
+
+// What a flow that is read alone is held by: its code, which nothing changes,
+// saves or reads again.
+export function aloneDraft(name: string, code: string): Draft {
+  const none: DraftDoc = { name, revision: 0, code: null, fault: null, problems: [], noAnswer: [], same: true };
+  const never = () => Promise.reject(new Error('read alone'));
+  return new Draft(
+    { get: async () => none, put: never, drop: never, base: async () => code, refusal: refusalOf, keep: () => {}, after: () => () => {} },
+    none,
+    code,
+  );
 }
 
 export function draftIo(name: string, who: string): DraftIo {

@@ -697,6 +697,11 @@ button.flow__title:focus-visible {
 }
 .flow-form__facts dd {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.flow-form__facts dd > .flow-form__line,
+.flow-form__facts dd > .flow-form__problem {
+  display: block;
 }
 .flow-field {
   min-width: 0;

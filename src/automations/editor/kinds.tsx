@@ -12,15 +12,24 @@ import { fieldAt, valuesFor } from '../../lib/from';
 import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, type Every } from '../../lib/forms';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
-import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, SwitchValue, TextValue, written } from './fields';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, written } from './fields';
 import { useLines } from './landing';
+import { Data } from '../parts';
 
 // A name of an entry of a list, or of a line: taken once the field is left, and
 // refused at the field where it can't be had.
 function NameField({ label, value, taken, onName, error }: { label: string; value: string; taken: string[]; onName: (name: string) => RefusedCode | undefined; error?: string }) {
   const [typed, setTyped] = useState({ of: value, typed: value });
   const [said, setSaid] = useState<string | undefined>();
+  const alone = useAlone();
   if (typed.of !== value) setTyped({ of: value, typed: value });
+  if (alone) {
+    return (
+      <Said label={label} error={error}>
+        <Data text={value} />
+      </Said>
+    );
+  }
   const take = () => {
     const name = typed.typed;
     if (name === value) return setSaid(undefined);
@@ -44,17 +53,20 @@ function NameField({ label, value, taken, onName, error }: { label: string; valu
   );
 }
 
-const Remove = ({ of, onClick }: { of: string; onClick: () => void }) => (
-  <IconButton label={`${of}: ${words.action.remove}`} size="sm" onClick={onClick}>
-    <X aria-hidden size={14} />
-  </IconButton>
-);
+// Neither is there in a form that is read alone.
+const Remove = ({ of, onClick }: { of: string; onClick: () => void }) =>
+  useAlone() ? null : (
+    <IconButton label={`${of}: ${words.action.remove}`} size="sm" onClick={onClick}>
+      <X aria-hidden size={14} />
+    </IconButton>
+  );
 
-const Add = ({ to, onClick }: { to: string; onClick: () => void }) => (
-  <Button variant="ghost" size="sm" data-add aria-label={`${to}: ${words.action.new}`} onClick={onClick}>
-    {words.action.new}
-  </Button>
-);
+const Add = ({ to, onClick }: { to: string; onClick: () => void }) =>
+  useAlone() ? null : (
+    <Button variant="ghost" size="sm" data-add aria-label={`${to}: ${words.action.new}`} onClick={onClick}>
+      {words.action.new}
+    </Button>
+  );
 
 // What a form keeps of what its change of way took off the page is of the flow
 // as it stood: another's draft taken in its place forgets it.
@@ -112,6 +124,7 @@ export function CaseFields(form: Form) {
     setChosen({});
     kept.current = {};
   });
+  const alone = useAlone();
   return (
     <>
       <TextValue {...form.field('value', true)} label={words.fieldOf.value} required />
@@ -160,12 +173,18 @@ export function CaseFields(form: Form) {
                   return refused;
                 }}
               />
-              <Select
-                aria-label={`${name}: ${words.fieldOf.value}`}
-                value={way}
-                options={[...(way === '' ? [{ value: '', label: '—' }] : []), ...HOW.map((h) => ({ value: h, label: words.edit.case[h] }))]}
-                onChange={(e) => e.target.value !== '' && choose(e.target.value as How)}
-              />
+              {!alone ? (
+                <Select
+                  aria-label={`${name}: ${words.fieldOf.value}`}
+                  value={way}
+                  options={[...(way === '' ? [{ value: '', label: '—' }] : []), ...HOW.map((h) => ({ value: h, label: words.edit.case[h] }))]}
+                  onChange={(e) => e.target.value !== '' && choose(e.target.value as How)}
+                />
+              ) : (
+                // What it is held against is named by the way; these two hold
+                // it against nothing.
+                (way === 'set' || way === 'unset') && <Said label={words.fieldOf.value}>{words.edit.case[way]}</Said>
+              )}
               {(way === 'is' || way === 'not') && (
                 <ListValue
                   scalar
@@ -236,6 +255,7 @@ export function WaitFields(form: Form) {
     setChosen('for');
     kept.current = {};
   });
+  const alone = useAlone();
   const choose = (to: 'for' | 'until') => {
     setChosen(to);
     if (to === until) return;
@@ -248,16 +268,22 @@ export function WaitFields(form: Form) {
   };
   return (
     <>
-      <Field label={words.fieldOf.waits} error={form.error('')}>
-        <Select
-          value={until}
-          options={[
-            { value: 'for', label: words.fieldOf.for },
-            { value: 'until', label: words.fieldOf.until },
-          ]}
-          onChange={(e) => choose(e.target.value as 'for' | 'until')}
-        />
-      </Field>
+      {!alone ? (
+        <Field label={words.fieldOf.waits} error={form.error('')}>
+          <Select
+            value={until}
+            options={[
+              { value: 'for', label: words.fieldOf.for },
+              { value: 'until', label: words.fieldOf.until },
+            ]}
+            onChange={(e) => choose(e.target.value as 'for' | 'until')}
+          />
+        </Field>
+      ) : (
+        // The field under it is named by the way, or a fact stands among what
+        // the form has no control for.
+        form.error('') && <span className="flow-form__problem">{form.error('')}</span>
+      )}
       {until === 'for' ? (
         <DurationValue {...form.field('for', true)} label={words.fieldOf.for} />
       ) : (
@@ -273,13 +299,16 @@ export function TellFields(form: Form) {
   const shown = (own(entry, 'show') ?? {}) as M;
   const names = Object.keys(shown);
   const lines = useLines();
+  const alone = useAlone();
   const write = (next: M, typed?: string) => form.set('show', Object.keys(next).length ? next : undefined, typed);
+  if (alone && !names.length) return null;
   return (
     <fieldset className="flow-form__group" data-lines={lines.key}>
       <legend>{words.fieldOf.show}</legend>
       {names.map((name, i) => (
         <div key={i} data-line className="flow-form__entry">
-          <NameField label={words.fieldOf.name} value={name} taken={names} onName={(to) => write(renamed(shown, name, to))} />
+          {/* Read alone, the value's own label is its name. */}
+          {!alone && <NameField label={words.fieldOf.name} value={name} taken={names} onName={(to) => write(renamed(shown, name, to))} />}
           <TextValue
             label={name}
             value={shown[name]}
@@ -355,6 +384,21 @@ export function ScheduleFields(form: Form) {
     else if (left.current) left.current.wrote = next;
     set(next);
   };
+  const alone = useAlone();
+  if (alone) {
+    return (
+      <>
+        {cron !== '' && <Said label={words.schedule.every}>{words.schedule[every]}</Said>}
+        {(every === 'week' || every === 'month') && <Said label={words.schedule.on}>{every === 'week' ? words.schedule.weekdays[on ?? 1] : on}</Said>}
+        {every !== 'other' && time !== '' && <Said label={words.schedule.at}>{time}</Said>}
+        {cron !== '' && (
+          <Said label={words.schedule.written} error={form.error('cron')}>
+            <Data text={cron} />
+          </Said>
+        )}
+      </>
+    );
+  }
   return (
     <>
       <Field label={words.schedule.every}>
@@ -419,6 +463,13 @@ function Typed({ type, label, ...rest }: { type: string; label: string; value: u
 // The type of a line: those there are, and what else stands there.
 function TypeField({ value, error, onSet }: { value: unknown; error?: string; onSet: (type: string) => void }) {
   const known = typeof value === 'string' && TYPES.includes(value);
+  if (useAlone()) {
+    return value === undefined ? null : (
+      <Said label={words.fieldOf.type} error={error}>
+        {known ? words.edit.type[value] : written(value)}
+      </Said>
+    );
+  }
   return (
     <Field label={words.fieldOf.type} error={error}>
       <Select
@@ -438,6 +489,7 @@ function TypeField({ value, error, onSet }: { value: unknown; error?: string; on
 export function ParameterLines({ editor, list, of, path, onList }: { editor: Editor; list: 'parameters' | 'takes'; of: M[]; path: string; onList: (next: M[] | undefined, typed?: string) => RefusedCode | undefined }) {
   const names = of.map((p) => str(p.name));
   const lines = useLines();
+  if (useAlone() && !of.length) return null;
   return (
     <fieldset className="flow-form__group" data-lines={lines.key}>
       <legend>{words.fieldOf[list]}</legend>

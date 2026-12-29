@@ -8,7 +8,7 @@ import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Ta
 import type { CanvasDrop } from '@nalet/design-system/canvas';
 import { useParams } from 'react-router-dom';
 import { Plus, Redo2, Undo2, X } from 'lucide-react';
-import { shown, type Doc, type Said } from '../../lib/automations';
+import { mayPublish, shown, type Doc, type Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
 import { entryAt, lineOfEntry, normalized } from '../../lib/codeText';
@@ -32,9 +32,11 @@ import { CodePane, FoundList, noteOf, Told, type Found } from './CodePane';
 import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
-import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
+import { ReadAlone } from './fields';
+import { aloneDraft, draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
 import { FormBody } from './landing';
 import { Palette } from './Palette';
+import { Publish } from './Publish';
 import type { Sight } from './reach';
 import { StepForm } from './StepForm';
 import './editor.css';
@@ -60,7 +62,7 @@ function Page({ name }: { name: string }) {
   const { data: doc, problem, reading, load } = useLoad<Doc>(pathOf(name));
   const who = useSignedIn();
   if (!doc) return <NotThere problem={problem} busy={reading} onAgain={() => void load()} />;
-  if (doc.from !== 'own' || doc.state === 'removed') return <Reading title={doc.title} definition={doc.definition} />;
+  if (doc.from !== 'own' || doc.state === 'removed') return <Looking key={who} doc={doc} who={who} />;
   return <Drafting key={who} doc={doc} who={who} />;
 }
 
@@ -109,16 +111,13 @@ function Title({ text, open, onOpen, row, children }: { text: string; open?: boo
   );
 }
 
-function Reading({ title, definition }: { title: string; definition: Definition | null }) {
-  const page = useHeadingFocus(true);
-  return (
-    <div className="automations flow" ref={page}>
-      <header className="flow__head">
-        <Title text={title} />
-      </header>
-      {definition && <FlowList list={listOf(definition)} remarks={remarksOf(definition)} />}
-    </div>
-  );
+// An automation that isn't the installation's own, to be read alone: the version
+// that runs, or the one that waits where none does, in the editor's views.
+function Looking({ doc, who }: { doc: Doc; who: string }) {
+  const { data, problem, reading, load } = useLoad<{ code: string }>(`${pathOf(doc.name)}/versions/${doc.version}`);
+  const session = useMemo(() => data && new Session(aloneDraft(doc.name, data.code), Date.now), [data]);
+  if (!session) return <NotThere problem={problem} busy={reading} onAgain={() => void load()} />;
+  return <Editor doc={doc} who={who} session={session} toRead />;
 }
 
 // The draft held for this automation, with its undo, or one read anew.
@@ -150,7 +149,9 @@ function Drafting({ doc, who }: { doc: Doc; who: string }) {
 
 const timeText = (at: string) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session }) {
+// toRead: the flow is read alone and nothing of it can be changed: no palette,
+// no undo, no saving, no publishing, and the forms' values stand as text.
+function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; session: Session; toRead?: boolean }) {
   const seen = useMemo(() => seenBy(session), [session]);
   const draft = useSyncExternalStore(session.subscribe, seen);
   const narrow = useNarrow();
@@ -242,7 +243,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   // on, with its cursor and what is folded in it.
   const codeRef = useRef<CodeView | null>(null);
   const onCode = useRef<CodeHandlers>(null!);
-  const codeView = () => (codeRef.current ??= new CodeView(session.get().editing.history.now, words.edit.code, () => onCode.current));
+  const codeView = () => (codeRef.current ??= new CodeView(session.get().editing.history.now, words.edit.code, () => onCode.current, toRead));
   const field = withCode ? codeView() : null;
   // Every change to the code is written into the field, whichever view made it.
   useEffect(() => session.subscribe(() => codeRef.current?.sync(session.get().editing.history.now)), [session]);
@@ -425,10 +426,12 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   });
 
   // The draft outlives the page: what is open when it goes is sent at once.
-  useEffect(() => drafts.show(who, doc.name, session), [who, doc.name, session]);
+  // What is read alone is no draft, and nobody saves it.
+  useEffect(() => (toRead ? undefined : drafts.show(who, doc.name, session)), [toRead, who, doc.name, session]);
 
   // What another admin saved is taken while the page is seen.
   useEffect(() => {
+    if (toRead) return;
     const look = () => {
       if (document.visibilityState === 'visible') void session.draft.poll().catch(() => {});
     };
@@ -438,7 +441,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', look);
     };
-  }, [session]);
+  }, [session, toRead]);
 
   // Ctrl or ⌘ with Z. In a text field and in a dialog the keys are theirs.
   useEffect(() => {
@@ -617,7 +620,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const entry = forms && openForm && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
   const kind = entry ? str(own(entry.entry, 'kind')) : '';
   const starts =
-    !narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
+    !narrow && !toRead && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
       <section className="flow__starts" aria-labelledby="flow-starts">
         <Heading level={2} id="flow-starts">
           {words.edit.start}
@@ -649,12 +652,13 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         {!narrow && (
           <Tabs
             className="flow__views"
-            items={(wide ? VIEWS : VIEWS.filter((v) => v !== 'both')).map((value) => ({ value, label: words.edit[value] }))}
+            // Read alone there are drawing, list and code, at every width.
+            items={(wide && !toRead ? VIEWS : VIEWS.filter((v) => v !== 'both')).map((value) => ({ value, label: words.edit[value] }))}
             value={shownView}
             onChange={(value) => showView(value as View)}
           />
         )}
-        {!narrow && (
+        {!narrow && !toRead && (
           <div className="automations__actions flow__do">
             <IconButton variant="ghost" label={words.edit.undo} disabled={!draft.canUndo} onClick={undo}>
               <Undo2 aria-hidden size={18} />
@@ -662,6 +666,11 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
             <IconButton variant="ghost" label={words.edit.redo} disabled={!draft.canRedo} onClick={redo}>
               <Redo2 aria-hidden size={18} />
             </IconButton>
+            <Publish
+              doc={{ ...doc, title }}
+              off={!mayPublish({ fault: !!fault, unsaved, problems: count, drafted: draft.drafted, same: !!answer?.same, definition })}
+              revision={() => session.get().draft.revision}
+            />
             {droppable && (
               <ActionMenu
                 label={`${words.field.automation}: ${title}`}
@@ -736,7 +745,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           {/* The palette's room is kept while it is read: the drawing is brought
               into view once, at the width it has. In the code alone it stays
               while the text has a fault, so that the lines don't jump. */}
-          {!narrow && definition && (shownView === 'code' || !fault) && (palette.data || !palette.problem) && (
+          {!narrow && !toRead && definition && (shownView === 'code' || !fault) && (palette.data || !palette.problem) && (
             <fieldset className={unfolded ? 'flow__steps flow__steps--open' : 'flow__steps'} disabled={!!fault}>
               {palette.data ? (
                 <>
@@ -794,8 +803,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   remarks={definition ? remarksOf(definition) : undefined}
                   selected={narrow || flowOpen ? null : selected}
                   onSelect={narrow || fault ? undefined : select}
-                  onRemove={remove}
-                  onAdd={(id) => ask({ id })}
+                  onRemove={toRead ? undefined : remove}
+                  onAdd={toRead ? undefined : (id) => ask({ id })}
                   grey={!!fault}
                 />
               )}
@@ -827,7 +836,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   marks={marks}
                   selected={flowOpen ? null : selected}
                   connection={connection}
-                  readOnly={!!fault}
+                  readOnly={toRead || !!fault}
+                  grey={!!fault}
                   onChange={attempt}
                   onSelect={select}
                   // What the drawing lets go of, unless something else is
@@ -855,16 +865,18 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               <IconButton className="flow__close" label={words.edit.close} size="sm" onClick={close}>
                 <X aria-hidden size={16} />
               </IconButton>
-              <FormBody key={opening}>
-                {entry && selected !== null ? (
-                  <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
-                ) : (
-                  <>
-                    <p className="flow-form__kind">{words.part.flow}</p>
-                    <FlowForm {...forms} />
-                  </>
-                )}
-              </FormBody>
+              <ReadAlone.Provider value={toRead}>
+                <FormBody key={opening}>
+                  {entry && selected !== null ? (
+                    <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
+                  ) : (
+                    <>
+                      <p className="flow-form__kind">{words.part.flow}</p>
+                      <FlowForm {...forms} />
+                    </>
+                  )}
+                </FormBody>
+              </ReadAlone.Provider>
             </aside>
           )}
         </div>

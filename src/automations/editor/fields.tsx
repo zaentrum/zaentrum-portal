@@ -1,7 +1,7 @@
 // The fields of the editor's forms (R.C46). A form writes only what was set: a
 // field not touched stays out of the flow, and an emptied one goes out. A value
 // a field can't show is shown as it is written and kept until it is changed.
-import { cloneElement, useId, useState } from 'react';
+import { cloneElement, createContext, useContext, useId, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Button, Checkbox, Field, IconButton, Input, Select, Switch, Textarea } from '@nalet/design-system';
 import { Braces, X } from 'lucide-react';
@@ -72,11 +72,55 @@ function Row({ control, button, under, ...field }: { control: ReactElement; butt
   );
 }
 
+// The forms of a flow that is read alone (R.C46): every value stands as text,
+// and nothing can be changed. A field with nothing in it is left out.
+export const ReadAlone = createContext(false);
+export const useAlone = () => useContext(ReadAlone);
+
+// A field's label and what stands in it, as text.
+export function Said({ label, error, className, children }: { label: ReactNode; error?: string; className?: string; children: ReactNode }) {
+  return (
+    <dl className={className ? `flow-form__facts ${className}` : 'flow-form__facts'}>
+      <dt className="automations__label">{label}</dt>
+      <dd>
+        {children}
+        {error && <span className="flow-form__problem">{error}</span>}
+      </dd>
+    </dl>
+  );
+}
+
+// A value as text: one from before by its name, yes or no, a list a line each.
+function AsText({ value, values }: { value: unknown; values?: () => Given[] }): ReactNode {
+  if (isValue(value) && values) {
+    const named = namedBy(values(), value);
+    if (named) return <Named value={named} />;
+  }
+  if (typeof value === 'boolean') return value ? words.approve.yes : words.approve.no;
+  if (Array.isArray(value)) {
+    return value.map((x, i) => (
+      <span key={i} className="flow-form__line">
+        <AsText value={x} values={values} />
+      </span>
+    ));
+  }
+  return typeof value === 'string' && value !== '' ? <Data text={value} /> : written(value);
+}
+
 // A field's label and, where one may name a value from before, its button.
-function Framed({ label, error, required, values, onSet, under, children }: FieldProps & { under?: ReactNode; children: (id: string, remove: () => void) => ReactNode }) {
+// asRead: the value's text, where it isn't the value as it is written.
+function Framed({ label, value, error, required, values, onSet, under, asRead, children }: FieldProps & { under?: ReactNode; asRead?: ReactNode; children: (id: string, remove: () => void) => ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const { key, land } = useLines();
+  const alone = useAlone();
+  if (alone) {
+    return value === undefined ? null : (
+      <Said label={label} error={error}>
+        {asRead ?? <AsText value={value} values={values} />}
+      </Said>
+    );
+  }
   const listed = open && values ? values() : [];
   // Taken out, or a value picked: the focus goes to the field.
   const write = (value: unknown) => {
@@ -274,7 +318,7 @@ export function ChoiceValue({ choices, ...props }: FieldProps & { choices: { val
   const { value, onSet, onLeave, label } = props;
   const known = value === undefined || (typeof value === 'string' && choices.some((c) => c.value === value));
   return (
-    <Framed {...props}>
+    <Framed {...props} asRead={choices.find((c) => c.value === value)?.label}>
       {(id, remove) =>
         known ? (
           <Select
@@ -335,7 +379,7 @@ export function DurationValue(props: FieldProps) {
     keep(text, code ? is : next === undefined ? '' : String(Number(trimmed)), code && refusal(code, text));
   };
   return (
-    <Framed {...props} error={bad ? words.problem.form : (said ?? props.error)}>
+    <Framed {...props} error={bad ? words.problem.form : (said ?? props.error)} asRead={held ? `${held.n} ${words.unit[held.unit]}` : undefined}>
       {(id, remove) =>
         value === undefined || held ? (
           <Beside
@@ -456,6 +500,7 @@ export function ListValue({ choices, scalar = false, ...props }: FieldProps & { 
 // removes of a form are named alike.
 export function Left({ of, rows }: { of?: string; rows: { name: string; label: string; value: unknown; error?: string; onRemove?: () => void }[] }) {
   const { key, land } = useLines();
+  const alone = useAlone();
   return (
     <div className="flow-form__left" data-lines={key}>
       {rows.map((row, i) => (
@@ -465,7 +510,7 @@ export function Left({ of, rows }: { of?: string; rows: { name: string; label: s
           </span>
           <code className="automations__data automations__exact">{written(row.value)}</code>
           {row.error && <span className="flow-form__problem">{row.error}</span>}
-          {row.onRemove && (
+          {row.onRemove && !alone && (
             <Out
               of={of === undefined ? row.label : `${of}: ${row.label}`}
               onClick={() => {

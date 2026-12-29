@@ -266,6 +266,8 @@ const keepsFolded = EditorState.transactionFilter.of((tr) => {
 // A new line stands as far in as the one before it.
 function keepIndent(view: EditorView): boolean {
   const { state } = view;
+  // A change of the page's own, which a field to read alone is not asked about.
+  if (state.readOnly) return false;
   view.dispatch(
     state.changeByRange((range) => {
       const line = state.doc.lineAt(range.from);
@@ -328,10 +330,12 @@ export class CodeView {
   // Where a change of another view was made last.
   private changedAt: number | null = null;
 
-  constructor(code: string, label: string, handlers: () => CodeHandlers) {
+  constructor(code: string, label: string, handlers: () => CodeHandlers, readOnly = false) {
     const undo = () => (handlers().undo(), true);
     const redo = () => (handlers().redo(), true);
     const extensions: Extension[] = [
+      // To read alone: the cursor moves and layout opens, and no key writes.
+      EditorState.readOnly.of(readOnly),
       lineNumbers(),
       highlightActiveLine(),
       highlightActiveLineGutter(),

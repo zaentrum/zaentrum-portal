@@ -101,7 +101,7 @@ test('R.C46 the editor opens the draft: its title, when it was saved, and the li
   await expect(row(page, 'again')).toHaveAttribute('aria-current', 'true');
   // What comes with another change has no place here yet.
   await expect(page.getByRole('tab')).toHaveText(['drawing', 'list', 'code', 'both']);
-  for (const later of ['test', 'publish', 'compare']) {
+  for (const later of ['test', 'compare']) {
     await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
     await expect(main(page).getByRole('tab', { name: later, exact: true })).toHaveCount(0);
   }
@@ -493,11 +493,10 @@ test('R.C46 one never published has no version to go back to, and so no drop dra
 
 test('R.C46 the platform’s own is read, not edited', async ({ page }) => {
   const puts = sent(page);
-  await visit(page, 'zaentrum.nightly-retry');
+  await open(page, 'zaentrum.nightly-retry');
   await expect(h1(page)).toHaveAccessibleName('nightly retry');
-  await expect(main(page).locator('div.flow-list__row')).toHaveCount(7);
-  await expect(rows(page)).toHaveCount(0);
-  await expect(button(page, 'undo')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(7);
+  await expect(main(page).getByRole('button', { name: /^(remove|add|undo|redo|publish)\b/ })).toHaveCount(0);
   expect(puts).toHaveLength(0);
 });
 
