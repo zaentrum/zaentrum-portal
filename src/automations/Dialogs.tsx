@@ -160,7 +160,7 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
 // importing: made from a file's code (R.C53).
 export function New({ importing = false, onClose, onMade }: { importing?: boolean; onClose: () => void; onMade: (name: string) => void }) {
   const send = useSend();
-  const [code, setCode] = useState<string | null>(null);
+  const [fileCode, setFileCode] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [typed, setTyped] = useState<string | null>(null);
   // What the server said of a field, of the value it was sent.
@@ -174,11 +174,11 @@ export function New({ importing = false, onClose, onMade }: { importing?: boolea
     <Dialog
       title={words.new.title}
       action={importing ? words.action.import : words.action.new}
-      off={!title.trim() || !allowed || (importing && code === null)}
+      off={!title.trim() || !allowed || (importing && fileCode === null)}
       onClose={onClose}
       onDo={async () => {
         try {
-          const body = JSON.stringify({ title: title.trim(), key, ...(importing ? { code } : {}) });
+          const body = JSON.stringify({ title: title.trim(), key, ...(importing ? { code: fileCode } : {}) });
           const made = await send<{ name: string }>('/automations', { method: 'POST', body });
           onMade(made.name);
         } catch (e) {
@@ -190,7 +190,7 @@ export function New({ importing = false, onClose, onMade }: { importing?: boolea
         }
       }}
     >
-      {importing && <FileField onCode={setCode} />}
+      {importing && <FileField onCode={setFileCode} />}
       <Field label={words.new.name} error={titleError}>
         <Input value={title} maxLength={40} autoComplete="off" invalid={!!titleError} onChange={(e) => setTitle(e.target.value)} />
       </Field>

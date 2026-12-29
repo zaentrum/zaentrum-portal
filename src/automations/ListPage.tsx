@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActionMenu, Banner, Button, DataTable,EmptyState, Facts, Heading, Status, Switch } from '@nalet/design-system';
+import { ActionMenu, Banner, Button, DataTable, EmptyState, Facts, Heading, Status, Switch } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import type { AlertsDoc } from '../lib/alerts';

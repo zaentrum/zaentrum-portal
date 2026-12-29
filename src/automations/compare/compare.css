@@ -115,6 +115,11 @@
   color: var(--fg-muted);
   cursor: pointer;
 }
+/* The number of the folded lines stands alone. */
+.compare__code .cm-editor .cm-collapsedLines::before,
+.compare__code .cm-editor .cm-collapsedLines::after {
+  content: none;
+}
 .compare__code .cm-collapsedLines:focus-visible {
   outline: 2px solid var(--cloud-blue);
   outline-offset: -2px;

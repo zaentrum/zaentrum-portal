@@ -24,7 +24,7 @@ import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
 import { addedAt, dropped } from '../../lib/drawn';
 import { CompareTheirs } from '../CompareTheirs';
-import { DropDraft,Refused, refused } from '../Dialogs';
+import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow, useWide } from '../useNarrow';

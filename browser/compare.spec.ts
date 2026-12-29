@@ -86,8 +86,11 @@ test('R.C53 two versions are compared as code, side by side, without layout, equ
   await expect(dialog(page)).not.toContainText('layout:');
   // Equal lines are folded, and a press opens them: here from the keyboard.
   await expect(older(page)).not.toContainText('title: told 2');
+  // The number of the lines folded, and no words.
   const fold = older(page).getByRole('button', { name: /^⋯ \d+$/ });
+  await expect(fold).toHaveCount(1);
   await fold.focus();
+  await expect(fold).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(older(page)).toContainText('title: told 2');
   await expect(later(page)).toContainText('title: told 2');
@@ -133,7 +136,9 @@ test('R.C53 on the drawing the later one is marked new and changed, and what is 
   await dialog(page).getByRole('combobox', { name: 'old' }).selectOption('draft');
   await dialog(page).getByRole('combobox', { name: 'new' }).selectOption('2');
   await expect(card('only')).toContainText('new');
-  await expect(gone).toContainText('other');
+  // Gone is `other` now, which the list says by its title.
+  await expect(gone).toContainText('told');
+  await expect(gone).not.toContainText('only');
 });
 
 test('R.C53 below 768 pixels there is the code and no drawing', async ({ page }) => {
