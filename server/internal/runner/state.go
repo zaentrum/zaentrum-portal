@@ -43,10 +43,12 @@ func (f *Flow) AtOnce() int {
 
 // Run is one run: what it runs, and where it stands by its log.
 type Run struct {
-	ID    string
-	Flow  *Flow
-	Zone  *time.Location
-	State State
+	ID         string
+	Automation string
+	Version    int
+	Flow       *Flow
+	Zone       *time.Location
+	State      State
 }
 
 // What a run waits for.

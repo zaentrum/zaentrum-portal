@@ -1,0 +1,676 @@
+package runner
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// The loop: it takes runs, holds them, gives them their places, and does what
+// Next says. A run is worked on by one goroutine at a time (work.go), and by
+// none while it waits. The loop itself keeps nothing the log doesn't have: a run
+// it drops is taken up again from there, by whichever portal-api comes first.
+
+// Calling is what a service is called for.
+type Calling struct {
+	Automation string
+	Version    int
+	Run, Step  string // the run, and the step's path
+	Call       int
+	Hold       int64
+	Command    string
+}
+
+// Prepared is a call before it is sent: its request as it is kept, its key where
+// the command changes something, and what its plan answered, "" without one.
+type Prepared struct{ Request, Key, Plan string }
+
+// Services are the one way out of the runner. Each of them asks, right before a
+// pass is signed, whether the run may go on and is still held.
+type Services interface {
+	// Prepare makes the request of a call and asks its plan; with are the inputs
+	// as JSON. ok is false where there is none: the outcome says why.
+	Prepare(ctx context.Context, c Calling, with string) (p Prepared, o Outcome, ok bool)
+	// Send sends a prepared request.
+	Send(ctx context.Context, c Calling, request string) Outcome
+	// Limit is how long the end of what the command began is waited for; ok is
+	// false where the command has no such wait, or none could be read.
+	Limit(ctx context.Context, c Calling) (limit time.Duration, o Outcome, ok bool)
+	// Look makes that wait's read once; answer is the call's own. more says that
+	// what is waited for has not come.
+	Look(ctx context.Context, c Calling, with, answer string) (o Outcome, more bool)
+}
+
+// Gate is how many of the runner's statements are at the database at once: the
+// others wait for each other here, and the portal's pages for none of them. A
+// nil gate lets everything through.
+type Gate chan struct{}
+
+// NewGate is the runner's gate.
+func NewGate() Gate { return make(Gate, 2) }
+
+// longest is how long one use of the database may take.
+const longest = 30 * time.Second
+
+// Do runs fn when it is its turn.
+func (g Gate) Do(ctx context.Context, fn func(ctx context.Context) error) error {
+	if g != nil {
+		select {
+		case g <- struct{}{}:
+			defer func() { <-g }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, longest)
+	defer cancel()
+	return fn(ctx)
+}
+
+// Config is what a loop runs with.
+type Config struct {
+	Store    *store.Store
+	Services Services
+	Gate     Gate
+	Zone     *time.Location
+	// Settings are the parameters' values of a definition, by what is kept of
+	// them.
+	Settings func(d flow.Definition, kept string) map[string]any
+}
+
+// pace is how often the loop does what it does.
+type pace struct {
+	look  time.Duration // at the words about each run, at runs to take, at the schedules
+	keep  time.Duration // telling the holds again
+	read  time.Duration // of the wait's read
+	calls time.Duration // what a call under way gets when the process stops
+	end   time.Duration // and when the last hold is let go
+}
+
+var usual = pace{look: 5 * time.Second, keep: 20 * time.Second, read: 5 * time.Second, calls: 12 * time.Second, end: 14 * time.Second}
+
+// mostLooks is how many reads of waits are made at once.
+const mostLooks = 10
+
+// mostFaults is how often in a row the runner may fail on a run.
+const mostFaults = 3
+
+// Loop is the runner of one portal-api.
+type Loop struct {
+	Config
+	by    string // names this one beside the runs it holds
+	pace  pace
+	wake  chan struct{}
+	looks chan struct{}
+
+	mu   sync.Mutex
+	runs map[*holding]bool
+	// The database's clock: what it said last, and when that was here.
+	said, heard time.Time
+
+	work sync.WaitGroup
+	// stopped ends as the process is to stop: nothing new begins. calls ends when
+	// the calls under way have to, last when everything has to.
+	stopped, calls, last context.Context
+
+	looked time.Time // only the loop's own goroutine uses these
+	minute time.Time
+	known  map[int64][]timed // the schedules of an approval
+
+	// at stands between the steps; a test stops there, or has a write look lost.
+	at func(point string) error
+}
+
+// holding is a run this portal-api holds.
+type holding struct {
+	store.HeldRun
+	run  *Run // nil until its log was read
+	busy bool // a goroutine works on it; the loop leaves it alone
+	// due is when there is something to do though nobody says a word.
+	due time.Time
+
+	// While the end of an action is waited for.
+	following    bool
+	with, answer string
+	lastRead     string
+}
+
+// New is a loop that doesn't run yet.
+func New(c Config) *Loop {
+	var random [8]byte
+	_, _ = rand.Read(random[:])
+	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks),
+		runs: map[*holding]bool{}, known: map[int64][]timed{}}
+	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
+	return l
+}
+
+// Wake has the loop look for runs to begin now.
+func (l *Loop) Wake() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run runs until ctx ends. Then nothing new begins, a call under way gets some
+// seconds more, and the holds are let go.
+func (l *Loop) Run(ctx context.Context) {
+	calls, endCalls := context.WithCancel(context.Background())
+	last, endLast := context.WithCancel(context.Background())
+	defer endCalls()
+	defer endLast()
+	l.stopped, l.calls, l.last = ctx, calls, last
+	stop := context.AfterFunc(ctx, func() {
+		time.AfterFunc(l.pace.calls, endCalls)
+		time.AfterFunc(l.pace.end, endLast)
+	})
+	defer stop()
+
+	var keeping sync.WaitGroup
+	idle := make(chan struct{})
+	keeping.Add(1)
+	go func() {
+		defer keeping.Done()
+		l.keepOn(idle)
+	}()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			l.turn()
+		case <-l.wake:
+			l.turn()
+		}
+		timer.Reset(l.rest())
+	}
+	l.work.Wait()
+	close(idle)
+	keeping.Wait()
+	l.mu.Lock()
+	all := []store.HeldRun{}
+	for h := range l.runs {
+		all = append(all, h.HeldRun)
+	}
+	clear(l.runs)
+	l.mu.Unlock()
+	if len(all) == 0 || l.point("let go") != nil {
+		return
+	}
+	if err := l.db(func(ctx context.Context) error { return l.Store.LetRunsGo(ctx, all, false) }); err != nil {
+		log.Printf("automations: %d runs could not be let go, and are taken up in a minute: %v", len(all), err)
+	}
+}
+
+// ─── the database ────────────────────────────────────────────────────────────
+
+// away is an error of the way to the database, and none of the run's: the run is
+// taken up again when it is there.
+type away struct{ error }
+
+func (e away) Unwrap() error { return e.error }
+
+// db uses the database, a turn at a time.
+func (l *Loop) db(fn func(ctx context.Context) error) error {
+	return sorted(l.Gate.Do(l.last, fn))
+}
+
+// sorted tells an error of the way to the database from one that would come
+// again: the runner's own, or the database's word about a statement.
+func sorted(err error) error {
+	var own ownFault
+	var said *pgconn.PgError
+	switch {
+	case err == nil, errors.As(err, &own), errors.Is(err, store.ErrHoldLost), errors.Is(err, store.ErrNotFound):
+		return err
+	case errors.As(err, &said) && !slices.Contains([]string{"08", "25", "40", "53", "55", "57", "58"}, said.Code[:min(2, len(said.Code))]):
+		return err
+	}
+	return away{err}
+}
+
+func isAway(err error) bool {
+	var a away
+	return errors.As(err, &a)
+}
+
+// hear keeps what the database's clock said.
+func (l *Loop) hear(at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.said, l.heard = at, time.Now()
+}
+
+// now is the database's time, as far as it was heard.
+func (l *Loop) now() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.heard.IsZero() {
+		return time.Time{}
+	}
+	return l.said.Add(time.Since(l.heard))
+}
+
+func (l *Loop) point(name string) error {
+	if l.at == nil {
+		return nil
+	}
+	return l.at(name)
+}
+
+// ─── holding ─────────────────────────────────────────────────────────────────
+
+// keepOn tells all holds again, in one statement, until idle says that nothing
+// is worked on any more.
+func (l *Loop) keepOn(idle <-chan struct{}) {
+	every := l.pace.keep
+	for {
+		select {
+		case <-idle:
+			return
+		case <-time.After(every):
+		}
+		if every = l.pace.keep; !l.keep() {
+			every = min(l.pace.look, l.pace.keep)
+		}
+	}
+}
+
+func (l *Loop) keep() bool {
+	if l.point("keep") != nil {
+		return false
+	}
+	l.mu.Lock()
+	all, runs := []*holding{}, []store.HeldRun{}
+	for h := range l.runs {
+		all, runs = append(all, h), append(runs, h.HeldRun)
+	}
+	l.mu.Unlock()
+	if len(all) == 0 {
+		return true
+	}
+	var kept map[string]bool
+	if err := l.db(func(ctx context.Context) (err error) {
+		kept, err = l.Store.KeepRuns(ctx, runs)
+		return err
+	}); err != nil {
+		log.Printf("automations: %d holds could not be told again: %v", len(all), err)
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, h := range all {
+		// One that is worked on finds out by itself: it can write nothing.
+		if !kept[h.ID] && !h.busy {
+			delete(l.runs, h)
+		}
+	}
+	return true
+}
+
+// ─── the loop's turn ─────────────────────────────────────────────────────────
+
+// rest is how long there is nothing to do.
+func (l *Loop) rest() time.Duration {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rest := l.pace.look - time.Since(l.looked)
+	for h := range l.runs {
+		if !h.busy && !h.due.IsZero() {
+			rest = min(rest, h.due.Sub(now))
+		}
+	}
+	return max(rest, time.Millisecond)
+}
+
+// turn looks at the runs held, and for more.
+func (l *Loop) turn() {
+	defer func() {
+		if fault := recover(); fault != nil {
+			l.looked = time.Now()
+			log.Printf("automations: the runner's loop stopped on a fault and goes on: %q at %q", fmt.Sprint(fault), string(debug.Stack()))
+		}
+	}()
+	if l.point("turn") != nil {
+		return
+	}
+	var err error
+	if full := time.Since(l.looked) >= l.pace.look; full {
+		l.looked = time.Now()
+		err = errors.Join(l.words(), l.times(), l.takeUp())
+	} else {
+		now := l.now()
+		l.begin(func(h *holding) bool { return !h.due.IsZero() && !now.Before(h.due) })
+	}
+	if err == nil {
+		err = l.places()
+	}
+	if err != nil && l.stopped.Err() == nil {
+		log.Printf("automations: the runner looks again in %s: %v", l.pace.look, err)
+	}
+}
+
+// begin has the runs that wait and that there is something to do for worked on.
+func (l *Loop) begin(is func(*holding) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for h := range l.runs {
+		if !h.busy && is(h) {
+			l.hand(h)
+		}
+	}
+}
+
+// hand has a run worked on; mu is held.
+func (l *Loop) hand(h *holding) {
+	if l.stopped.Err() != nil {
+		return
+	}
+	h.busy = true
+	l.work.Add(1)
+	go l.workOn(h)
+}
+
+func (l *Loop) take(run store.HeldRun) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := &holding{HeldRun: run}
+	l.runs[h] = true
+	l.hand(h)
+}
+
+// waiting are the runs nobody works on, that is holds for.
+func (l *Loop) waiting(is func(*holding) bool) (all []*holding, runs []store.HeldRun) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for h := range l.runs {
+		if !h.busy && is(h) {
+			all, runs = append(all, h), append(runs, h.HeldRun)
+		}
+	}
+	return all, runs
+}
+
+// words looks at what was said about the runs that wait: whether they are over,
+// or paused, or go on again.
+func (l *Loop) words() error {
+	all, runs := l.waiting(func(*holding) bool { return true })
+	if len(all) == 0 {
+		return nil
+	}
+	var words map[string]store.RunWord
+	var now time.Time
+	if err := l.db(func(ctx context.Context) (err error) {
+		words, now, err = l.Store.RunWords(ctx, runs)
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(words) > 0 {
+		l.hear(now)
+	}
+	l.mu.Lock()
+	for _, h := range all {
+		if _, ok := words[h.ID]; !ok {
+			delete(l.runs, h)
+		}
+	}
+	l.mu.Unlock()
+	l.begin(func(h *holding) bool {
+		w, ok := words[h.ID]
+		return ok && (h.run == nil || w.Over != "" || w.Paused != h.run.State.Paused || !h.due.IsZero() && !now.Before(h.due))
+	})
+	return nil
+}
+
+// takeUp takes the runs nobody holds.
+func (l *Loop) takeUp() error {
+	for l.stopped.Err() == nil {
+		var run store.HeldRun
+		var ok bool
+		err := l.point("take up")
+		if err == nil {
+			err = l.db(func(ctx context.Context) (err error) {
+				run, ok, err = l.Store.TakeUp(ctx, l.by)
+				return err
+			})
+		}
+		if err != nil || !ok {
+			return err
+		}
+		l.take(run)
+	}
+	return nil
+}
+
+// places gives out the places there are: to the runs held here that wait for
+// one, and to those that have not begun.
+func (l *Loop) places() error {
+	for l.stopped.Err() == nil {
+		asking, runs := l.waiting(func(h *holding) bool { return h.run != nil && h.run.State.For == forPlace })
+		var got store.HeldRun
+		var entry store.RunEntry
+		var ok bool
+		err := l.point("place")
+		if err == nil {
+			err = l.db(func(ctx context.Context) (err error) {
+				got, entry, ok, err = l.Store.TakePlace(ctx, l.by, runs)
+				return err
+			})
+		}
+		if err == nil {
+			err = l.point("placed")
+		}
+		if err != nil {
+			// One of them may have a place now, and nobody knows which.
+			l.mu.Lock()
+			for _, h := range asking {
+				delete(l.runs, h)
+			}
+			l.mu.Unlock()
+			l.letGo(runs, false)
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		i := slices.IndexFunc(asking, func(h *holding) bool { return h.ID == got.ID && h.Hold == got.Hold })
+		if i < 0 {
+			l.take(got)
+			continue
+		}
+		h := asking[i]
+		if err := h.run.take(entry); err != nil {
+			h.run = nil // read again
+		}
+		l.mu.Lock()
+		if l.runs[h] {
+			l.hand(h)
+		}
+		l.mu.Unlock()
+	}
+	return nil
+}
+
+func (l *Loop) letGo(runs []store.HeldRun, fault bool) {
+	if len(runs) == 0 {
+		return
+	}
+	if err := l.db(func(ctx context.Context) error { return l.Store.LetRunsGo(ctx, runs, fault) }); err != nil {
+		log.Printf("automations: %d runs could not be let go, and are taken up in a minute: %v", len(runs), err)
+	}
+}
+
+// ─── schedules ───────────────────────────────────────────────────────────────
+
+// timed is a start that comes by a schedule.
+type timed struct {
+	start    string
+	schedule Schedule
+}
+
+// errAgain is a start that is looked at again within its minute.
+var errAgain = errors.New("the approval changed meanwhile")
+
+// times starts the runs whose time is in this minute. A minute that could not
+// be looked at whole is looked at again while it lasts.
+func (l *Loop) times() error {
+	var approved []store.StandingVersion
+	var now time.Time
+	if err := l.db(func(ctx context.Context) (err error) {
+		approved, now, err = l.Store.StandingVersions(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	l.hear(now)
+	minute := now.Truncate(time.Minute)
+	if minute.Equal(l.minute) {
+		return nil
+	}
+	known, again := map[int64][]timed{}, false
+	for _, v := range approved {
+		starts, ok := l.known[v.Approval]
+		if !ok {
+			var err error
+			if starts, err = l.schedules(v); isAway(err) {
+				return err
+			} else if err != nil {
+				log.Printf("automations: the schedules of %s, version %d, can't be read: %v", v.Name, v.Number, err)
+			}
+		}
+		known[v.Approval] = starts
+		if v.Paused {
+			continue
+		}
+		for _, s := range starts {
+			at, ok := s.schedule.Meets(now, l.Zone)
+			if !ok {
+				continue
+			}
+			if err := l.start(v, s.start, at); isAway(err) {
+				return err
+			} else if errors.Is(err, errAgain) {
+				again = true
+			} else if err != nil {
+				log.Printf("automations: %s, version %d, could not be started by %s: %v", v.Name, v.Number, s.start, err)
+			}
+		}
+	}
+	l.known = known
+	if !again {
+		l.minute = minute
+	}
+	return nil
+}
+
+// schedules are the starts of a version that come by a schedule.
+func (l *Loop) schedules(v store.StandingVersion) ([]timed, error) {
+	var version store.AutomationVersion
+	if err := l.db(func(ctx context.Context) error {
+		return l.Store.ReadAutomations(ctx, func(tx *store.AutomationTx) (err error) {
+			version, err = tx.Version(v.Name, v.Number)
+			return err
+		})
+	}); err != nil {
+		return nil, err
+	}
+	d, _, err := flow.Parse(version.Code)
+	if err != nil {
+		return nil, err
+	}
+	out := []timed{}
+	for id, start := range NewFlow(d, nil).starts {
+		if start["kind"] != "schedule" {
+			continue
+		}
+		cron, _ := start["cron"].(string)
+		s, err := ParseSchedule(cron)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, timed{id, s})
+	}
+	slices.SortFunc(out, func(a, b timed) int { return strings.Compare(a.start, b.start) })
+	return out, nil
+}
+
+// start makes the run of a schedule's time, in one change with the time's row:
+// none where another portal-api made it, where the last one goes on, or where the
+// automation may not start.
+func (l *Loop) start(v store.StandingVersion, start string, at time.Time) error {
+	if err := l.point("start"); err != nil {
+		return sorted(err)
+	}
+	var id string
+	var a Asked
+	err := l.db(func(ctx context.Context) error {
+		id = ""
+		return l.Store.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+			row, err := tx.Get(v.Name)
+			if errors.Is(err, store.ErrNotFound) || err == nil && row.RemovedAt != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			approval, p, err := tx.StandingApproval(v.Name)
+			if err != nil {
+				return err
+			}
+			if approval != v.Approval {
+				return ownFault{errAgain}
+			}
+			pauses, err := tx.Pauses(v.Name)
+			if err != nil || len(pauses) > 0 {
+				return err
+			}
+			mine, err := tx.TakeTime(v.Name, start, at)
+			if err != nil || !mine {
+				return err
+			}
+			if goesOn, err := tx.StartGoesOn(v.Name, start); err != nil || goesOn {
+				return err
+			}
+			version, err := tx.Version(v.Name, p.Number)
+			if err != nil {
+				return err
+			}
+			d, _, err := flow.Parse(version.Code)
+			if err != nil {
+				return ownFault{err}
+			}
+			a = Asked{Automation: v.Name, Approval: approval, Version: p.Number, Code: version.Code, Declared: p.Declared, Def: d,
+				Start: start, Settings: l.Settings(d, row.Parameters)}
+			if id, err = Begin(tx, a); err != nil {
+				return err
+			}
+			return tx.TimeMade(v.Name, start, at, id)
+		})
+	})
+	if err == nil && id != "" {
+		Began(a, id)
+	}
+	return err
+}
+
+// Began says in the process's own log that a run begins.
+func Began(a Asked, id string) {
+	log.Printf("automations: run %s of %s, version %d, begins by %s", id, a.Automation, a.Version, a.Start)
+}

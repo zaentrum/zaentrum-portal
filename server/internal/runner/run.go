@@ -94,16 +94,20 @@ func approvedCommands(declared string) map[string]flow.Command {
 
 // Open reads a run as its log has it.
 func Open(ctx context.Context, st *store.Store, id string, zone *time.Location) (*Run, error) {
-	_, code, declared, err := st.AutomationRun(ctx, id)
+	row, code, declared, err := st.AutomationRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	d, _, err := flow.Parse(code)
 	if err != nil {
-		return nil, fmt.Errorf("run %s: its code can't be read: %w", id, err)
+		return nil, ownFault{fmt.Errorf("run %s: its code can't be read: %w", id, err)}
 	}
 	r := NewRun(id, NewFlow(d, approvedCommands(declared)), zone)
-	return r, st.RunLog(ctx, id, func(x store.RunEntry) error { return r.take(x) })
+	r.Automation, r.Version = row.Automation, row.Version
+	if err := st.RunLog(ctx, id, func(x store.RunEntry) error { return own(r.take(x)) }); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // take applies an entry that is in the log.
@@ -134,9 +138,10 @@ func (r *Run) add(entries []Entry, now time.Time) ([]store.RunEntry, store.RunRo
 func (r *Run) Write(ctx context.Context, st *store.Store, hold store.HeldRun, entries []Entry) error {
 	return st.WriteRun(ctx, hold, func(now time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
 		if last != r.State.Last {
-			return nil, store.RunRow{}, fmt.Errorf("run %s: its log ends at %d and not at %d", r.ID, last, r.State.Last)
+			return nil, store.RunRow{}, own(fmt.Errorf("run %s: its log ends at %d and not at %d", r.ID, last, r.State.Last))
 		}
-		return r.add(entries, now)
+		stored, row, err := r.add(entries, now)
+		return stored, row, own(err)
 	})
 }
 

@@ -84,6 +84,31 @@ func (t *AutomationTx) StandingApproval(name string) (int64, AutomationApproval,
 	return id, p, err
 }
 
+// StandingVersion is an automation whose version is approved.
+type StandingVersion struct {
+	Name     string
+	Number   int
+	Approval int64
+	Paused   bool
+}
+
+// StandingVersions are the automations that are there and approved, by name, each
+// with the approval that holds; at is the time.
+func (s *Store) StandingVersions(ctx context.Context) (all []StandingVersion, at time.Time, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		return nil, at, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (a.name) a.name, p.number, p.id, EXISTS (SELECT 1 FROM automation_pauses z WHERE z.name = a.name)
+		FROM automations a JOIN automation_approvals p ON p.name = a.name AND p.withdrawn_at IS NULL
+		WHERE a.removed_at IS NULL ORDER BY a.name, p.id DESC`)
+	if err != nil {
+		return nil, at, err
+	}
+	all, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StandingVersion])
+	return all, at, err
+}
+
 // Now is the database's clock.
 func (t *AutomationTx) Now() (at time.Time, err error) {
 	err = t.tx.QueryRow(t.ctx, `SELECT clock_timestamp()`).Scan(&at)
