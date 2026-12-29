@@ -65,7 +65,7 @@ test('the installation the palette tells: inputs, what changes, and the kinds th
   assert.deepEqual(of.points, {});
   assert.deepEqual(of.notYet, {
     starts: ['fact', 'measured', 'point', 'flow', 'failed'],
-    steps: ['each', 'parallel', 'ask', 'tell', 'script', 'flow', 'model', 'answer'],
+    steps: ['each', 'parallel', 'ask', 'script', 'flow', 'model', 'answer'],
   });
 });
 
