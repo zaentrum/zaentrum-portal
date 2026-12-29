@@ -283,27 +283,31 @@ func TestTheOpenCommandsOfPortalApi(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	if want := []string{"portal automations pause", "portal automations resume", "portal storage"}; !slices.Equal(open, want) {
+	if want := []string{"portal automations pause", "portal automations resume", "portal automations run", "portal automations runs",
+		"portal storage"}; !slices.Equal(open, want) {
 		t.Errorf("open: %v", open)
 	}
-	for _, name := range []string{"portal alerts", "portal backups", "portal mail"} {
+	// A run is started and stopped by an admin alone.
+	for _, name := range []string{"portal alerts", "portal automations start", "portal automations stop", "portal backups", "portal mail"} {
 		if !closed[name] {
 			t.Errorf("%s is not closed", name)
 		}
 	}
 }
 
-// A pass is refused at every route but the three.
+// A pass is refused at every route but the five.
 func TestAPassIsRefusedAtEveryOtherRoute(t *testing.T) {
 	e := newCallEnv(t)
 	e.published("other", "catalog hold")
 	param := regexp.MustCompile(`\{[^}]*\}`)
-	open := []string{"GET /storage", "POST /automations/{}/pause", "POST /automations/{}/resume"}
+	open := []string{"GET /storage", "POST /automations/{}/pause", "POST /automations/{}/resume", "GET /automations/{}/runs",
+		"GET /automation-runs/{}"}
 	seen, routes := 0, 0
 	try := func(method, target string) {
 		t.Helper()
-		// With the pass of each of the three.
-		for _, command := range []string{"portal storage", "portal automations pause", "portal automations resume"} {
+		// With the pass of each of the five.
+		for _, command := range []string{"portal storage", "portal automations pause", "portal automations resume",
+			"portal automations runs", "portal automations run"} {
 			claims := passFor(command, method, target, "")
 			rec := sent(e.h, method, target, "", "Authorization", e.signed(claims), keyHeader, "6f0c2a/s0:1/1")
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"refused"`) {
@@ -332,8 +336,8 @@ func TestAPassIsRefusedAtEveryOtherRoute(t *testing.T) {
 	try("POST", "/storage")
 	try("GET", "/automations/own.other/pause")
 	try("POST", "/automations/own.other/pause?x=1")
-	if seen != 3 || routes < 80 {
-		t.Errorf("%d of the three routes, %d others", seen, routes)
+	if seen != 5 || routes < 80 {
+		t.Errorf("%d of the five routes, %d others", seen, routes)
 	}
 	if got := e.pausedBy("own.other"); len(got) != 0 {
 		t.Errorf("paused by %v", got)
@@ -449,8 +453,9 @@ func TestWithTheSwitchOffDiscoveryNamesNoCommandOfAutomations(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	both := []string{"automations pause", "automations resume"}
-	if got := named("?capabilityVersion=2"); !slices.Equal(got, both) {
+	all := []string{"automations pause", "automations resume", "automations run", "automations runs", "automations start",
+		"automations stop"}
+	if got := named("?capabilityVersion=2"); !slices.Equal(got, all) {
 		t.Errorf("switched on: %v", got)
 	}
 	e.api.cfg.AutomationsEnabled = false

@@ -24,7 +24,10 @@ func (a *API) RunRuns(ctx context.Context) {
 	switch {
 	case a.autos == nil:
 	case a.cfg.AutomationsEnabled:
-		a.newRunner().Run(ctx)
+		loop := a.newRunner()
+		a.loop.Store(loop)
+		defer a.loop.Store(nil)
+		loop.Run(ctx)
 	default:
 		a.endRuns(ctx, endEvery, endAgain)
 	}

@@ -1,0 +1,395 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// The runs of an automation as they are read (sections A run's page, The run log
+// and The automations' interface): the list of them, one with its steps, and
+// what the list of automations says of the last one and the next.
+//
+// person is false for an automation's pass, whose answer names no person.
+
+const (
+	// runsShown and stepsShown are how many one answer holds where none is
+	// given, mostRunsShown and mostStepsShown the most it holds.
+	runsShown      = 50
+	mostRunsShown  = 200
+	stepsShown     = 50
+	mostStepsShown = 100
+	// mostShown is how much of one text of a run's log is answered, in bytes.
+	mostShown = 64 << 10
+	// mostLine is how many letters the answer of a row has as one line.
+	mostLine = 120
+)
+
+// shownText is a text of a run's log as far as it is shown: Size is how many
+// bytes it has, Cut says that Text is not all of it.
+type shownText struct {
+	Text string `json:"text"`
+	Size int64  `json:"size"`
+	Cut  bool   `json:"cut"`
+}
+
+type progressView struct {
+	Done json.RawMessage `json:"done"`
+	Of   json.RawMessage `json:"of"`
+}
+
+// runFacts is what a run's page says of it, and a row of the list.
+type runFacts struct {
+	ID        string `json:"id"`
+	Version   int    `json:"version"`
+	Start     string `json:"start"`
+	StartKind string `json:"startKind"`
+	StartedBy string `json:"startedBy,omitempty"`
+	// StartedByLine is the person, else what started it.
+	StartedByLine string        `json:"startedByLine"`
+	Began         string        `json:"began"`
+	Ended         string        `json:"ended,omitempty"`
+	State         string        `json:"state"`
+	Reason        string        `json:"reason,omitempty"`
+	WaitsFor      string        `json:"waitsFor,omitempty"`
+	Until         string        `json:"until,omitempty"`
+	Progress      *progressView `json:"progress,omitempty"`
+	ProgressText  string        `json:"progressText,omitempty"`
+	StoppedBy     string        `json:"stoppedBy,omitempty"`
+	StoppedAt     string        `json:"stoppedAt,omitempty"`
+}
+
+// startKind is the kind of the start of that id.
+func startKind(d flow.Definition, id string) string {
+	list, _ := d["starts"].([]any)
+	for _, x := range list {
+		if start, _ := x.(flow.M); start["id"] == id {
+			kind, _ := start["kind"].(string)
+			return kind
+		}
+	}
+	return ""
+}
+
+func stampOf(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return stamp(*t)
+}
+
+func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
+	out := runFacts{ID: run.ID, Version: run.Version, Start: run.Start, StartKind: startKind(d, run.Start), Began: stamp(run.BeganAt),
+		Ended: stampOf(run.EndedAt), State: run.State, Reason: run.Reason, WaitsFor: run.WaitsFor, Until: stampOf(run.Until),
+		StoppedAt: stampOf(run.StoppedAt)}
+	out.StartedByLine = out.StartKind
+	if out.StartKind == runner.ByHand {
+		out.StartedByLine = "by hand"
+	}
+	if person {
+		out.StartedBy, out.StoppedBy = run.StartedBy, run.StoppedBy
+		if run.StartedBy != "" {
+			out.StartedByLine = run.StartedBy
+		}
+	}
+	var p progressView
+	if run.Progress != "" && json.Unmarshal([]byte(run.Progress), &p) == nil {
+		out.Progress = &p
+		word := func(raw json.RawMessage) string {
+			v, err := decodedJSON(raw)
+			if err != nil || v == nil {
+				return ""
+			}
+			return fmt.Sprint(v)
+		}
+		if done, of := word(p.Done), word(p.Of); done != "" && of != "" {
+			out.ProgressText = done + " of " + of
+		}
+	}
+	return out
+}
+
+// noRun answers that there is no such run.
+func noRun(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return refusing(http.StatusNotFound, "no-run")
+	}
+	return err
+}
+
+// ─── the list ────────────────────────────────────────────────────────────────
+
+type runList struct {
+	Runs  []runFacts `json:"runs"`
+	Total int        `json:"total"`
+}
+
+func (a *API) listRuns(w http.ResponseWriter, r *http.Request) {
+	a.answerRuns(w, r, chi.URLParam(r, "name"), true)
+}
+
+// answerRuns answers the runs of the automation of a name, newest first: of one
+// that was removed, those that are kept.
+func (a *API) answerRuns(w http.ResponseWriter, r *http.Request, name string, person bool) {
+	q := r.URL.Query()
+	limit := pageNumber(q.Get("limit"), 1, mostRunsShown, runsShown)
+	offset := pageNumber(q.Get("offset"), 0, math.MaxInt32, 0)
+	out := runList{Runs: []runFacts{}}
+	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
+		_, err := tx.Get(name)
+		standing := err == nil
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		runs, total, err := tx.ShownRuns(name, standing, limit, offset)
+		if err != nil {
+			return err
+		}
+		if !standing && total == 0 {
+			return store.ErrNotFound
+		}
+		out.Total = total
+		defs := map[string]flow.Definition{}
+		for _, run := range runs {
+			d, read := defs[run.Flow]
+			if !read {
+				code, err := tx.RunFlow(run.Flow)
+				if err != nil {
+					return err
+				}
+				d, _, _ = flow.Parse(code) // nil where it can't be read any more
+				defs[run.Flow] = d
+			}
+			out.Runs = append(out.Runs, factsOf(run, d, person))
+		}
+		return nil
+	})
+	if err != nil {
+		automationFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ─── one run ─────────────────────────────────────────────────────────────────
+
+type tryView struct {
+	At      string `json:"at"`
+	Ended   string `json:"ended,omitempty"`
+	Came    string `json:"came,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Details string `json:"details,omitempty"`
+}
+
+type stepRow struct {
+	Path  string `json:"path"`
+	Step  string `json:"step"`
+	Visit int    `json:"visit"`
+	Kind  string `json:"kind"`
+	// Name is the step's title, else its command, else its id.
+	Name    string     `json:"name"`
+	Title   string     `json:"title,omitempty"`
+	Command string     `json:"command,omitempty"`
+	State   string     `json:"state"`
+	Began   string     `json:"began"`
+	Ended   string     `json:"ended,omitempty"`
+	Until   string     `json:"until,omitempty"`
+	Exit    string     `json:"exit,omitempty"`
+	Reason  string     `json:"reason,omitempty"`
+	Field   string     `json:"field,omitempty"`
+	Code    string     `json:"code,omitempty"`
+	Details string     `json:"details,omitempty"`
+	Number  int        `json:"number,omitempty"`
+	Key     string     `json:"key,omitempty"`
+	Tries   []tryView  `json:"tries,omitempty"`
+	Given   *shownText `json:"given,omitempty"`
+	Request *shownText `json:"request,omitempty"`
+	Answer  *shownText `json:"answer,omitempty"`
+	// Followed is the last answer of the wait for the end of what the call
+	// began.
+	Followed *shownText `json:"followed,omitempty"`
+	// AnswerLine is the service's sentence, else its answer, in one line.
+	AnswerLine string `json:"answerLine,omitempty"`
+}
+
+type runPage struct {
+	Automation string `json:"automation"`
+	Title      string `json:"title"`
+	runFacts
+	Input *shownText `json:"input,omitempty"`
+	// Steps are a page of the rows, newest first; Total is how often a step
+	// began in the run, which the page's limit and offset count.
+	Steps []stepRow `json:"steps"`
+	Total int       `json:"total"`
+}
+
+func (a *API) getRun(w http.ResponseWriter, r *http.Request) {
+	a.answerRun(w, r, chi.URLParam(r, "id"), http.StatusOK, true)
+}
+
+// cutText is a text as it is answered: no more than mostShown bytes, and whole
+// letters.
+func cutText(t store.ShownText) *shownText {
+	text := t.Text
+	if len(text) > mostShown {
+		n := mostShown
+		for n > 0 && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		text = text[:n]
+	}
+	return &shownText{Text: text, Size: t.Size, Cut: int64(len(text)) < t.Size}
+}
+
+// oneLineOf is a text as one line of mostLine letters, "…" where there was more.
+func oneLineOf(s string) string {
+	read := s[:min(len(s), 4*mostLine)]
+	line := strings.Join(strings.Fields(strings.ToValidUTF8(read, "")), " ")
+	n := 0
+	for i := range line {
+		if n == mostLine {
+			return line[:i] + "…"
+		}
+		n++
+	}
+	if len(read) < len(s) {
+		line += "…"
+	}
+	return line
+}
+
+// runOf reads the page of a run: its row, and the part of its log the rows of
+// the page are in.
+func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
+	q := r.URL.Query()
+	limit := pageNumber(q.Get("limit"), 1, mostStepsShown, stepsShown)
+	offset := pageNumber(q.Get("offset"), 0, math.MaxInt32, 0)
+	var run store.ShownRun
+	var code string
+	var entries []store.RunEntry
+	var total int
+	var texts []store.ShownText
+	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
+		if run, err = tx.ShownRun(id); err != nil {
+			return noRun(err)
+		}
+		if code, err = tx.RunFlow(run.Flow); err != nil {
+			return err
+		}
+		if entries, total, err = tx.RunSteps(id, limit, offset); err != nil {
+			return err
+		}
+		numbers := []int{1} // the start, with the input
+		for _, e := range entries {
+			numbers = append(numbers, e.Number)
+		}
+		texts, err = tx.RunTexts(id, numbers, mostShown)
+		return err
+	})
+	if err != nil {
+		return runPage{}, err
+	}
+	d, _, _ := flow.Parse(code) // nil where it can't be read any more
+	out := runPage{Automation: run.Automation, Title: titleOf(d), runFacts: factsOf(run, d, person), Steps: []stepRow{}, Total: total}
+	held := map[runner.TextAt]store.ShownText{}
+	for _, t := range texts {
+		held[runner.TextAt{Entry: t.Number, Part: t.Part}] = t
+	}
+	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok {
+		out.Input = cutText(t)
+	}
+	rows, err := runner.Rows(entries, runner.NewFlow(d, nil), run.RunRow, func(at runner.TextAt) bool { _, ok := held[at]; return ok })
+	if err != nil {
+		return runPage{}, fmt.Errorf("run %s: %w", id, err)
+	}
+	text := func(at *runner.TextAt) *shownText {
+		if at == nil {
+			return nil
+		}
+		return cutText(held[*at])
+	}
+	for _, x := range rows {
+		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
+			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
+			Field: x.Field, Code: x.Code, Details: x.Details, Number: x.Number, Key: x.Key,
+			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed)}
+		if row.Name == "" {
+			row.Name = x.Command
+		}
+		if row.Name == "" {
+			row.Name = x.Step
+		}
+		for _, t := range x.Tries {
+			row.Tries = append(row.Tries, tryView{At: stamp(t.At), Ended: stampOf(t.Ended), Came: t.Came, Code: t.Code, Details: t.Details})
+		}
+		switch {
+		case row.Details != "":
+			row.AnswerLine = oneLineOf(row.Details)
+		case row.Answer != nil:
+			row.AnswerLine = oneLineOf(row.Answer.Text)
+		case row.Code != "":
+			row.AnswerLine = oneLineOf(row.Code)
+		}
+		out.Steps = append(out.Steps, row)
+	}
+	return out, nil
+}
+
+// answerRun answers the page of a run.
+func (a *API) answerRun(w http.ResponseWriter, r *http.Request, id string, status int, person bool) {
+	out, err := a.runOf(r, id, person)
+	if err != nil {
+		automationFailed(w, err)
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+// ─── in the list of automations ──────────────────────────────────────────────
+
+type lastRunView struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Began  string `json:"began"`
+	Ended  string `json:"ended,omitempty"`
+}
+
+// runsOfLine says of an automation's line its last run, and when its schedules
+// start it next: not at all where nothing will, as it is paused, waits for an
+// approval or is removed, or the switch is off.
+func (a *API) runsOfLine(line *automationRow, d flow.Definition, last map[string]store.AutomationRun) {
+	if r, ok := last[line.Name]; ok {
+		line.LastRun = &lastRunView{ID: r.ID, State: r.State, Reason: r.Reason, Began: stamp(r.BeganAt), Ended: stampOf(r.EndedAt)}
+	}
+	if !a.cfg.AutomationsEnabled || line.State != "on" {
+		return
+	}
+	zone, _ := runner.Zone(a.cfg.TimeZone)
+	now := a.clock()
+	var next time.Time
+	for _, start := range runner.Starts(d, runner.BySchedule) {
+		cron, _ := start["cron"].(string)
+		schedule, err := runner.ParseSchedule(cron)
+		if err != nil {
+			continue
+		}
+		if at, ok := schedule.Next(now, zone); ok && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	if !next.IsZero() {
+		line.NextRun = stamp(next)
+	}
+}

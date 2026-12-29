@@ -8,8 +8,8 @@
     "at": "2026-03-01T09:00:00Z",
     "note": "",
     "release": "",
-    "hash": "49cf33a69d90568a1410252d93ba348444672a02980a687228f12fe3468021df",
-    "code": "# Every night, what failed is tried again.\nflow: 1\ntitle: nightly retry\n\nstarts:\n  - id: nightly\n    kind: schedule\n    cron: 0 3 * * *\n    next: failed-steps\n  - id: by-hand\n    kind: hand\n    next: failed-steps\n\nsteps:\n  - id: failed-steps\n    kind: action\n    command: catalog failed\n    next: some\n\n  - id: some\n    kind: choose\n    value: \"{failed-steps.failedTotal}\"\n    cases:\n      - name: some\n        least: 1\n        next: again\n    otherwise: none\n\n  - id: again\n    kind: action\n    command: catalog retry all\n    next: told\n\n  - id: told\n    kind: tell\n    title: tried again\n    show:\n      \"failed steps\": \"{failed-steps.failedTotal}\"\n      \"tried again\": \"{again.retried}\"\n\n  - id: none\n    kind: end\n    outcome: done\n\nlayout:\n  nightly: [0, 0]\n  by-hand: [0, 100]\n  failed-steps: [216, 0]\n  some: [432, 0]\n  again: [648, 0]\n  told: [864, 0]\n  none: [648, 120]\n",
+    "hash": "52197379f95e11d2855e8bd2f45201bca751237c59ff89f0e527f74901ada9ec",
+    "code": "# Every night, what failed is tried again.\nflow: 1\ntitle: nightly retry\n\nstarts:\n  - id: nightly\n    kind: schedule\n    cron: 0 3 * * *\n    next: failed-steps\n  - id: by-hand\n    kind: hand\n    next: failed-steps\n\nsteps:\n  - id: failed-steps\n    kind: action\n    command: catalog failed\n    next: some\n\n  - id: some\n    kind: choose\n    value: \"{failed-steps.failedTotal}\"\n    cases:\n      - name: some\n        least: 1\n        next: again\n    otherwise: none\n\n  - id: again\n    kind: action\n    command: catalog retry all\n    next: told\n\n  - id: told\n    kind: wait\n    title: tried again\n    for: 1m\n\n  - id: none\n    kind: end\n    outcome: done\n\nlayout:\n  nightly: [0, 0]\n  by-hand: [0, 100]\n  failed-steps: [216, 0]\n  some: [432, 0]\n  again: [648, 0]\n  told: [864, 0]\n  none: [648, 120]\n",
     "definition": {
       "flow": 1,
       "layout": {
@@ -89,12 +89,9 @@
           "next": "told"
         },
         {
+          "for": "1m",
           "id": "told",
-          "kind": "tell",
-          "show": {
-            "failed steps": "{failed-steps.failedTotal}",
-            "tried again": "{again.retried}"
-          },
+          "kind": "wait",
           "title": "tried again"
         },
         {

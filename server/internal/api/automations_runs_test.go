@@ -39,7 +39,7 @@ func (e *callEnv) beginRun(name string) string {
 		if err != nil {
 			return err
 		}
-		id, err = runner.Begin(tx, runner.Asked{Automation: name, Approval: approval, Version: p.Number, Code: v.Code, Declared: p.Declared,
+		id, _, err = runner.Begin(tx, runner.Asked{Automation: name, Approval: approval, Version: p.Number, Code: v.Code, Declared: p.Declared,
 			Def: d, Start: "by-hand", By: "first", Settings: settingsOf(d, row.Parameters)})
 		return err
 	}); err != nil {

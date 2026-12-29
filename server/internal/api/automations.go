@@ -28,6 +28,8 @@ const (
 	// automationNamed is a full name in a route, so that an address that names
 	// no automation, such as a route that is not there yet, is unknown.
 	automationNamed = `{name:[a-z0-9-]+\.[a-z0-9-]+}`
+	// runNamed is a run's id in a route.
+	runNamed = `{id:[a-z0-9-]+}`
 	// What a body that carries a definition or code may be, and every other.
 	mostCodeBody       = 1 << 20
 	mostAutomationBody = 64 << 10
@@ -55,6 +57,12 @@ func (a *API) automationRoutes(r chi.Router) {
 	r.Patch(one+"/settings", a.setParameters)
 	r.Post(one+"/copy", a.copyAutomation)
 	r.Get("/automation-steps", a.automationSteps)
+	// The runs (automationstart.go, automationrunread.go).
+	r.Post(one+"/start", a.keyed("portal automations start", a.startAutomation))
+	r.Get(one+"/runs", a.listRuns)
+	const run = "/automation-runs/" + runNamed
+	r.Get(run, a.getRun)
+	r.Post(run+"/stop", a.keyed("portal automations stop", a.stopRun))
 }
 
 // faultOf is the fault a reading of code came to, where it came to one.
@@ -240,8 +248,10 @@ type automationRow struct {
 	PausedBy   []pauseView `json:"pausedBy"`
 	ApprovedBy *string     `json:"approvedBy"`
 	ApprovedOn *string     `json:"approvedOn"`
-	LastRun    any         `json:"lastRun"` // null: nothing runs yet
-	NextRun    any         `json:"nextRun"`
+	// LastRun is null where none ran; NextRun is the next time its schedules
+	// start it, null where nothing will.
+	LastRun *lastRunView `json:"lastRun"`
+	NextRun any          `json:"nextRun"`
 	// Fault is there where the version's code can't be read.
 	Fault *flow.Fault `json:"fault,omitempty"`
 }
@@ -336,12 +346,18 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 				out.PausedByRestore++
 			}
 		}
+		last, err := tx.LastRuns("")
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
 			v, err := automationViewOf(tx, row, of[row.Name], world)
 			if err != nil {
 				return err
 			}
-			out.Automations = append(out.Automations, v.line(apps))
+			line := v.line(apps)
+			a.runsOfLine(&line, v.def, last)
+			out.Automations = append(out.Automations, line)
 		}
 		left, err := tx.LeftOut()
 		if err != nil {
@@ -533,7 +549,11 @@ func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name stri
 	apps := a.appTitles(r)
 	var out automationDoc
 	if err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
-		out, err = docOf(tx, name, world, apps)
+		if out, err = docOf(tx, name, world, apps); err != nil {
+			return err
+		}
+		last, err := tx.LastRuns(name)
+		a.runsOfLine(&out.automationRow, out.Definition, last)
 		return err
 	}); err != nil {
 		automationFailed(w, err)

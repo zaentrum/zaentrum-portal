@@ -113,7 +113,7 @@ func begin(t *testing.T, st *store.Store, a Asked) string {
 	t.Helper()
 	var id string
 	if err := st.ChangeAutomations(context.Background(), func(tx *store.AutomationTx) (err error) {
-		id, err = Begin(tx, a)
+		id, _, err = Begin(tx, a)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -854,7 +854,7 @@ func TestAScheduleTimeIsOneRow(t *testing.T) {
 				if err != nil || !mine {
 					return err
 				}
-				id, err := Begin(tx, a)
+				id, _, err := Begin(tx, a)
 				if err != nil {
 					return err
 				}

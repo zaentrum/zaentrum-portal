@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
 // The palette (chapter 23, R.C47): every step, with its form, that the
@@ -90,7 +91,7 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 			titles[app.Key], off[app.Key] = app.Title, !app.Enabled
 		}
 	}
-	starts, steps := flow.Kinds(automationsNotYet)
+	starts, steps := flow.Kinds(runner.NotYet)
 	out := paletteAnswer{
 		Services: []paletteService{}, Starts: starts, Steps: steps,
 		Automations: []any{}, Points: []any{}, Facts: []any{}, Adapters: []any{},

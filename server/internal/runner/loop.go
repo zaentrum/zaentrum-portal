@@ -702,10 +702,8 @@ func (l *Loop) schedules(v store.StandingVersion) (*approval, error) {
 		return a, err
 	}
 	starts := []timed{}
-	for id, start := range NewFlow(d, nil).starts {
-		if start["kind"] != "schedule" {
-			continue
-		}
+	for _, start := range Starts(d, BySchedule) {
+		id, _ := start["id"].(string)
 		cron, _ := start["cron"].(string)
 		s, err := ParseSchedule(cron)
 		if err != nil {
@@ -726,6 +724,7 @@ func (l *Loop) start(v store.StandingVersion, start string, at time.Time) error 
 		return sorted(err)
 	}
 	var id string
+	var over bool
 	var a Asked
 	err := l.db(func(ctx context.Context) error {
 		id = ""
@@ -765,19 +764,23 @@ func (l *Loop) start(v store.StandingVersion, start string, at time.Time) error 
 			}
 			a = Asked{Automation: v.Name, Approval: approval, Version: p.Number, Code: version.Code, Declared: p.Declared, Def: d,
 				Start: start, Settings: l.Settings(d, row.Parameters)}
-			if id, err = Begin(tx, a); err != nil {
+			if id, over, err = Begin(tx, a); err != nil {
 				return err
 			}
 			return tx.TimeMade(v.Name, start, at, id)
 		})
 	})
 	if err == nil && id != "" {
-		Began(a, id)
+		Began(a, id, over)
 	}
 	return err
 }
 
-// Began says in the process's own log that a run begins.
-func Began(a Asked, id string) {
+// Began says in the process's own log that a run begins, and, of one past those
+// that may wait, that it ended with that.
+func Began(a Asked, id string, over bool) {
 	log.Printf("automations: run %s of %s, version %d, begins by %s", id, a.Automation, a.Version, a.Start)
+	if over {
+		ended(id, a.Automation, "failed", overLimit)
+	}
 }

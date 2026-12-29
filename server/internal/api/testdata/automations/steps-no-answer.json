@@ -378,6 +378,166 @@
                 "label": "state"
               }
             ]
+          },
+          {
+            "name": "portal automations runs",
+            "summary": "an automation's runs, the newest first",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": null,
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "name",
+                "type": "string",
+                "required": true,
+                "summary": "the automation, as owner.name"
+              },
+              {
+                "name": "limit",
+                "type": "int",
+                "required": false,
+                "default": 50,
+                "summary": "how many, 50 where none is given, 200 at most"
+              },
+              {
+                "name": "offset",
+                "type": "int",
+                "required": false,
+                "summary": "how many to leave out"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "runs",
+                "columns": [
+                  {
+                    "path": "id",
+                    "label": "ID"
+                  },
+                  {
+                    "path": "began",
+                    "label": "STARTED"
+                  },
+                  {
+                    "path": "startedByLine",
+                    "label": "STARTED BY"
+                  },
+                  {
+                    "path": "state",
+                    "label": "STATE"
+                  },
+                  {
+                    "path": "reason",
+                    "label": "REASON"
+                  },
+                  {
+                    "path": "progressText",
+                    "label": "PROGRESS"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "portal automations run",
+            "summary": "one run with its steps, the newest first",
+            "changes": false,
+            "key": false,
+            "letsGo": false,
+            "data": null,
+            "plan": false,
+            "wait": false,
+            "inputs": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true,
+                "summary": "the run's id, as automations runs lists it"
+              },
+              {
+                "name": "limit",
+                "type": "int",
+                "required": false,
+                "default": 50,
+                "summary": "how many steps, 50 where none is given, 100 at most"
+              },
+              {
+                "name": "offset",
+                "type": "int",
+                "required": false,
+                "summary": "how many steps to leave out"
+              }
+            ],
+            "outputs": [
+              {
+                "path": "id",
+                "label": "id"
+              },
+              {
+                "path": "automation",
+                "label": "automation"
+              },
+              {
+                "path": "version",
+                "label": "version"
+              },
+              {
+                "path": "began",
+                "label": "started"
+              },
+              {
+                "path": "startedByLine",
+                "label": "started by"
+              },
+              {
+                "path": "state",
+                "label": "state"
+              },
+              {
+                "path": "reason",
+                "label": "reason"
+              },
+              {
+                "path": "waitsFor",
+                "label": "waits for"
+              },
+              {
+                "path": "until",
+                "label": "until"
+              },
+              {
+                "path": "progressText",
+                "label": "progress"
+              },
+              {
+                "path": "steps",
+                "columns": [
+                  {
+                    "path": "began",
+                    "label": "TIME"
+                  },
+                  {
+                    "path": "name",
+                    "label": "STEP"
+                  },
+                  {
+                    "path": "kind",
+                    "label": "KIND"
+                  },
+                  {
+                    "path": "state",
+                    "label": "STATE"
+                  },
+                  {
+                    "path": "answerLine",
+                    "label": "ANSWER"
+                  }
+                ]
+              }
+            ]
           }
         ]
       }
@@ -390,7 +550,6 @@
       "action",
       "choose",
       "wait",
-      "tell",
       "end"
     ],
     "automations": [],

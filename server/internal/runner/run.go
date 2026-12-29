@@ -36,39 +36,40 @@ type Asked struct {
 }
 
 // Begin begins a run, in the change that found it may: it waits for its place.
-// One past those that may wait is written as a run that failed.
-func Begin(tx *store.AutomationTx, a Asked) (id string, err error) {
+// One past those that may wait is written as a run that failed, and over is
+// true. Began says either in the log, after the change.
+func Begin(tx *store.AutomationTx, a Asked) (id string, over bool, err error) {
 	f := NewFlow(a.Def, nil)
 	start, ok := f.starts[a.Start]
 	if !ok {
-		return "", fmt.Errorf("automation %s has no start %q", a.Automation, a.Start)
+		return "", false, fmt.Errorf("automation %s has no start %q", a.Automation, a.Start)
 	}
 	next, _ := start["next"].(string)
 	waiting, err := tx.RunsNotBegun(a.Automation)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	now, err := tx.Now()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return "", err
+		return "", false, err
 	}
 	id = hex.EncodeToString(random[:])
 	first := Entry{Kind: kindStart, Start: a.Start, By: a.By, Next: next}
 	first.keep(map[string]string{partInput: written(orEmpty(a.Input)), partSettings: written(orEmpty(a.Settings))})
 	entries := []Entry{first}
-	if waiting >= mostNotBegun {
+	if over = waiting >= mostNotBegun; over {
 		entries = append(entries, End("failed", overLimit, ""))
 	}
 	stored, row, err := NewRun(id, f, time.UTC).add(entries, now)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	sum := sha256.Sum256([]byte(written([]string{a.Code, a.Declared})))
-	return id, tx.AddRun(store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
+	return id, over, tx.AddRun(store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
 		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Sum: hex.EncodeToString(sum[:]), Code: a.Code, Declared: a.Declared}, stored, row)
 }
 

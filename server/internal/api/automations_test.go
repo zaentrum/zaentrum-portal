@@ -52,9 +52,9 @@ func TestAutomationsRoutesNotThereAreUnknown(t *testing.T) {
 	e := newAutoEnv(t)
 	e.draft("mine", flowOf("mine", "catalog failed"))
 	unknown := e.do(adminOne, "GET", "/no-such-address", nil)
-	for _, route := range []string{"PATCH /automations/settings", "POST /automations/resume-restored", "POST /automations/own.mine/start",
-		"POST /automations/own.mine/test", "POST /automations/own.mine/try", "GET /automations/own.mine/runs",
-		"GET /automation-points", "GET /automations/settings"} {
+	for _, route := range []string{"PATCH /automations/settings", "POST /automations/resume-restored",
+		"POST /automations/own.mine/test", "POST /automations/own.mine/try", "POST /automation-runs/0123456789abcdef/again",
+		"POST /automation-runs/0123456789abcdef/answer", "GET /automation-points", "GET /automations/settings"} {
 		method, path, _ := strings.Cut(route, " ")
 		if rec := e.do(adminOne, method, path, "{}"); rec.Code != unknown.Code || rec.Body.String() != unknown.Body.String() {
 			t.Errorf("%s = %d %q, want %d %q", route, rec.Code, rec.Body, unknown.Code, unknown.Body)
@@ -245,13 +245,20 @@ func TestAutomationsFieldsStayOutOfDiscovery(t *testing.T) {
 
 // ─── loading ─────────────────────────────────────────────────────────────────
 
+// nightly is the shared example as it can ship today: it waits where it tells,
+// as the runner does not tell yet and what it can't run isn't loaded.
 func nightly(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile("../flow/testdata/shared/examples/nightly.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	const tells = "    kind: tell\n    title: tried again\n    show:\n" +
+		"      \"failed steps\": \"{failed-steps.failedTotal}\"\n      \"tried again\": \"{again.retried}\"\n"
+	if !strings.Contains(string(b), tells) {
+		t.Fatal("the shared example tells otherwise than it did")
+	}
+	return strings.Replace(string(b), tells, "    kind: wait\n    title: tried again\n    for: 1m\n", 1)
 }
 
 // A shipped one is loaded once, by two servers at once too; one that differs is

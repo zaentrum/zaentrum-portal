@@ -1,7 +1,7 @@
 package api
 
 // What portal-api takes an automation's pass for (chapter 23, section What an
-// automation acts as): the three of its own commands that are open, and no
+// automation acts as): the five of its own commands that are open, and no
 // other route. A pass acts as the automation and as nobody else.
 
 import (
@@ -27,8 +27,13 @@ type passRequest struct {
 	answer  func(w http.ResponseWriter, r *http.Request, claims pass.AutomationClaims)
 }
 
-// pausingPath is the route of a pause and of a resume.
-var pausingPath = regexp.MustCompile(`^/api/portal/automations/([a-z0-9-]+\.[a-z0-9-]+)/(pause|resume)$`)
+// pausingPath is the route of a pause and of a resume, runsPath that of an
+// automation's runs, and runPath of one run.
+var (
+	pausingPath = regexp.MustCompile(`^/api/portal/automations/([a-z0-9-]+\.[a-z0-9-]+)/(pause|resume)$`)
+	runsPath    = regexp.MustCompile(`^/api/portal/automations/([a-z0-9-]+\.[a-z0-9-]+)/runs$`)
+	runPath     = regexp.MustCompile(`^/api/portal/automation-runs/([a-z0-9-]+)$`)
+)
 
 // automationName is the full name of an automation.
 var automationName = regexp.MustCompile(`^[a-z0-9-]+\.[a-z0-9-]+$`)
@@ -39,6 +44,21 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 	path := r.URL.EscapedPath()
 	if r.Method == http.MethodGet && path == "/api/portal/storage" {
 		return passRequest{command: "portal storage", answer: a.storageForAutomation}, true
+	}
+	if m := runsPath.FindStringSubmatch(path); r.Method == http.MethodGet && m != nil {
+		return passRequest{command: "portal automations runs", answer: a.whileItRuns(func(w http.ResponseWriter, r *http.Request) {
+			a.answerRuns(w, r, m[1], false)
+		})}, true
+	}
+	if m := runPath.FindStringSubmatch(path); r.Method == http.MethodGet && m != nil {
+		return passRequest{command: "portal automations run", answer: a.whileItRuns(func(w http.ResponseWriter, r *http.Request) {
+			out, err := a.runOf(r, m[1], false)
+			if err != nil {
+				automationFailed(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
+		})}, true
 	}
 	m := pausingPath.FindStringSubmatch(path)
 	if r.Method != http.MethodPost || m == nil || r.URL.RawQuery != "" {
@@ -52,7 +72,7 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 }
 
 // automationGate takes every request that carries an automation's pass, before
-// any sign-in is looked at: one of the three commands is answered for the
+// any sign-in is looked at: one of the five commands is answered for the
 // automation, and every other request is refused. With the switch off it looks
 // at nothing: the request is as it was without automations, the sign-in's to
 // take or refuse.
@@ -126,6 +146,29 @@ func (a *API) takePass(w http.ResponseWriter, r *http.Request, headers []string)
 			func(w http.ResponseWriter, r *http.Request) { asked.answer(w, r, claims) })
 	default:
 		asked.answer(w, r, claims)
+	}
+}
+
+// whileItRuns answers a read for a pass of a run that goes on: the pass of one
+// that was stopped or has ended reads nothing more, though it is still in its
+// minute. The run is the one that makes the call: of a call repeated from an
+// older run, the newer one.
+func (a *API) whileItRuns(answer http.HandlerFunc) func(http.ResponseWriter, *http.Request, pass.AutomationClaims) {
+	return func(w http.ResponseWriter, r *http.Request, claims pass.AutomationClaims) {
+		run := claims.Again
+		if run == "" {
+			run = claims.Run
+		}
+		going, err := a.autos.RunGoing(r.Context(), run, claims.Sub)
+		switch {
+		case err != nil:
+			serverError(w, err)
+		case !going:
+			log.Printf("automations: a pass refused at %s %s: its run does not go on", r.Method, strconv.Quote(r.URL.Path))
+			writeJSON(w, http.StatusForbidden, refusing(http.StatusForbidden, codeRefused))
+		default:
+			answer(w, r)
+		}
 	}
 }
 

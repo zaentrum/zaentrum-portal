@@ -129,7 +129,8 @@ func TestRC47ACommandAddedIsAStep(t *testing.T) {
 		return all
 	}
 	if got, want := names(), []string{"catalog failed", "catalog retry all",
-		"portal storage", "portal automations pause", "portal automations resume"}; !slices.Equal(got, want) {
+		"portal storage", "portal automations pause", "portal automations resume", "portal automations runs",
+		"portal automations run"}; !slices.Equal(got, want) {
 		t.Fatalf("the steps are %q, want %q", got, want)
 	}
 	e.catalog.serve(catalogDescriptor(autoCommand("failed", "query", openRead("title")),
@@ -163,7 +164,7 @@ func TestRC47ThePaletteWaitsForNoService(t *testing.T) {
 func TestRC47ThePalettesKindsAndWhoReadsIt(t *testing.T) {
 	e := newAutoEnv(t)
 	out := e.must(200, "GET", "/automation-steps", nil)
-	for key, want := range map[string]string{"starts": "hand schedule", "steps": "action choose wait tell end",
+	for key, want := range map[string]string{"starts": "hand schedule", "steps": "action choose wait end",
 		"automations": "", "points": "", "facts": "", "adapters": ""} {
 		got := []string{}
 		for _, x := range out[key].([]any) {

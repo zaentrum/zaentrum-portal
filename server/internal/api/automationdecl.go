@@ -14,6 +14,7 @@ import (
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
 // What the services declare of a command for automations (R.C31), and the one
@@ -177,7 +178,7 @@ func plansAndWaitsRead(c Command) bool {
 
 // The commands of portal-api that are open to automations: these and no other,
 // whatever its descriptor says.
-var portalOpen = []string{"storage", "automations pause", "automations resume"}
+var portalOpen = []string{"storage", "automations pause", "automations resume", "automations runs", "automations run"}
 
 // passLacks is what a command of portal-api's does not give an automation's
 // pass: inputs it takes of a person alone, and members its answer does not have
@@ -186,6 +187,9 @@ var passLacks = map[string]struct{ inputs, outputs []string }{
 	// Everything of the library is asked of the catalog with a person's
 	// sign-in, and a pass is none.
 	"storage": {inputs: []string{"limit", "offset"}, outputs: []string{"library", "libraryError", "otherBytes", "largest"}},
+	// No person's name is in what an automation reads of runs.
+	"automations runs": {outputs: []string{"runs.startedBy", "runs.stoppedBy"}},
+	"automations run":  {outputs: []string{"startedBy", "stoppedBy"}},
 }
 
 // forPass is a command of portal-api's as an automation gets it, and the
@@ -345,18 +349,11 @@ type automationCommand struct {
 	Closed string
 }
 
-// The kinds of start and step the runner doesn't run yet. A wait for a fact is
-// not run either, which problems says.
-var automationsNotYet = flow.NotYet{
-	Starts: []string{"fact", "measured", "point", "flow", "failed"},
-	Steps:  []string{"each", "parallel", "script", "flow", "model", "ask", "answer"},
-}
-
 // installationOf makes the lists of the installation from one reading of its
 // descriptors: found is nil where none could be made.
 func installationOf(found *discovered, installed []model.Addon) automationWorld {
 	w := automationWorld{
-		inst: &flow.Installation{Commands: map[string]flow.Command{}, Points: map[string][]string{}, NotYet: automationsNotYet},
+		inst: &flow.Installation{Commands: map[string]flow.Command{}, Points: map[string][]string{}, NotYet: runner.NotYet},
 		kept: map[string]keptCommand{}, commands: map[string]automationCommand{}, unanswered: map[string]bool{}, unread: found == nil,
 	}
 	if found == nil {

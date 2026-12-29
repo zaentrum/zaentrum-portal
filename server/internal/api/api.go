@@ -110,6 +110,8 @@ type API struct {
 	// runGate is how much of the database the automations' runner uses at once
 	// (automationruns.go).
 	runGate runner.Gate
+	// loop is the runner while it runs, to wake it at a start or a stop.
+	loop atomic.Pointer[runner.Loop]
 	// autos are the automations' tables, nil where the API has no database;
 	// loads is what their loading keeps (automationloader.go).
 	autos *store.Store
