@@ -545,7 +545,7 @@ func TestCallsInOrder(t *testing.T) {
 	mine := s.wait(runs[0], "a")
 	s.wait(runs[2], "b")
 	dropped := s.wait(runs[3], "c")
-	s.wait(runs[2], "d")
+	last := s.wait(runs[2], "d")
 	s.drop(dropped)
 	got := func(h *holding) (keys string) {
 		for _, c := range h.mail.take() {
@@ -561,10 +561,10 @@ func TestCallsInOrder(t *testing.T) {
 	if a, b := got(runs[0]), got(runs[2]); a != "a" || b != "" || mine.key != "a" {
 		t.Errorf("run 0 got %q, run 2 %q", a, b)
 	}
-	s.leave(runs[2])
+	s.drop(last)
 	s.give(runs[1])
 	if b := got(runs[2]) + got(runs[3]); b != "" || s.all != mostAllCalls-1 {
-		t.Errorf("one that left got %q, %d are taken", b, s.all)
+		t.Errorf("one that waits no more got %q, %d are taken", b, s.all)
 	}
 }
 
@@ -861,6 +861,107 @@ func TestTheTurnIsTheLines(t *testing.T) {
 	l.stop()
 	if len(l.long) != 0 || l.slots.all != 0 || len(l.slots.of) != 0 || len(l.slots.waits) != 0 {
 		t.Errorf("at the end %d turns and %d calls are taken, %d wait", len(l.long), l.slots.all, len(l.slots.waits))
+	}
+}
+
+// The database is gone while a line has the turn for what is long and another
+// waits for it in its call: the work on the run ends all the same, no run waits
+// for that turn, and each call is done once. The line has the turn before the
+// work ends, or gets it while that waits for the calls.
+func TestTheWorkEndsWithATurnHeld(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprint("late ", late), func(t *testing.T) {
+			b := newLab(t)
+			db := newProxy(t)
+			has, next, got, cut := make(chan bool), make(chan bool), make(chan bool), make(chan bool)
+			var first, second, third sync.Once
+			var both sync.WaitGroup
+			both.Add(2)
+			var armed atomic.Bool
+			b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+				if plan {
+					return nil
+				}
+				turn := func() {
+					if err := TakeTurn(ctx); err != nil {
+						t.Errorf("%s has no turn: %v", c.Step, err)
+					}
+				}
+				switch c.Step {
+				case "a:1[1]/x:1":
+					first.Do(func() {
+						if both.Done(); late {
+							<-cut
+							time.Sleep(100 * time.Millisecond) // the work is over, and waits
+						}
+						turn()
+						close(has)
+						<-next
+						time.Sleep(20 * time.Millisecond)
+						if !late {
+							armed.Store(true)
+						}
+					})
+					turn()
+				case "a:1[2]/x:1":
+					second.Do(func() {
+						both.Done()
+						<-has
+						close(next)
+						turn()
+						close(got)
+					})
+					turn()
+				default:
+					third.Do(func() {
+						if both.Wait(); late {
+							armed.Store(true)
+						} else {
+							<-got // and is under way when the work ends
+						}
+					})
+				}
+				return nil
+			}
+			b.svc.say = func(c Calling) Outcome {
+				if c.Step == "a:1[3]/x:1" {
+					return Outcome{Kind: Answered, Answer: "{}"}
+				}
+				return Outcome{Kind: Answered, Answer: long(Long)}
+			}
+			l := b.start(db.store, func(point string) error {
+				if point == "write" && armed.CompareAndSwap(true, false) {
+					db.set(false)
+					close(cut)
+				}
+				return nil
+			})
+			a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 3\n"), "runs:\n  at-once: 2\n"))
+			a.Input = listed(3)
+			id := begin(t, b.st, a)
+			<-cut
+			select {
+			case <-got:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the second line never gets the turn: %.2000s", b.log(id))
+			}
+			db.set(true)
+			other := begin(t, b.st, a)
+			b.later(3 * time.Minute)
+			for _, id := range []string{other, id} {
+				if got := b.ends(id); got != "done" {
+					t.Errorf("%s: %.2000s", got, b.log(id))
+				}
+				held(t, b.st, id)
+			}
+			if is := fmt.Sprint(b.svc.took()); is != "map[/a:1[1]/x:1/1:2 /a:1[2]/x:1/1:2 /a:1[3]/x:1/1:2]" {
+				t.Errorf("two runs did %s", is)
+			}
+			l.stop()
+			if len(l.long) != 0 || l.slots.all != 0 || len(l.slots.of) != 0 || len(l.slots.waits) != 0 {
+				t.Errorf("at the end %d turns and %d calls are taken, %d wait", len(l.long), l.slots.all, len(l.slots.waits))
+			}
+		})
 	}
 }
 

@@ -145,28 +145,28 @@ func (l *Loop) idle(h *holding, until time.Time) {
 
 // leave ends the work on a run: whatever is under way is waited for, and what
 // comes of it is dropped. A call that nobody wrote the end of is sent again with
-// its key by whoever takes the run up.
+// its key by whoever takes the run up. A line of which nothing is under way
+// holds nothing while the others are waited for: a call of one of them may be
+// waiting for just that turn.
 func (l *Loop) leave(h *holding) {
-	dropped := func() {
+	for {
 		for _, c := range h.mail.take() {
 			if c.want != nil {
 				l.slots.give(h)
-			} else {
-				h.under--
+				continue
 			}
+			h.under--
+			h.lanes[c.key].job = false
 		}
-	}
-	for dropped(); h.under > 0; dropped() {
+		l.halt(h)
+		if h.under == 0 {
+			break
+		}
 		<-h.mail.there
 	}
-	l.slots.leave(h)
-	dropped()
-	for _, ln := range h.lanes {
-		if ln.slot {
-			l.slots.give(h)
-		}
-		l.short(ln)
-		ln.job, ln.slot, ln.gives, ln.want = false, false, false, nil
+	// No line waits for a call any more. What one was given just before is here.
+	for range h.mail.take() {
+		l.slots.give(h)
 	}
 	h.staged, h.thens = nil, nil
 }
@@ -336,11 +336,4 @@ func (s *slots) drop(w *want) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.waits = slices.DeleteFunc(s.waits, func(x *want) bool { return x == w })
-}
-
-// leave has no line of a run wait any more.
-func (s *slots) leave(h *holding) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.waits = slices.DeleteFunc(s.waits, func(w *want) bool { return w.h == h })
 }
