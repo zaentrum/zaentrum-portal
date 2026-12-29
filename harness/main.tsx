@@ -1,4 +1,4 @@
-import { StrictMode, useEffect } from 'react';
+import { StrictMode, Suspense, lazy, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import '@nalet/design-system/styles.css';
@@ -13,7 +13,8 @@ import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { MailPage } from '../src/mail/MailPage';
 import { BackupsPage } from '../src/backups/BackupsPage';
 import { StoragePage } from '../src/storage/StoragePage';
-import AutomationsPages from '../src/automations/AutomationsPages';
+// Loaded on its own, as the app loads it: a test takes the file away.
+import { automationsCode } from '../src/lib/automationsLoad';
 import { AlertsPage } from '../src/alerts/AlertsPage';
 import { InvitePage } from '../src/invite/InvitePage';
 import { Shell } from '../src/shell/Shell';
@@ -59,6 +60,7 @@ const History = () => {
   }, [navigate]);
   return null;
 };
+const AutomationsPages = lazy(automationsCode);
 const InShell = () => {
   const me = useMe();
   const isAdmin = !!me?.isAdmin;
@@ -78,7 +80,7 @@ const InShell = () => {
         <Route path="alerts/*" element={<AlertsPage />} />
         <Route path="backups/*" element={<BackupsPage />} />
         <Route path="storage/*" element={<StoragePage />} />
-        <Route path="automations/*" element={<AutomationsPages />} />
+        <Route path="automations/*" element={<Suspense><AutomationsPages /></Suspense>} />
         <Route path="app/:key" element={<HostedConsole />} />
         <Route path="*" element={<p style={{ padding: 24 }}>a page inside the shell: a notice's link opened it</p>} />
       </Route>
