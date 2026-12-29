@@ -602,14 +602,57 @@ func TestRC33APageOfALongRun(t *testing.T) {
 		($1, 4, now(), 'answer', 0, '{"path":"s0:1","call":1,"came":"answered"}')`, long)
 	e.exec(`INSERT INTO automation_run_texts (run, number, part, size, body)
 		VALUES ($1, 4, 'answer', 8388609, 'a' || repeat('é', 4194304))`, long)
-	out, took, allocated := e.taken("/automation-runs/" + long)
-	answer := out["steps"].([]any)[0].(jsonMap)["answer"].(jsonMap)
-	text := answer["text"].(string)
-	t.Logf("a page with an answer of 8 MiB: %s, %.1f MB allocated", took, float64(allocated)/(1<<20))
-	if answer["cut"] != true || answer["size"] != 8388609.0 || len(text) != 64<<10-1 || !strings.HasSuffix(text, "é") {
-		t.Errorf("cut %v, size %v, %d bytes", answer["cut"], answer["size"], len(text))
+	for query, most := range map[string]int{"": 2 << 10, "?step=s0:1": 64 << 10} {
+		out, took, allocated := e.taken("/automation-runs/" + long + query)
+		answer := out["steps"].([]any)[0].(jsonMap)["answer"].(jsonMap)
+		text := answer["text"].(string)
+		t.Logf("%q of a run with an answer of 8 MiB: %s, %.1f MB allocated", query, took, float64(allocated)/(1<<20))
+		if answer["cut"] != true || answer["size"] != 8388609.0 || len(text) != most-1 || !strings.HasSuffix(text, "é") {
+			t.Errorf("%q: cut %v, size %v, %d bytes", query, answer["cut"], answer["size"], len(text))
+		}
+		if allocated > 5<<20 {
+			t.Errorf("%q: %d bytes allocated for a page with a long answer", query, allocated)
+		}
 	}
-	if allocated > 5<<20 {
-		t.Errorf("%d bytes allocated for a page with a long answer", allocated)
+
+	// One step of the run of 100,000 entries, found by its path.
+	for _, path := range []string{"s0:1", "s0:12500", "s0:25000", "s0:25001"} {
+		out, took, allocated := e.taken("/automation-runs/" + id + "?step=" + path)
+		rows := len(out["steps"].([]any))
+		t.Logf("step %s of 100,001 entries: %s, %.1f MB allocated, %d rows", path, took, float64(allocated)/(1<<20), rows)
+		if want := map[bool]int{true: 0, false: 1}[path == "s0:25001"]; rows != want || out["total"] != 25000.0 {
+			t.Errorf("%s: %d rows of %v", path, rows, out["total"])
+		}
+	}
+
+	// 100 times a step, each with four long texts: the page stays small in
+	// what it answers and in what it holds, whatever the texts are made of.
+	for _, letter := range []string{"a", "é", `"`, "語", "<"} {
+		heavy := e.pressed("own.mine", nil)
+		e.stepsOf(heavy, 100, strings.Repeat(letter, 64<<10))
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		done, peak := make(chan struct{}), make(chan uint64)
+		go func() {
+			var top uint64
+			for {
+				runtime.ReadMemStats(&after)
+				top = max(top, after.HeapAlloc)
+				select {
+				case <-done:
+					peak <- top
+					return
+				case <-time.After(2 * time.Millisecond):
+				}
+			}
+		}()
+		rec := e.do(adminOne, "GET", "/automation-runs/"+heavy+"?limit=100", nil)
+		close(done)
+		held := float64(<-peak-before.HeapAlloc) / 1e6
+		t.Logf("100 times four texts of 64 KiB of %q: %.2f MB answered, the heap at most %.1f MB over", letter, float64(rec.Body.Len())/1e6, held)
+		if rec.Code != 200 || rec.Body.Len() >= 1e6 || held > 10 {
+			t.Errorf("%q: %d, %d bytes answered, the heap %.1f MB over", letter, rec.Code, rec.Body.Len(), held)
+		}
 	}
 }

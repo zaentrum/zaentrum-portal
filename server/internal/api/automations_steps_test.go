@@ -58,8 +58,9 @@ func paletteCatalog(more ...jsonMap) jsonMap {
 				input("kind", "string", jsonMap{"values": jsonMap{"movie": "MOVIE", "episode": "EPISODE"}}),
 				input("rule", "list", jsonMap{"values": rules}),
 			},
-			"confirm": jsonMap{"plan": jsonMap{"body": jsonMap{"query": "query Queueable { libraryCompliance { queueable { titles } } }"}}},
-			"wait":    jsonMap{"read": jsonMap{"body": jsonMap{"query": "query Waited { processing { originals } }"}}, "until": jsonMap{"path": "originals", "is": []any{0}}},
+			"confirm": jsonMap{"plan": jsonMap{"body": jsonMap{"query": "query Queueable { libraryCompliance { queueable { titles } } }"},
+				"output": jsonMap{"fields": []jsonMap{{"label": "titles", "path": "queueable.titles"}}}}},
+			"wait": jsonMap{"read": jsonMap{"body": jsonMap{"query": "query Waited { processing { originals } }"}}, "until": jsonMap{"path": "originals", "is": []any{0}}},
 			"output": jsonMap{"lines": []jsonMap{{"text": "{message}"}}, "sections": []jsonMap{
 				{"title": "left out", "items": "skippedTitles", "columns": []jsonMap{{"heading": "id", "path": "itemId"}, {"heading": "why", "path": "reason"}}}}},
 		}),

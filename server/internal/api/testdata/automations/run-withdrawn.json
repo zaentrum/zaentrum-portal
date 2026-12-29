@@ -1,0 +1,43 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000014",
+  "status": 200,
+  "body": {
+    "automation": "own.leaving",
+    "title": "is withdrawn",
+    "id": "00000000000000000000000000000014",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "stopped",
+    "reason": "withdrawn",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "wait",
+        "name": "s0",
+        "state": "stopped",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "reason": "withdrawn",
+        "given": {
+          "text": "{\"for\":\"1h\"}",
+          "size": 12,
+          "cut": false
+        }
+      }
+    ],
+    "total": 1
+  }
+}

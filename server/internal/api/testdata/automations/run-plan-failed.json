@@ -1,0 +1,69 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000011",
+  "status": 200,
+  "body": {
+    "automation": "own.planless",
+    "title": "plans in vain",
+    "id": "00000000000000000000000000000011",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "failed",
+    "reason": "refused",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "failed",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "failed",
+        "reason": "refused",
+        "given": {
+          "text": "{\"search\":\"planfails\"}",
+          "size": 22,
+          "cut": false
+        }
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "plan",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "failed",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "code": "refused",
+        "details": "the catalog is being read",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "refused",
+            "code": "refused",
+            "details": "the catalog is being read"
+          }
+        ],
+        "answerLine": "the catalog is being read"
+      }
+    ],
+    "total": 1
+  }
+}

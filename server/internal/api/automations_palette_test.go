@@ -35,6 +35,49 @@ func TestRC47AnOutputIsAPathOfTheAnswer(t *testing.T) {
 	}
 }
 
+// The palette names what a plan's answer holds: by the plan's own output, else
+// by the one it borrows with as, nothing where it declares neither, and no
+// secret of the command or of the one borrowed from.
+func TestRC47AnOutputOfAPlan(t *testing.T) {
+	e := newCallEnv(t)
+	planned := func(name string, plan jsonMap, secrets ...string) jsonMap {
+		plan["body"] = jsonMap{"query": "query Planned { done: planned { due } }", "result": "done"}
+		return gql(name, "mutation", "Do { done: do { message } }", jsonMap{}, merged(openChange("title"), jsonMap{"secrets": secrets}),
+			jsonMap{"confirm": jsonMap{"plan": plan}, "output": jsonMap{"fields": []jsonMap{{"label": "said", "path": "message"}}}})
+	}
+	shown := jsonMap{"fields": []jsonMap{{"label": "due", "path": "due"}, {"label": "key", "path": "key"}},
+		"sections": []jsonMap{{"items": "rows", "columns": []jsonMap{{"heading": "id", "path": "id"}, {"heading": "pin", "path": "pin"}}}}}
+	report := gql("report", "query", "Report { done: report { due } }", jsonMap{}, merged(openRead("title"), jsonMap{"secrets": []string{"rows.pin"}}),
+		jsonMap{"output": jsonMap{"fields": []jsonMap{{"label": "titles", "path": "titles"}, {"label": "token", "path": "token"}},
+			"sections": []jsonMap{{"items": "rows", "columns": []jsonMap{{"heading": "pin", "path": "pin"}}}}}})
+	e.catalog.serve(callCatalog(report,
+		planned("own-output", jsonMap{"output": shown}, "key"),
+		planned("borrowed", jsonMap{"as": "report"}, "token"),
+		planned("own-over-borrowed", jsonMap{"output": shown, "as": "report"}),
+		planned("bare", jsonMap{})))
+	invalidateDiscovery()
+	got := map[string]string{}
+	for _, s := range e.must(200, "GET", "/automation-steps", nil)["services"].([]any) {
+		for _, c := range s.(jsonMap)["commands"].([]any) {
+			command := c.(jsonMap)
+			if paths, there := command["planOutputs"]; there {
+				b, _ := json.Marshal(paths)
+				got[command["name"].(string)] = string(b)
+			}
+		}
+	}
+	const own = `[{"label":"due","path":"due"},{"label":"key","path":"key"},{"columns":[{"label":"id","path":"id"},{"label":"pin","path":"pin"}],"path":"rows"}]`
+	want := map[string]string{
+		"catalog own-output": `[{"label":"due","path":"due"},{"columns":[{"label":"id","path":"id"},{"label":"pin","path":"pin"}],"path":"rows"}]`,
+		// Its own secret, and that of the command it borrows from.
+		"catalog borrowed":          `[{"label":"titles","path":"titles"},{"path":"rows"}]`,
+		"catalog own-over-borrowed": own,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plans' outputs %v", got)
+	}
+}
+
 // Before the first reading is made, the palette names the catalog among the
 // services that did not answer.
 func TestRC47BeforeTheFirstReadingTheCatalogHasNotAnswered(t *testing.T) {

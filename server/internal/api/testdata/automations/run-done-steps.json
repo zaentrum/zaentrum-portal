@@ -99,6 +99,7 @@
         "answerLine": "{\"queueable\":{\"titles\":3,\"fingerprint\":\"f1\"}}"
       }
     ],
-    "total": 4
+    "total": 4,
+    "next": 3
   }
 }

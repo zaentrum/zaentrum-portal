@@ -194,6 +194,12 @@
                   }
                 ]
               }
+            ],
+            "planOutputs": [
+              {
+                "path": "queueable.titles",
+                "label": "titles"
+              }
             ]
           },
           {
@@ -469,6 +475,12 @@
                 "type": "int",
                 "required": false,
                 "summary": "how many steps to leave out"
+              },
+              {
+                "name": "step",
+                "type": "string",
+                "required": false,
+                "summary": "one step alone, by its path, with its whole texts"
               }
             ],
             "outputs": [

@@ -5,12 +5,22 @@
   "body": {
     "runs": [
       {
-        "id": "00000000000000000000000000000010",
+        "id": "00000000000000000000000000000015",
         "version": 1,
         "start": "by-hand",
         "startKind": "hand",
         "startedBy": "first",
         "startedByLine": "first",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "state": "done"
+      },
+      {
+        "id": "00000000000000000000000000000013",
+        "version": 1,
+        "start": "monthly",
+        "startKind": "schedule",
+        "startedByLine": "schedule",
         "began": "2026-03-01T09:00:00Z",
         "ended": "2026-03-01T09:00:02Z",
         "state": "done"
@@ -27,6 +37,6 @@
         "state": "done"
       }
     ],
-    "total": 2
+    "total": 3
   }
 }

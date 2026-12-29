@@ -61,6 +61,14 @@ func runPages(p *pages, e *callEnv) {
 		w.Header().Set("Content-Type", "application/json")
 		say := func(body string) { _, _ = w.Write([]byte(body)) }
 		switch {
+		// The one whose texts are all long: it is given much, answers much, and
+		// what it began answers much.
+		case c.claims.Sub == "own.wordy" && strings.Contains(c.body, "Again("):
+			say(`{"data":{"done":{"job":"j1","log":"` + strings.Repeat("a line of the log. ", 200) + `"}}}`)
+		case c.claims.Sub == "own.wordy":
+			say(`{"data":{"done":{"id":"j1","state":"DONE","log":"` + strings.Repeat("a line of the job's log. ", 160) + `"}}}`)
+		case strings.Contains(c.body, `"planfails"`) && strings.Contains(c.body, "Queueable"):
+			say(`{"errors":[{"message":"the catalog is being read","extensions":{"code":"BUSY"}}]}`)
 		case strings.Contains(c.body, `"hang"`):
 			<-release
 			say(`{"data":{"done":{"hold":true}}}`)
@@ -106,6 +114,11 @@ func runPages(p *pages, e *callEnv) {
 	failing := publish("failing", handFlow("fails", step("catalog hold", "t1"), step("catalog hold", "refused")))
 	silent := publish("silent", handFlow("hears nothing", step("catalog hold", "silent", "retry:\n  times: 1\n  wait: 1s\n")))
 	long := publish("long", handFlow("long answer", step("catalog hold", "long")))
+	wordy := publish("wordy", handFlow("long texts", step("catalog again", strings.Repeat("a long id. ", 300), "until-done: true\n")))
+	planless := publish("planless", handFlow("plans in vain", "kind: action\ncommand: catalog queue\nwith:\n  search: \"planfails\"\n"))
+	lately := publish("lately", handFlow("goes on late",
+		step("catalog again", "t1", "until-done: true\nlimit: 3s\nnext: s1\nlate: s1\n"), "kind: end\noutcome: done\n"))
+	stopping := publish("leaving", handFlow("is withdrawn", "kind: wait\nfor: 1h\n"))
 
 	const run = "/automation-runs/"
 	// reaches waits until the run stands as said, and takes its page.
@@ -155,9 +168,25 @@ func runPages(p *pages, e *callEnv) {
 	reaches("run-failed-no-answer", e.pressed(silent, nil), `ended_at IS NOT NULL`)
 	reaches("run-cut-answer", e.pressed(long, nil), `ended_at IS NOT NULL`)
 
+	// Its steps with the beginnings of their texts, and one of them whole.
+	all := e.pressed(wordy, nil)
+	reaches("run-short-texts", all, `ended_at IS NOT NULL`)
+	p.take("run-step", 200, "GET", run+all+"?step=s0:1", nil)
+	reaches("run-plan-failed", e.pressed(planless, nil), `ended_at IS NOT NULL`)
+	reaches("run-late", e.pressed(lately, nil), `ended_at IS NOT NULL`)
+	// A run a schedule's time made, as the runner makes one there.
+	reaches("run-by-schedule", e.scheduled(done, "monthly"), `ended_at IS NOT NULL`)
+	left := e.pressed(stopping, nil)
+	eventually(t, "it waits", func() bool {
+		return e.count(`SELECT count(*) FROM automation_runs WHERE id = $1 AND waits_for = 'clock'`, left) == 1
+	})
+	e.must(200, "POST", "/automations/"+stopping+"/withdraw", nil)
+	reaches("run-withdrawn", left, `ended_at IS NOT NULL`)
+
 	e.pressed(done, jsonMap{"input": jsonMap{"count": 1}})
-	eventually(t, "the second has ended", func() bool {
-		return e.count(`SELECT count(*) FROM automation_runs WHERE automation = $1 AND ended_at IS NOT NULL`, done) == 2
+	// The first, the schedule's and this one.
+	eventually(t, "the third has ended", func() bool {
+		return e.count(`SELECT count(*) FROM automation_runs WHERE automation = $1 AND ended_at IS NOT NULL`, done) == 3
 	})
 	p.take("runs", 200, "GET", "/automations/"+done+"/runs", nil)
 	p.take("list-runs", 200, "GET", "/automations", nil)

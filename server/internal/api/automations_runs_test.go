@@ -21,6 +21,18 @@ import (
 // beginRun begins a run of an automation that is approved, by its first start.
 func (e *callEnv) beginRun(name string) string {
 	e.t.Helper()
+	return e.begin(name, "by-hand", "first")
+}
+
+// scheduled begins a run by a start of a schedule, as the runner does at its
+// time: nobody pressed it.
+func (e *callEnv) scheduled(name, start string) string {
+	e.t.Helper()
+	return e.begin(name, start, "")
+}
+
+func (e *callEnv) begin(name, start, by string) string {
+	e.t.Helper()
 	var id string
 	if err := e.st.ChangeAutomations(context.Background(), func(tx *store.AutomationTx) error {
 		row, err := tx.Get(name)
@@ -40,7 +52,7 @@ func (e *callEnv) beginRun(name string) string {
 			return err
 		}
 		id, _, err = runner.Begin(tx, runner.Asked{Automation: name, Approval: approval, Version: p.Number, Code: v.Code, Declared: p.Declared,
-			Def: d, Start: "by-hand", By: "first", Settings: settingsOf(d, row.Parameters)})
+			Def: d, Start: start, By: by, Settings: settingsOf(d, row.Parameters)})
 		return err
 	}); err != nil {
 		e.t.Fatal(err)

@@ -6,6 +6,27 @@
     "enabled": true,
     "automations": [
       {
+        "name": "own.leaving",
+        "title": "is withdrawn",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "waiting",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": null,
+        "approvedOn": null,
+        "lastRun": {
+          "id": "00000000000000000000000000000014",
+          "state": "stopped",
+          "reason": "withdrawn",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
         "name": "own.pausing",
         "title": "pauses",
         "from": "own",
@@ -18,7 +39,7 @@
           {
             "by": "admin",
             "name": "first",
-            "at": "2026-03-01T09:08:00Z"
+            "at": "2026-03-01T09:12:00Z"
           }
         ],
         "approvedBy": "first",
@@ -85,12 +106,32 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:05:00Z",
         "lastRun": {
-          "id": "00000000000000000000000000000010",
+          "id": "00000000000000000000000000000015",
           "state": "done",
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
         "nextRun": "2026-04-01T03:00:00Z"
+      },
+      {
+        "name": "own.lately",
+        "title": "goes on late",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:11:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000012",
+          "state": "done",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
       },
       {
         "name": "own.going",
@@ -147,6 +188,47 @@
         "lastRun": {
           "id": "00000000000000000000000000000009",
           "state": "done",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.wordy",
+        "title": "long texts",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:09:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000010",
+          "state": "done",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.planless",
+        "title": "plans in vain",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:10:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000011",
+          "state": "failed",
+          "reason": "refused",
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },

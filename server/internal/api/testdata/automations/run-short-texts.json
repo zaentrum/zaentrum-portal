@@ -1,0 +1,68 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000010",
+  "status": 200,
+  "body": {
+    "automation": "own.wordy",
+    "title": "long texts",
+    "id": "00000000000000000000000000000010",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "done",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog again",
+        "command": "catalog again",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "key": "00000000000000000000000000000010/s0:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a l",
+          "size": 3309,
+          "cut": true
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog again\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Again($id: ID!) { done: again(id: $id) { job } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id. a long id.",
+          "size": 3604,
+          "cut": true
+        },
+        "answer": {
+          "text": "{\"job\":\"j1\",\"log\":\"a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line o",
+          "size": 3821,
+          "cut": true
+        },
+        "followed": {
+          "text": "{\"id\":\"j1\",\"state\":\"DONE\",\"log\":\"a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a line of the job's log. a li",
+          "size": 4035,
+          "cut": true
+        },
+        "answerLine": "{\"job\":\"j1\",\"log\":\"a line of the log. a line of the log. a line of the log. a line of the log. a line of the log. a line…"
+      }
+    ],
+    "total": 1
+  }
+}

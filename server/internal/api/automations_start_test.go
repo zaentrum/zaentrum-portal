@@ -767,6 +767,13 @@ func TestRC33TheCommandsOfRuns(t *testing.T) {
 		}
 		return out
 	}
+	// A run's steps are paged by what the answer says, not by a count of rows,
+	// and one step is named by its path.
+	one := declared["automations run"]
+	if got := string(one.Page); got != `{"cursor":"offset","default":50,"max":100,"next":"next","size":"limit"}` ||
+		!slices.ContainsFunc(one.Params, func(p Param) bool { return p.Name == "step" && p.In == "query" && !p.Required }) {
+		t.Errorf("automations run pages by %s, with %v", got, one.Params)
+	}
 	want := []string{"automations pause", "automations resume", "automations runs", "automations run", "automations start", "automations stop"}
 	if got := names(); !slices.Equal(got, want) {
 		t.Errorf("declared: %v", got)

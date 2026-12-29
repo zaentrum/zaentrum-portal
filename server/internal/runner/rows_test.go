@@ -6,9 +6,80 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
+
+// shownRows are the rows of a log of those entries, of a run that goes on: each
+// with its state, what its tries came to and its reason, "ended" where it has an
+// end, "until" where it still waits for a time.
+func shownRows(t *testing.T, entries ...Entry) []string {
+	t.Helper()
+	log := []store.RunEntry{}
+	for i, e := range entries {
+		e.Number, e.At = i+1, rigTime
+		log = append(log, e.stored())
+	}
+	rows, err := Rows(log, NewFlow(flow.Definition{}, nil), store.RunRow{State: "waiting"}, func(TextAt) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, r := range rows {
+		came := []string{}
+		for _, t := range r.Tries {
+			came = append(came, t.Came)
+		}
+		line := fmt.Sprintf("%s %s %s %v", r.Path, r.Kind, r.State, came)
+		if r.Reason != "" {
+			line += " " + r.Reason
+		}
+		if r.Ended != nil {
+			line += " ended"
+		}
+		if r.Until != nil {
+			line += " until"
+		}
+		got = append(got, strings.Replace(line, "  ", " action ", 1))
+	}
+	return got
+}
+
+// A row ends as its step did: one that went on by late failed, what a plan
+// waited for is over with it, and tries that brought nothing before the call of
+// a command without a plan are the call's.
+func TestRC33ARowEndsAsItsStepDid(t *testing.T) {
+	later := rigTime.Add(time.Minute)
+	for name, c := range map[string]struct {
+		log  []Entry
+		want []string
+	}{
+		"late": {[]Entry{
+			{Kind: kindStep, Step: "a", Path: "a:1"}, {Kind: kindCall, Path: "a:1", Call: 1},
+			{Kind: kindAnswer, Path: "a:1", Call: 1, Came: cameNothing, Until: &later},
+			{Kind: kindExit, Path: "a:1", Exit: "late", Reason: noAnswer},
+		}, []string{"a:1 action failed [no-answer] no-answer ended"}},
+		"a plan that waits as the step is over": {[]Entry{
+			{Kind: kindStep, Step: "a", Path: "a:1"}, {Kind: kindPlan, Path: "a:1", Came: cameNothing, Until: &later},
+			{Kind: kindExit, Path: "a:1", Exit: "late", Reason: noAnswer},
+		}, []string{"a:1 action failed [] no-answer ended", "a:1 plan failed [no-answer] no-answer ended"}},
+		"a plan that waits": {[]Entry{
+			{Kind: kindStep, Step: "a", Path: "a:1"}, {Kind: kindPlan, Path: "a:1", Came: cameNothing, Until: &later},
+			// The step's row goes as the run does, which waits.
+		}, []string{"a:1 action waiting []", "a:1 plan waiting [no-answer] until"}},
+		"a command without a plan, silent first": {[]Entry{
+			{Kind: kindStep, Step: "a", Path: "a:1"}, {Kind: kindPlan, Path: "a:1", Came: cameSilent, Until: &later},
+			{Kind: kindCall, Path: "a:1", Call: 1}, {Kind: kindAnswer, Path: "a:1", Call: 1, Came: cameAnswered},
+			{Kind: kindExit, Path: "a:1", Exit: "next"},
+		}, []string{"a:1 action done [silent answered] ended"}},
+	} {
+		if got := shownRows(t, c.log...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
 
 // The rows of a run's page are its log's: a row is one step at one time, the
 // newest first, the tries of one call one row and a refused call's next one
