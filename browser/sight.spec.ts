@@ -269,6 +269,47 @@ for (const width of [768, 1024]) {
   });
 }
 
+// At 200 % text the form leaves 160 px of the drawing in the wider window, and
+// nothing of it in the narrower one.
+for (const [width, beside] of [
+  [1280, true],
+  [768, false],
+] as const) {
+  test(`R.C46 at ${width} px and 200 % text no control of the zoom lies over the form`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await holds(page, FLOOR);
+    await open(page);
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    await expect(cards(page)).toHaveCount(16);
+    await card(page, 'pause').click();
+    await expect(form(page)).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // Each control: left of the form, under it, or lying over it.
+    const controls = () =>
+      form(page).evaluate((over) =>
+        Array.from(document.querySelectorAll('.nc-canvas__bar button'), (control) => {
+          const b = control.getBoundingClientRect();
+          if (b.right <= over.getBoundingClientRect().left + 0.5) return 'beside';
+          return over.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) ? 'under' : 'over';
+        }),
+      );
+    if (beside) await expect.poll(controls).toEqual(['beside', 'beside', 'beside', 'beside']);
+    else {
+      await expect.poll(controls).not.toContain('over');
+      // The palette unfolded still lies over the form.
+      await button(page, 'steps').click();
+      const [its, over] = [await boxOf(page, '.flow__steps'), await boxOf(page, 'aside.flow__form')];
+      expect(its.x + its.width).toBeGreaterThan(over.x);
+      // Where both are: the middle of the window's height, between their edges.
+      const top = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('.flow__steps, .flow__form, .nc-canvas__bar')?.className,
+        { x: (over.x + its.x + its.width) / 2, y: 430 },
+      );
+      expect(top).toContain('flow__steps');
+    }
+  });
+}
+
 test('R.C46 a card says a value from before as the form does, and a decision point by its title', async ({ page }) => {
   await holds(page, FLOOR);
   // The palette as it declares what the flow's two reading commands answer.
