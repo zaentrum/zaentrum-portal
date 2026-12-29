@@ -5,6 +5,9 @@ them, each with its own copyright line:
 @codemirror/commands, @codemirror/language, @codemirror/state, @codemirror/view
 Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
+@codemirror/merge
+Copyright (C) 2018-2022 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
 @lezer/common, @lezer/highlight, @lezer/lr
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
