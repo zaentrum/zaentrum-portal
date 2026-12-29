@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Status, Table } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
+import { useLocation } from 'react-router-dom';
 import { QUIET_MS } from '../home/Loading';
 import { usePortalApi } from '../lib/api';
-import { cut, isLong, type PausedBy, type Row, type State } from '../lib/automations';
+import { cut, isLong, shown, type PausedBy, type Row, type State } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { problemOf, type Problem } from '../lib/mail';
 
@@ -50,6 +51,64 @@ export function useLoad<T>(path: string) {
   }, []);
 
   return { data, problem, reading, load, set };
+}
+
+// How long what is being sent has to be answered.
+export const SEND_MS = 30_000;
+
+// useSend is portal-api for what is sent and waited for: it has an end, after
+// which the call has failed.
+export function useSend() {
+  const api = usePortalApi();
+  return useCallback(
+    async function send<T>(path: string, init?: RequestInit): Promise<T> {
+      const stop = new AbortController();
+      const timer = window.setTimeout(() => stop.abort(), SEND_MS);
+      try {
+        return await api<T>(path, { ...init, signal: stop.signal });
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    [api],
+  );
+}
+
+// Seen is what has to be noticed, as a refusal: whenever it says something
+// new, it is scrolled into view and takes the focus.
+export function Seen({ of, children }: { of: unknown; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [of]);
+  return (
+    <div className="automations__seen" ref={ref} tabIndex={-1}>
+      {children}
+    </div>
+  );
+}
+
+// useHeadingFocus gives the focus to the page's heading, once it is there, to a
+// page that was opened by an action which took away what had it.
+export function useHeadingFocus(ready: boolean) {
+  const state = useLocation().state as { heading?: boolean } | null;
+  const wanted = useRef(!!state?.heading);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const heading = page.current?.querySelector('h1');
+    if (!wanted.current || !ready || !heading) return;
+    wanted.current = false;
+    heading.setAttribute('tabindex', '-1');
+    heading.focus();
+  });
+  return page;
+}
+
+// Data is a text of a person's or an app's, held apart from what stands around
+// it, with what can't be seen written out.
+export function Data({ text }: { text: string }) {
+  return <bdi className="automations__data automations__exact">{shown(text)}</bdi>;
 }
 
 // Loading is nothing for 0.4 seconds, then grey blocks in the shape of what
@@ -114,15 +173,18 @@ export function Paused({ by, rows }: { by: PausedBy[]; rows: Row[] }) {
   );
 }
 
-// A value of a definition, whole: a long one is cut, and opens.
+// A value of a definition, as valueText wrote it, whole: its spaces as they
+// are, held apart from what stands around it. A long one is cut, and opens.
 export function Value({ text }: { text: string }) {
-  if (!isLong(text)) return <span className="automations__data">{text}</span>;
+  if (!isLong(text)) return <bdi className="automations__data automations__exact">{text}</bdi>;
   return (
     <details className="automations__long">
       <summary>
-        <span className="automations__data">{cut(text)}</span> <span className="automations__more">{words.action.more}</span>
+        <bdi className="automations__data automations__exact">{cut(text)}</bdi> <span className="automations__more">{words.action.more}</span>
       </summary>
-      <pre tabIndex={0}>{text}</pre>
+      <pre tabIndex={0}>
+        <bdi>{text}</bdi>
+      </pre>
     </details>
   );
 }

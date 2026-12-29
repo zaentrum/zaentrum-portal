@@ -7,6 +7,7 @@
 // restore's dialog says, and how a restore that was asked for is followed while
 // the platform is away. Pure, so npm test runs it under node.
 import { causeOf, couldntLoadWords, detailsOf, failureOf } from './couldntLoad.ts';
+import { dateText } from './date.ts';
 
 // ─── the documents (mirror server/internal/operator/backups.go) ─────────────
 
@@ -179,16 +180,9 @@ export function sizeText(bytes: number): string {
   return `${oneDecimal(bytes / 1e12)} TB`;
 }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const two = (n: number) => String(n).padStart(2, '0');
 
-// dateText is a time as the chapter writes dates, “15 November 2026, 00:00”,
-// in the browser's time zone. What is no time stays as it is.
-export function dateText(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
+export { dateText };
 
 // A set's name is when its backup began, in UTC: 2026-11-15T00-00-05Z.
 export function setDateText(name: string): string {

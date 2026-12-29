@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Field, Input, Modal, Select, Switch, Text } from '@nalet/design-system';
-import { usePortalApi } from '../lib/api';
 import { durationOf, parameterText, typedValue, type Doc, type Parameter, type Said } from '../lib/automations';
 import { words } from '../lib/automationsWords';
-import { FullName } from './parts';
+import { FullName, useSend } from './parts';
 import { Refused, refused } from './Dialogs';
 
 interface Props {
@@ -16,7 +15,7 @@ interface Props {
 // The dialog of an automation's parameters (R.C27): each value with its default
 // and its range. Only what was changed is sent.
 export function ParametersDialog({ doc, onClose, onSaved }: Props) {
-  const api = usePortalApi();
+  const send = useSend();
   const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(doc.parameters.map((p) => [p.name, String(p.value)])));
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
@@ -33,7 +32,7 @@ export function ParametersDialog({ doc, onClose, onSaved }: Props) {
     setSaid(null);
     try {
       const parameters = Object.fromEntries(changed.map((p) => [p.name, read(p)]));
-      onSaved(await api<Doc>(`/automations/${encodeURIComponent(doc.name)}/settings`, { method: 'PATCH', body: JSON.stringify({ parameters }) }));
+      onSaved(await send<Doc>(`/automations/${encodeURIComponent(doc.name)}/settings`, { method: 'PATCH', body: JSON.stringify({ parameters }) }));
       onClose();
     } catch (failure) {
       const why = refused(words.action.save, failure);
@@ -50,12 +49,12 @@ export function ParametersDialog({ doc, onClose, onSaved }: Props) {
       open
       width={520}
       className="automations__dialog"
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       title={<span className="automations__data">{words.settings.title(doc.title)}</span>}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {words.action.cancel}
           </Button>
           <Button type="submit" variant="primary" form="automations-values" loading={busy} disabled={off}>

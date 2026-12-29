@@ -83,6 +83,11 @@ export const words = {
     order: 'order',
     script: 'script',
     command: 'command',
+    data: 'data',
+    method: 'method',
+    path: 'path',
+    document: 'document',
+    action: 'action',
     none: 'none',
     inside: 'on the installation',
     outside: 'outside',
@@ -181,6 +186,16 @@ export const words = {
     monthly: (day: number, time: string) => `day ${day} of the month, ${time}`,
     weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
   },
+  // Why one that ships was left out, where the reason is no fault of its code
+  // and no problem of its flow.
+  leftOut: {
+    name: 'name: not allowed',
+    twice: 'name: twice',
+    path: 'path: not allowed',
+    unreadable: 'file: not readable',
+    checksum: 'checksum: different',
+    'too-large': 'flow: too large',
+  } as Record<string, string>,
   fault: {
     tab: 'tab: not allowed',
     'open-quote': 'quote: not closed',

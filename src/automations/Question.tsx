@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Banner, Button, Checkbox, Facts, Heading, Modal, Status } from '@nalet/design-system';
-import { usePortalApi } from '../lib/api';
+import { Badge, Banner, Button, Checkbox, Facts, Heading, Modal, Status } from '@nalet/design-system';
 import {
   actionName,
   approval,
-  lineOf,
-  newOnes,
+  changeLines,
+  labelsOf,
+  newIn,
   parameterText,
+  placeOf,
   refusalOf,
   saidOf,
+  shown,
   sides,
   startsOf,
-  titlesOf,
-  valueText,
   waitingVersion,
   type Change,
   type Doc,
-  type KeptCommand,
   type Line,
   type Question as Asked,
   type Said,
@@ -24,7 +23,7 @@ import {
 import { words } from '../lib/automationsWords';
 import { entries, own, str } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
-import { FullName, Loading, Rows, Value } from './parts';
+import { Data, FullName, Loading, Rows, Seen, Value, useSend } from './parts';
 
 interface Props {
   doc: Doc;
@@ -38,17 +37,17 @@ interface Props {
 // Question is approve's question (R.C30): what the version may do and what
 // changed, and a yes for exactly that.
 export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
-  const api = usePortalApi();
-  const latest = useRef(api);
+  const send = useSend();
+  const latest = useRef(send);
   useEffect(() => {
-    latest.current = api;
-  }, [api]);
+    latest.current = send;
+  }, [send]);
   const path = `/automations/${encodeURIComponent(doc.name)}`;
   const [asked, setAsked] = useState<Asked | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [refused, setRefused] = useState<Said | null>(null);
-  // The question changed under the reader: it is shown as it is now, and takes
-  // no yes until it is opened again.
+  // The question changed under the reader: it is read again and shown as it is
+  // now, under a banner that says so.
   const [outdated, setOutdated] = useState(false);
   const [person, setPerson] = useState(false);
   const [sending, setSending] = useState(false);
@@ -74,18 +73,18 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
     setSending(true);
     setRefused(null);
     try {
-      onDoc(await api<Doc>(`${path}/approve`, { method: 'POST', body: JSON.stringify(approval(asked, person)) }));
+      onDoc(await send<Doc>(`${path}/approve`, { method: 'POST', body: JSON.stringify(approval(asked, person)) }));
       onClose();
     } catch (e) {
       const refusal = refusalOf(e);
       if (refusal?.code === 'changed-meanwhile' || refusal?.code === 'not-waiting') {
+        setAsked(null);
+        setPerson(false);
         try {
-          const now = await api<Doc>(path);
+          const now = await send<Doc>(path);
           onDoc(now);
           const version = waitingVersion(now);
           if (version === null) return onOutdated();
-          setAsked(null);
-          setPerson(false);
           setOutdated(true);
           if (refusal.values.by) setRefused(saidOf(words.action.approve, refusal));
           await read(version);
@@ -100,8 +99,9 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
     }
   }
 
+  // While it is sent, and read again, there is nothing to say yes to.
   const blocked =
-    !asked || outdated || !!asked.fault || asked.problems.length > 0 || asked.noAnswer.length > 0 || (asked.person && !person);
+    !asked || sending || !!asked.fault || asked.problems.length > 0 || asked.noAnswer.length > 0 || (asked.person && !person);
 
   return (
     <Modal
@@ -109,15 +109,15 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
       sheet={false}
       width={880}
       className="automations__dialog"
-      onClose={onClose}
+      onClose={sending ? () => {} : onClose}
       closeOnBackdrop={false}
-      title={<span className="automations__data">{words.approve.title(doc.title)}</span>}
+      title={<Data text={words.approve.title(doc.title)} />}
       footer={
         <>
           {asked?.person && (
             <Checkbox className="automations__person" label={words.approve.person} checked={person} onChange={(e) => setPerson(e.target.checked)} />
           )}
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={sending} onClick={onClose}>
             {words.action.cancel}
           </Button>
           <Button variant="primary" loading={sending} disabled={blocked} onClick={() => void approve()}>
@@ -127,18 +127,20 @@ export function Question({ doc, onClose, onDoc, onOutdated }: Props) {
       }
     >
       <div className="automations__body">
-        {/* The full name is the first of the question's facts, under its title. */}
-        <Facts items={[{ name: words.field.name, value: <FullName name={doc.name} /> }]} />
-        {outdated && <Banner state="warning">{words.approve.outdated}</Banner>}
-        {refused && (
-          <Banner state="error" details={refused.detail}>
-            {refused.message}
-          </Banner>
-        )}
-        {problem && (
-          <Banner state="error" details={problem.detail}>
-            {problem.message}
-          </Banner>
+        {(outdated || refused || problem) && (
+          <Seen of={refused ?? problem ?? outdated}>
+            {outdated && <Banner state="warning">{words.approve.outdated}</Banner>}
+            {refused && (
+              <Banner state="error" details={refused.detail}>
+                {refused.message}
+              </Banner>
+            )}
+            {problem && (
+              <Banner state="error" details={problem.detail}>
+                {problem.message}
+              </Banner>
+            )}
+          </Seen>
         )}
         {asked ? <Asks asked={asked} /> : !problem && <Loading blocks={[3, 4]} />}
       </div>
@@ -158,22 +160,27 @@ function Part({ heading, children }: { heading?: string; children: React.ReactNo
 }
 
 const yesNo = (v: boolean) => (v ? words.approve.yes : words.approve.no);
-const NewTag = () => <Status state="information">{words.approve.new}</Status>;
+const NewTag = () => <Badge tone="amber">{words.approve.new}</Badge>;
+
+// The column of the tag, at the end of the row, where a row has one.
+function tagged<R>(rows: R[], isNew: (row: R) => boolean) {
+  return rows.some(isNew) ? [{ header: '', cell: (row: R) => (isNew(row) ? <NewTag /> : null) }] : [];
+}
 
 function Asks({ asked }: { asked: Asked }) {
   const may = asked.mayDo;
+  const came = newIn(asked);
   const starts = startsOf(asked.definition);
-  const titles = titlesOf(asked.definition);
+  const labels = labelsOf(asked.definition);
   const parameters = entries(own(asked.definition, 'parameters'));
-  const newCommands = newOnes(asked, 'command');
-  const newPoints = newOnes(asked, 'point');
   const scripts = asked.changes.filter((c) => c.kind === 'script');
-  const changes = asked.changes.filter((c) => c.kind !== 'script').map((c) => lineOf(c, titles));
+  const changes = changeLines(asked.changes, labels);
   const found = [
     ...(asked.fault ? [`${words.reasonLine(asked.fault.line)}: ${words.fault[asked.fault.code] ?? asked.fault.code}`] : []),
     ...asked.problems.map((p) => `${words.reasonLine(p.line)}: ${words.problem[p.code] ?? p.code}`),
     ...asked.noAnswer.map((s) => words.service(s)),
   ];
+  const typed = (p: unknown, v: unknown) => shown(parameterText({ type: own(p as never, 'type') as 'text' }, v));
   return (
     <>
       {found.length > 0 && (
@@ -185,8 +192,10 @@ function Asks({ asked }: { asked: Asked }) {
           </ul>
         </Banner>
       )}
+      {/* The full name is the first of the question's facts, under its title. */}
       <Facts
         items={[
+          { name: words.field.name, value: <FullName name={asked.name} /> },
           { name: words.field.version, value: asked.version },
           ...(asked.against === null ? [] : [{ name: words.field.approved, value: asked.against }]),
           ...(may ? [{ name: words.approve.fills, value: yesNo(may.fills) }] : []),
@@ -200,8 +209,8 @@ function Asks({ asked }: { asked: Asked }) {
             rowKey={(s) => s.id}
             columns={[
               { header: words.approve.starts, cell: (s) => s.kind },
-              { header: '', cell: (s) => <span className="automations__data">{s.held}</span> },
-              { header: words.schedule.written, cell: (s) => (s.written ? <code className="automations__data">{s.written}</code> : '—') },
+              { header: '', cell: (s) => <Data text={s.held} /> },
+              { header: words.schedule.written, cell: (s) => (s.written ? <code><Data text={s.written} /></code> : '—') },
             ]}
           />
         </Part>
@@ -213,9 +222,9 @@ function Asks({ asked }: { asked: Asked }) {
             rows={parameters}
             rowKey={(p) => str(own(p, 'name'))}
             columns={[
-              { header: words.part.parameters, cell: (p) => <span className="automations__data">{str(own(p, 'label'))}</span> },
-              { header: words.fieldOf.value, cell: (p) => <Value text={parameterText({ type: own(p, 'type') as 'text' }, own(p, 'value') ?? own(p, 'default'))} /> },
-              { header: words.approve.defaults, cell: (p) => <Value text={parameterText({ type: own(p, 'type') as 'text' }, own(p, 'default'))} /> },
+              { header: words.part.parameters, cell: (p) => <Data text={str(own(p, 'label'))} /> },
+              { header: words.fieldOf.value, cell: (p) => <Value text={typed(p, asked.values[str(own(p, 'name'))] ?? own(p, 'default'))} /> },
+              { header: words.approve.defaults, cell: (p) => <Value text={typed(p, own(p, 'default'))} /> },
             ]}
           />
         </Part>
@@ -231,37 +240,32 @@ function Asks({ asked }: { asked: Asked }) {
                 header: words.approve.actions,
                 cell: (c) => (
                   <>
-                    <span className="automations__data">{actionName(c)}</span> {newCommands.has(c.name) && <NewTag />}
+                    <Data text={actionName(c)} />
                     {!c.offered && <Status state="error">{words.problem['not-offered']}</Status>}
                   </>
                 ),
               },
-              { header: words.approve.service, cell: (c) => <span className="automations__data">{c.service}</span> },
+              { header: words.approve.service, cell: (c) => <Data text={c.service} /> },
               { header: words.approve.changes, cell: (c) => yesNo(c.changes) },
               { header: words.approve.letsGo, cell: (c) => yesNo(c.letsGo) },
+              ...tagged(may.commands, (c) => came.commands.has(c.name)),
             ]}
           />
         </Part>
       )}
       {may && may.points.length > 0 && (
         <Part heading={words.approve.points}>
-          <ul className="automations__list">
-            {may.points.map((p) => (
-              <li key={p}>
-                <span className="automations__data">{p}</span> {newPoints.has(p) && <NewTag />}
-              </li>
-            ))}
-          </ul>
+          <Plain values={may.points} came={came.points} />
         </Part>
       )}
       {may && may.facts.length > 0 && (
         <Part heading={words.approve.facts}>
-          <Plain values={may.facts} />
+          <Plain values={may.facts} came={came.facts} />
         </Part>
       )}
       {may && may.automations.length > 0 && (
         <Part heading={words.approve.runs}>
-          <Plain values={may.automations} />
+          <Plain values={may.automations} came={came.automations} />
         </Part>
       )}
       {may && may.sends.length > 0 && (
@@ -273,6 +277,7 @@ function Asks({ asked }: { asked: Asked }) {
             columns={[
               { header: words.approve.sent, cell: (k) => words.kind[k] ?? k },
               { header: words.approve.where, cell: () => (asked.outside ? words.approve.outside : words.approve.inside) },
+              ...tagged(may.sends, (k) => came.sends.has(k)),
             ]}
           />
         </Part>
@@ -282,92 +287,67 @@ function Asks({ asked }: { asked: Asked }) {
           <Rows<Line>
             label={words.approve.changes}
             rows={changes}
-            rowKey={(l) => `${l.change.kind} ${l.path}`}
+            rowKey={(l) => l.key}
             columns={[
               { header: words.approve.changed, cell: (l) => <Where line={l} /> },
               { header: '', cell: (l) => <Field line={l} /> },
-              { header: words.approve.old, cell: (l) => <Side change={l.change} side="old" /> },
-              { header: words.approve.new, cell: (l) => <Side change={l.change} side="new" /> },
+              { header: words.approve.old, cell: (l) => <Value text={l.old} /> },
+              { header: words.approve.new, cell: (l) => <Value text={l.now} /> },
             ]}
           />
         </Part>
       )}
       {scripts.map((c) => (
-        <Script key={c.path} change={c} title={lineOf(c, titles).of} />
+        <Script key={c.path} change={c} step={placeOf(c.path, labels).of} />
       ))}
     </>
   );
 }
 
-function Plain({ values }: { values: string[] }) {
+function Plain({ values, came }: { values: string[]; came: Set<string> }) {
   return (
     <ul className="automations__list">
       {values.map((v) => (
-        <li key={v} className="automations__data">
-          {v}
+        <li key={v}>
+          <Data text={v} /> {came.has(v) && <NewTag />}
         </li>
       ))}
     </ul>
   );
 }
 
-// Where a change is: the step's title and the field's word, with the path
-// itself under them.
+// Where a change is, and under it the path where another line reads the same.
 function Where({ line }: { line: Line }) {
   return (
     <span className="automations__titled">
-      {line.of && <span className="automations__data">{line.of}</span>}
-      {line.change.kind !== 'command' && <code className="automations__name">{line.path}</code>}
+      {line.of && <Data text={line.of} />}
+      {line.path !== null && (
+        <code className="automations__name">
+          <Data text={line.path} />
+        </code>
+      )}
     </span>
   );
 }
 
 function Field({ line }: { line: Line }) {
-  const { kind } = line.change;
-  const tag = kind === 'new' ? words.approve.new : kind === 'gone' ? words.approve.gone : null;
   return (
     <span className="automations__titled">
       {line.field.map((f, i) => (
-        <span key={i} className="automations__data">
-          {f}
-        </span>
+        <Data key={i} text={f} />
       ))}
-      {tag && <Status state="information">{tag}</Status>}
     </span>
   );
 }
 
-function Side({ change, side }: { change: Change; side: 'old' | 'new' }) {
-  const value = change[side];
-  if (value === undefined) return <>—</>;
-  if (change.kind === 'command') {
-    const c = value as KeptCommand;
-    return (
-      <span className="automations__titled">
-        <Facts
-          layout="above"
-          items={[
-            { name: words.field.from, value: c.service },
-            { name: words.approve.changes, value: yesNo(c.changes) },
-            { name: words.approve.letsGo, value: yesNo(c.letsGo) },
-          ]}
-        />
-        {/* The kinds of data it is handed: their words stand without a label. */}
-        <span>{c.data.length === 0 ? words.approve.none : c.data.map((k) => words.kind[k] ?? k).join(', ')}</span>
-      </span>
-    );
-  }
-  return <Value text={valueText(value)} />;
-}
-
 // A script's changed lines, the old beside the new.
-function Script({ change, title }: { change: Change; title: string }) {
+function Script({ change, step }: { change: Change; step: string }) {
   const [old, now] = sides(change.lines ?? []);
   return (
     <section className="automations__part">
-      <Heading level={2}>{words.approve.script}</Heading>
-      {title && <span className="automations__data">{title}</span>}
-      <code className="automations__name">{change.path}</code>
+      <Heading level={2}>
+        {words.approve.script} <Data text={step} />
+      </Heading>
       <div className="automations__sides">
         {[old, now].map((lines, i) => (
           <div key={i}>
@@ -376,7 +356,11 @@ function Script({ change, title }: { change: Change; title: string }) {
               {lines.map((l) => (
                 <li key={l.n} data-mark={l.mark ?? undefined}>
                   <span aria-hidden="true">{l.mark === 'went' ? '−' : l.mark === 'came' ? '+' : ' '}</span>
-                  <code>{l.text}</code>
+                  {/* By ear: which went and which came. */}
+                  {l.mark && <span className="automations__hidden">{l.mark === 'went' ? words.approve.gone : words.approve.new}</span>}
+                  <code>
+                    <bdi>{shown(l.text)}</bdi>
+                  </code>
                 </li>
               ))}
             </ol>

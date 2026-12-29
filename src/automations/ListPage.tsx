@@ -3,7 +3,7 @@ import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import { faultText, fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
 import { words } from '../lib/automationsWords';
-import { FullName, Loading, Paused, StateStatus, useLoad } from './parts';
+import { FullName, Loading, Paused, StateStatus, useHeadingFocus, useLoad } from './parts';
 
 type Line = { key: string; row: Row } | { key: string; left: LeftOut };
 
@@ -12,6 +12,7 @@ type Line = { key: string; row: Row } | { key: string; left: LeftOut };
 export function ListPage() {
   const { data, problem, reading, load } = useLoad<List>('/automations');
   const navigate = useNavigate();
+  const page = useHeadingFocus(true);
 
   const rows: Line[] = [
     ...(data?.automations ?? []).map((row) => ({ key: row.name, row })),
@@ -85,7 +86,7 @@ export function ListPage() {
   ];
 
   return (
-    <div className="automations">
+    <div className="automations" ref={page}>
       <Heading level={1} chevron>
         {words.title}
       </Heading>

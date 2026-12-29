@@ -6,15 +6,20 @@ import { readFileSync } from 'node:fs';
 import {
   actionsOf,
   approval,
-  lineOf,
-  newOnes,
+  both,
+  changeLines,
+  labelsOf,
+  leftOutWhy,
+  newIn,
+  placeOf,
+  shown,
+  isLong,
   refusalOf,
   saidOf,
   scheduleText,
   sides,
   startsOf,
   stepsOf,
-  titlesOf,
   typedValue,
   valueText,
   waitingVersion,
@@ -63,40 +68,96 @@ test('the number of steps counts those in frames, and no start', () => {
   assert.equal(startsOf(doc.definition).length, 2);
 });
 
-test('a line of what changed names the step and the field, and keeps the path', () => {
+test('a line of what changed names the step by its id and the field, never a title', () => {
   const q = answer<Question>('changes-newer');
-  const titles = titlesOf(q.definition);
-  const line = lineOf(q.changes[0], titles);
-  assert.equal(line.path, 'steps/only/command');
-  assert.deepEqual(line.field, ['command']);
-  // A step without a title is named by its id.
-  assert.equal(line.of, titles.ids.get('only') ?? 'only');
+  const lines = changeLines(q.changes, labelsOf(q.definition));
+  assert.deepEqual([lines[0].of, lines[0].field, lines[0].path], ['only', ['command'], null]);
   // Every change of an answer gets a line, in the order it came.
   const loaded = answer<Question>('changes-loaded');
-  const lines = loaded.changes.map((c) => lineOf(c, titlesOf(loaded.definition)));
-  assert.deepEqual(
-    lines.map((l) => l.path),
-    loaded.changes.map((c) => c.path),
-  );
-  assert.equal(lines.every((l) => l.field.length > 0), true);
+  const all = changeLines(loaded.changes, labelsOf(loaded.definition));
+  assert.equal(all.length, loaded.changes.length);
+  assert.equal(all.every((l) => l.field.length > 0), true);
 });
 
 test('lines through frames, inputs and parameters', () => {
-  const titles = { ids: new Map([['inner', 'Inner step']]), parameters: new Map([['batch', 'Batch']]) };
-  assert.deepEqual(lineOf({ path: 'steps/each/steps/inner/with/limit', kind: 'changed' }, titles).field, ['limit']);
-  assert.equal(lineOf({ path: 'steps/each/steps/inner/with/limit', kind: 'changed' }, titles).of, 'Inner step');
-  assert.equal(lineOf({ path: 'steps/pick/branches/other/steps/inner/title', kind: 'changed' }, titles).of, 'Inner step');
-  assert.equal(lineOf({ path: 'parameters/batch/default', kind: 'changed' }, titles).of, 'Batch');
-  assert.deepEqual(lineOf({ path: 'steps', kind: 'order' }, titles).field, ['steps', 'order']);
+  const labels = new Map([['batch', 'Titles a night']]);
+  const at = (path: string) => placeOf(path, labels);
+  assert.deepEqual(at('steps/each/steps/inner/with/id-of'), { of: 'inner', field: ['id-of'] });
+  assert.equal(at('steps/pick/branches/other/steps/inner/title').of, 'inner');
+  assert.deepEqual(at('parameters/batch/default'), { of: 'Titles a night', field: ['default'] });
+  // An input whose name is a field's name too keeps the word before it.
+  for (const name of ['command', 'next', 'limit']) assert.deepEqual(at(`steps/a/with/${name}`).field, ['inputs', name]);
+  // Names that are data stand as they are.
+  assert.deepEqual(at('steps/a/takes/type/label').field, ['takes', 'type', 'label']);
+  assert.deepEqual(at('steps/a/answer/value/type').field, ['answer', 'value', 'type']);
+  assert.deepEqual(at('steps/a/cases/limit/next').field, ['cases', 'limit', 'next']);
+  assert.deepEqual(at('steps/a/branches/takes/first').field, ['branches', 'takes', 'first step']);
 });
 
-test('a command is new only where no step called it before', () => {
+test('the path stands only under lines that would read the same', () => {
+  const lines = changeLines(
+    [
+      { path: 'steps/a/show/x', kind: 'changed', old: 1, new: 2 },
+      { path: 'steps/a/where/x', kind: 'changed', old: 1, new: 2 },
+      { path: 'steps/a/limit', kind: 'changed', old: '1m', new: '2m' },
+      { path: 'steps', kind: 'order', old: ['a', 'b'], new: ['b', 'a'] },
+    ],
+    new Map(),
+  );
+  assert.deepEqual(
+    lines.map((l) => l.path),
+    ['steps/a/show/x', 'steps/a/where/x', null, null],
+  );
+  assert.deepEqual(lines[3].field, ['steps', 'order']);
+  assert.equal(lines[3].old, 'a\nb');
+});
+
+test('a command declared otherwise has a line for each thing that differs', () => {
+  const was = { service: 'example', changes: true, data: null, letsGo: false, method: 'POST', path: '/sweep', document: { q: 'a' } };
+  const is = { service: 'other', changes: false, data: ['title', 'log'], letsGo: true, method: 'PUT', path: '/delete', document: { q: 'b' } };
+  const lines = changeLines([{ path: 'example sweep', kind: 'command', old: was, new: is }], new Map());
+  assert.deepEqual(
+    lines.map((l) => [l.of, l.field[0], l.old, l.now]),
+    [
+      ['example sweep', 'service', 'example', 'other'],
+      ['example sweep', 'changes', 'yes', 'no'],
+      ['example sweep', 'lets go', 'no', 'yes'],
+      ['example sweep', 'data', '—', 'title facts\nstep log'],
+      ['example sweep', 'method', 'POST', 'PUT'],
+      ['example sweep', 'path', '/sweep', '/delete'],
+      ['example sweep', 'document', '{"q":"a"}', '{"q":"b"}'],
+    ],
+  );
+  const none = changeLines([{ path: 'x y', kind: 'command', old: { ...was, data: [] }, new: was }], new Map());
+  assert.deepEqual([none.length, none[0].old, none[0].now], [1, 'none', '—']);
+});
+
+test('two different values never read the same', () => {
+  assert.deepEqual(both(5, '5'), ['5', '"5"']);
+  assert.deepEqual(both(true, 'yes'), ['true', '"yes"']);
+  assert.deepEqual(both('matched ', 'matched'), ['"matched "', '"matched"']);
+  assert.deepEqual(both(['x, y'], ['x', 'y']), ['x, y', 'x\ny']);
+  assert.deepEqual(both(['x\ny'], ['x', 'y']), ['["x\\ny"]', '["x","y"]']);
+  assert.deepEqual(both([], 'none'), ['[]', '"none"']);
+  assert.deepEqual(both(undefined, '—'), ['—', '"—"']);
+  assert.equal(shown('a\u200bb \u202ec\u00a0d\u2028\te\nf'), 'a\\u200bb \\u202ec\\u00a0d\\u2028\\u0009e\nf');
+  assert.equal(shown('\u{e0001}'), '\\u{e0001}');
+  assert.equal(valueText(['\u202edeliaf']), '\\u202edeliaf');
+});
+
+test('what is new is what the approved version may not do', () => {
   const q = answer<Question>('changes-newer');
-  assert.deepEqual([...newOnes(q, 'command')], ['catalog retry all']);
-  assert.deepEqual([...newOnes({ ...q, against: null }, 'command')], []);
-  // Called by a step that did not change as well: not new.
-  const steps = [...(q.definition!.steps as object[]), { id: 'more', command: 'catalog retry all' }];
-  assert.deepEqual([...newOnes({ ...q, definition: { ...q.definition!, steps } }, 'command')], []);
+  assert.deepEqual([...newIn(q).commands], ['catalog retry all']);
+  assert.deepEqual([...newIn({ ...q, before: null }).commands], []);
+  const may = q.mayDo!;
+  const nothing = { ...may, commands: [], points: [], facts: [], automations: [], sends: [] };
+  const all = newIn({ mayDo: { ...may, points: ['p'], facts: ['f'], automations: ['a'], sends: ['log'] }, before: nothing });
+  assert.deepEqual([[...all.points], [...all.facts], [...all.automations], [...all.sends]], [['p'], ['f'], ['a'], ['log']]);
+});
+
+test('why one was left out, in words', () => {
+  const why = (code: string) => leftOutWhy({ code })[0].message;
+  assert.deepEqual(['checksum', 'path', 'unreadable'].map(why), ['checksum: different', 'path: not allowed', 'file: not readable']);
 });
 
 test('a script stands old beside new', () => {
@@ -116,13 +177,15 @@ test('a script stands old beside new', () => {
 });
 
 test('values are written whole', () => {
-  assert.equal(valueText(['a', 'b']), 'a, b');
+  assert.equal(valueText(['a', 'b']), 'a\nb');
   assert.equal(valueText([]), 'none');
   assert.equal(valueText(true), 'yes');
   assert.equal(valueText(0), '0');
   assert.equal(valueText(null), 'null');
   assert.equal(valueText(''), '""');
-  assert.equal(valueText([{ a: 1 }]), '[{"a":1}]');
+  assert.equal(valueText([{ a: 1 }]), '{"a":1}');
+  assert.equal(isLong('a\nb'), false);
+  assert.equal(isLong('1\n2\n3\n4\n5\n6\n7'), true);
 });
 
 test('refusals are said in the table’s words, the rest under details', () => {

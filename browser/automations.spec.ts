@@ -76,7 +76,7 @@ test('R.C38 where they are off there is no tile, and the address typed by hand s
 
 test('R.C38 the app loads the pages when one is opened, for an admin alone', async ({ page }) => {
   await page.goto('/?view=app&at=%2Fautomations%2Fown.sweep');
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.sweep');
+  await expect(fact(page, 'name')).toHaveText('own.sweep');
   await page.goto('/?view=app&at=%2Fautomations&me=viewer');
   await expect(h1(page)).toHaveText('apps');
 });
@@ -96,7 +96,7 @@ test('R.C38 the list: each with its title, full name, from, version and state, a
   await expect(h1(page)).toHaveAccessibleName('automations');
 
   await row(page, 'own.sweep').getByRole('link').click();
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.sweep');
+  await expect(fact(page, 'name')).toHaveText('own.sweep');
 });
 
 test('R.C38 the list: who paused each, and a newer version that waits', async ({ page }) => {
@@ -153,7 +153,7 @@ test('R.C38 the list: none, no answer, and nothing for 0.4 seconds while loading
 
 test('R.C38 an automation’s page: what it is, may do, its steps and its versions', async ({ page }) => {
   await open(page, 'zaentrum.set', 'automations=paused');
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('zaentrum.set');
+  await expect(fact(page, 'name')).toHaveText('zaentrum.set');
   await expect(state(page)).toHaveText(/on/);
   await expect(fact(page, 'from')).toHaveText('platform');
   await expect(fact(page, 'version')).toHaveText('1new 2');
@@ -226,7 +226,8 @@ test('R.C30 a newer version: each change with its old and its new value, and its
   await button(page, 'approve').click();
   const line = dialog(page).getByRole('table', { name: 'changes' }).locator('tbody tr');
   await expect(line).toHaveCount(1);
-  await expect(line).toContainText('steps/only/command');
+  await expect(line.locator('td').nth(0)).toHaveText(/only$/);
+  await expect(line).not.toContainText('steps/');
   await expect(line).toContainText('catalog failed');
   await expect(line).toContainText('catalog retry all');
   await expect(dialog(page).getByRole('table', { name: 'actions' }).locator('tbody tr')).toContainText('new');
@@ -238,6 +239,7 @@ test('R.C30 a command declared otherwise: the command with what it declared and 
   await button(page, 'approve').click();
   const line = dialog(page).getByRole('table', { name: 'changes' }).locator('tbody tr');
   await expect(line).toContainText('catalog retry all');
+  await expect(line.locator('td').nth(1)).toContainText('data');
   await expect(line.locator('td').nth(2)).not.toContainText('title facts');
   await expect(line.locator('td').nth(3)).toContainText('title facts');
 });
@@ -280,8 +282,12 @@ test('R.C30 a changed script stands old beside new, and a long value opens whole
   await expect(dialog(page).getByText(long, { exact: true })).toBeVisible();
 });
 
-test('R.C30 what changed meanwhile: the question as it is now, and no yes until it is opened again', async ({ page }) => {
+test('R.C30 what changed meanwhile: the question is read again, its tick empty, and takes a new yes', async ({ page }) => {
   let refuse = true;
+  // No file names a person's data: the file's question with it.
+  await changed(page, questions('zaentrum.set'), (body) => {
+    body.person = true;
+  });
   // The server's refusal, from its file, to the first yes alone.
   await page.route('**/api/portal/automations/zaentrum.set/approve', (route) => {
     if (!refuse) return route.fallback();
@@ -290,14 +296,16 @@ test('R.C30 what changed meanwhile: the question as it is now, and no yes until 
   });
   await open(page, 'zaentrum.set', 'automations=paused');
   await button(page, 'approve').click();
+  const tick = dialog(page).getByRole('checkbox', { name: 'data about a person: send' });
+  await tick.check();
   const again = page.waitForRequest((r) => r.url().includes('/changes?version=2'));
   await inDialog(page, 'approve').click();
   await again;
   await expect(dialog(page).locator('.nc-strip').filter({ hasText: 'question: outdated' })).toBeVisible();
   await expect(dialog(page).getByRole('table', { name: 'changes' }).locator('tbody tr')).toHaveCount(1);
+  await expect(tick).not.toBeChecked();
   await expect(inDialog(page, 'approve')).toBeDisabled();
-  await inDialog(page, 'cancel').click();
-  await button(page, 'approve').click();
+  await tick.check();
   await inDialog(page, 'approve').click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(state(page)).toHaveText(/on/);
@@ -367,9 +375,10 @@ test('R.C32 copy: a title and a name, a taken one said, then the copy’s page',
   await inDialog(page, 'copy').click();
   await expect(dialog(page).locator('.nc-strip')).toContainText('name: taken');
   await inDialog(page, 'copy').click();
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.set');
+  await expect(fact(page, 'name')).toHaveText('own.set');
   await expect(state(page)).toHaveText(/draft/);
   await expect(fact(page, 'copied from')).toContainText('zaentrum.set');
+  await expect(h1(page)).toBeFocused();
   expect(all.at(-1)).toEqual({ method: 'POST', path: 'zaentrum.set/copy', body: { title: 'my set', key: 'set' } });
 });
 
@@ -402,6 +411,7 @@ test('R.C33 remove: the full name typed, then the list without it', async ({ pag
   await inDialog(page, 'remove').click();
   await expect(h1(page)).toHaveAccessibleName('automations');
   await expect(row(page, 'own.sweep')).toHaveCount(0);
+  await expect(h1(page)).toBeFocused();
   expect(all).toEqual([{ method: 'DELETE', path: 'own.sweep', body: null }]);
 });
 
@@ -447,7 +457,7 @@ test('R.C38 by keyboard alone: into an automation, approve, its menu, its parame
   await open(page, '', 'automations=paused');
   await page.getByRole('link', { name: 'mine', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.mine');
+  await expect(fact(page, 'name')).toHaveText('own.mine');
   await expect(button(page, 'resume')).toBeVisible();
 
   await press('resume');
@@ -482,6 +492,217 @@ test('R.C38 by keyboard alone: into an automation, approve, its menu, its parame
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
   await expect(card(page, 'parameters').getByRole('button', { name: 'change' })).toBeFocused();
+});
+
+// ─── what the question holds ────────────────────────────────────────────────
+
+test('R.C30 a fault, a problem or a silent service: said, and no yes', async ({ page }) => {
+  const cases: [(body: any) => void, string][] = [
+    [(b) => (b.fault = { line: 3, code: 'tab' }), 'line 3: tab: not allowed'],
+    [(b) => (b.problems = [{ line: 4, path: 'x', code: 'missing' }]), 'line 4: value: missing'],
+    [(b) => (b.noAnswer = ['catalog']), 'service: catalog, no answer'],
+  ];
+  for (const [change, said] of cases) {
+    await page.unrouteAll({ behavior: 'wait' });
+    await changed(page, questions('zaentrum.set'), change);
+    await open(page, 'zaentrum.set', 'automations=paused');
+    await button(page, 'approve').click();
+    await expect(dialog(page).locator('.nc-strip')).toContainText(said);
+    await expect(inDialog(page, 'approve')).toBeDisabled();
+  }
+});
+
+test('R.C30 everything the approval holds for stands in the question, what is new marked', async ({ page }) => {
+  // No file has a point, a fact, an automation run, a script or a command of
+  // which more than its data changed: the file's question with each.
+  await changed(page, questions('zaentrum.set'), (body) => {
+    Object.assign(body.mayDo, { fills: true, points: ['catalog.before-encode'], facts: ['catalog.title.added'], automations: ['own.other'], sends: ['log'] });
+    body.mayDo.commands[0].letsGo = true;
+    body.values.batch = 9000;
+    const was = { service: 'example', changes: true, data: null, letsGo: false, method: 'POST', path: '/sweep' };
+    body.changes = [
+      { path: 'example sweep', kind: 'command', old: was, new: { ...was, service: 'other', letsGo: true, path: '/delete' } },
+      { path: 'steps/only/with/a', kind: 'changed', old: 5, new: '5' },
+      { path: 'steps/only/with/b', kind: 'changed', old: 'catalog', new: 'cata\u200blog' },
+      { path: 'steps/only/with/command', kind: 'changed', old: 'all  of', new: ['x', 'y'] },
+      { path: 'steps/only/code', kind: 'script', lines: [{ kind: 'went', text: 'old()' }, { kind: 'came', text: 'fresh() \u202e' }] },
+    ];
+  });
+  await open(page, 'zaentrum.set', 'automations=paused');
+  await button(page, 'approve').click();
+  const table = (name: string) => dialog(page).getByRole('table', { name, exact: true }).locator('tbody tr');
+  await expect(dialog(page).locator('dt')).toHaveText(['name', 'version', 'approved version', 'fills the library']);
+  await expect(dialog(page).locator('dd').last()).toHaveText('yes');
+  await expect(table('starts')).toHaveCount(1);
+  await expect(table('parameters').filter({ hasText: 'batch' }).locator('td').nth(1)).toContainText('9000');
+  await expect(table('actions').locator('td').nth(3)).toContainText('yes');
+  await expect(table('actions').locator('.nc-badge')).toHaveText('new');
+  await expect(table('sent to a model').locator('.nc-badge')).toHaveText('new');
+  for (const [heading, value] of [
+    ['decision points', 'catalog.before-encode'],
+    ['facts', 'catalog.title.added'],
+    ['automations run', 'own.other'],
+  ]) {
+    const part = dialog(page).locator('section.automations__part').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
+    await expect(part.getByRole('listitem')).toHaveText(`${value} new`);
+  }
+  const line = table('changes');
+  const cells = async (nth: number) => (await line.nth(nth).locator('.automations__v').allInnerTexts()).map((t) => t.trim());
+  await expect(line).toHaveCount(6);
+  expect(await cells(0)).toEqual(['example sweep', 'service', 'example', 'other']);
+  expect(await cells(1)).toEqual(['example sweep', 'lets go', 'no', 'yes']);
+  expect(await cells(2)).toEqual(['example sweep', 'path', '/sweep', '/delete']);
+  expect(await cells(3)).toEqual(['only', 'a', '5', '"5"']);
+  expect(await cells(4)).toEqual(['only', 'b', 'catalog', 'cata\\u200blog']);
+  // Its spaces as they are, a list's entries each on a line.
+  expect(await cells(5)).toEqual(['only', 'inputs\ncommand', 'all  of', 'x\ny']);
+  await expect(dialog(page).getByRole('heading', { name: 'script only' })).toBeVisible();
+  const [old, now] = [dialog(page).getByRole('list', { name: 'old' }), dialog(page).getByRole('list', { name: 'new' })];
+  await expect(old.locator('li[data-mark="went"]')).toContainText('gone');
+  await expect(now.locator('li[data-mark="came"]')).toContainText('new');
+  await expect(now.locator('li code')).toHaveText('fresh() \\u202e');
+  // The marks are seen, and said to the ear.
+  const paint = (l: typeof old) => l.locator('li').evaluate((li) => getComputedStyle(li).backgroundColor);
+  expect(await paint(old)).not.toBe(await paint(now));
+});
+
+test('R.C38 a refusal below a long question is scrolled to and takes the focus', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.route('**/api/portal/automations/zaentrum.set/approve', (r) => r.fulfill({ status: 503, json: { error: 'no-answer', values: { service: 'catalog' } } }));
+  await open(page, 'zaentrum.set', 'automations=loaded');
+  await button(page, 'approve').click();
+  await expect(dialog(page).getByRole('table', { name: 'changes' })).toBeVisible();
+  await dialog(page).locator('.automations__body').evaluate((el) => el.lastElementChild!.scrollIntoView());
+  await inDialog(page, 'approve').click();
+  await expect(dialog(page).locator('.nc-strip')).toBeInViewport();
+  await expect(dialog(page).locator('.automations__seen')).toBeFocused();
+});
+
+test('R.C38 what is being sent holds its question open, and ends', async ({ page }) => {
+  // Never answered.
+  await page.route('**/api/portal/automations/zaentrum.set/approve', () => new Promise(() => {}));
+  await page.clock.install();
+  await open(page, 'zaentrum.set', 'automations=paused');
+  await button(page, 'approve').click();
+  await inDialog(page, 'approve').click();
+  await expect(inDialog(page, 'cancel')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await dialog(page).getByRole('button', { name: /close/i }).click();
+  await page.mouse.click(5, 5);
+  await expect(dialog(page)).toHaveCount(1);
+  await page.clock.runFor(30_000);
+  await expect(dialog(page).locator('.nc-strip')).toContainText('approve: failed');
+  await inDialog(page, 'cancel').click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await page.route('**/api/portal/automations/zaentrum.set/withdraw', () => new Promise(() => {}));
+  await menu(page, 'withdraw approval');
+  await inDialog(page, 'withdraw approval').click();
+  await page.keyboard.press('Escape');
+  await expect(inDialog(page, 'cancel')).toBeDisabled();
+  await page.clock.runFor(30_000);
+  await expect(dialog(page).locator('.nc-strip')).toContainText('withdraw approval: failed');
+});
+
+test('R.C32 a copy that is answered after the page was left leads nowhere', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(
+    '**/api/portal/automations/zaentrum.set/copy',
+    outlasting(async (route: Route) => {
+      await held;
+      await route.fallback();
+    }),
+  );
+  await open(page, '', 'automations=paused');
+  await main(page).getByRole('link', { name: 'set', exact: true }).click();
+  await menu(page, 'copy');
+  await dialog(page).getByLabel('title').fill('mine two');
+  await dialog(page).getByLabel('name').fill('two');
+  await inDialog(page, 'copy').click();
+  await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
+  await expect(h1(page)).toHaveAccessibleName('automations');
+  const answered = page.waitForResponse((r) => r.url().endsWith('/copy'));
+  release();
+  await answered;
+  await expect(row(page, 'own.two')).toHaveCount(0);
+  await expect(h1(page)).toHaveAccessibleName('automations');
+});
+
+test('R.C38 the pages: a late read is not taken, and another user starts from empty ones', async ({ page }) => {
+  // The read that follows the refused pause is the one held back.
+  let hold = false;
+  let holding = false;
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let silent = false;
+  await page.route(
+    '**/api/portal/automations/zaentrum.set',
+    outlasting(async (route: Route) => {
+      if (silent) return;
+      if (!hold) return route.fallback();
+      hold = false;
+      holding = true;
+      // What was there when it was asked for, answered late.
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    }),
+  );
+  await page.route(
+    '**/api/portal/automations/zaentrum.set/pause',
+    (r) => {
+      hold = true;
+      return r.fulfill({ status: 409, json: { error: 'something-new' } });
+    },
+    { times: 1 },
+  );
+  await open(page, 'zaentrum.set', 'automations=paused');
+  await button(page, 'pause').click();
+  await expect(banner(page, 'pause: failed')).toBeVisible();
+  await expect.poll(() => holding).toBe(true);
+  await button(page, 'pause').click();
+  await expect(state(page)).toHaveText(/paused/);
+  const late = page.waitForResponse((r) => r.url().endsWith('/automations/zaentrum.set'));
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await expect(state(page)).toHaveText(/paused/);
+
+  silent = true;
+  await page.evaluate(() => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs('other'));
+  await expect(fact(page, 'name')).toHaveCount(0);
+});
+
+test('R.C38 the tile is taken away by a 404 alone', async ({ page }) => {
+  await page.goto('/?view=shell&at=%2Fspaces%2Fsettings&automations-on=1');
+  const tile = main(page).locator('[data-nc-tile]').filter({ has: page.getByText('automations', { exact: true }) });
+  await expect(tile).toBeVisible();
+  let status = 502;
+  await page.route('**/api/portal/automations', (r) => r.fulfill({ status, body: 'no' }));
+  const leaveAndReturn = async () => {
+    await tile.click();
+    await expect(h1(page)).toHaveAccessibleName('automations');
+    const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/portal/launchpad');
+    const again = page.waitForEvent('requestfinished', { predicate: (r) => new URL(r.url()).pathname === '/api/portal/automations' });
+    await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
+    await asked;
+    await again;
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  };
+  await leaveAndReturn();
+  await expect(tile).toBeVisible();
+  status = 404;
+  await leaveAndReturn();
+  await expect(tile).toHaveCount(0);
+});
+
+test('R.C27 a value that went back to its default says so', async ({ page }) => {
+  await changed(page, '**/api/portal/automations/zaentrum.set', (body) => {
+    body.backToDefault = ['batch'];
+  });
+  await open(page, 'zaentrum.set', 'automations=paused');
+  await expect(card(page, 'parameters').getByText('back to default')).toHaveCount(1);
 });
 
 // ─── no text runs over its box ───────────────────────────────────────────────

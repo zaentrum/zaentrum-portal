@@ -2,11 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Facts, Heading, Status, Toaster, toast } from '@nalet/design-system';
 import { useNavigate, useParams } from 'react-router-dom';
-import { usePortalApi } from '../lib/api';
 import {
   actionName,
   actionsOf,
-  dateText,
   faultText,
   fromText,
   parameterText,
@@ -20,10 +18,11 @@ import {
   type Said,
 } from '../lib/automations';
 import { words } from '../lib/automationsWords';
+import { dateText } from '../lib/date';
 import { Copy, CopyResume, NamedList, Refused, Remove, Withdraw, refused } from './Dialogs';
 import { ParametersDialog } from './Parameters';
 import { Question } from './Question';
-import { FullName, Loading, Paused, Rows, StateStatus, useLoad } from './parts';
+import { FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
 
 export function AutomationPage() {
   const { name = '' } = useParams();
@@ -34,7 +33,7 @@ export function AutomationPage() {
 type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' } | { of: 'resume'; asks: CopyAsks } | null;
 
 function Automation({ name }: { name: string }) {
-  const api = usePortalApi();
+  const send = useSend();
   const navigate = useNavigate();
   const path = `/automations/${encodeURIComponent(name)}`;
   const { data: doc, problem, reading, load, set } = useLoad<Doc>(path);
@@ -46,8 +45,16 @@ function Automation({ name }: { name: string }) {
   const [outdated, setOutdated] = useState(false);
   // What stays paused by the original after a copy's first resume.
   const [kept, setKept] = useState<Named[]>([]);
-  const pageRef = useRef<HTMLDivElement>(null);
+  const pageRef = useHeadingFocus(!!doc && !open);
   const landing = useRef(false);
+  // An answer that comes after the page was left leads nowhere.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   // The focus is not left on the page's body once a button that had it is gone.
   useEffect(() => {
@@ -77,7 +84,7 @@ function Automation({ name }: { name: string }) {
     setSaid(null);
     setOutdated(false);
     try {
-      changed(await api<Doc>(`${path}/${action}`, { method: 'POST' }));
+      changed(await send<Doc>(`${path}/${action}`, { method: 'POST' }));
     } catch (e) {
       const refusal = refusalOf(e);
       if (refusal?.code === 'copy-asks') ask({ of: 'resume', asks: refusal.values as unknown as CopyAsks });
@@ -127,7 +134,6 @@ function Automation({ name }: { name: string }) {
             <span className="automations__data">{doc.title}</span>
           </Heading>
           <StateStatus state={doc.state} />
-          <FullName name={doc.name} />
         </div>
         <div className="automations__actions">
           {can.approve && <Button variant="primary" onClick={() => ask({ of: 'approve' })}>{words.action.approve}</Button>}
@@ -234,12 +240,13 @@ function Automation({ name }: { name: string }) {
           doc={doc}
           onClose={close}
           onCopied={(copy) => {
+            if (!here.current) return;
             close();
-            navigate(`/automations/${encodeURIComponent(copy.name)}`);
+            navigate(`/automations/${encodeURIComponent(copy.name)}`, { state: { heading: true } });
           }}
         />
       )}
-      {open?.of === 'remove' && <Remove doc={doc} onClose={close} onRemoved={() => navigate('/automations')} />}
+      {open?.of === 'remove' && <Remove doc={doc} onClose={close} onRemoved={() => here.current && navigate('/automations', { state: { heading: true } })} />}
       {open?.of === 'parameters' && (
         <ParametersDialog
           doc={doc}
@@ -271,7 +278,7 @@ function Card({ name, heading, action, children }: { name: string; heading: stri
 
 const data = (v: ReactNode) => <span className="automations__data">{v}</span>;
 
-// What the automation is. Its full name stands under the title.
+// What the automation is.
 function About({ doc, list }: { doc: Doc; list: List | null }) {
   const starts = startsOf(doc.definition);
   const copied = doc.copiedFrom;
@@ -283,6 +290,7 @@ function About({ doc, list }: { doc: Doc; list: List | null }) {
     </span>
   );
   const items = [
+    { name: words.field.name, value: <FullName name={doc.name} /> },
     { name: words.field.from, value: data(fromText(doc)) },
     { name: words.field.version, value: version },
     ...(doc.release ? [{ name: words.field.release, value: data(doc.release) }] : []),
@@ -346,7 +354,7 @@ function MayDoCards({ doc }: { doc: Doc }) {
           rowKey={(c) => c.name}
           columns={[
             {
-              header: words.approve.actions,
+              header: words.approve.action,
               cell: (c) => (
                 <>
                   {data(actionName(c))} {!c.offered && <Status state="error">{words.problem['not-offered']}</Status>}

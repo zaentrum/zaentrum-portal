@@ -27,6 +27,29 @@
   overflow-wrap: anywhere;
 }
 
+/* a value of the question stands with its spaces as they are */
+.automations__exact,
+.automations__long pre {
+  white-space: pre-wrap;
+}
+/* for the ear alone */
+.automations__hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.automations__seen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2, 8px);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
 /* what was written by a person or an app is never re-cased */
 .automations__data {
   text-transform: none;
@@ -247,8 +270,11 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.automations__code li > span {
+.automations__code li > span[aria-hidden] {
   min-inline-size: 0.75rem;
+}
+.automations__code li {
+  position: relative;
 }
 .automations__code li[data-mark='went'] {
   background: color-mix(in srgb, var(--state-error) 16%, transparent);

@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Banner, Button, Checkbox, Facts, Field, Heading, Input, Modal } from '@nalet/design-system';
-import { usePortalApi } from '../lib/api';
 import { refusalOf, saidOf, type CopyAsks, type Doc, type Named, type Said } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { problemOf } from '../lib/mail';
-import { FullName, Titled } from './parts';
+import { FullName, Seen, Titled, useSend } from './parts';
 
 // refused is what an action that did not come through says.
 export function refused(action: string, e: unknown): Said {
@@ -18,9 +17,11 @@ export function refused(action: string, e: unknown): Said {
 export function Refused({ said }: { said: Said | null }) {
   if (!said) return null;
   return (
-    <Banner state="error" details={said.detail}>
-      {said.message}
-    </Banner>
+    <Seen of={said}>
+      <Banner state="error" details={said.detail}>
+        {said.message}
+      </Banner>
+    </Seen>
   );
 }
 
@@ -69,12 +70,13 @@ function Dialog({
       open
       width={520}
       className="automations__dialog"
-      onClose={onClose}
+      // What is being sent is waited for: nothing closes the question.
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       title={<span className="automations__data">{title}</span>}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {words.action.cancel}
           </Button>
           <Button type="submit" form={form} variant={danger ? 'danger' : 'primary'} loading={busy} disabled={off}>
@@ -101,7 +103,7 @@ interface Props {
 }
 
 export function Withdraw({ doc, onClose, onDoc, onRefused }: Props) {
-  const api = usePortalApi();
+  const send = useSend();
   return (
     <Dialog
       title={words.withdraw.title(doc.title)}
@@ -111,7 +113,7 @@ export function Withdraw({ doc, onClose, onDoc, onRefused }: Props) {
       onClose={onClose}
       onRefused={onRefused}
       onDo={async () => {
-        onDoc(await api<Doc>(`/automations/${encodeURIComponent(doc.name)}/withdraw`, { method: 'POST' }));
+        onDoc(await send<Doc>(`/automations/${encodeURIComponent(doc.name)}/withdraw`, { method: 'POST' }));
         onClose();
       }}
     >
@@ -126,7 +128,7 @@ export function Withdraw({ doc, onClose, onDoc, onRefused }: Props) {
 }
 
 export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void; onCopied: (copy: Doc) => void }) {
-  const api = usePortalApi();
+  const send = useSend();
   const [title, setTitle] = useState('');
   const [key, setKey] = useState('');
   return (
@@ -138,7 +140,7 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
       onClose={onClose}
       onDo={async () => {
         const body = JSON.stringify({ title: title.trim(), key: key.trim() });
-        onCopied(await api<Doc>(`/automations/${encodeURIComponent(doc.name)}/copy`, { method: 'POST', body }));
+        onCopied(await send<Doc>(`/automations/${encodeURIComponent(doc.name)}/copy`, { method: 'POST', body }));
       }}
     >
       <Field label={words.copy.name}>
@@ -154,7 +156,7 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
 // The question of a copy's first resume: the copy, the original it would run
 // beside, and what stays off where the original is paused with it.
 export function CopyResume({ doc, asks, onClose, onDoc, onRefused }: Props & { asks: CopyAsks }) {
-  const api = usePortalApi();
+  const send = useSend();
   const [pause, setPause] = useState(true);
   return (
     <Dialog
@@ -165,7 +167,7 @@ export function CopyResume({ doc, asks, onClose, onDoc, onRefused }: Props & { a
       onRefused={onRefused}
       onDo={async () => {
         const body = JSON.stringify({ pauseOriginal: pause });
-        onDoc(await api<Doc>(`/automations/${encodeURIComponent(doc.name)}/resume`, { method: 'POST', body }));
+        onDoc(await send<Doc>(`/automations/${encodeURIComponent(doc.name)}/resume`, { method: 'POST', body }));
         onClose();
       }}
     >
@@ -210,7 +212,7 @@ export function NamedList({ heading, of }: { heading: string; of: Named[] }) {
 }
 
 export function Remove({ doc, onClose, onRemoved }: { doc: Doc; onClose: () => void; onRemoved: () => void }) {
-  const api = usePortalApi();
+  const send = useSend();
   const [typed, setTyped] = useState('');
   return (
     <Dialog
@@ -221,7 +223,7 @@ export function Remove({ doc, onClose, onRemoved }: { doc: Doc; onClose: () => v
       off={typed.trim() !== doc.name}
       onClose={onClose}
       onDo={async () => {
-        await api(`/automations/${encodeURIComponent(doc.name)}`, { method: 'DELETE' });
+        await send(`/automations/${encodeURIComponent(doc.name)}`, { method: 'DELETE' });
         onRemoved();
       }}
     >

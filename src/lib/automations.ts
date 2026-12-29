@@ -99,8 +99,13 @@ export interface Doc extends Row {
 export interface KeptCommand {
   service: string;
   changes: boolean;
-  data: string[];
+  // data is null where the command says nothing of it.
+  data: string[] | null;
   letsGo: boolean;
+  // Of an addon's command alone.
+  method?: string;
+  path?: string;
+  document?: unknown;
 }
 export interface Change {
   path: string;
@@ -117,6 +122,10 @@ export interface Question {
   definition: Definition | null;
   fault: Fault | null;
   mayDo: MayDo | null;
+  // before is what the approved version may do; null where nothing was
+  // approved. values holds each parameter's value once this one is.
+  before: MayDo | null;
+  values: Record<string, unknown>;
   hash: string;
   declared: string;
   person: boolean;
@@ -222,122 +231,173 @@ export function saidOf(action: string, r: Refusal): Said {
 
 // ─── values ──────────────────────────────────────────────────────────────────
 
-// valueText is a value of a definition as the question writes it: nothing is
-// left out of it.
-export function valueText(v: unknown): string {
+// What can't be seen, or turns the direction of what follows: control and
+// format characters, line and paragraph separators, and every space but the
+// plain one. The line break is left.
+const UNSEEN = /(?![ \n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}]/gu;
+
+// shown is a text with each such sign written as its code, so that two texts
+// that differ don't look alike.
+export function shown(text: string): string {
+  return text.replace(UNSEEN, (c) => {
+    const n = c.codePointAt(0)!;
+    return n > 0xffff ? `\\u{${n.toString(16)}}` : `\\u${n.toString(16).padStart(4, '0')}`;
+  });
+}
+
+function plain(v: unknown): string {
   if (typeof v === 'string') return v === '' ? '""' : v;
   if (typeof v === 'boolean') return v ? words.approve.yes : words.approve.no;
   if (v === null || v === undefined) return 'null';
-  if (Array.isArray(v)) {
-    if (v.length === 0) return words.approve.none;
-    return v.every((x) => typeof x !== 'object') ? v.map(valueText).join(', ') : JSON.stringify(v);
-  }
+  // A list's entries stand each on a line of its own.
+  if (Array.isArray(v)) return v.length === 0 ? words.approve.none : v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : plain(x))).join('\n');
   if (typeof v === 'object') return Object.keys(v).length === 0 ? words.approve.none : JSON.stringify(v);
   return String(v);
 }
 
+// valueText is a value of a definition as the question writes it: nothing is
+// left out of it.
+export const valueText = (v: unknown): string => shown(plain(v));
+
+// both are the old and the new of a change as they are written. Where the two
+// would read the same, as 5 and "5", they stand in JSON.
+export function both(old: unknown, now: unknown, text: (v: unknown) => string = valueText): [string, string] {
+  const write = (v: unknown, as: (v: unknown) => string) => (v === undefined ? '—' : as(v));
+  const [a, b] = [write(old, text), write(now, text)];
+  if (a.trim() !== b.trim()) return [a, b];
+  const json = (v: unknown) => shown(JSON.stringify(v));
+  return [write(old, json), write(now, json)];
+}
+
 // Past this a value is cut, with a way to see it whole.
 export const LONG = 80;
-export const isLong = (text: string) => text.length > LONG || text.includes('\n');
+const LINES = 6;
+export const isLong = (text: string) => text.length > LONG || text.split('\n').length > LINES;
 export const cut = (text: string) => `${text.split('\n', 1)[0].slice(0, LONG)}…`;
 
 // ─── what changed ────────────────────────────────────────────────────────────
 
 const unseg = (s: string) => s.replaceAll('~1', '/').replaceAll('~0', '~');
 
-// titlesOf are the titles of a definition's starts and steps by their ids, and
-// of its parameters by their names.
-export function titlesOf(d: Definition | null): { ids: Map<string, string>; parameters: Map<string, string> } {
-  const ids = new Map<string, string>();
-  const parameters = new Map<string, string>();
-  const walk = (v: unknown) => {
-    for (const e of entries(v)) {
-      if (str(own(e, 'title'))) ids.set(str(own(e, 'id')), str(own(e, 'title')));
-      walk(own(e, 'steps'));
-      for (const b of entries(own(e, 'branches'))) walk(own(b, 'steps'));
-    }
-  };
-  if (d) {
-    walk(own(d, 'starts'));
-    walk(own(d, 'steps'));
-    for (const p of entries(own(d, 'parameters'))) parameters.set(str(own(p, 'name')), str(own(p, 'label')));
-  }
-  return { ids, parameters };
+// labelsOf are the labels of a definition's parameters by their names.
+export function labelsOf(d: Definition | null): Map<string, string> {
+  return new Map(entries(own(d, 'parameters')).map((p) => [str(own(p, 'name')), str(own(p, 'label'))]));
 }
 
 // stepsOf counts a definition's steps, those in frames too.
 export const stepsOf = (d: Definition): number => stepIDs(d).length - entries(own(d, 'starts')).length;
 
 export interface Line {
-  // of: the step's or the start's title, else its id, or the parameter's
-  // label; none for a field of the flow itself.
+  key: string;
+  // of: the step's or the start's id, the parameter's label, or the command's
+  // name; none for a field of the flow itself. No title: a title is no part of
+  // the approval.
   of: string;
   // field: the field's words, or the name data gives it (an input, a case).
   field: string[];
-  path: string;
-  change: Change;
+  old: string;
+  now: string;
+  // path stands under a line whose two words another line has too.
+  path: string | null;
 }
 
-// The maps whose names are data.
-const NAMED = new Set(['with', 'show', 'where', 'titles', 'labels']);
+// What holds names that data gave: what stands under one is that name.
+const NAMED = new Set(['with', 'show', 'where', 'titles', 'labels', 'takes', 'answer']);
+const WRAPPED = new Set([...NAMED, 'cases', 'branches']);
 
-// lineOf is one line of what changed: the entry the path is in, the field's
-// word and the path itself. Nothing is dropped and nothing summed up.
-export function lineOf(change: Change, titles: ReturnType<typeof titlesOf>): Line {
-  if (change.kind === 'command') return { of: change.path, field: [words.approve.command], path: change.path, change };
-  const parts = change.path.split('/').map(unseg);
+const fieldWord = (name: string) => (Object.hasOwn(words.fieldOf, name) ? words.fieldOf[name] : Object.hasOwn(words.exit, name) ? words.exit[name] : null);
+
+// placeOf is the entry a path is in and the field's words.
+export function placeOf(path: string, labels: Map<string, string>): { of: string; field: string[] } {
+  const parts = path.split('/').map(unseg);
   let of = '';
   let i = 0;
   // Through the frames to the innermost step.
   while (i + 1 < parts.length && (parts[i] === 'steps' || parts[i] === 'starts')) {
-    of = titles.ids.get(parts[i + 1]) ?? parts[i + 1];
+    of = parts[i + 1];
     i += 2;
     if (parts[i] === 'branches' && parts[i + 2] === 'steps') i += 2;
   }
   if (i === 0 && parts[0] === 'parameters' && parts.length > 1) {
-    of = titles.parameters.get(parts[1]) ?? parts[1];
+    of = labels.get(parts[1]) ?? parts[1];
     i = 2;
   }
   const rest = parts.slice(i);
   const field: string[] = [];
+  let data = false;
   for (let j = 0; j < rest.length; j++) {
     const name = rest[j];
-    const before = rest[j - 1];
-    // A name data gave: an input, what is shown, a case's or a branch's name.
-    if (before !== undefined && (NAMED.has(before) || before === 'cases' || before === 'branches')) field.push(name);
-    else field.push(words.fieldOf[name] ?? words.exit[name] ?? name);
+    // A name data gave is never translated, and nothing under it is taken for
+    // a holder of names.
+    field.push(data ? name : (fieldWord(name) ?? name));
+    data = !data && WRAPPED.has(name);
   }
-  // The name of an input says more than the word “inputs” before it.
-  if (rest.length > 1 && NAMED.has(rest[rest.length - 2])) field.splice(field.length - 2, 1);
-  if (change.kind === 'order') field.push(words.approve.order);
-  return { of, field, path: change.path, change };
+  // The name of an input says more than the word “inputs” before it, unless it
+  // is the name of a field too: then it would be taken for that field.
+  const n = rest.length;
+  if (n > 1 && NAMED.has(rest[n - 2]) && !(n > 2 && WRAPPED.has(rest[n - 3])) && fieldWord(rest[n - 1]) === null) field.splice(n - 2, 1);
+  return { of, field };
 }
 
-// newCommands are the commands a version calls that the one before did not: each
-// use of it in the definition is a line of the change, and none of its old
-// values names it.
-export function newOnes(q: Question, field: 'command' | 'point'): Set<string> {
-  const out = new Set<string>();
-  if (q.against === null || !q.definition) return out;
-  const old = new Set<unknown>();
-  const came = new Map<string, number>();
-  for (const c of q.changes) {
-    if (c.path.split('/').at(-1) !== field) continue;
-    for (const v of [c.old].flat()) old.add(v);
-    if (typeof c.new === 'string') came.set(c.new, (came.get(c.new) ?? 0) + 1);
-  }
-  const uses = new Map<string, number>();
-  const walk = (v: unknown) => {
-    for (const e of entries(v)) {
-      const name = str(own(e, field));
-      if (name) uses.set(name, (uses.get(name) ?? 0) + 1);
-      walk(own(e, 'steps'));
-      for (const b of entries(own(e, 'branches'))) walk(own(b, 'steps'));
+const yesNo = (v: unknown) => (v ? words.approve.yes : words.approve.no);
+const kindsText = (v: unknown) => {
+  if (!Array.isArray(v)) return '—';
+  return v.length === 0 ? words.approve.none : v.map((k) => words.kind[String(k)] ?? shown(String(k))).join('\n');
+};
+
+// What an approval keeps of a command, each with its word.
+const KEPT: [keyof KeptCommand, () => string, (v: unknown) => string][] = [
+  ['service', () => words.approve.service, valueText],
+  ['changes', () => words.approve.changes, yesNo],
+  ['letsGo', () => words.approve.letsGo, yesNo],
+  ['data', () => words.approve.data, kindsText],
+  ['method', () => words.approve.method, valueText],
+  ['path', () => words.approve.path, valueText],
+  ['document', () => words.approve.document, valueText],
+];
+
+// changeLines are the lines of what changed, in the order they came; a script
+// is shown by itself. A command declared otherwise has a line for each thing of
+// it that differs. Nothing is dropped and nothing summed up.
+export function changeLines(changes: Change[], labels: Map<string, string>): Line[] {
+  const lines: (Line & { at: string | null })[] = [];
+  for (const change of changes) {
+    if (change.kind === 'script') continue;
+    if (change.kind === 'command') {
+      const old = change.old as KeptCommand;
+      const now = change.new as KeptCommand;
+      for (const [thing, word, text] of KEPT) {
+        if (JSON.stringify(old[thing]) === JSON.stringify(now[thing])) continue;
+        const [a, b] = both(old[thing], now[thing], text);
+        lines.push({ key: `command ${change.path} ${thing}`, of: change.path, field: [word()], old: a, now: b, path: null, at: null });
+      }
+      continue;
     }
+    const { of, field } = placeOf(change.path, labels);
+    if (change.kind === 'order') field.push(words.approve.order);
+    const [a, b] = both(change.old, change.new);
+    lines.push({ key: `${change.kind} ${change.path}`, of, field, old: a, now: b, path: null, at: change.path });
+  }
+  const read = (l: Line) => JSON.stringify([l.of, l.field]);
+  const seen = new Map<string, number>();
+  for (const l of lines) seen.set(read(l), (seen.get(read(l)) ?? 0) + 1);
+  return lines.map(({ at, ...l }) => ({ ...l, path: seen.get(read(l))! > 1 ? at : null }));
+}
+
+// newIn is what the version may do that the approved one may not. Where nothing
+// was approved there is nothing to be new against.
+export function newIn(q: Pick<Question, 'mayDo' | 'before'>) {
+  const came = (of: (m: MayDo) => string[]) => {
+    const had = q.before && new Set(of(q.before));
+    return new Set(had && q.mayDo ? of(q.mayDo).filter((x) => !had.has(x)) : []);
   };
-  walk(own(q.definition, field === 'point' ? 'starts' : 'steps'));
-  for (const [name, n] of came) if (!old.has(name) && uses.get(name) === n) out.add(name);
-  return out;
+  return {
+    commands: came((m) => m.commands.map((c) => c.name)),
+    points: came((m) => m.points),
+    facts: came((m) => m.facts),
+    automations: came((m) => m.automations),
+    sends: came((m) => m.sends),
+  };
 }
 
 // scripts are the changed lines of each script, side by side: the old ones and
@@ -439,14 +499,6 @@ export function typedValue(p: Parameter, typed: string): unknown {
   return typed;
 }
 
-// “22 December 2026, 14:05”, in the browser's time zone.
-export function dateText(at: string): string {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return at;
-  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-  return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
-
 // Why a code can't be read: its line and the fault.
 export function faultText(f: Fault): string {
   return `${words.reasonLine(f.line)}: ${words.fault[f.code] ?? f.code}`;
@@ -459,5 +511,5 @@ export function leftOutWhy(why: LeftOut['why']): Said[] {
   if (why.code === 'problems') {
     return (why.problems ?? []).map((p) => ({ message: words.problem[p.code] ?? p.code, detail: words.reasonLine(p.line) }));
   }
-  return [{ message: words.fault[why.code] ?? why.code }];
+  return [{ message: words.leftOut[why.code] ?? words.fault[why.code] ?? why.code }];
 }
