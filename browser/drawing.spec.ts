@@ -374,11 +374,12 @@ test('R.C46 a step asked for is forgotten once something else is done', async ({
   await page.keyboard.type('ite');
   await palette(page).hover();
   await page.mouse.wheel(0, 200);
-  // Out, so that the drag takes the ground and no card: a card moved is a
-  // change to the flow.
   await canvas(page).getByRole('button', { name: 'zoom out' }).click();
-  const at = await beneath(page);
-  await drag(page, at, { x: at.x + 60, y: at.y - 30 });
+  // By its ground, in the corner where no card stands: a card moved is a change
+  // to the flow.
+  const box = (await canvas(page).boundingBox())!;
+  const at = { x: box.x + 30, y: box.y + 30 };
+  await drag(page, at, { x: at.x + 60, y: at.y + 30 });
   await canvas(page).getByRole('button', { name: 'all in view' }).click();
   expect(await added()).toContain('failed: items');
 
