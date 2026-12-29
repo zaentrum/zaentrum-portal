@@ -30,8 +30,8 @@ import (
 // what is sent can be written down before it is: prepareCall holds the values
 // to the declaration, reads the plan and answers the exact request, and
 // sendCall signs a pass for that request and sends it. What comes back is one
-// of the callEnds, told apart by its type. The runner is the one caller; with
-// none built, nothing calls a command yet.
+// of the callEnds, told apart by its type. The runner is the one caller
+// (automationruns.go).
 
 // automationRun is what a call is made for.
 type automationRun struct {

@@ -78,7 +78,7 @@ type runnerServices struct{ a *API }
 var _ runner.Services = runnerServices{}
 
 func runOfCall(c runner.Calling) automationRun {
-	return automationRun{Automation: c.Automation, Version: c.Version, Run: c.Run, Step: c.Step, Call: c.Call, Hold: c.Hold}
+	return automationRun{Automation: c.Automation, Version: c.Version, Approval: c.Approval, Run: c.Run, Step: c.Step, Call: c.Call, Hold: c.Hold}
 }
 
 // may is portal-api's check, and the runner's own beside it: the run is still

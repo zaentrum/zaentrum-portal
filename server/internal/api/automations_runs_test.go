@@ -143,7 +143,7 @@ steps:
 		case strings.Contains(c.body, "mutation Queue"):
 			body = `{"data":{"done":{"message":"m"}}}`
 		case strings.Contains(c.body, "mutation Again"):
-			body = `{"data":{"done":{"job":"j7"}}}`
+			body = `{"data":{"done":{"job":"j7","token":"hidden"}}}`
 		case strings.Contains(c.body, "query Job"):
 			body = `{"data":{"done":{"id":"j7","state":"DONE","token":"hidden"}}}`
 		}
@@ -194,6 +194,8 @@ steps:
 		}
 	}
 	if !strings.Contains(texts["call plan 1"], "12345678901234567") || !strings.Contains(texts["call request 1"], `"key":"`+id+`/queue:1/1"`) ||
+		// How the answer is read stands with the request, and it was read so.
+		!strings.Contains(texts["call request 2"], `"graphql":true,"result":"done","secrets":["token"]`) || texts["answer answer 2"] != `{"job":"j7"}` ||
 		texts["followed answer 1"] != `{"id":"j7","state":"DONE"}` {
 		t.Errorf("%v", texts)
 	}
@@ -223,7 +225,7 @@ func TestHowACallEndsForTheRunner(t *testing.T) {
 		}
 	}
 	for code, want := range map[string]runner.Came{"value-missing": runner.Never, "not-declared": runner.Never, "answer-too-large": runner.TooLarge,
-		"selection-changed": runner.Refused, "not-now": runner.Refused} {
+		"selection-changed": runner.Refused, "not-now": runner.Refused, "refused": runner.Refused} {
 		end := callRefused{Code: code, Said: "its sentence"}
 		if got := outcomeOf(automationRun{}, end, true); got.Kind != want || got.Details != end.Said && want != runner.TooLarge {
 			t.Errorf("%s before it is sent: %+v", code, got)
@@ -250,7 +252,11 @@ func TestTheWaitOfACommand(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	c.Hold = hold.Hold
+	row, _, _, err := e.st.AutomationRun(context.Background(), c.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Hold, c.Approval = hold.Hold, row.Approval
 	s, ctx := runnerServices{e.api}, context.Background()
 
 	for _, x := range []struct {
@@ -263,6 +269,8 @@ func TestTheWaitOfACommand(t *testing.T) {
 		{jobWait["until"], jobWait["failed"], `{"id":"j7","state":"FAILED"}`, runner.Refused, false},
 		// Another's end is not this one's, and its failure neither.
 		{jobWait["until"], jobWait["failed"], `{"id":"j6","state":"FAILED"}`, runner.Answered, true},
+		// A read that says nothing yet ends nothing.
+		{jobWait["until"], jobWait["failed"], `null`, runner.Answered, true},
 		{jobWait["until"], jsonMap{"with": "id"}, `{"id":"j7","state":"FAILED"}`, runner.Answered, false},
 		{jsonMap{"path": "left", "is": 0}, nil, `{"left":3}`, runner.Answered, true},
 		{jsonMap{"path": "left", "is": 0}, nil, `{"left":0}`, runner.Answered, false},
@@ -323,8 +331,27 @@ func TestTheWaitOfACommand(t *testing.T) {
 	if o := s.Send(ctx, c, p.Request); o.Kind != runner.Held {
 		t.Errorf("a call under an older hold: %+v", o)
 	}
+	c.Hold++
+	// Nor under another approval than the one the run began with.
+	c.Approval++
+	if o := s.Send(ctx, c, p.Request); o.Kind != runner.Held {
+		t.Errorf("a call under another approval: %+v", o)
+	}
+	c.Approval--
+	// The addons can't be listed: nothing is sent, and it is asked again.
+	reg := e.unlisted()
+	reg.addons.Store(true)
+	if _, o, ok := s.Prepare(ctx, c, `{"id":"x"}`); ok || o.Kind != runner.Silent {
+		t.Errorf("a plan while the addons are unlisted: %+v", o)
+	}
+	if o := s.Send(ctx, c, p.Request); o.Kind != runner.Silent {
+		t.Errorf("a call while the addons are unlisted: %+v", o)
+	}
+	if o, more := s.Look(ctx, c, `{"id":"x"}`, `{}`); o.Kind != runner.Silent || more {
+		t.Errorf("a read while the addons are unlisted: %+v", o)
+	}
 	if n := len(e.calls()); n != before {
-		t.Errorf("%d calls under an older hold", n-before)
+		t.Errorf("%d calls that may not be", n-before)
 	}
 }
 
