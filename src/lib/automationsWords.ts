@@ -272,6 +272,8 @@ export const words = {
   } as Record<string, string>,
   problem: {
     missing: 'value: missing',
+    // A choice without a case: the check's code is the one of its value.
+    'no-case': 'case: missing',
     form: 'value: not allowed',
     'hidden-sign': 'sign: hidden',
     fixed: 'value: not fixed',
@@ -444,3 +446,10 @@ export const words = {
   // restoring”, with R.C38.
   restored: { paused: 'automations paused', resume: 'resume automations' },
 };
+
+// A problem in the table's words, by its code and where it stands; a code the
+// table has none for as it is. A choice without a case has a word of its own.
+export function problemWord(code: string, path = ''): string {
+  const key = code === 'missing' && /(^|\/)steps\/[^/]+\/cases$/.test(path) ? 'no-case' : code;
+  return Object.hasOwn(words.problem, key) ? words.problem[key] : code;
+}

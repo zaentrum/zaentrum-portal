@@ -2,7 +2,7 @@
 // each step with its number, what it calls and where its exits lead. Pure, so
 // npm test runs it under node.
 import { durationOf, labelsOf, placeOf, scheduleText } from './automations.ts';
-import { words } from './automationsWords.ts';
+import { problemWord, words } from './automationsWords.ts';
 import { isHint, stepOf } from './flow/check.ts';
 import { exitsOf, isFrame, type Exit } from './flow/drawing.ts';
 import { entries, isText, own, str, type Definition, type M } from './flow/form.ts';
@@ -171,7 +171,7 @@ export function marksOf(d: Definition, problems: { path: string; code: string }[
       of: inEntry ? (titles.get(place.of) ?? place.of) : place.of,
       id: entryOf(p.path),
       field: place.field.join(' '),
-      word: Object.hasOwn(words.problem, p.code) ? words.problem[p.code] : p.code,
+      word: problemWord(p.code, p.path),
       hint: isHint(p.code),
     };
   });

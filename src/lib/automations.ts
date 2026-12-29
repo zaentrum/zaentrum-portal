@@ -1,7 +1,7 @@
 // The automations' pages (R.C38): what portal-api answers, and how the pages
 // read it. Pure, so npm test runs it under node.
 import type { LastRun } from './automationRuns.ts';
-import { words } from './automationsWords.ts';
+import { problemWord, words } from './automationsWords.ts';
 import { entries, own, str, stepIDs, type Definition, type M } from './flow/form.ts';
 
 // ─── what portal-api answers (server/internal/api/automations*.go) ───────────
@@ -293,8 +293,10 @@ export function saidOf(action: string, r: Refusal): Said {
       return say(words.start['no-hand']);
     case 'fault':
       return say(words.fault[String(v.code)]);
-    case 'problems':
-      return say(words.problem[(v.problems as Found[] | undefined)?.[0]?.code ?? '']);
+    case 'problems': {
+      const first = (v.problems as Found[] | undefined)?.[0];
+      return say(first && problemWord(first.code, first.path));
+    }
     case 'no-answer':
       return say(words.service(String(v.service)));
     case 'too-large':
@@ -601,7 +603,7 @@ export function faultText(f: Fault): string {
 export function leftOutWhy(why: LeftOut['why']): Said[] {
   if (why.code === 'fault') return [{ message: words.fault[why.fault ?? ''] ?? why.fault ?? why.code, detail: words.reasonLine(why.line ?? 0) }];
   if (why.code === 'problems') {
-    return (why.problems ?? []).map((p) => ({ message: words.problem[p.code] ?? p.code, detail: words.reasonLine(p.line) }));
+    return (why.problems ?? []).map((p) => ({ message: problemWord(p.code, p.path), detail: words.reasonLine(p.line) }));
   }
   return [{ message: words.leftOut[why.code] ?? words.fault[why.code] ?? why.code }];
 }

@@ -659,7 +659,11 @@ button.flow__title:focus-visible {
 .flow-form__entry > button {
   align-self: flex-end;
 }
+/* in the letters of a field's own message, wherever in a form it stands */
 .flow-form__problem {
+  font-family: var(--ff-ui);
+  font-size: 0.75rem;
+  line-height: 1.4;
   color: var(--state-error);
 }
 .flow-form__said,

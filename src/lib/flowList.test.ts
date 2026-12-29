@@ -161,6 +161,17 @@ test('problems stand at their step by its title and the field’s word', () => {
   );
 });
 
+test('a choice without a case is missing by its own word, any other missing thing by the value’s', () => {
+  const d = definition(FLOW);
+  const word = (path: string) => marksOf(d, [{ path, code: 'missing' }])[0].word;
+  assert.equal(word('steps/first/cases'), 'case: missing');
+  assert.equal(word('steps/each-one/steps/inner/cases'), 'case: missing');
+  assert.equal(word('steps/first/value'), 'value: missing');
+  assert.equal(word('steps/first/cases/one/is'), 'value: missing');
+  assert.equal(word('steps/first/show/cases'), 'value: missing');
+  assert.equal(word('parameters/cases'), 'value: missing');
+});
+
 test('a step with a remark is marked, in a frame too', () => {
   assert.deepEqual([...remarksOf(definition(FLOW))], ['inner']);
 });

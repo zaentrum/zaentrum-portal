@@ -25,7 +25,7 @@ import {
   type Question as Asked,
   type Said,
 } from '../lib/automations';
-import { words } from '../lib/automationsWords';
+import { problemWord, words } from '../lib/automationsWords';
 import type { DraftDoc } from '../lib/draft';
 import { entries, own, str } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
@@ -321,7 +321,7 @@ function Asks({ asked, note, compare }: { asked: Asked; note?: React.ReactNode; 
   const changes = changeLines(asked.changes, labels);
   const found = [
     ...(asked.fault ? [`${words.reasonLine(asked.fault.line)}: ${words.fault[asked.fault.code] ?? asked.fault.code}`] : []),
-    ...asked.problems.map((p) => `${words.reasonLine(p.line)}: ${words.problem[p.code] ?? p.code}`),
+    ...asked.problems.map((p) => `${words.reasonLine(p.line)}: ${problemWord(p.code, p.path)}`),
     ...asked.noAnswer.map((s) => words.service(s)),
   ];
   const typed = (p: unknown, v: unknown) => shown(parameterText({ type: own(p as never, 'type') as 'text' }, v));

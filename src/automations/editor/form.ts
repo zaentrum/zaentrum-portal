@@ -4,7 +4,7 @@ import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
 import { fieldAt, valuesFor, type Given } from '../../lib/from';
 import { pathOf } from '../../lib/forms';
 import type { Palette } from '../../lib/palette';
-import { words } from '../../lib/automationsWords';
+import { problemWord, words } from '../../lib/automationsWords';
 
 // A change of the definition. group names the field it is typed in, and what is
 // typed there goes on as one step back; without it the change is a press, and a
@@ -68,7 +68,7 @@ export interface Form extends Editor {
 // The word of the first problem at a path.
 export const wordAt = (problems: { path: string; code: string }[], path: string): string | undefined => {
   const found = problems.find((p) => p.path === path);
-  return found && (Object.hasOwn(words.problem, found.code) ? words.problem[found.code] : found.code);
+  return found && problemWord(found.code, path);
 };
 
 export function formOf(editor: Editor, id: string, entry: M, start: boolean): Form {
