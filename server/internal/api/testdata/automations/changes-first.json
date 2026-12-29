@@ -44,6 +44,8 @@
       "sends": [],
       "fills": false
     },
+    "before": null,
+    "values": {},
     "hash": "8efc77a62d2f8cc210f3f1ff202fb49497118a7262d138ac0c5091dee15e84c4",
     "declared": "0520c93f289466265cbb1edb02c5b43bf9ad5f1f46065c3dab44cf8532f87617",
     "person": false,

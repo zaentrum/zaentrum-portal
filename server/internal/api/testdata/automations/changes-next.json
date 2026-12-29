@@ -44,6 +44,24 @@
       "sends": [],
       "fills": false
     },
+    "before": {
+      "commands": [
+        {
+          "name": "catalog retry all",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "values": {},
     "hash": "eea704b6d11612b700c6e66f0b861e44f4234e4e8d8e2fc37b1b15d70cb90644",
     "declared": "10ddad40d6fe164dc4cd3cc68777bb4b7131c8f507b06033b5ead5cfab369b38",
     "person": false,

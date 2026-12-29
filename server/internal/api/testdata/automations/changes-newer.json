@@ -95,6 +95,32 @@
       "sends": [],
       "fills": false
     },
+    "before": {
+      "commands": [
+        {
+          "name": "catalog failed",
+          "service": "catalog",
+          "offered": true,
+          "changes": false,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "values": {
+      "all": false,
+      "at": "03:00",
+      "batch": 50,
+      "full": 90,
+      "longest": "12h",
+      "which": "a",
+      "word": "night"
+    },
     "hash": "767dd2c4779b0bff8400a9989b3db940b7ce8de5a22d2f1b6e8e244d5a704094",
     "declared": "0520c93f289466265cbb1edb02c5b43bf9ad5f1f46065c3dab44cf8532f87617",
     "person": false,

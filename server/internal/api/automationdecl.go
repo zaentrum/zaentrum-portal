@@ -334,6 +334,20 @@ func declaredJSON(named map[string]keptCommand) (string, string) {
 	return string(b), hex.EncodeToString(sum[:])
 }
 
+// keptInstallation is the installation as an approval kept it of its commands.
+// Where that can't be read it holds none.
+func keptInstallation(declared string) *flow.Installation {
+	var kept map[string]keptCommand
+	if json.Unmarshal([]byte(declared), &kept) != nil {
+		kept = nil // changedCommands says so
+	}
+	inst := &flow.Installation{Commands: map[string]flow.Command{}}
+	for name, k := range kept {
+		inst.Commands[name] = flow.Command{Changes: k.Changes, LetsGo: k.LetsGo, Data: k.Data}
+	}
+	return inst
+}
+
 // commandChange is a command that is declared otherwise than when it was
 // approved.
 type commandChange struct {

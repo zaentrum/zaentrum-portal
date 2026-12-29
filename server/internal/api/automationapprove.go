@@ -33,6 +33,12 @@ type changeQuestion struct {
 	Definition flow.Definition `json:"definition"`
 	Fault      *flow.Fault     `json:"fault"`
 	MayDo      *flow.May       `json:"mayDo"`
+	// Before is what the approved version may do, with what its commands
+	// declared at its approval; null where nothing was approved.
+	Before *flow.May `json:"before"`
+	// Values holds each parameter's value once this version is approved, by the
+	// parameter's name.
+	Values map[string]any `json:"values"`
 	// Hash and Declared are what a yes names: the meaning, and what the
 	// commands declare.
 	Hash     string `json:"hash"`
@@ -66,7 +72,7 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 		number = n
 	}
 	world := a.automationInstallation(r.Context())
-	out := changeQuestion{Name: name, Changes: []any{}, Problems: []flow.Found{}, NoAnswer: []string{}}
+	out := changeQuestion{Name: name, Changes: []any{}, Problems: []flow.Found{}, NoAnswer: []string{}, Values: map[string]any{}}
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := tx.Get(name)
 		if err != nil {
@@ -103,6 +109,11 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 		if title := titleOf(d); title != "" {
 			out.Title = title
 		}
+		for _, p := range parametersOf(d, row.Parameters) {
+			if name, ok := p["name"].(string); ok {
+				out.Values[name] = p["value"]
+			}
+		}
 		approval, err := tx.Approval(name)
 		if err != nil {
 			return err
@@ -114,6 +125,8 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 			if older, err = definitionOf(tx, name, approval.Number); err != nil && !errors.Is(err, errUnreadable) {
 				return err
 			}
+			before := flow.MayDo(older, keptInstallation(approval.Declared))
+			out.Before = &before
 		}
 		for _, c := range flow.Changes(older, d) {
 			out.Changes = append(out.Changes, c)

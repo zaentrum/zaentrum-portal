@@ -243,7 +243,7 @@ func pruneParameters(tx *store.AutomationTx, row store.Automation, d flow.Defini
 	dropped := false
 	for name, kept := range maps.Clone(values) {
 		p, ok := defs[name]
-		if ok && parameterShape(p) == kept.Shape {
+		if stillSet(p, kept) {
 			continue
 		}
 		delete(values, name)
@@ -297,7 +297,7 @@ func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 		}
 		defs, values := parameterDefs(v.def), keptValues(row.Parameters)
 		maps.DeleteFunc(values, func(name string, kept keptValue) bool {
-			return defs[name] == nil || parameterShape(defs[name]) != kept.Shape
+			return !stillSet(defs[name], kept)
 		})
 		for _, name := range slices.Sorted(maps.Keys(body.Parameters)) {
 			p, value := defs[name], body.Parameters[name]

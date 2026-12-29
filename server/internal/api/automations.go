@@ -497,8 +497,12 @@ func keptValues(kept string) map[string]keptValue {
 	return out
 }
 
+// stillSet says that a kept value is still its parameter's: the parameter of
+// that name is there with the type and the range the value was set for.
+func stillSet(p flow.M, kept keptValue) bool { return p != nil && parameterShape(p) == kept.Shape }
+
 // parametersOf are the definition's parameters, each with its value: the one
-// kept for a parameter of that type and range, else its default.
+// kept where the parameter keeps it, else its default.
 func parametersOf(d flow.Definition, kept string) []flow.M {
 	out, values := []flow.M{}, keptValues(kept)
 	list, _ := d["parameters"].([]any)
@@ -510,7 +514,7 @@ func parametersOf(d flow.Definition, kept string) []flow.M {
 		}
 		name, _ := p["name"].(string)
 		q["value"] = p["default"]
-		if v, ok := values[name]; ok && v.Shape == parameterShape(p) {
+		if v, ok := values[name]; ok && stillSet(p, v) {
 			q["value"] = v.Value
 		}
 		out = append(out, q)
