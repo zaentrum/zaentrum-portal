@@ -209,6 +209,200 @@ test('R.C46 by keyboard alone: publish, the note, and yes', async ({ page }) => 
   expect((await api(page, 'own.mine')).versions[0].note).toBe('by keys');
 });
 
+// ─── what a field holds and the draft didn't take ────────────────────────────
+
+const form = (page: Page) => main(page).locator('aside.flow__form');
+const field = (page: Page, name: string) => form(page).getByRole('textbox', { name, exact: true });
+const closeForm = (page: Page) => form(page).getByRole('button', { name: 'close', exact: true }).click();
+async function openRow(page: Page, id: string) {
+  await tab(page, 'list').click();
+  await main(page).locator(`button[data-flow-id="${id}"]`).click();
+  await expect(form(page)).toBeVisible();
+}
+
+test('R.C46 publish is off while a field holds what the draft didn’t take, and on once it is gone', async ({ page }) => {
+  await edit(page, 'publish-first');
+  await saved(page, FLOW);
+  await page.reload();
+  await expect(publish(page)).toBeEnabled();
+
+  // A number, a number of a command's input, and a duration.
+  for (const [name, typed] of [['times', '5x'], ['offset', '1x'], ['first pause', '1x']]) {
+    await openRow(page, 'look');
+    await field(page, name).fill(typed);
+    await expect(form(page)).toContainText('value: not allowed');
+    await expect(publish(page)).toBeDisabled();
+    // Cleared, there is nothing left that wasn't taken.
+    await field(page, name).fill('');
+    await expect(publish(page)).toBeEnabled();
+    // So it is once the form closes and the text is gone.
+    await field(page, name).fill(typed);
+    await expect(publish(page)).toBeDisabled();
+    await closeForm(page);
+    await expect(publish(page)).toBeEnabled();
+  }
+
+  // An id that can't be had, refused once the field is left.
+  await openRow(page, 'look');
+  await field(page, 'id').fill('by-hand');
+  await field(page, 'id').press('Tab');
+  await expect(publish(page)).toBeDisabled();
+  await closeForm(page);
+  await expect(publish(page)).toBeEnabled();
+  expect((await api(page, 'own.mine/draft')).code).toBe(FLOW);
+});
+
+test('R.C46 publish is off while a line’s name is refused', async ({ page }) => {
+  await edit(page, 'publish-first');
+  await saved(page, `${FLOW}    next: said\n  - id: said\n    kind: tell\n    show:\n      a: one\n      b: two\n`);
+  await page.reload();
+  await expect(publish(page)).toBeEnabled();
+  await openRow(page, 'said');
+  const name = form(page).getByRole('textbox', { name: 'name', exact: true }).nth(1);
+  await name.fill('a');
+  await name.press('Tab');
+  await expect(form(page)).toContainText('name: taken');
+  await expect(publish(page)).toBeDisabled();
+  await closeForm(page);
+  await expect(publish(page)).toBeEnabled();
+});
+
+test('R.C46 publish is off where nothing is changed', async ({ page }) => {
+  // No draft: the version that runs.
+  await edit(page, 'versions');
+  await expect(tab(page, 'drawing')).toBeVisible();
+  await expect(publish(page)).toBeDisabled();
+  // A draft that the server says is the same as that version.
+  await page.route(DRAFT, outlasting(async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, same: true } });
+  }));
+  await edit(page, 'publish-next');
+  await expect(tab(page, 'drawing')).toBeVisible();
+  await expect(publish(page)).toBeDisabled();
+  await page.unroute(DRAFT);
+  await page.reload();
+  await expect(publish(page)).toBeEnabled();
+});
+
+// ─── the question ────────────────────────────────────────────────────────────
+
+const tick = (page: Page) => dialog(page).getByRole('checkbox', { name: 'data about a person: send' });
+const strips = (page: Page) => dialog(page).locator('.nc-strip');
+
+test('R.C46 a question that was outdated asks about the person anew', async ({ page }) => {
+  await page.route('**/api/portal/automations/own.mine/changes', outlasting(async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, person: true } });
+  }));
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await expect(yes(page)).toBeDisabled();
+  await tick(page).check();
+  await saved(page, FLOW);
+  await yes(page).click();
+  await expect(banner(page, 'question: outdated')).toBeVisible();
+  await expect(tick(page)).not.toBeChecked();
+  await expect(yes(page)).toBeDisabled();
+});
+
+test('R.C46 a question opened on a page that is behind says so', async ({ page }) => {
+  await edit(page, 'publish-first');
+  await expect(publish(page)).toBeEnabled();
+  // The page's own reads of the draft stay at what it has.
+  const held = await api(page, 'own.mine/draft');
+  await page.route(DRAFT, outlasting((route) => (route.request().method() === 'GET' ? route.fulfill({ json: held }) : route.fallback())));
+  await saved(page, FLOW);
+  await publish(page).click();
+  await expect(banner(page, 'question: outdated')).toBeVisible();
+  await expect(yes(page)).toBeEnabled();
+});
+
+test('R.C46 a draft that was dropped under the question is said as outdated, and nothing else', async ({ page }) => {
+  await page.route(PUBLISH, outlasting((route) => route.fulfill({ status: answer('publish-no-draft').status, json: answer('publish-no-draft').body })));
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await expect(yes(page)).toBeEnabled();
+  const { revision } = await api(page, 'own.mine/draft');
+  expect((await page.request.delete(`/api/portal/automations/own.mine/draft?revision=${revision}`)).status()).toBe(200);
+  await yes(page).click();
+  await expect(banner(page, 'question: outdated')).toBeVisible();
+  await expect(yes(page)).toBeDisabled();
+  await expect(strips(page)).toHaveCount(1);
+});
+
+test('R.C46 the question stays while it is sent', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(PUBLISH, outlasting(async (route) => {
+    await held;
+    await route.fallback();
+  }));
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await yes(page).click();
+  await expect(dialog(page).getByRole('button', { name: 'cancel', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await dialog(page).locator('.nc-modal__close').click();
+  await expect(dialog(page)).toBeVisible();
+  release();
+  await expect(dialog(page)).toHaveCount(0);
+  await onItsPage(page);
+});
+
+test('R.C46 below 768 pixels only the button goes: the question stays, and ends in its answer', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(PUBLISH, outlasting(async (route) => {
+    await held;
+    await route.fallback();
+  }));
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await note(page).fill('kept');
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(publish(page)).toHaveCount(0);
+  await expect(note(page)).toHaveValue('kept');
+  await yes(page).click();
+  await page.setViewportSize({ width: 767, height: 800 });
+  release();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await onItsPage(page);
+  expect((await api(page, 'own.mine')).versions[0].note).toBe('kept');
+});
+
+test('R.C46 a publishing that failed after it was done is found on the second press', async ({ page }) => {
+  const calls = published(page);
+  let fail = 1;
+  await page.route(PUBLISH, outlasting(async (route) => {
+    if (fail-- <= 0) return route.fallback();
+    await route.fetch();
+    await route.fulfill({ status: 500, body: 'no' });
+  }));
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await yes(page).click();
+  await expect(banner(page, 'publish:')).toBeVisible();
+  await yes(page).click();
+  await onItsPage(page);
+  await expect(dialog(page)).toHaveCount(0);
+  expect(calls).toHaveLength(2);
+  expect((await api(page, 'own.mine')).versions).toHaveLength(1);
+});
+
+test('R.C46 the note holds 120 signs as the server counts them', async ({ page }) => {
+  // A sign outside the basic plane: two units of UTF-16.
+  const sign = '\u{1F600}';
+  await edit(page, 'publish-first');
+  await publish(page).click();
+  await note(page).fill(sign.repeat(121));
+  await expect(note(page)).toHaveValue(sign.repeat(120));
+  await yes(page).click();
+  await onItsPage(page);
+  expect((await api(page, 'own.mine')).versions[0].note).toBe(sign.repeat(120));
+});
+
 // ─── reading another's ───────────────────────────────────────────────────────
 
 test('R.C46 the flow of one that isn’t the installation’s own opens in the three views, to read alone', async ({ page }) => {
@@ -230,13 +424,15 @@ test('R.C46 the flow of one that isn’t the installation’s own opens in the t
   await tab(page, 'code').click();
   const field = main(page).getByRole('textbox', { name: 'code', exact: true });
   await expect(field).toContainText('flow: 1');
-  const before = await field.innerText();
   await field.click();
   await page.keyboard.press('End');
-  await page.keyboard.type('x');
+  await page.keyboard.type('qzqz');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  expect(await field.innerText()).toBe(before);
+  // What was typed is nowhere. The whole text can't be compared: the field
+  // draws more of its lines as it measures itself.
+  await expect(field).toContainText('flow: 1');
+  await expect(field).not.toContainText('qzqz');
   expect(writes).toEqual([]);
 });
 
@@ -258,9 +454,77 @@ test('R.C46 a form of one to read alone has its values as text, and nothing to c
   await expect(main(page).getByRole('button', { name: /^remove/ })).toHaveCount(0);
 });
 
+// Every kind of start and step, and every field there is.
+const EVERY = readFileSync(new URL('./vectors/every-field.yaml', import.meta.url), 'utf8');
+const WRITABLE = 'input, select, textarea, [contenteditable="true"], [role="combobox"], [role="switch"], [role="checkbox"]';
+
+test('R.C46 read alone, no kind’s form and no card can change anything, and no draft is asked for', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/portal/automations') && (r.url().includes('/draft') || r.method() !== 'GET')) asked.push(`${r.method()} ${r.url()}`);
+  });
+  await page.route(
+    '**/api/portal/automations/zaentrum.nightly-retry/versions/*',
+    outlasting((route) => route.fulfill({ json: { number: 1, code: EVERY } })),
+  );
+  await page.clock.install();
+  await page.goto(address('/automations/zaentrum.nightly-retry/edit'));
+  await tab(page, 'list').click();
+  const rows = main(page).locator('button.flow-list__row');
+  await expect(rows.first()).toBeVisible();
+  const ids = await rows.evaluateAll((all) => all.map((el) => el.getAttribute('data-flow-id')!));
+  expect(ids.length).toBeGreaterThanOrEqual(19);
+
+  // The form's one button closes it.
+  const nothingToChange = async () => {
+    await expect(form(page)).toBeVisible();
+    await expect(form(page).locator(WRITABLE)).toHaveCount(0);
+    await expect(form(page).getByRole('button')).toHaveCount(1);
+    await expect(form(page).getByRole('button', { name: 'close', exact: true })).toBeVisible();
+  };
+  for (const id of ids) {
+    await main(page).locator(`button[data-flow-id="${id}"]`).press('Enter');
+    await expect(form(page).locator('.flow-form__facts').first()).toBeVisible();
+    await nothingToChange();
+    await page.keyboard.press('Delete');
+  }
+  await h1(page).getByRole('button').click();
+  await expect(form(page)).toContainText('parameters');
+  await nothingToChange();
+  await expect(rows).toHaveCount(ids.length);
+  await closeForm(page);
+
+  await tab(page, 'drawing').click();
+  const cards = main(page).locator('.react-flow__node');
+  await expect(cards.first()).toBeVisible();
+  const count = await cards.count();
+  await expect(main(page).getByRole('button', { name: /tidy|new|remove|add/ })).toHaveCount(0);
+  await expect(main(page).locator('.react-flow__handle.connectable')).toHaveCount(0);
+  // Where one card stands from another, before and after a drag of it.
+  const apart = async () => {
+    const [a, b] = await Promise.all(['look', 'some'].map((id) => main(page).locator(`.react-flow__node[data-nc-card="${id}"]`).boundingBox()));
+    return [Math.round(a!.x - b!.x), Math.round(a!.y - b!.y)];
+  };
+  const before = await apart();
+  const box = (await main(page).locator('.react-flow__node[data-nc-card="look"]').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 90, { steps: 6 });
+  await page.mouse.up();
+  expect(await apart()).toEqual(before);
+  await main(page).locator('.react-flow__node[data-nc-card="look"]').focus();
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Backspace');
+  await expect(cards).toHaveCount(count);
+  // Long after the editor would have read a draft again.
+  await page.clock.runFor(30_000);
+  expect(asked).toEqual([]);
+});
+
 // ─── take as draft ───────────────────────────────────────────────────────────
 
 const take = (page: Page) => button(page, 'take as draft: version 1');
+const versions = (page: Page) => page.getByRole('region', { name: 'versions' });
 
 test('R.C46 an older version is taken as the draft, and the editor opens on it', async ({ page }) => {
   await page.goto(address('/automations/own.mine', 'versions'));
@@ -288,6 +552,20 @@ test('R.C46 take as draft asks where a draft would be lost', async ({ page }) =>
   await dialog(page).getByRole('button', { name: 'take as draft', exact: true }).click();
   await inEditor(page);
   await expect.poll(() => api(page, 'own.mine/draft').then((d) => d.code)).not.toBe(FLOW);
+});
+
+test('R.C46 take as draft is not offered on an addon’s automation or the platform’s', async ({ page }) => {
+  let from = '';
+  await page.route('**/api/portal/automations/own.mine', outlasting(async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, from, fromTitle: from } });
+  }));
+  for (const of of ['platform', 'example']) {
+    from = of;
+    await page.goto(address('/automations/own.mine', 'versions'));
+    await expect(versions(page)).toContainText('1');
+    await expect(main(page).getByRole('button', { name: /^take as draft/ })).toHaveCount(0);
+  }
 });
 
 test('R.C46 take as draft is not offered below 768 pixels', async ({ page }) => {
