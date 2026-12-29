@@ -613,8 +613,8 @@ test('R.C46 asked for after a step: no starts, Enter in an empty search adds not
   // after that one, on its first exit that leads nowhere.
   await row(page, 'look').click();
   await expect(palette(page).getByRole('group', { name: 'start' })).toHaveCount(1);
-  await palette(page).getByRole('button', { name: 'notice', exact: true }).click();
-  await saved(page).toMatch(/next: said\n {4}late: tell/);
+  await palette(page).getByRole('button', { name: 'wait', exact: true }).click();
+  await saved(page).toMatch(/next: said\n {4}late: wait/);
 
   // And so it is where the form is closed.
   await row(page, 'said').click();
