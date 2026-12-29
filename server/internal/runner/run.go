@@ -1,0 +1,151 @@
+package runner
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// A run in the portal's database: begun, taken up and written.
+
+// mostNotBegun is how many runs of one automation may wait for their turn.
+const mostNotBegun = 10_000
+
+// Asked is a run that is asked for.
+type Asked struct {
+	Automation string
+	// The approval that stands, with the version's code and what its commands
+	// declared as they were approved.
+	Approval       int64
+	Version        int
+	Code, Declared string
+	Def            flow.Definition // of Code
+	// Start is the start's id, By the admin who pressed it, "" where none did.
+	Start, By string
+	// Input is what the start takes, Settings the parameters' values: as they
+	// are, the run keeps both.
+	Input, Settings map[string]any
+}
+
+// Begin begins a run, in the change that found it may: it waits for its place.
+// One past those that may wait is written as a run that failed.
+func Begin(tx *store.AutomationTx, a Asked) (id string, err error) {
+	f := NewFlow(a.Def, nil)
+	start, ok := f.starts[a.Start]
+	if !ok {
+		return "", fmt.Errorf("automation %s has no start %q", a.Automation, a.Start)
+	}
+	next, _ := start["next"].(string)
+	waiting, err := tx.RunsNotBegun(a.Automation)
+	if err != nil {
+		return "", err
+	}
+	now, err := tx.Now()
+	if err != nil {
+		return "", err
+	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	id = hex.EncodeToString(random[:])
+	first := Entry{Kind: kindStart, Start: a.Start, By: a.By, Next: next}
+	first.keep(map[string]string{partInput: written(orEmpty(a.Input)), partSettings: written(orEmpty(a.Settings))})
+	entries := []Entry{first}
+	if waiting >= mostNotBegun {
+		entries = append(entries, End("failed", overLimit, ""))
+	}
+	stored, row, err := NewRun(id, f, time.UTC).add(entries, now)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(written([]string{a.Code, a.Declared})))
+	return id, tx.AddRun(store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
+		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Sum: hex.EncodeToString(sum[:]), Code: a.Code, Declared: a.Declared}, stored, row)
+}
+
+func orEmpty(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// approvedCommands reads what an approval kept of the commands: the kinds of
+// data each answers. What can't be read is held to as saying nothing.
+func approvedCommands(declared string) map[string]flow.Command {
+	var kept map[string]struct {
+		Data []string `json:"data"`
+	}
+	_ = json.Unmarshal([]byte(declared), &kept)
+	out := map[string]flow.Command{}
+	for name, c := range kept {
+		out[name] = flow.Command{Data: c.Data}
+	}
+	return out
+}
+
+// Open reads a run as its log has it.
+func Open(ctx context.Context, st *store.Store, id string, zone *time.Location) (*Run, error) {
+	_, code, declared, err := st.AutomationRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d, _, err := flow.Parse(code)
+	if err != nil {
+		return nil, fmt.Errorf("run %s: its code can't be read: %w", id, err)
+	}
+	r := NewRun(id, NewFlow(d, approvedCommands(declared)), zone)
+	return r, st.RunLog(ctx, id, func(x store.RunEntry) error { return r.take(x) })
+}
+
+// take applies an entry that is in the log.
+func (r *Run) take(x store.RunEntry) error {
+	e, err := entryOf(x)
+	if err != nil {
+		return err
+	}
+	return r.Apply(e)
+}
+
+// add numbers entries, takes them as the log will have them, and answers them
+// with what stands beside the log then.
+func (r *Run) add(entries []Entry, now time.Time) ([]store.RunEntry, store.RunRow, error) {
+	out := make([]store.RunEntry, len(entries))
+	for i, e := range entries {
+		e.Number, e.At = r.State.Last+1, clock(now)
+		out[i] = e.stored()
+		if err := r.take(out[i]); err != nil {
+			return nil, store.RunRow{}, err
+		}
+	}
+	return out, r.State.Row(), nil
+}
+
+// Write writes entries under a hold, and takes them. After an error the run is
+// not gone on with: what the log has is not known, and it is opened again.
+func (r *Run) Write(ctx context.Context, st *store.Store, hold store.HeldRun, entries []Entry) error {
+	return st.WriteRun(ctx, hold, func(now time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
+		if last != r.State.Last {
+			return nil, store.RunRow{}, fmt.Errorf("run %s: its log ends at %d and not at %d", r.ID, last, r.State.Last)
+		}
+		return r.add(entries, now)
+	})
+}
+
+// EndAll ends every run that has not ended, as stopped.
+func EndAll(ctx context.Context, st *store.Store, reason string) (int64, error) {
+	return st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry)
+}
+
+// Texts reads the run's long texts.
+func (r *Run) Texts(ctx context.Context, st *store.Store) Load {
+	return func(entry int, part string) (string, error) { return st.RunText(ctx, r.ID, entry, part) }
+}

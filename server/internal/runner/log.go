@@ -1,0 +1,160 @@
+package runner
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// The run log (the section of that name). A run's state is its log: entries are
+// only added, and State is what they come to, one after another.
+
+// The kinds of entry.
+const (
+	kindStart    = "start"    // what started it, with its input and the parameters
+	kindPlace    = "place"    // it has one of the places
+	kindStep     = "step"     // a step begins, with what it was given
+	kindPlan     = "plan"     // a plan that didn't come: nothing was sent
+	kindCall     = "call"     // a call's number, plan and request, before it is sent
+	kindAgain    = "again"    // the same request, before it is sent again
+	kindAnswer   = "answer"   // what came back
+	kindFollow   = "follow"   // what the call began is waited for
+	kindFollowed = "followed" // how that ended, with the last answer
+	kindDue      = "due"      // a pause between two tries is over
+	kindExit     = "exit"     // a step ended, by which exit
+	kindPaused   = "paused"
+	kindResumed  = "resumed"
+	kindEnd      = "end"
+)
+
+// The parts of an entry that are long, each a text of its own.
+const (
+	partInput    = "input"
+	partSettings = "settings"
+	partGiven    = "given"
+	partPlan     = "plan"
+	partRequest  = "request"
+	partAnswer   = "answer"
+)
+
+// What an answer entry says came back.
+const (
+	cameAnswered = "answered"
+	cameRefused  = "refused"
+	cameNothing  = "no-answer"
+	cameTooLarge = "answer-too-large"
+	// Nothing was sent: the service's declaration couldn't be read, which is a
+	// try; or the check before the pass said no, which is none.
+	cameSilent = "silent"
+	cameHeld   = "held"
+)
+
+// Entry is one entry of a run's log.
+type Entry struct {
+	Number int       `json:"-"`
+	At     time.Time `json:"-"` // by the database's clock
+	Kind   string    `json:"-"`
+
+	Start string `json:"start,omitempty"`
+	By    string `json:"by,omitempty"`
+
+	Path string     `json:"path,omitempty"` // of the step, with its visit
+	Step string     `json:"step,omitempty"`
+	Late *time.Time `json:"late,omitempty"` // when its limit is over
+
+	Call int        `json:"call,omitempty"`
+	Key  string     `json:"key,omitempty"`
+	Sent *time.Time `json:"sent,omitempty"` // of a plan: it has no entry before
+
+	Came    string `json:"came,omitempty"`
+	Code    string `json:"code,omitempty"`    // the service's
+	Details string `json:"details,omitempty"` // its own sentence
+
+	Until *time.Time `json:"until,omitempty"`
+
+	Exit     string    `json:"exit,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Field    string    `json:"field,omitempty"` // the value the reason is about
+	Next     string    `json:"next,omitempty"`
+	Progress *Progress `json:"progress,omitempty"`
+
+	State string `json:"state,omitempty"`
+
+	Size  int64             `json:"size,omitempty"` // of its texts together
+	Texts map[string]string `json:"-"`
+}
+
+// Progress is what a step's progress came to: null for a value that isn't there.
+type Progress struct {
+	Done json.RawMessage `json:"done"`
+	Of   json.RawMessage `json:"of"`
+}
+
+// whole says that a campaign's progress is.
+func (p *Progress) whole() bool {
+	if p == nil {
+		return true
+	}
+	done, _ := decode(p.Done)
+	of, _ := decode(p.Of)
+	n, ok := number(done)
+	m, there := number(of)
+	return ok && there && n.Cmp(m) >= 0
+}
+
+// keep gives the entry its texts.
+func (e *Entry) keep(texts map[string]string) {
+	e.Texts, e.Size = map[string]string{}, 0
+	for part, text := range texts {
+		text = kept(text)
+		e.Texts[part] = text
+		e.Size += int64(len(text))
+	}
+}
+
+// kept is a text as the database takes it: UTF-8, without U+0000.
+func kept(s string) string {
+	if utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\ufffd"), "\x00", "\ufffd")
+}
+
+// mostDetails is how much of a service's own sentence is kept, in bytes.
+const mostDetails = 4 << 10
+
+func clip(s string) string {
+	if s = kept(s); len(s) > mostDetails {
+		s = strings.ToValidUTF8(s[:mostDetails], "")
+	}
+	return s
+}
+
+// clock is a time as the database keeps it, to the microsecond.
+func clock(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
+
+func at(t time.Time) *time.Time {
+	t = clock(t)
+	return &t
+}
+
+func (e Entry) stored() store.RunEntry {
+	b, err := json.Marshal(e)
+	if err != nil {
+		panic(err) // its fields are JSON's
+	}
+	return store.RunEntry{Number: e.Number, At: e.At, Kind: e.Kind, Entry: string(b), Texts: e.Texts}
+}
+
+func entryOf(x store.RunEntry) (Entry, error) {
+	var e Entry
+	if err := json.Unmarshal([]byte(x.Entry), &e); err != nil {
+		return e, fmt.Errorf("entry %d of a run's log: %w", x.Number, err)
+	}
+	e.Number, e.At, e.Kind = x.Number, clock(x.At), x.Kind
+	return e, nil
+}
