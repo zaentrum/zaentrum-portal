@@ -191,6 +191,84 @@ test('R.C46 a case with both bounds shows both, keeps the other, and each way ta
   await saved(page).toContain('least: 1\n        most: 12');
 });
 
+const CASES = step(`  - id: look
+    kind: choose
+    value: "{start.n}"
+    cases:
+      - name: a
+        is: [p, q]
+`);
+
+test('R.C46 what a case kept goes with it to its new name, and a new case of the old name has none of it', async ({ page }) => {
+  await holds(page, CASES);
+  await open(page);
+  await row(page, 'look').click();
+  await choice(page, 'a: value').selectOption('set');
+  await saved(page).not.toContain('is: [p, q]');
+  await text(page, 'name').fill('b');
+  await text(page, 'name').press('Enter');
+  await saved(page).toContain('name: b');
+
+  // A new case takes the old name: nothing of the other's is its own.
+  await button(page, 'cases: new').click();
+  const added = text(page, 'name').last();
+  await added.fill('a');
+  await added.press('Enter');
+  await saved(page).toContain('name: a');
+  await choice(page, 'a: value').selectOption('set');
+  await choice(page, 'a: value').selectOption('is');
+  await expect(form(page).locator('.flow-form__entry').nth(1).getByRole('textbox', { name: /^is \d/ })).toHaveCount(0);
+
+  // The renamed one has its values back.
+  await choice(page, 'b: value').selectOption('is');
+  await saved(page).toContain('name: b\n        is: [p, q]');
+});
+
+test('R.C46 another’s draft taken forgets what the form kept of the cases and of a wait', async ({ page }) => {
+  await page.clock.install();
+  await holds(page, `${CASES}
+  - id: hold
+    kind: wait
+    for: 45m
+`);
+  await open(page);
+  await row(page, 'look').click();
+  await choice(page, 'a: value').selectOption('set');
+  await page.clock.runFor(1100);
+  await saved(page).toContain('set: true');
+
+  // Another admin's draft holds no values for the case.
+  await holds(page, CASES.replace('title: my sweep', 'title: theirs').replace('is: [p, q]', 'set: true'));
+  await page.clock.runFor(5100);
+  await expect(h1(page)).toHaveAccessibleName('theirs');
+  await choice(page, 'a: value').selectOption('is');
+  await expect(form(page).getByRole('textbox', { name: /^is \d/ })).toHaveCount(0);
+  // Saved, so that the next draft of the other's is taken too.
+  await page.clock.runFor(1100);
+  await saved(page).not.toContain('set: true');
+
+  await holds(page, `${CASES}
+  - id: hold
+    kind: wait
+    for: 45m
+`);
+  await page.clock.runFor(5100);
+  await expect(h1(page)).toHaveAccessibleName('my sweep');
+  await row(page, 'hold').click();
+  await choice(page, 'until').selectOption('until');
+  await page.clock.runFor(1100);
+  await saved(page).not.toContain('for: 45m');
+  await holds(page, `${CASES.replace('title: my sweep', 'title: theirs')}
+  - id: hold
+    kind: wait
+    until: "06:00"
+`);
+  await page.clock.runFor(5100);
+  await expect(h1(page)).toHaveAccessibleName('theirs');
+  await choice(page, 'until').selectOption('for');
+  await expect(text(page, 'after')).toHaveValue('');
+});
+
 
 test('R.C46 an action’s form is in the order of figure 7', async ({ page }) => {
   await holds(page, step(`  # said of it

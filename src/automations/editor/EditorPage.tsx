@@ -339,6 +339,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           asking: palette.reading,
           askAgain: () => void palette.load(),
           problems,
+          taken: draft.theirs,
           change: (change, group) => {
             try {
               session.change(change, group);

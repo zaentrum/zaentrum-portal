@@ -33,6 +33,8 @@ export interface Editor {
   asking: boolean;
   askAgain: () => void;
   problems: { path: string; code: string }[];
+  // How often another's draft has taken the place of what stood here.
+  taken: number;
   change: Change;
   leftField: () => void;
   onRenamed: (to: string) => void;

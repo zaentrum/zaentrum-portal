@@ -56,6 +56,16 @@ const Add = ({ to, onClick }: { to: string; onClick: () => void }) => (
   </Button>
 );
 
+// What a form keeps of what its change of way took off the page is of the flow
+// as it stood: another's draft taken in its place forgets it.
+function useForgets(taken: number, forget: () => void) {
+  const [of, setOf] = useState(taken);
+  if (of !== taken) {
+    setOf(taken);
+    forget();
+  }
+}
+
 // The first of name, name-2, name-3 … that is not taken.
 function free(base: string, taken: string[]): string {
   let name = base;
@@ -98,6 +108,10 @@ export function CaseFields(form: Form) {
   // By the case's name: the way chosen, and what stood there in another.
   const [chosen, setChosen] = useState<Record<string, How>>({});
   const kept = useRef<Record<string, { list?: unknown; bounds?: M }>>({});
+  useForgets(form.taken, () => {
+    setChosen({});
+    kept.current = {};
+  });
   return (
     <>
       <TextValue {...form.field('value', true)} label={words.fieldOf.value} required />
@@ -137,9 +151,13 @@ export function CaseFields(form: Form) {
                 taken={names}
                 error={form.error(at)}
                 onName={(to) => {
+                  const refused = put(withField(c, 'name', to));
+                  if (refused) return refused;
+                  // What was kept goes with the case to its new name.
                   setChosen(({ [name]: mine, ...rest }) => (mine ? { ...rest, [to]: mine } : rest));
                   if (kept.current[name]) kept.current[to] = kept.current[name];
-                  return put(withField(c, 'name', to));
+                  delete kept.current[name];
+                  return refused;
                 }}
               />
               <Select
@@ -213,6 +231,10 @@ export function WaitFields(form: Form) {
   const [chosen, setChosen] = useState<'for' | 'until'>('for');
   const until = Object.hasOwn(entry, 'until') ? 'until' : Object.hasOwn(entry, 'for') ? 'for' : chosen;
   const kept = useRef<{ for?: unknown; until?: unknown }>({});
+  useForgets(form.taken, () => {
+    setChosen('for');
+    kept.current = {};
+  });
   const choose = (to: 'for' | 'until') => {
     setChosen(to);
     if (to === until) return;
