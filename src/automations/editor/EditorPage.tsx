@@ -28,7 +28,7 @@ import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow, useWide } from '../useNarrow';
 import { CodeView, type CodeHandlers } from './code';
-import { CodePane, noteOf, Told, type Found } from './CodePane';
+import { CodePane, FoundList, noteOf, Told, type Found } from './CodePane';
 import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
@@ -162,7 +162,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const unsaved = draft.unsaved;
   const answer = draft.answer?.code === code ? draft.answer : null;
 
-  // The flow as the code last could be read.
+  // The flow as the code last could be read. A draft opened with a fault has
+  // none of its own: until it reads, the automation's definition stands for it,
+  // where it has one.
   const last = useRef<Definition | null>(doc.definition);
   if (!read.fault) last.current = read.definition;
   const definition = read.fault ? last.current : read.definition;
@@ -183,12 +185,18 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   // The palette says what did not answer; without one, the save's answer does.
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];
 
-  const [view, setView] = useState<View>('drawing');
-  // The view last shown alone: a window too narrow for both shows it.
-  const alone = useRef<Alone>('drawing');
+  // A draft that can't be read opens in the code, the cursor at its fault.
+  const [openedAt] = useState(fault);
+  const [view, setView] = useState<View>(openedAt ? 'code' : 'drawing');
+  // The view last shown alone, or worked in where both are shown: a window too
+  // narrow for both shows it.
+  const alone = useRef<Alone>(openedAt ? 'code' : 'drawing');
   const shownView: View = narrow ? 'list' : view === 'both' && !wide ? alone.current : view;
   const withCode = shownView === 'code' || shownView === 'both';
   const drawn = shownView === 'drawing' || shownView === 'both';
+  // Nothing of the flow could be read: what is wrong stands where it would, so
+  // that it doesn't look lost.
+  const lost = !definition && !!fault;
   const sight = useRef<Sight>(null);
   // What is selected stays selected from view to view. One thing is: an entry,
   // or in the drawing a connection.
@@ -270,6 +278,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     undo,
     redo,
   };
+  useEffect(() => {
+    if (openedAt) codeRef.current?.go(openedAt.line, true);
+  }, []);
   // Once what was typed is read.
   useEffect(() => {
     if (codeRef.current?.focused) cursorMoved();
@@ -692,8 +703,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           </Banner>
         )}
         <Refused said={said} />
-        {/* Where the code is shown, the fault stands at its line. */}
-        {fault && !withCode && (
+        {/* Where the code is shown, the fault stands at its line; with nothing
+            read, in the flow's place. */}
+        {fault && !withCode && !lost && (
           <Banner state="error">{`${words.reasonLine(fault.line)}: ${words.fault[fault.code] ?? fault.code}`}</Banner>
         )}
         {palette.problem && !palette.data && (
@@ -717,7 +729,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       </div>
 
       {opened && count > 0 && !withCode && <Problems marks={marks} onGo={go} />}
-      {!narrow && <Told found={found} quiet={!withCode} />}
+      {!narrow && <Told found={found} quiet={!withCode && !lost} />}
 
       <div className="flow__frame">
         <div className={`flow__work flow__work--${shownView}`}>
@@ -760,7 +772,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
             </fieldset>
           )}
 
-          {field && <CodePane code={field} notes={current ? notes : null} found={found} fault={!!fault} onGo={goLine} />}
+          {field && (
+            <CodePane code={field} notes={current ? notes : null} found={found} fault={!!fault} onGo={goLine} onWork={() => (alone.current = 'code')} />
+          )}
 
           {shownView === 'code' ? null : shownView === 'list' ? (
             // A press beside a step closes the form.
@@ -771,16 +785,20 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               }}
             >
               {starts}
-              <FlowList
-                list={list}
-                marks={marks}
-                remarks={definition ? remarksOf(definition) : undefined}
-                selected={narrow || flowOpen ? null : selected}
-                onSelect={narrow || fault ? undefined : select}
-                onRemove={remove}
-                onAdd={(id) => ask({ id })}
-                grey={!!fault}
-              />
+              {lost ? (
+                <FoundList found={found} fault onGo={narrow ? undefined : openFault} />
+              ) : (
+                <FlowList
+                  list={list}
+                  marks={marks}
+                  remarks={definition ? remarksOf(definition) : undefined}
+                  selected={narrow || flowOpen ? null : selected}
+                  onSelect={narrow || fault ? undefined : select}
+                  onRemove={remove}
+                  onAdd={(id) => ask({ id })}
+                  grey={!!fault}
+                />
+              )}
             </div>
           ) : (
             // A press on a card, not the end of a drag, opens its form.
@@ -789,8 +807,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               // One thing is selected: a card that gets the focus lets go of a
               // connection, by Tab as by a press.
               onFocus={(event) => {
+                alone.current = 'drawing';
                 if ((event.target as HTMLElement).dataset.ncCard !== undefined) setConnection(null);
               }}
+              onPointerDown={() => (alone.current = 'drawing')}
               onClick={(event) => {
                 const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
                 if (id === undefined) return;
@@ -825,6 +845,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   empty={starts}
                 />
               )}
+              {/* Beside the code the fault stands under it already. */}
+              {lost && !withCode && <FoundList found={found} fault onGo={openFault} />}
             </div>
           )}
 

@@ -95,6 +95,15 @@ test('R.C46 what is typed is read once the keys rest, every other change at once
   assert.match(session.get().read, /title: cd\n/);
 });
 
+test('R.C46 another admin’s draft taken is told to the page, so that an open form starts anew', async () => {
+  const { session } = editor(EMPTY);
+  const seen = seenBy(session);
+  const before = seen();
+  await session.draft.takeTheirs();
+  assert.notEqual(seen(), before);
+  assert.equal(seen().theirs, before.theirs + 1);
+});
+
 test('R.C46 typing back to what stood before a step leaves the step before it alone', () => {
   const { session, key, wait } = editor(EMPTY);
   const at = EMPTY.indexOf('x');

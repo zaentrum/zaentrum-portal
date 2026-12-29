@@ -384,14 +384,24 @@ button.flow__title:focus-visible {
   flex: 1 1 0;
   min-height: 0;
 }
+/* Code stands from left to right, on every page. */
 .flow__code .cm-editor {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
+  direction: ltr;
 }
 .flow__code .cm-editor.cm-focused {
-  outline: 2px solid var(--cloud-blue);
-  outline-offset: -2px;
+  outline: none;
+}
+/* The focus frame lies over what the field draws, its lines' grounds too. */
+.flow__code .cm-editor.cm-focused::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  border: 2px solid var(--cloud-blue);
+  pointer-events: none;
 }
 .flow__code .cm-editor .cm-scroller {
   overflow: auto;
@@ -484,7 +494,9 @@ button.flow__title:focus-visible {
   padding: 0;
   list-style: none;
 }
-.flow-found button {
+/* A row where there is nothing to press is a plain one. */
+.flow-found button,
+.flow-found li > div {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -500,6 +512,8 @@ button.flow__title:focus-visible {
   font-size: 0.8125rem;
   text-align: start;
   overflow-wrap: anywhere;
+}
+.flow-found button {
   cursor: pointer;
 }
 .flow-found button:hover {

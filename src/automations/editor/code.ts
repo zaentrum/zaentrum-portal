@@ -3,7 +3,7 @@
 // behind their lines. It holds no history of its own: undo and redo are the
 // editor's, over all views. What another view changed is written into it line
 // by line, so that the cursor and what is folded stay.
-import { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type TransactionSpec } from '@codemirror/state';
+import { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -108,64 +108,6 @@ const colours = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-// ─── layout, folded ──────────────────────────────────────────────────────────
-
-const setFolded = StateEffect.define<boolean>();
-
-// The button that stands for the lines of layout, or that folds them.
-class FoldButton extends WidgetType {
-  private folded: boolean;
-  constructor(folded: boolean) {
-    super();
-    this.folded = folded;
-  }
-  eq(other: FoldButton) {
-    return other.folded === this.folded;
-  }
-  toDOM(view: EditorView) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = this.folded ? 'cm-fold cm-fold--closed' : 'cm-fold';
-    // The field's own name in the code.
-    button.setAttribute('aria-label', 'layout');
-    button.setAttribute('aria-expanded', String(!this.folded));
-    button.textContent = this.folded ? '…' : '⌄';
-    button.onclick = (event) => {
-      event.preventDefault();
-      view.dispatch({ effects: setFolded.of(!this.folded) });
-      view.dom.querySelector<HTMLElement>('.cm-fold')?.focus();
-    };
-    return button;
-  }
-  // Its keys and presses are its own.
-  ignoreEvent() {
-    return true;
-  }
-}
-
-const foldField = StateField.define<{ folded: boolean; decorations: DecorationSet }>({
-  create: (state) => folding(state, true),
-  update(value, tr) {
-    let folded = value.folded;
-    for (const e of tr.effects) if (e.is(setFolded)) folded = e.value;
-    return tr.docChanged || folded !== value.folded ? folding(tr.state, folded) : value;
-  },
-  provide: (f) => [
-    EditorView.decorations.from(f, (v) => v.decorations),
-    EditorView.atomicRanges.of((view) => view.state.field(f).decorations),
-  ],
-});
-
-function folding(state: EditorState, folded: boolean): { folded: boolean; decorations: DecorationSet } {
-  const fold = layoutFold(state.doc.toString());
-  if (!fold) return { folded, decorations: Decoration.none };
-  const widget = new FoldButton(folded);
-  const set = folded
-    ? Decoration.replace({ widget }).range(fold.from, fold.to)
-    : Decoration.widget({ widget, side: 1 }).range(fold.from);
-  return { folded, decorations: Decoration.set([set]) };
-}
-
 // ─── faults and problems ─────────────────────────────────────────────────────
 
 const setNotes = StateEffect.define<Note[]>();
@@ -208,6 +150,115 @@ const noteField = StateField.define<DecorationSet>({
     return set;
   },
   provide: (f) => EditorView.decorations.from(f),
+});
+
+// ─── layout, folded ──────────────────────────────────────────────────────────
+
+// The lines of layout are folded only while nothing in them is to be seen:
+// neither the cursor, nor what was just typed, nor a fault or a problem.
+
+type Fold = NonNullable<ReturnType<typeof layoutFold>>;
+
+const setFolded = StateEffect.define<boolean>();
+
+const foldOf = (state: EditorState) => layoutFold(state.doc.toString());
+
+// Folded again, the cursor doesn't stay in what is hidden.
+function close(view: EditorView): void {
+  const fold = foldOf(view.state);
+  const { anchor, head } = view.state.selection.main;
+  const inside = fold && [anchor, head].some((p) => p > fold.from && p < fold.to);
+  view.dispatch({ effects: setFolded.of(true), ...(inside ? { selection: { anchor: fold.from } } : null) });
+}
+
+const open = (view: EditorView): void => view.dispatch({ effects: setFolded.of(false) });
+
+// The button that stands for the lines of layout, or that folds them.
+class FoldButton extends WidgetType {
+  private folded: boolean;
+  constructor(folded: boolean) {
+    super();
+    this.folded = folded;
+  }
+  eq(other: FoldButton) {
+    return other.folded === this.folded;
+  }
+  toDOM(view: EditorView) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = this.folded ? 'cm-fold cm-fold--closed' : 'cm-fold';
+    // The field's own name in the code.
+    button.setAttribute('aria-label', 'layout');
+    button.setAttribute('aria-expanded', String(!this.folded));
+    button.textContent = this.folded ? '…' : '⌄';
+    button.onclick = (event) => {
+      event.preventDefault();
+      (this.folded ? open : close)(view);
+      view.dom.querySelector<HTMLElement>('.cm-fold')?.focus();
+    };
+    return button;
+  }
+  // Its keys and presses are its own.
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function inSight(tr: Transaction, { from, to }: Fold): boolean {
+  if (tr.state.selection.ranges.some((r) => [r.anchor, r.head].some((p) => p > from && p < to))) return true;
+  // Typed or pasted at its end: what came is one of the folded lines now.
+  let came = false;
+  if (!tr.annotation(SYNC) && tr.state.selection.main.head === to)
+    tr.changes.iterChanges((_a, _b, start, end) => {
+      if (end > start && start < to && end > from) came = true;
+    });
+  tr.state.field(noteField).between(from, to, (at) => {
+    if (at > from && at <= to) came = true;
+  });
+  return came;
+}
+
+const foldField = StateField.define<{ folded: boolean; decorations: DecorationSet }>({
+  create: (state) => folding(true, foldOf(state)),
+  update(value, tr) {
+    let folded = value.folded;
+    for (const e of tr.effects) if (e.is(setFolded)) folded = e.value;
+    const changed = tr.docChanged || folded !== value.folded;
+    // Only a folded place can hide something new.
+    if (!changed && !(folded && (tr.selection || tr.effects.some((e) => e.is(setNotes))))) return value;
+    const fold = foldOf(tr.state);
+    if (folded && fold && inSight(tr, fold)) folded = false;
+    else if (!changed) return value;
+    return folding(folded, fold);
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f, (v) => v.decorations),
+    EditorView.atomicRanges.of((view) => view.state.field(f).decorations),
+  ],
+});
+
+function folding(folded: boolean, fold: Fold | null): { folded: boolean; decorations: DecorationSet } {
+  if (!fold) return { folded, decorations: Decoration.none };
+  const widget = new FoldButton(folded);
+  const set = folded
+    ? Decoration.replace({ widget }).range(fold.from, fold.to)
+    : Decoration.widget({ widget, side: 1 }).range(fold.from);
+  return { folded, decorations: Decoration.set([set]) };
+}
+
+// A key takes nothing that is folded away: a deletion there opens the fold and
+// no more. From a cursor that is any that reaches into it, from a selection one
+// of what is in it alone; a selection of more goes as it was made.
+const keepsFolded = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.annotation(SYNC) || !tr.startState.field(foldField).folded) return tr;
+  const fold = foldOf(tr.startState);
+  if (!fold) return tr;
+  const cursor = tr.startState.selection.main.empty;
+  let takes = false;
+  tr.changes.iterChanges((from, to) => {
+    if (to > from && from < fold.to && to > fold.from && (cursor || (from >= fold.from && to <= fold.to))) takes = true;
+  });
+  return takes ? { effects: setFolded.of(false) } : tr;
 });
 
 // ─── the keys ────────────────────────────────────────────────────────────────
@@ -286,8 +337,9 @@ export class CodeView {
       highlightActiveLineGutter(),
       special,
       colours,
-      foldField,
       noteField,
+      foldField,
+      keepsFolded,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', translate: 'no' }),
       // Undo and redo as the page reads them. The keymap takes a small "z" with
@@ -303,9 +355,10 @@ export class CodeView {
       ),
       keymap.of([
         { key: 'Mod-z', run: undo, shift: redo, preventDefault: true },
-        { key: 'Mod-y', run: redo, preventDefault: true },
-        { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: (v) => (v.dispatch({ effects: setFolded.of(true) }), true) },
-        { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: (v) => (v.dispatch({ effects: setFolded.of(false) }), true) },
+        // Not on a Mac, where ⌘Y is the browser's.
+        { win: 'Ctrl-y', linux: 'Ctrl-y', run: redo, preventDefault: true },
+        { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: (v) => (close(v), true) },
+        { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: (v) => (open(v), true) },
         ...MOVES,
       ]),
       EditorView.domEventHandlers({
@@ -396,8 +449,6 @@ export class CodeView {
   go(line: number, focus: boolean): void {
     const { doc } = this.state;
     const at = doc.line(Math.max(1, Math.min(line, doc.lines)));
-    const fold = layoutFold(this.text());
-    if (fold && at.number > fold.first && at.number <= fold.last) this.dispatch({ effects: setFolded.of(false) });
     this.put(at.from + /^ */.exec(at.text)![0].length, 'center');
     if (focus) this.focus();
   }

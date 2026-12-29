@@ -32,11 +32,12 @@ export interface CodePaneProps {
   // A fault is the only one, and named so.
   fault: boolean;
   onGo: (line: number) => void;
+  // The person works here: the focus or a press came.
+  onWork: () => void;
 }
 
-export function CodePane({ code, notes, found, fault, onGo }: CodePaneProps) {
+export function CodePane({ code, notes, found, fault, onGo, onWork }: CodePaneProps) {
   const host = useRef<HTMLDivElement>(null);
-  const heading = useId();
   useLayoutEffect(() => {
     code.attach(host.current!);
     return () => code.detach();
@@ -45,28 +46,46 @@ export function CodePane({ code, notes, found, fault, onGo }: CodePaneProps) {
     if (notes) code.notes(notes);
   }, [code, notes]);
   return (
-    <div className="flow__code">
+    <div className="flow__code" onFocus={onWork} onPointerDown={onWork}>
       <div className="flow__text" ref={host} />
-      {found.length > 0 && (
-        <section className="flow-found" aria-labelledby={heading}>
-          <h2 id={heading}>{fault ? words.edit.fault : words.edit.problems}</h2>
-          <ul>
-            {found.map((f, i) => (
-              <li key={i}>
-                <button type="button" onClick={() => onGo(f.line)}>
-                  <span>{words.reasonLine(f.line)}</span>
-                  {f.of && <Data text={f.of} />}
-                  {f.field && <span className="automations__label">{f.field}</span>}
-                  <Status state={f.tone === 'hint' ? 'warning' : 'error'} appearance="text">
-                    {f.word}
-                  </Status>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {found.length > 0 && <FoundList found={found} fault={fault} onGo={onGo} />}
     </div>
+  );
+}
+
+// The fault or the problems, each with its line. Where the code can't be shown
+// there is nothing to press.
+export function FoundList({ found, fault, onGo }: { found: Found[]; fault: boolean; onGo?: (line: number) => void }) {
+  const heading = useId();
+  return (
+    <section className="flow-found" aria-labelledby={heading}>
+      <h2 id={heading}>{fault ? words.edit.fault : words.edit.problems}</h2>
+      <ul>
+        {found.map((f, i) => {
+          const row = (
+            <>
+              <span>{words.reasonLine(f.line)}</span>
+              {f.of && <Data text={f.of} />}
+              {f.field && <span className="automations__label">{f.field}</span>}
+              <Status state={f.tone === 'hint' ? 'warning' : 'error'} appearance="text">
+                {f.word}
+              </Status>
+            </>
+          );
+          return (
+            <li key={i}>
+              {onGo ? (
+                <button type="button" onClick={() => onGo(f.line)}>
+                  {row}
+                </button>
+              ) : (
+                <div>{row}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

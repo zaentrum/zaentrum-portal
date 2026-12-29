@@ -390,6 +390,8 @@ test('R.C46 a fault in the code: the line with what is wrong, and the list grey,
   const puts = sent(page);
   await open(page);
   await expect(state(page)).toHaveText('error: fault');
+  // It opens in the code; the list has the automation's own flow.
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
   await expect(banner(page, 'line 4: notation: not allowed')).toBeVisible();
   await expect(main(page).locator('.flow-list--grey')).toHaveCount(1);
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);

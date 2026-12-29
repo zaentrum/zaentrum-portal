@@ -100,6 +100,11 @@ test('R.C46 layout is folded from behind its colon to the end of its last line',
   assert.equal(layoutFold('flow: 1\n'), null);
   assert.equal(layoutFold('layout:\n'), null);
   assert.equal(layoutFold('title: "layout:"\nsteps:\n  layout:\n    a: 1\n'), null);
+  // It ends where the next field of the flow begins, a blank line or not.
+  const before = 'layout:\n  a: [0, 0]\n\ntitle: x\n  # not one of its lines\n';
+  const short = layoutFold(before)!;
+  assert.equal(before.slice(short.from, short.to), '\n  a: [0, 0]');
+  assert.deepEqual([short.first, short.last], [1, 2]);
 });
 
 test('R.C46 signs that can’t be seen are shown; the plain space, the tab and the line break aren’t signs', () => {

@@ -471,6 +471,270 @@ for (const [width, views] of [
   }
 }
 
+// The button that stands for the lines of layout.
+const fold = (page: Page) => field(page).getByRole('button', { name: 'layout' });
+
+// The view code, open on FLOW or on what is named.
+async function coded(page: Page, code = FLOW) {
+  await holds(page, code);
+  await open(page);
+  await view(page, 'code');
+  await expect(field(page)).toBeVisible();
+}
+
+test('R.C46 a deletion at the folded layout opens it and takes nothing', async ({ page }) => {
+  await coded(page);
+  const head = lineOf(FLOW, 'layout:');
+  const stays = async (text: string) => {
+    await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+    expect(await fieldText(page)).toBe(text);
+  };
+  // Behind the folded line, and before it.
+  await at(page, head);
+  await page.keyboard.press('Backspace');
+  await stays(FLOW);
+  await fold(page).click();
+  await at(page, head);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Delete');
+  await stays(FLOW);
+  // From the empty last line: the first press takes its line break alone.
+  await fold(page).click();
+  await field(page).focus();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+  await page.keyboard.press('Backspace');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Backspace');
+  await stays(FLOW.slice(0, -1));
+  // A selection of more than the fold goes as it was made.
+  await fold(page).click();
+  await field(page).focus();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  expect(await fieldText(page)).toBe('');
+});
+
+test('R.C46 the folded layout opens where the cursor comes into it, by undo or by typing', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await card(page, 'again').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => draft(page)).not.toBe(FLOW);
+  await view(page, 'code');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'false');
+  await field(page).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.type('zzz');
+  expect(await fieldText(page)).toContain('zzz');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => fieldText(page)).toBe(FLOW);
+  // Folded again with the cursor in it: it stays folded.
+  await fold(page).click();
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'false');
+  // What is typed behind the folded line is its last line's, and shows.
+  await at(page, lineOf(FLOW, 'layout:'));
+  await page.keyboard.type(' #x');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+  expect(await fieldText(page)).toBe(`${FLOW.slice(0, -1)} #x\n`);
+});
+
+test('R.C46 the folded layout is open where it holds a fault', async ({ page }) => {
+  await holds(page, FLOW.replace('look: [0, 120]', 'look: [0, x]'));
+  await open(page);
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(field(page).locator('.cm-wrong')).toContainText('look: [0, x]');
+  // The cursor is elsewhere, and it doesn't fold: the fault stays in sight.
+  await line(page, 2).click();
+  await fold(page).click();
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(field(page).locator('.cm-wrong')).toContainText('look: [0, x]');
+});
+
+test('R.C46 a draft with a fault opens in the code at it; with nothing read the drawing and the list say it', async ({ page }) => {
+  // An automation that was never published: nothing stands for its draft.
+  await page.route('**/api/portal/automations/own.sweep', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), definition: null, version: null } });
+  });
+  const broken = FLOW.replace('kind: hand', 'kind hand');
+  const n = parse(broken).fault!.line;
+  await holds(page, broken);
+  await open(page);
+  await expect(tab(page, 'code')).toHaveAttribute('aria-selected', 'true');
+  await expect(field(page)).toBeFocused();
+  await expect(main(page).locator('.cm-activeLine')).toContainText('kind hand');
+  const nothing = async () => {
+    await expect(found(page)).toHaveCount(1);
+    await expect(found(page).getByRole('heading')).toHaveText(words.edit.fault);
+    await expect(found(page).getByRole('listitem')).toContainText(words.reasonLine(n));
+    await expect(main(page).locator('.react-flow__node, .flow-list__row')).toHaveCount(0);
+    // Said once: no banner says the line a second time.
+    await expect(main(page).getByText(`${words.reasonLine(n)}:`)).toHaveCount(0);
+  };
+  for (const name of ['list', 'drawing'] as const) {
+    await view(page, name);
+    await nothing();
+    await found(page).getByRole('button').click();
+    await expect(tab(page, 'code')).toHaveAttribute('aria-selected', 'true');
+    await expect(field(page)).toBeFocused();
+  }
+  await view(page, 'both');
+  await expect(found(page)).toHaveCount(1);
+  // The narrow page has no code to go to.
+  await page.setViewportSize({ width: 767, height: 800 });
+  await nothing();
+  await expect(found(page).getByRole('button')).toHaveCount(0);
+  // Mended, the flow is there.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await found(page).getByRole('button').click();
+  for (let i = 0; i < 'kind'.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.type(':');
+  await view(page, 'drawing');
+  await expect(card(page, 'look')).toBeVisible();
+  await expect(found(page)).toHaveCount(0);
+});
+
+test('R.C46 after undo the cursor stands at what it changed', async ({ page }) => {
+  await coded(page);
+  await at(page, lineOf(FLOW, 'title:'));
+  await page.keyboard.type('s');
+  await at(page, lineOf(FLOW, 'command: catalog failed'));
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.type('Q');
+  expect(await fieldText(page)).toContain('title: my sweepQ\n');
+  expect(await fieldText(page)).toContain('command: catalog failed\n');
+});
+
+test('R.C46 undo and redo from the browser’s menu are the editor’s own', async ({ page }) => {
+  await coded(page);
+  await at(page, lineOf(FLOW, 'title:'));
+  await page.keyboard.type('s');
+  // What a menu sends; false: the browser does nothing of its own.
+  const menu = (inputType: string) =>
+    field(page).evaluate((el, inputType) => el.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })), inputType);
+  expect(await menu('historyUndo')).toBe(false);
+  await expect.poll(() => fieldText(page)).toContain('title: my sweep\n');
+  expect(await menu('historyRedo')).toBe(false);
+  await expect.poll(() => fieldText(page)).toContain('title: my sweeps\n');
+});
+
+for (const [platform, keys, redoes] of [
+  ['MacIntel', 'Meta+y', false],
+  ['Linux x86_64', 'Control+y', true],
+] as const) {
+  test(`R.C46 ${keys} in the code ${redoes ? 'redoes away from a Mac' : 'is the browser’s own on a Mac'}`, async ({ page }) => {
+    await page.addInitScript((platform) => Object.defineProperty(navigator, 'platform', { get: () => platform }), platform);
+    await coded(page);
+    await at(page, lineOf(FLOW, 'title:'));
+    await page.keyboard.type('s');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => fieldText(page)).toContain('title: my sweep\n');
+    await page.evaluate(() => window.addEventListener('keydown', (e) => e.key === 'y' && (document.body.dataset.taken = String(e.defaultPrevented))));
+    await page.keyboard.press(keys);
+    await expect(page.locator('body')).toHaveAttribute('data-taken', String(redoes));
+    expect(await fieldText(page)).toContain(redoes ? 'title: my sweeps\n' : 'title: my sweep\n');
+  });
+}
+
+test('R.C46 on a page from right to left the code stands from left to right; its focus frame is whole', async ({ page }) => {
+  await coded(page);
+  await at(page, 2);
+  // The frame's right edge, where the ground of the cursor's line ends.
+  const row = (await line(page, 2).boundingBox())!;
+  const whole = (await main(page).locator('.cm-editor').boundingBox())!;
+  const dot = await page.screenshot({ clip: { x: Math.floor(whole.x + whole.width) - 1, y: Math.floor(row.y + row.height / 2), width: 1, height: 1 } });
+  const colour = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas').getContext('2d')!;
+    canvas.drawImage(image, 0, 0);
+    return `rgb(${[...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join(', ')})`;
+  }, dot.toString('base64'));
+  const blue = await main(page).locator('.cm-editor').evaluate((el) => {
+    const probe = el.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--cloud-blue)';
+    const named = getComputedStyle(probe).color;
+    probe.remove();
+    return named;
+  });
+  expect(colour).toBe(blue);
+  await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+  await expect(field(page)).toHaveCSS('direction', 'ltr');
+  const numbers = (await main(page).locator('.cm-gutters').boundingBox())!;
+  const text = (await field(page).boundingBox())!;
+  expect(numbers.x + numbers.width).toBeLessThanOrEqual(text.x + 0.5);
+});
+
+test('R.C46 leaving the field reads what was typed at once', async ({ page }) => {
+  await page.clock.install();
+  await coded(page);
+  await at(page, lineOf(FLOW, 'title:'));
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.keyboard.type('Z');
+  // No time passes, so nothing is read while the focus is in the field.
+  await expect(main(page).getByRole('heading', { level: 1 })).not.toContainText('my sweepZ');
+  await page.keyboard.press('Tab');
+  await expect(main(page).getByRole('heading', { level: 1 })).toContainText('my sweepZ');
+});
+
+test('R.C46 an answer about an older text leaves what stands behind the lines where it is', async ({ page }) => {
+  await page.clock.install();
+  let sent = 0;
+  let release!: () => void;
+  const waits = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/portal/automations/*/draft', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    sent++;
+    await waits;
+    // The answer says its problem twice, so that it is seen to have come.
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({ response, json: { ...answer, problems: [...answer.problems, ...answer.problems] } });
+  });
+  await coded(page);
+  const wrong = lineOf(FLOW, 'command: catalog failed');
+  await at(page, wrong);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.keyboard.type(' now');
+  await page.clock.runFor(1500);
+  await expect.poll(() => sent).toBe(1);
+  await expect(line(page, wrong).locator('.cm-note')).toHaveCount(1);
+  // A line more above, not yet read, and then the answer.
+  await at(page, lineOf(FLOW, 'title:'));
+  await page.keyboard.press('Enter');
+  release();
+  await expect(found(page).getByRole('listitem')).toHaveCount(2);
+  await expect(line(page, wrong + 1).locator('.cm-note')).toHaveCount(1);
+  await expect(field(page).locator('.cm-note')).toHaveCount(1);
+});
+
+test('R.C46 a window made too narrow for both keeps the view that is worked in', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await view(page, 'both');
+  const narrow = () => page.setViewportSize({ width: 1100, height: 800 });
+  const wide = () => page.setViewportSize({ width: 1280, height: 800 });
+  // In the code, from the drawing: the code stays, with its cursor and the focus.
+  await at(page, lineOf(FLOW, 'title:'));
+  await narrow();
+  await expect(tab(page, 'code')).toHaveAttribute('aria-selected', 'true');
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type('s');
+  expect(await fieldText(page)).toContain('title: my sweeps\n');
+  // A press on the drawing, and the focus on a card of it.
+  await wide();
+  await main(page).locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+  await narrow();
+  await expect(tab(page, 'drawing')).toHaveAttribute('aria-selected', 'true');
+  await wide();
+  await at(page, lineOf(FLOW, 'title:'));
+  await card(page, 'again').focus();
+  await narrow();
+  await expect(tab(page, 'drawing')).toHaveAttribute('aria-selected', 'true');
+});
+
 test('R.C46 a window made too narrow for both shows the view used last', async ({ page }) => {
   await holds(page, FLOW);
   await open(page);
