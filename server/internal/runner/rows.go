@@ -203,6 +203,13 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			if e.Exit == "failed" || e.Exit == "late" {
 				c.State = rowFailed
 			}
+			// What else is open of the step ends with it: a plan that waited
+			// for its next try.
+			for _, r := range v.rows {
+				if r.Ended == nil && r != c {
+					r.State, r.Reason, r.Ended, r.Until = c.State, e.Reason, &at, nil
+				}
+			}
 		case kindPlace, kindPaused, kindResumed, kindStart:
 		default:
 			return nil, fmt.Errorf("entry %d of a run's log is of no kind: %q", e.Number, e.Kind)

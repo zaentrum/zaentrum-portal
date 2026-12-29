@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -109,16 +111,48 @@ func (t *AutomationTx) RunSteps(id string, limit, offset int) (entries []RunEntr
 	if before == 1 {
 		until = began[0]
 	}
-	rows, err = t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
-		WHERE run = $1 AND number >= $2 AND number < $3 ORDER BY number`, id, began[len(began)-1], until)
-	if err != nil {
+	entries, err = t.runPart(id, began[len(began)-1], until)
+	return entries, total, err
+}
+
+// RunStep are the entries of the one time a step began at path, as RunSteps
+// answers them: none where the run has no such path. total is RunSteps'.
+func (t *AutomationTx) RunStep(id, path string) (entries []RunEntry, total int, err error) {
+	if err := t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	entries, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (e RunEntry, err error) {
+	// The database takes no other text, and no path is one.
+	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
+		return nil, total, nil
+	}
+	var from int
+	err = t.tx.QueryRow(t.ctx, `SELECT number FROM automation_run_log
+		WHERE run = $1 AND kind = 'step' AND entry::jsonb ->> 'path' = $2 ORDER BY number LIMIT 1`, id, path).Scan(&from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, total, nil
+	} else if err != nil {
+		return nil, 0, err
+	}
+	var until int
+	if err := t.tx.QueryRow(t.ctx, `SELECT coalesce(min(number), $3) FROM automation_run_log
+		WHERE run = $1 AND kind = 'step' AND number > $2`, id, from, math.MaxInt32).Scan(&until); err != nil {
+		return nil, 0, err
+	}
+	entries, err = t.runPart(id, from, until)
+	return entries, total, err
+}
+
+// runPart are the entries of a run's log from one number to before another.
+func (t *AutomationTx) runPart(id string, from, until int) ([]RunEntry, error) {
+	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
+		WHERE run = $1 AND number >= $2 AND number < $3 ORDER BY number`, id, from, until)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (e RunEntry, err error) {
 		err = row.Scan(&e.Number, &e.At, &e.Kind, &e.Entry)
 		return e, err
 	})
-	return entries, total, err
 }
 
 // ShownText is one long text of a run's log as far as it is shown: Size is how
@@ -131,20 +165,24 @@ type ShownText struct {
 }
 
 // RunTexts are the texts of those entries, each cut in the database to most
-// characters: a long one is not read. The parameters' values, which no page
-// shows, are left.
-func (t *AutomationTx) RunTexts(id string, numbers []int, most int) ([]ShownText, error) {
-	rows, err := t.tx.Query(t.ctx, `SELECT number, part, size, left(body, $3) FROM automation_run_texts
-		WHERE run = $1 AND number = ANY($2) AND part <> 'settings'`, id, numbers, most)
+// characters, the run's input to input: a long one is not read. The
+// parameters' values, which no page shows, are left.
+func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]ShownText, error) {
+	rows, err := t.tx.Query(t.ctx, `SELECT number, part, size, left(body, CASE WHEN part = 'input' THEN $4::int ELSE $3::int END)
+		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part <> 'settings'`, id, numbers, most, input)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[ShownText])
 }
 
-// RunGoing says that the run is one of the automation's and has not ended.
+// RunGoing says that the run is one of the automation's, has not ended and may
+// go on: none that an admin stopped, whose approval is withdrawn or whose
+// automation is removed, also before whoever holds it has ended it. A paused one
+// goes on.
 func (s *Store) RunGoing(ctx context.Context, id, automation string) (going bool, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT ended_at IS NULL FROM automation_runs WHERE id = $1 AND automation = $2`, id, automation).Scan(&going)
+	err = s.pool.QueryRow(ctx, `SELECT r.ended_at IS NULL AND (`+overRuns+`) = '' FROM automation_runs r
+		WHERE r.id = $1 AND r.automation = $2`, id, automation).Scan(&going)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

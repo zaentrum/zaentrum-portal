@@ -32,6 +32,9 @@ const (
 	mostStepsShown = 100
 	// mostShown is how much of one text of a run's log is answered, in bytes.
 	mostShown = 64 << 10
+	// shortShown is how much of one is answered where a page has many steps,
+	// in bytes as the answer writes them.
+	shortShown = 2 << 10
 	// mostLine is how many letters the answer of a row has as one line.
 	mostLine = 120
 )
@@ -229,9 +232,11 @@ type runPage struct {
 	runFacts
 	Input *shownText `json:"input,omitempty"`
 	// Steps are a page of the rows, newest first; Total is how often a step
-	// began in the run, which the page's limit and offset count.
+	// began in the run, which the page's limit and offset count. Next is the
+	// offset of the page after this one, where there is one.
 	Steps []stepRow `json:"steps"`
 	Total int       `json:"total"`
+	Next  int       `json:"next,omitempty"`
 }
 
 func (a *API) getRun(w http.ResponseWriter, r *http.Request) {
@@ -252,13 +257,45 @@ func cutText(t store.ShownText) *shownText {
 	return &shownText{Text: text, Size: t.Size, Cut: int64(len(text)) < t.Size}
 }
 
-// oneLineOf is a text as one line of mostLine letters, "…" where there was more.
+// shortText is a text as a page of many steps answers it: whole letters, no
+// more than shortShown bytes as they are written there, where a quote takes two
+// and "<" six. So a page stays under its size whatever its texts hold.
+func shortText(t store.ShownText) *shownText {
+	n, written := 0, 0
+	for i, r := range t.Text {
+		size := utf8.RuneLen(r)
+		if written += writtenSize(r); written > shortShown {
+			break
+		}
+		n = i + size
+	}
+	return &shownText{Text: t.Text[:n], Size: t.Size, Cut: int64(n) < t.Size}
+}
+
+// writtenSize is how many bytes a letter takes in a JSON string as
+// encoding/json writes it.
+func writtenSize(r rune) int {
+	switch r {
+	case '"', '\\', '\n', '\r', '\t', '\b', '\f':
+		return 2
+	case '<', '>', '&', '\u2028', '\u2029':
+		return 6
+	}
+	if r < 0x20 {
+		return 6
+	}
+	return utf8.RuneLen(r)
+}
+
+// oneLineOf is a text as one line of mostLine letters, "…" where there was more:
+// fewer letters where they would take more than three bytes each as the answer
+// writes them.
 func oneLineOf(s string) string {
 	read := s[:min(len(s), 4*mostLine)]
 	line := strings.Join(strings.Fields(strings.ToValidUTF8(read, "")), " ")
-	n := 0
-	for i := range line {
-		if n == mostLine {
+	n, written := 0, 0
+	for i, r := range line {
+		if written += writtenSize(r); n == mostLine || written > 3*mostLine {
 			return line[:i] + "…"
 		}
 		n++
@@ -270,11 +307,18 @@ func oneLineOf(s string) string {
 }
 
 // runOf reads the page of a run: its row, and the part of its log the rows of
-// the page are in.
+// the page are in. With step, a row's path, the rows are those of that one time
+// the step began, with their texts as far as one is shown; without it, a page of
+// them, with the beginnings of their texts.
 func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 	q := r.URL.Query()
 	limit := pageNumber(q.Get("limit"), 1, mostStepsShown, stepsShown)
 	offset := pageNumber(q.Get("offset"), 0, math.MaxInt32, 0)
+	step := q.Get("step")
+	most, shown := shortShown, shortText
+	if step != "" {
+		most, shown = mostShown, cutText
+	}
 	var run store.ShownRun
 	var code string
 	var entries []store.RunEntry
@@ -287,14 +331,19 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 		if code, err = tx.RunFlow(run.Flow); err != nil {
 			return err
 		}
-		if entries, total, err = tx.RunSteps(id, limit, offset); err != nil {
+		if step != "" {
+			entries, total, err = tx.RunStep(id, step)
+		} else {
+			entries, total, err = tx.RunSteps(id, limit, offset)
+		}
+		if err != nil {
 			return err
 		}
 		numbers := []int{1} // the start, with the input
 		for _, e := range entries {
 			numbers = append(numbers, e.Number)
 		}
-		texts, err = tx.RunTexts(id, numbers, mostShown)
+		texts, err = tx.RunTexts(id, numbers, most, mostShown)
 		return err
 	})
 	if err != nil {
@@ -302,6 +351,9 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 	}
 	d, _, _ := flow.Parse(code) // nil where it can't be read any more
 	out := runPage{Automation: run.Automation, Title: titleOf(d), runFacts: factsOf(run, d, person), Steps: []stepRow{}, Total: total}
+	if step == "" && offset+limit < total {
+		out.Next = offset + limit
+	}
 	held := map[runner.TextAt]store.ShownText{}
 	for _, t := range texts {
 		held[runner.TextAt{Entry: t.Number, Part: t.Part}] = t
@@ -317,7 +369,7 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 		if at == nil {
 			return nil
 		}
-		return cutText(held[*at])
+		return shown(held[*at])
 	}
 	for _, x := range rows {
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,

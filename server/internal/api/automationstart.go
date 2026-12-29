@@ -258,7 +258,11 @@ func (a *API) stopRun(w http.ResponseWriter, r *http.Request) {
 		automationFailed(w, refusing(http.StatusConflict, "run-ended", "state", run.State, "reason", run.Reason))
 		return
 	}
-	a.wakeRunner()
+	// A runner looks at what was said of its runs every few seconds: this one
+	// looks now.
+	if loop := a.loop.Load(); loop != nil {
+		loop.Heed()
+	}
 	a.answerRun(w, r, id, http.StatusOK, true)
 }
 

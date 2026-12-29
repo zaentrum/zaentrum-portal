@@ -40,8 +40,9 @@ const (
 
 // runFields are the facts of a run's page, a line each.
 const runFields = `[{"label": "id", "path": "id"}, {"label": "automation", "path": "automation"}, {"label": "version", "path": "version"},
-	{"label": "started", "path": "began"}, {"label": "started by", "path": "startedByLine"}, {"label": "state", "path": "state"},
-	{"label": "reason", "path": "reason"}, {"label": "waits for", "path": "waitsFor"}, {"label": "until", "path": "until"},
+	{"label": "started", "path": "began", "format": "date"}, {"label": "started by", "path": "startedByLine"},
+	{"label": "state", "path": "state", "values": ` + runStates + `}, {"label": "reason", "path": "reason", "values": ` + runReasons + `},
+	{"label": "waits for", "path": "waitsFor"}, {"label": "until", "path": "until", "format": "date"},
 	{"label": "progress", "path": "progressText"}, {"label": "stopped by", "path": "stoppedBy"}]`
 
 // runCommands are those of the runs.
@@ -69,8 +70,11 @@ func runCommands() []Command {
 		{
 			Name: "automations run", Summary: "one run with its steps, the newest first",
 			Method: http.MethodGet, Path: "/automation-runs/{id}", Role: "admin",
-			Params: []Param{id, query("limit", "how many steps, 50 where none is given, 100 at most"), query("offset", "how many steps to leave out")},
-			Page:   raw(`{"size": "limit", "offset": "offset", "default": 50, "max": 100, "total": "total"}`),
+			Params: []Param{id, query("limit", "how many steps, 50 where none is given, 100 at most"), query("offset", "how many steps to leave out"),
+				{Name: "step", In: "query", Type: "string", Summary: "one step alone, by its path, with its whole texts"}},
+			// The answer says where the next page starts: a step is more than one
+			// row, or none, so no count of rows says it.
+			Page: raw(`{"size": "limit", "cursor": "offset", "next": "next", "default": 50, "max": 100}`),
 			Output: raw(`{"sections": [{"fields": ` + runFields + `}, {"items": "steps", "columns": [
 				{"heading": "TIME", "path": "began", "format": "date"}, {"heading": "STEP", "path": "name"}, {"heading": "KIND", "path": "kind"},
 				{"heading": "STATE", "path": "state", "values": ` + runStates + `}, {"heading": "ANSWER", "path": "answerLine"}]}]}`),

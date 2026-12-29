@@ -135,6 +135,7 @@ type Loop struct {
 	by    string // names this one beside the runs it holds
 	pace  pace
 	wake  chan struct{}
+	heed  chan struct{} // as wake, with a look at what was said about the runs
 	looks chan struct{}
 	long  chan struct{} // the turn of what is long (turn.go)
 
@@ -176,8 +177,8 @@ type holding struct {
 func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
-	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks),
-		long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{}}
+	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
+		looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l
 }
@@ -186,6 +187,15 @@ func New(c Config) *Loop {
 func (l *Loop) Wake() {
 	select {
 	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Heed has the loop look now at what was said about the runs it holds, as that
+// one was stopped, and not at its next look.
+func (l *Loop) Heed() {
+	select {
+	case l.heed <- struct{}{}:
 	default:
 	}
 }
@@ -219,6 +229,9 @@ func (l *Loop) Run(ctx context.Context) {
 		case <-timer.C:
 			l.turn()
 		case <-l.wake:
+			l.turn()
+		case <-l.heed:
+			l.looked = time.Time{} // a turn that looks at everything
 			l.turn()
 		}
 		timer.Reset(l.rest())
