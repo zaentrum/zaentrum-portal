@@ -87,7 +87,8 @@ func (a *API) keyed(command string, next http.HandlerFunc) http.HandlerFunc {
 // while the first runs and key-broken-off where it broke off: it is never done
 // again. A call that ends in a failure of portal-api or in a fault broke off:
 // it too is answered key-broken-off, and what went wrong is for the log. The
-// same key for another request is key-used.
+// same key for another request is key-used. The key itself is the caller's text
+// and stands in no log.
 func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command string, next http.HandlerFunc) {
 	said := func(status int, code string) { writeJSON(w, status, refusing(status, code)) }
 	if key == "" || len(key) > mostKey || !printable(key) {
@@ -105,7 +106,7 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command 
 		Caller: caller, Key: key, Command: command, Request: pass.RequestHash(r.Method, r.URL.RequestURI(), body),
 	}, holder)
 	if err != nil {
-		log.Printf("command keys: %q of %q could not be taken: %v", key, caller, err)
+		log.Printf("command keys: the key of a call of %q by %q could not be taken: %v", command, caller, err)
 		said(http.StatusServiceUnavailable, codeUnavailable)
 		return
 	}
@@ -140,17 +141,17 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command 
 	defer stop()
 	if !ended || held.status() >= http.StatusInternalServerError {
 		if err := a.autos.BreakCommandKey(after, caller, key, holder); err != nil {
-			log.Printf("command keys: %q of %q could not be marked as broken off: %v", key, caller, err)
+			log.Printf("command keys: a call of %q by %q could not be marked as broken off: %v", command, caller, err)
 		}
 		if ended {
-			log.Printf("command keys: %q of %q ended with %d: %.1000q", key, caller, held.status(), held.body.String())
+			log.Printf("command keys: a call of %q by %q ended with %d: %.1000q", command, caller, held.status(), held.body.String())
 		}
 		said(http.StatusInternalServerError, "key-broken-off")
 		return
 	} else if err := a.autos.AnswerCommandKey(after, caller, key, holder, store.KeyedAnswer{
 		Status: held.status(), ContentType: held.header.Get("Content-Type"), Body: held.body.Bytes(),
 	}); err != nil {
-		log.Printf("command keys: the answer of %q of %q could not be kept: %v", key, caller, err)
+		log.Printf("command keys: the answer of a call of %q by %q could not be kept: %v", command, caller, err)
 	}
 	maps.Copy(w.Header(), held.header)
 	w.WriteHeader(held.status())
@@ -169,7 +170,7 @@ func (a *API) beatCommandKey(ctx context.Context, caller, key, holder string, do
 			return
 		case <-tick.C:
 			if err := a.autos.BeatCommandKey(ctx, caller, key, holder); err != nil {
-				log.Printf("command keys: %q of %q: %v", key, caller, err)
+				log.Printf("command keys: a running call by %q could not say that it still runs: %v", caller, err)
 			}
 		}
 	}

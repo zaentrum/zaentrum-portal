@@ -360,16 +360,16 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 		body    string
 		headers []string
 	}{
-		"another service's":  {401, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Aud = "catalog" }), keyHeader, key}},
-		"another request's":  {401, `{}`, []string{"Authorization", good, keyHeader, key}},
-		"with a body":        {403, `{}`, []string{"Authorization", e.signed(passFor("portal automations pause", "POST", target, `{}`)), keyHeader, key}},
-		"another command's":  {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Command = "portal automations resume" }), keyHeader, key}},
-		"no automation's":    {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Sub = "first" }), keyHeader, key}},
-		"a test's":           {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Test = true }), keyHeader, key}},
-		"without a key":      {403, "", []string{"Authorization", good}},
-		"with another key":   {403, "", []string{"Authorization", good, keyHeader, "6f0c2a/s0:1/2"}},
-		"with two keys":      {403, "", []string{"Authorization", good, keyHeader, key, keyHeader, key}},
-		"beside a sign-in":   {403, "", []string{"Authorization", good, "Authorization", "Bearer x", keyHeader, key}},
+		"another service's": {401, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Aud = "catalog" }), keyHeader, key}},
+		"another request's": {401, `{}`, []string{"Authorization", good, keyHeader, key}},
+		"with a body":       {403, `{}`, []string{"Authorization", e.signed(passFor("portal automations pause", "POST", target, `{}`)), keyHeader, key}},
+		"another command's": {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Command = "portal automations resume" }), keyHeader, key}},
+		"no automation's":   {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Sub = "first" }), keyHeader, key}},
+		"a test's":          {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Test = true }), keyHeader, key}},
+		"without a key":     {403, "", []string{"Authorization", good}},
+		"with another key":  {403, "", []string{"Authorization", good, keyHeader, "6f0c2a/s0:1/2"}},
+		"with two keys":     {403, "", []string{"Authorization", good, keyHeader, key, keyHeader, key}},
+		"beside a sign-in":  {403, "", []string{"Authorization", good, "Authorization", "Bearer x", keyHeader, key}},
 		// A pass stands alone: one header, "Bearer " and the pass. In any
 		// other form it is refused, and no sign-in beside it is taken.
 		"after a sign-in's header":      {403, "", []string{"Authorization", person, "Authorization", good, keyHeader, key}},
@@ -715,6 +715,24 @@ func TestACallThatStoppedOnAFaultBrokeOff(t *testing.T) {
 	}
 	if done != 1 {
 		t.Errorf("done %d times", done)
+	}
+}
+
+// The key is the caller's own text: a call that fails names its command and who
+// called in the log, never the key.
+func TestTheKeyStandsInNoLog(t *testing.T) {
+	e := newCallEnv(t)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	rec := httptest.NewRecorder()
+	e.api.once(rec, httptest.NewRequest("POST", "/api/portal/x", nil), "person:x", "the-caller-s-own-text", "portal automations pause",
+		func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "out of order", http.StatusBadGateway) })
+	if rec.Code != 500 || !strings.Contains(logged.String(), `a call of "portal automations pause" by "person:x" ended with 502`) {
+		t.Errorf("%d, and the log says %q", rec.Code, logged.String())
+	}
+	if strings.Contains(logged.String(), "the-caller-s-own-text") {
+		t.Errorf("the key stands in the log: %q", logged.String())
 	}
 }
 
