@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/alerts"
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/k8s/k8sfake"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail/mailtest"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
@@ -209,13 +212,23 @@ func TestARunNobodyWritesIsAlerted(t *testing.T) {
 			t.Errorf("%s: %q, want %q", what, got, want)
 		}
 	}
+	// The checks hold once they have found it for 3 minutes.
 	written("4 minutes")
+	for range 3 {
+		check()
+		is("the checks have not held for 3 minutes", "")
+	}
 	check()
-	is("before the loop runs", "")
-	e.api.alertsBegan = e.clock()
+	alerted := "failed: runner stopped. Open automations to see why. -> /portal/automations/" + name + "/runs/"
+	is("written by nobody", alerted+id)
+	// One that began before it and ran to its end since says nothing of it.
+	ran(t, e.st, begunRun(t, e.st, name), "done", 2*time.Hour, 0)
+	written("1 second")
 	check()
-	is("the loop just began", "")
-	e.later(2 * time.Minute)
+	is("written again", "")
+	if _, ended := e.toldOf(); len(ended) != 1 || !strings.HasPrefix(ended[0], "sweeping goes on.") {
+		t.Errorf("ended: %q", ended)
+	}
 	written("2 minutes 50 seconds")
 	check()
 	is("written less than 3 minutes ago", "")
@@ -223,14 +236,67 @@ func TestARunNobodyWritesIsAlerted(t *testing.T) {
 	runSQL(t, e.st, `UPDATE automation_runs SET let_go = clock_timestamp() WHERE id = $1`, id)
 	check()
 	is("let go a moment ago", "")
-	written("4 minutes")
-	check()
-	is("written by nobody", "failed: runner stopped. Open automations to see why. -> /portal/automations/"+name+"/runs/"+id)
-	written("1 second")
-	check()
-	is("written again", "")
-	if _, ended := e.toldOf(); len(ended) != 1 || !strings.HasPrefix(ended[0], "sweeping goes on.") {
-		t.Errorf("ended: %q", ended)
+
+	// failed is a check that cannot read the run log.
+	failed := func() {
+		runSQL(t, e.st, `ALTER TABLE automation_versions RENAME TO versions_away`)
+		// With no minute between it and the one before: it is no gap that
+		// begins the time anew.
+		e.api.checkAlerts(ctx)
+		runSQL(t, e.st, `ALTER TABLE versions_away RENAME TO automation_versions`)
+	}
+	// Each of these begins the 3 minutes anew, and an alert that stands for a
+	// silent run stays while they pass.
+	for _, c := range []struct {
+		what string
+		do   func()
+		// checks are how many it takes then until the run is told.
+		checks int
+	}{
+		{"nothing", func() {}, 1},
+		{"90 seconds between two checks", func() { e.later(30 * time.Second) }, 1},
+		{"a gap of more than 90 seconds", func() { e.later(31 * time.Second) }, 4},
+		{"a check that failed", failed, 4},
+		{"a database that is not at home, with the numbers it had", func() {
+			// The same row in a table made anew, and then the old table back.
+			runSQL(t, e.st, `ALTER TABLE automation_home RENAME TO home_real;
+				CREATE TABLE automation_home (LIKE home_real INCLUDING ALL);
+				INSERT INTO automation_home SELECT * FROM home_real`)
+			check()
+			runSQL(t, e.st, `DROP TABLE automation_home; ALTER TABLE home_real RENAME TO automation_home`)
+		}, 4},
+		{"a restore that was met", func() {
+			runSQL(t, e.st, `ALTER TABLE automation_home RENAME TO home_before;
+				CREATE TABLE automation_home (LIKE home_before INCLUDING ALL);
+				INSERT INTO automation_home SELECT * FROM home_before;
+				DROP TABLE home_before`)
+			if err := e.api.MeetRestore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			// The restore stopped the run: another one.
+			id = begunRun(t, e.st, name)
+		}, 4},
+	} {
+		written("1 second")
+		for range 4 {
+			check()
+		}
+		is(c.what+": before", "")
+		written("4 minutes")
+		c.do()
+		written("4 minutes")
+		n := 0
+		for got := []string{}; len(got) == 0 && n < 8; got, _ = e.toldOf() {
+			check()
+			n++
+		}
+		is(c.what, alerted+id)
+		if n != c.checks {
+			t.Errorf("%s: told at check %d, want %d", c.what, n, c.checks)
+		}
+		failed()
+		check()
+		is(c.what+": it stands while the checks do not hold", alerted+id)
 	}
 }
 
@@ -252,10 +318,15 @@ func TestTheSixthAlertNeedsNoOperator(t *testing.T) {
 	list := out["alerts"].([]any)
 	watched, _ := json.Marshal(out["watched"])
 	if out["available"] != false || out["reason"] != "no-operator" || len(list) != 1 || list[0].(jsonMap)["kind"] != "automation-stopped" ||
-		list[0].(jsonMap)["about"] != name || !strings.Contains(string(watched), `"1 is on"`) || strings.Contains(string(watched), "part-not-ready") {
+		list[0].(jsonMap)["about"] != name || !strings.Contains(string(watched), `"1 is on"`) || strings.Contains(string(watched), "part-not-ready") ||
+		out["unseen"] != 1.0 {
 		t.Fatalf("%v", out)
 	}
 	id := list[0].(jsonMap)["id"].(string)
+	if got := e.as(adminTwo, 200, "POST", "/alerts/"+id+"/read", nil); got["unseen"] != 0.0 {
+		t.Errorf("unseen once read: %v", got)
+	}
+	runSQL(t, e.st, `DELETE FROM alert_seen`)
 	seen := func(admin map[string]any) bool {
 		for _, x := range e.as(admin, 200, "GET", "/alerts", nil)["alerts"].([]any) {
 			if a := x.(jsonMap); a["id"] == id {
@@ -268,6 +339,219 @@ func TestTheSixthAlertNeedsNoOperator(t *testing.T) {
 	e.as(adminOne, 200, "POST", "/alerts/"+id+"/read", nil)
 	if !seen(adminOne) || seen(adminTwo) {
 		t.Error("read by one admin")
+	}
+}
+
+// alerting is an approved automation on a portal whose runner is on, with what
+// a check then tells: check makes the next one and answers the active alerts.
+func alerting(t *testing.T) (e *autoEnv, name string, check func() string) {
+	t.Helper()
+	e = newAutoEnv(t)
+	e.api.cfg.AutomationsEnabled = true
+	name = e.kept("sweep", "sweeping")
+	return e, name, func() string {
+		e.later(time.Minute)
+		e.api.checkAlerts(context.Background())
+		active, _ := e.toldOf()
+		return strings.Join(active, "\n")
+	}
+}
+
+// ran has a run's times be those, so long ago.
+func ran(t *testing.T, st *store.Store, id, state string, began, ended time.Duration) {
+	t.Helper()
+	runSQL(t, st, `UPDATE automation_runs SET state = $2, began_at = clock_timestamp() - $3 * interval '1 second',
+		ended_at = clock_timestamp() - $4 * interval '1 second' WHERE id = $1`, id, state, began.Seconds(), ended.Seconds())
+}
+
+// What failed before an admin resumed the automation, or before its standing
+// approval, is not told, whether or not a check came in between; nor is a run
+// on its way out.
+func TestNoOldFailureIsTold(t *testing.T) {
+	for what, then := range map[string]func(e *autoEnv, name string){
+		"paused by an admin and resumed": func(e *autoEnv, name string) {
+			e.must(200, "POST", "/automations/"+name+"/pause", nil)
+			e.must(200, "POST", "/automations/"+name+"/resume", nil)
+		},
+		"paused by a restore and resumed": func(e *autoEnv, name string) {
+			e.restored()
+			e.must(200, "POST", "/automations/resume-restored", nil)
+		},
+		"approved anew": func(e *autoEnv, name string) {
+			e.must(200, "POST", "/automations/"+name+"/withdraw", nil)
+			e.approved(name, flowOf("sweeping", "catalog failed"))
+			// By the database's clock, as portal-api's is.
+			runSQL(e.t, e.st, `UPDATE automation_approvals SET approved_at = clock_timestamp() WHERE withdrawn_at IS NULL`)
+		},
+		"a run on its way out": func(e *autoEnv, name string) {
+			runSQL(e.t, e.st, `UPDATE automation_runs SET swept = true`)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e, name, check := alerting(t)
+			ranRun(t, e.st, name, "failed", "refused")
+			then(e, name)
+			if got := check(); got != "" {
+				t.Errorf("told: %s", got)
+			}
+			ranRun(t, e.st, name, "failed", "refused")
+			if got := check(); !strings.HasPrefix(got, "A run of sweeping ") {
+				t.Errorf("what failed after it: %q", got)
+			}
+		})
+	}
+}
+
+// A failure written while an alert's end was decided is not lost: up to 10
+// seconds before what was looked at counts.
+func TestAFailureBesideAnEndIsNotLost(t *testing.T) {
+	e, name, check := alerting(t)
+	ranRun(t, e.st, name, "failed", "refused")
+	check()
+	ranRun(t, e.st, name, "done", "")
+	if got := check(); got != "" {
+		t.Fatalf("not ended: %s", got)
+	}
+	id := ranRun(t, e.st, name, "failed", "refused")
+	ended := func(before string) {
+		runSQL(t, e.st, `UPDATE automation_runs SET ended_at = (SELECT (end_vals->>'through')::timestamptz FROM alerts
+			WHERE ended_at IS NOT NULL) - $2::interval WHERE id = $1`, id, before)
+	}
+	ended("20 seconds")
+	if got := check(); got != "" {
+		t.Errorf("one of 20 seconds before the end: %s", got)
+	}
+	ended("5 seconds")
+	if got := check(); got == "" {
+		t.Error("one of 5 seconds before the end is lost")
+	}
+}
+
+// What is told of failed runs: not one that a run begun after it has done
+// since, however they ended; none older than 90 days; and the link is to the
+// one that failed first.
+func TestWhichFailedRunsAreTold(t *testing.T) {
+	t.Run("a run that began before it and ran to its end after it", func(t *testing.T) {
+		e, name, check := alerting(t)
+		done, failed := begunRun(t, e.st, name), begunRun(t, e.st, name)
+		ran(t, e.st, failed, "failed", time.Hour, time.Minute)
+		ran(t, e.st, done, "done", 2*time.Hour, 0)
+		if got := check(); got == "" {
+			t.Error("the failure is not told")
+		}
+	})
+	t.Run("90 days", func(t *testing.T) {
+		e, name, check := alerting(t)
+		id := begunRun(t, e.st, name)
+		ran(t, e.st, id, "failed", 92*24*time.Hour, 91*24*time.Hour)
+		if got := check(); got != "" {
+			t.Errorf("one of 91 days ago: %s", got)
+		}
+		// The approval of the test's clock is of before it.
+		ran(t, e.st, id, "failed", 92*24*time.Hour, 89*24*time.Hour)
+		runSQL(t, e.st, `UPDATE automation_approvals SET approved_at = now() - interval '100 days'`)
+		if got := check(); got == "" {
+			t.Error("one of 89 days ago is not told")
+		}
+	})
+	t.Run("one an alert was ended for", func(t *testing.T) {
+		e, name, check := alerting(t)
+		ranRun(t, e.st, name, "failed", "refused")
+		if check() == "" {
+			t.Fatal("the failure is not told")
+		}
+		runSQL(t, e.st, `UPDATE automation_runs SET ended_at = ended_at - interval '1 minute'`)
+		e.api.cfg.AutomationsEnabled = false
+		check()
+		e.api.cfg.AutomationsEnabled = true
+		if got := check(); got != "" {
+			t.Errorf("switched off and on again: %s", got)
+		}
+	})
+	t.Run("the first", func(t *testing.T) {
+		e, name, check := alerting(t)
+		first := ranRun(t, e.st, name, "failed", "refused")
+		ranRun(t, e.st, name, "failed", "no-answer")
+		if got := check(); !strings.HasSuffix(got, "/portal/automations/"+name+"/runs/"+first) || !strings.HasPrefix(got, "2 runs of ") {
+			t.Errorf("%q", got)
+		}
+	})
+}
+
+// A run that ran beside one that failed, and ended before it, keeps that one
+// from being told: keeping leaves it while the failed one is kept.
+func TestKeepingBringsNoAlert(t *testing.T) {
+	e, name, check := alerting(t)
+	const day = 24 * time.Hour
+	failed, done := begunRun(t, e.st, name), begunRun(t, e.st, name)
+	ran(t, e.st, failed, "failed", 93*day, day)
+	ran(t, e.st, done, "done", 92*day, 91*day)
+	if got := check(); got != "" {
+		t.Fatalf("before keeping: %s", got)
+	}
+	if _, ran, err := e.st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	if got := check(); got != "" {
+		t.Errorf("after keeping: %s", got)
+	}
+}
+
+// A run that waits for its first place is written by nobody, and that is no
+// trouble.
+func TestARunThatWaitsForItsFirstPlaceIsNotSilent(t *testing.T) {
+	e, name, check := alerting(t)
+	id := begunRun(t, e.st, name)
+	runSQL(t, e.st, `UPDATE automation_runs SET began_at = clock_timestamp() - interval '1 hour' WHERE id = $1 AND NOT begun`, id)
+	for range 5 {
+		if got := check(); got != "" {
+			t.Fatalf("told: %s", got)
+		}
+	}
+}
+
+// A status that cannot be read stops the five and not the sixth; where there is
+// no resource, unseen counts the sixth alone.
+func TestTheSixthAlertNeedsNoStatus(t *testing.T) {
+	e := newAlertEnv(t, mailtest.Options{})
+	st := autoStore(t)
+	e.api.alerts, e.api.autos = st, st
+	e.api.cfg.AutomationsEnabled = true
+	e.status(nil, e.allReady())
+	code := flowOf("failing", "catalog failed")
+	if err := st.ChangeAutomations(context.Background(), func(tx *store.AutomationTx) error {
+		if err := tx.Ensure("own.a", "own", "failing", e.clock()); err != nil {
+			return err
+		}
+		n, err := tx.AddVersion(store.AutomationVersion{Name: "own.a", Code: code, Hash: "h", CreatedAt: e.clock()})
+		if err != nil {
+			return err
+		}
+		return tx.Approve(store.AutomationApproval{Name: "own.a", Number: n, Declared: "{}", DeclaredHash: "h", By: "first", At: e.clock()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ranRun(t, st, "own.a", "failed", "refused")
+	e.kube.Fail = func(c k8sfake.Call) (int, string, bool) {
+		return http.StatusServiceUnavailable, "unavailable", c.Method == http.MethodGet
+	}
+	e.api.checkAlerts(context.Background())
+	e.kube.Fail = nil
+	list := e.list().Alerts
+	if len(list) != 1 || list[0].Kind != "automation-stopped" || list[0].State != "active" {
+		t.Fatalf("%+v", list)
+	}
+	runSQL(t, st, `INSERT INTO alerts (kind, about, title, text, started_at) VALUES ('volume-full', 'media', 't', 'x', $1)`, e.clock())
+	if got := e.list().Unseen; got != 2 {
+		t.Errorf("with a resource: %d unseen", got)
+	}
+	e.kube.Remove("zaentrums", "zaentrum")
+	if doc := e.list(); doc.Unseen != 1 || len(doc.Alerts) != 1 {
+		t.Errorf("without a resource: %d unseen, %d listed", doc.Unseen, len(doc.Alerts))
+	}
+	rec := e.do(adminPortal, http.MethodPost, "/api/portal/alerts/"+list[0].ID+"/read", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"unseen":0`) {
+		t.Errorf("read: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -304,7 +588,12 @@ func TestTheSixthAlertIsMailed(t *testing.T) {
 		began_at = clock_timestamp() - interval '1 hour' WHERE id = $1`, stuck)
 	runSQL(t, st, `INSERT INTO automation_pauses (name, by_kind, by_name, who, paused_at) VALUES ($1, 'automation', $2, '', $3)`,
 		paused, failing, e.clock())
-	e.api.alertsBegan = e.clock().Add(-time.Hour)
+	// The checks have held for as long as a run may be silent.
+	f, err := st.Stopped(ctx, nil, alerts.Kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.api.alertSound = soundness{since: e.clock().Add(-alerts.Silent), last: e.clock(), numbers: f.Numbers}
 
 	// The third try: two rounds refused, then the server takes it.
 	third := func() {

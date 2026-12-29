@@ -32,6 +32,8 @@ export interface Watched {
   // setting: null for an alert without a threshold, and where the platform's
   // status could not be read.
   setting: Setting | null;
+  // when: the sentence of the column when, as portal-api writes it.
+  when?: string;
   // now.message: what the status says at the moment, as the column now says
   // it; absent where the status could not be read.
   now: { state: string; message?: string };
@@ -55,13 +57,14 @@ export const alertsWords = {
   title: 'alerts',
   watched: 'what is watched',
   column: { alert: 'alert', when: 'when', now: 'now', state: 'state', started: 'started', ended: 'ended', mail: 'mail' },
-  // The five alerts by their kind.
+  // The alerts by their kind.
   name: {
     'part-not-ready': 'A part is not ready',
     'volume-full': 'A volume is almost full',
     'certificate-ends': 'The certificate ends soon',
     'no-good-backup': 'No good backup',
     'update-failed': 'An update failed',
+    'automation-stopped': 'An automation stopped',
   } as Record<string, string>,
   // What stands before and after a threshold's field.
   when: {
@@ -110,7 +113,7 @@ export interface WatchedRow {
 }
 
 export function watchedRows(doc: AlertsDoc, typed: Typed): WatchedRow[] {
-  return (doc.watched ?? []).map(({ kind, setting, now }) => {
+  return (doc.watched ?? []).map(({ kind, setting, when, now }) => {
     const around = alertsWords.when[kind];
     const value = typed[kind] ?? String(setting?.value ?? '');
     const [before, after] = around ? around(value) : ['', ''];
@@ -118,7 +121,7 @@ export function watchedRows(doc: AlertsDoc, typed: Typed): WatchedRow[] {
       kind,
       name: alertsWords.name[kind] ?? kind,
       threshold: setting && around ? { value, before, after } : null,
-      when: kind === 'update-failed' ? alertsWords.whenUpdate : '',
+      when: kind === 'update-failed' ? alertsWords.whenUpdate : kind === 'automation-stopped' ? (when ?? '') : '',
       now: now.message || alertsWords.unread,
     };
   });
@@ -197,6 +200,8 @@ const READ = new Set([
   'no-volume',
   'runs',
   'operator-older',
+  'automations',
+  'automations-off',
 ]);
 
 // allRead says whether all of what is watched could be read: only then does no

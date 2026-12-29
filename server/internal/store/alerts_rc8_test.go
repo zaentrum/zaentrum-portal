@@ -307,7 +307,7 @@ func TestRC8AnAlertIsSeenByEachAdminSinceItLastChanged(t *testing.T) {
 	a, b := out.Started[0].ID, out.Started[1].ID
 	week := alertNow.Add(-7 * 24 * time.Hour)
 	unseen := func(sub string) int {
-		n, err := st.UnseenAlerts(ctx, sub, week)
+		n, err := st.UnseenAlerts(ctx, sub, week, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,7 +337,7 @@ func TestRC8AnAlertIsSeenByEachAdminSinceItLastChanged(t *testing.T) {
 		}
 	}
 	// One that ended more than 7 days ago is not in the bell.
-	if n, _ := st.UnseenAlerts(ctx, "leo", alertNow.Add(8*24*time.Hour)); n != 1 {
+	if n, _ := st.UnseenAlerts(ctx, "leo", alertNow.Add(8*24*time.Hour), ""); n != 1 {
 		t.Errorf("leo's after a week = %d, want the active one", n)
 	}
 	if err := st.SeeAlert(ctx, "mia", "not-an-id", alertNow); !errors.Is(err, ErrNotFound) {

@@ -75,10 +75,13 @@ type Failures struct {
 	Reason string
 }
 
-// SilentRun is a run that nobody writes.
+// SilentRun is a run that nobody writes. Unproven says that the checks have not
+// held long enough to tell it: it keeps an alert that stands for a silent run
+// and starts none.
 type SilentRun struct {
-	Run   string
-	Began time.Time
+	Run      string
+	Began    time.Time
+	Unproven bool
 }
 
 // OtherPause is a pause by another automation.
@@ -133,7 +136,7 @@ func DecideAutomations(at time.Time, off bool, all map[string]Stopped, active []
 			case a.Memo.Cause == causeFailed && !ran:
 				// The log may hold the run no longer, and nothing says that
 				// one ran to its end since: the alert stands as it is.
-			case s.Silent != nil:
+			case s.Silent != nil && (!s.Silent.Unproven || a.Memo.Cause == causeSilent):
 				w, m := silentAlert(a.About, title, *s.Silent)
 				c.rewrite(a, w, m)
 			case s.Pause != nil:
@@ -158,7 +161,7 @@ func DecideAutomations(at time.Time, off bool, all map[string]Stopped, active []
 		case s.Failed != nil:
 			w, m := failedAlert(name, s.Title, *s.Failed, nil)
 			c.start(AutomationStopped, name, w, m)
-		case s.Silent != nil:
+		case s.Silent != nil && !s.Silent.Unproven:
 			w, m := silentAlert(name, s.Title, *s.Silent)
 			c.start(AutomationStopped, name, w, m)
 		case s.Pause != nil:

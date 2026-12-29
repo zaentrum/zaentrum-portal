@@ -116,8 +116,9 @@ type API struct {
 	// loads is what their loading keeps (automationloader.go).
 	autos *store.Store
 	loads automationLoads
-	// alertsBegan is when the alerts' loop began (automationstopped.go).
-	alertsBegan time.Time
+	// alertSound is what the alerts' checks of the run log came to
+	// (automationstopped.go); the checks' loop alone uses it.
+	alertSound soundness
 	// self is portal-api's own handler, which its own automations' calls go
 	// to (automationcall.go).
 	self http.Handler

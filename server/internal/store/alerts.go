@@ -403,13 +403,14 @@ func (s *Store) Alerts(ctx context.Context, sub string, since time.Time, limit i
 }
 
 // UnseenAlerts counts what the bell shows sub and sub has not seen since it
-// last changed: the active alerts, and those that ended at since or later.
-func (s *Store) UnseenAlerts(ctx context.Context, sub string, since time.Time) (int, error) {
+// last changed: the active alerts, and those that ended at since or later; of
+// kind alone where one is named.
+func (s *Store) UnseenAlerts(ctx context.Context, sub string, since time.Time, kind string) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM alerts a
 		LEFT JOIN alert_seen s ON s.alert_id = a.id AND s.sub = $1
-		WHERE (a.ended_at IS NULL OR a.ended_at >= $2)
-		  AND (s.seen_at IS NULL OR s.seen_at < coalesce(a.ended_at, a.started_at))`, sub, since.UTC()).Scan(&n)
+		WHERE (a.ended_at IS NULL OR a.ended_at >= $2) AND ($3 = '' OR a.kind = $3)
+		  AND (s.seen_at IS NULL OR s.seen_at < coalesce(a.ended_at, a.started_at))`, sub, since.UTC(), kind).Scan(&n)
 	return n, err
 }
 

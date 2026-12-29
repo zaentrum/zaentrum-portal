@@ -106,13 +106,29 @@ test('R.C9 one of what is watched that can’t be read, or is in a state not kno
     const [first, ...others] = doc().watched!;
     return doc({ watched: [{ ...first, now: { state } }, ...others] });
   };
-  // Every state portal-api says (server/internal/alerts/watch.go).
-  const source = readFileSync(new URL('../../server/internal/alerts/watch.go', import.meta.url), 'utf8');
-  const states = [...source.matchAll(/^\tNow\w+ += "([a-z-]+)"$/gm)].map((m) => m[1]);
-  assert.equal(states.length, 16);
+  // Every state portal-api says (server/internal/alerts).
+  const states = ['watch.go', 'automations.go'].flatMap((file) => {
+    const source = readFileSync(new URL(`../../server/internal/alerts/${file}`, import.meta.url), 'utf8');
+    return [...source.matchAll(/^\tNow\w+ += "([a-z-]+)"$/gm)].map((m) => m[1]);
+  });
+  assert.equal(states.length, 18);
   assert.deepEqual(states.filter((state) => !allRead(withState(state))), ['unreadable', 'not-learned', 'status-unreadable']);
   assert.equal(allRead(withState('a-later-state')), false);
   assert.equal(allRead(doc()), true);
+});
+
+test('R.C39 with the sixth row read as well nothing is wrong, automations on or off', () => {
+  // The sixth row as portal-api answers it, from its answer file.
+  const answer = new URL('../../server/internal/api/testdata/automations/alert-automation.json', import.meta.url);
+  const sixth = (JSON.parse(readFileSync(answer, 'utf8')) as { body: AlertsDoc }).body.watched![0];
+  for (const now of [
+    sixth.now,
+    { state: 'automations-off', message: 'not watched: automations are off' },
+  ]) {
+    const six = doc({ watched: [...doc().watched!, { ...sixth, now }] });
+    assert.equal(allRead(six), true, now.state);
+    assert.deepEqual(said(six)[5], ['An automation stopped', 'run: failed · pause: by an automation', now.message]);
+  }
 });
 
 test('R.C9 a threshold outside its range, or no whole number, is refused with the range', () => {

@@ -51,7 +51,7 @@ type alertStore interface {
 	UpdateAlertMail(ctx context.Context, id string, wait bool, fn func(store.Alert) store.AlertMailWrite) (bool, error)
 	AlertMailedSince(ctx context.Context, kind, about, except string, since time.Time) (bool, error)
 	Alerts(ctx context.Context, sub string, since time.Time, limit int) ([]store.Alert, bool, error)
-	UnseenAlerts(ctx context.Context, sub string, since time.Time) (int, error)
+	UnseenAlerts(ctx context.Context, sub string, since time.Time, kind string) (int, error)
 	SeeAlert(ctx context.Context, sub, id string, at time.Time) error
 	SeeAllAlerts(ctx context.Context, sub string, at time.Time) (int, error)
 	SweepAlerts(ctx context.Context, cutoff time.Time) (int, error)
@@ -208,7 +208,6 @@ func (a *API) RunAlerts(ctx context.Context) {
 	if a.alerts == nil || a.op == nil && a.autos == nil {
 		return
 	}
-	a.alertsBegan = a.clock()
 	looked := "the platform's status is read"
 	if a.op == nil {
 		looked = "the run log is read"
@@ -272,6 +271,7 @@ func (a *API) checkAlerts(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%v", r)
+			a.alertSound = soundness{}
 			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", r)
 		}
 		a.alertWatch.checked(a.clock(), err)
@@ -331,9 +331,11 @@ func (a *API) checkAlerts(ctx context.Context) {
 		}
 		return
 	case errors.Is(err, store.ErrAlertsUnread):
+		a.alertSound = soundness{}
 		log.Printf("alerts: the active alerts could not be read, so none starts or ends: %v", err)
 		return
 	case err != nil:
+		a.alertSound = soundness{}
 		if ctx.Err() == nil {
 			log.Printf("alerts: a check stopped at an error, and the next one runs: %v", err)
 		}
@@ -620,7 +622,7 @@ func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell))
+	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell), unseenKind(operated))
 	if err != nil {
 		serverError(w, err)
 		return
@@ -754,6 +756,25 @@ func (a *API) patchAlertSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"generation": generation})
 }
 
+// operated says whether the operator runs the platform: without it the alerts
+// of automations are the only ones shown. Where that can't be read it does.
+func (a *API) operated(ctx context.Context) bool {
+	if a.op == nil {
+		return false
+	}
+	_, err := a.op.AlertStatus(ctx)
+	a.alertWatch.routeRead(ctx, err)
+	return !errors.Is(err, operator.ErrNoResource)
+}
+
+// unseenKind is the kind whose alerts alone the bell counts, "" for every kind.
+func unseenKind(operated bool) string {
+	if operated {
+		return ""
+	}
+	return alerts.AutomationStopped
+}
+
 // readAlert handles POST /alerts/{id}/read: one alert, seen by the admin who
 // asks, and how many they have not seen.
 func (a *API) readAlert(w http.ResponseWriter, r *http.Request) {
@@ -771,7 +792,7 @@ func (a *API) readAlert(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell))
+	unseen, err := a.alerts.UnseenAlerts(ctx, sub, now.Add(-alertsInBell), unseenKind(a.operated(ctx)))
 	if err != nil {
 		serverError(w, err)
 		return

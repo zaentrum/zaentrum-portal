@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/alerts"
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -12,9 +13,36 @@ import (
 // and the automations, decided by package alerts and written with the five, so
 // that it is mailed, shown and read as they are.
 
-// stopped is what one check does about the automations. A silent run is looked
-// for once the alerts' loop has run for as long as one may be silent: a
-// portal-api that has just come back has not had the time to write its runs.
+// checkGap is how long may lie between two checks that follow each other: one
+// is made every 60 seconds.
+const checkGap = 90 * time.Second
+
+// soundness is what the checks of the run log in a row came to. A silent run is
+// told only once they have been answered, and found the database at home, for
+// as long as a run may be silent: a portal-api that has just come back, one
+// whose database just has, and one whose machine slept have not had the time to
+// write their runs.
+type soundness struct {
+	since, last time.Time
+	numbers     string // the database's, as the last check found them
+}
+
+// noted takes a check at now and answers for how long they have held. A
+// database that is not at home, a restore that was met since the last check and
+// a gap longer than checkGap begin the time anew, as a check that failed does.
+func (s *soundness) noted(now time.Time, home bool, numbers string) time.Duration {
+	if !home {
+		*s = soundness{}
+		return 0
+	}
+	if s.since.IsZero() || now.Before(s.last) || now.Sub(s.last) > checkGap || !store.SameHome(s.numbers, numbers) {
+		s.since = now
+	}
+	s.last, s.numbers = now, numbers
+	return now.Sub(s.since)
+}
+
+// stopped is what one check does about the automations.
 func (a *API) stopped(ctx context.Context, active []store.Alert) (alerts.Changes, error) {
 	about := []string{}
 	for _, al := range active {
@@ -22,11 +50,13 @@ func (a *API) stopped(ctx context.Context, active []store.Alert) (alerts.Changes
 			about = append(about, al.About)
 		}
 	}
-	up := !a.alertsBegan.IsZero() && a.clock().Sub(a.alertsBegan) >= alerts.Silent
-	f, err := a.autos.Stopped(ctx, about, alerts.Kept, up && a.cfg.AutomationsEnabled)
+	f, err := a.autos.Stopped(ctx, about, alerts.Kept)
 	if err != nil {
+		a.alertSound = soundness{}
 		return alerts.Changes{}, err
 	}
+	// By the wall clock, which goes on while the machine sleeps.
+	proven := a.alertSound.noted(a.clock().Round(0), f.Home, f.Numbers) >= alerts.Silent
 	all := map[string]alerts.Stopped{}
 	for name, x := range f.All {
 		s := alerts.Stopped{Title: shownTitle(x.Code, x.Title), Removed: x.Removed, Approved: x.Approved, AdminPaused: x.AdminPaused, Done: x.Done}
@@ -34,7 +64,7 @@ func (a *API) stopped(ctx context.Context, active []store.Alert) (alerts.Changes
 			s.Failed = &alerts.Failures{Count: x.Failed, Run: x.FirstRun, Began: x.FirstBegan, Ended: x.FirstEnded, Reason: x.LastReason}
 		}
 		if x.SilentRun != "" {
-			s.Silent = &alerts.SilentRun{Run: x.SilentRun, Began: x.SilentBegan}
+			s.Silent = &alerts.SilentRun{Run: x.SilentRun, Began: x.SilentBegan, Unproven: !proven}
 		}
 		if x.PausedBy != "" {
 			s.Pause = &alerts.OtherPause{Title: shownTitle(x.PausedByCode, x.PausedByTitle), At: x.PausedAt}

@@ -204,12 +204,12 @@ func (f *fakeAlerts) Alerts(_ context.Context, sub string, since time.Time, limi
 	return append(active, ended...), more, nil
 }
 
-func (f *fakeAlerts) UnseenAlerts(_ context.Context, sub string, since time.Time) (int, error) {
+func (f *fakeAlerts) UnseenAlerts(_ context.Context, sub string, since time.Time, kind string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
 	for _, a := range f.rows {
-		if (a.EndedAt == nil || !a.EndedAt.Before(since)) && !f.withSeen(a, sub).Seen() {
+		if (kind == "" || a.Kind == kind) && (a.EndedAt == nil || !a.EndedAt.Before(since)) && !f.withSeen(a, sub).Seen() {
 			n++
 		}
 	}

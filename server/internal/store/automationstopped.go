@@ -36,8 +36,12 @@ type StoppedAutomation struct {
 
 // StoppedFacts is one look at what stopped.
 type StoppedFacts struct {
-	At  time.Time // the database's time of the look
-	All map[string]*StoppedAutomation
+	At time.Time // the database's time of the look
+	// Home says that the database is the one the numbers are of, and Numbers
+	// what they are (SameHome).
+	Home    bool
+	Numbers string
+	All     map[string]*StoppedAutomation
 }
 
 // countOn counts the automations that are approved, there and not paused.
@@ -56,9 +60,9 @@ const silentFor = `interval '3 minutes'`
 
 // Stopped reads what stopped: of every automation that has a failed run of the
 // last kept, a run nobody writes, a pause by another, or one of the names in
-// active. Silent runs are looked for only where silent says so: a portal-api
-// that has just come back has not had the time to write them.
-func (s *Store) Stopped(ctx context.Context, active []string, kept time.Duration, silent bool) (out StoppedFacts, err error) {
+// active. A failure counts where it ended after an admin last resumed the
+// automation and after its standing approval, and after its alert last ended.
+func (s *Store) Stopped(ctx context.Context, active []string, kept time.Duration) (out StoppedFacts, err error) {
 	err = s.automationTx(ctx, onePicture, func(tx pgx.Tx) error {
 		out = StoppedFacts{All: map[string]*StoppedAutomation{}}
 		of := func(name string) *StoppedAutomation {
@@ -72,7 +76,7 @@ func (s *Store) Stopped(ctx context.Context, active []string, kept time.Duration
 		for _, name := range active {
 			of(name)
 		}
-		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&out.At); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp(), `+atHome+`, `+written).Scan(&out.At, &out.Home, &out.Numbers); err != nil {
 			return err
 		}
 		var name, run, reason string
@@ -85,10 +89,15 @@ func (s *Store) Stopped(ctx context.Context, active []string, kept time.Duration
 				(array_agg(f.began_at ORDER BY f.ended_at, f.number))[1], min(f.ended_at),
 				(array_agg(f.reason ORDER BY f.ended_at DESC, f.number DESC))[1]
 			FROM automation_runs f
+			LEFT JOIN automations a ON a.name = f.automation
+			LEFT JOIN (SELECT name, max(approved_at) AS at FROM automation_approvals WHERE withdrawn_at IS NULL GROUP BY name) p
+				ON p.name = f.automation
 			LEFT JOIN (SELECT about, max((end_vals->>'through')::timestamptz) - interval '10 seconds' AS through
 				FROM alerts WHERE kind = 'automation-stopped' AND ended_at IS NOT NULL GROUP BY about) e ON e.about = f.automation
-			WHERE f.state = 'failed' AND f.ended_at >= clock_timestamp() - make_interval(secs => $1)
+			WHERE f.state = 'failed' AND NOT f.swept AND f.ended_at >= clock_timestamp() - make_interval(secs => $1)
 				AND (e.through IS NULL OR f.ended_at > e.through)
+				AND (a.resumed_last_at IS NULL OR f.ended_at > a.resumed_last_at)
+				AND (p.at IS NULL OR f.ended_at > p.at)
 				AND NOT EXISTS (SELECT 1 FROM automation_runs d WHERE d.automation = f.automation AND d.state = 'done' AND d.began_at > f.began_at)
 			GROUP BY f.automation`, kept.Seconds())
 		if err != nil {
@@ -101,22 +110,20 @@ func (s *Store) Stopped(ctx context.Context, active []string, kept time.Duration
 		}); err != nil {
 			return err
 		}
-		if silent {
-			// A run that has begun is held and told every 20 seconds, though it
-			// waits or is paused; greatest passes over what is not there.
-			rows, err = tx.Query(ctx, `SELECT DISTINCT ON (automation) automation, id, began_at FROM automation_runs
-				WHERE ended_at IS NULL AND begun AND greatest(held_at, let_go, began_at) < clock_timestamp() - `+silentFor+`
-				ORDER BY automation, number`)
-			if err != nil {
-				return err
-			}
-			if _, err := pgx.ForEachRow(rows, []any{&name, &run, &began}, func() error {
-				a := of(name)
-				a.SilentRun, a.SilentBegan = run, began
-				return nil
-			}); err != nil {
-				return err
-			}
+		// A run that has begun is held and told every 20 seconds, though it
+		// waits or is paused; greatest passes over what is not there.
+		rows, err = tx.Query(ctx, `SELECT DISTINCT ON (automation) automation, id, began_at FROM automation_runs
+			WHERE ended_at IS NULL AND begun AND greatest(held_at, let_go, began_at) < clock_timestamp() - `+silentFor+`
+			ORDER BY automation, number`)
+		if err != nil {
+			return err
+		}
+		if _, err := pgx.ForEachRow(rows, []any{&name, &run, &began}, func() error {
+			a := of(name)
+			a.SilentRun, a.SilentBegan = run, began
+			return nil
+		}); err != nil {
+			return err
 		}
 		var kind, by string
 		var at time.Time
