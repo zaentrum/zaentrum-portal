@@ -435,8 +435,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                 onBack={() => {
                   setPending(null);
                   setUnfolded(false);
-                  // Back to where the step was asked from.
-                  landing.current = pending?.id ?? selected ?? '';
+                  // Back to where the step was asked from. It stands on the page
+                  // already: nothing may be drawn anew to take the focus there.
+                  const back = pending?.id ?? selected;
+                  (back ? rowOf(back) : pageRef.current?.querySelector<HTMLElement>('h1'))?.focus();
                 }}
                 searchRef={search}
               />

@@ -73,7 +73,7 @@ test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboa
   await exit(page, 'next').selectOption('failed-steps');
 
   await row(page, 'failed-steps').click();
-  await press(page, 'choose');
+  await press(page, 'choice');
   await rename(page, 'some');
   await text(page, 'value').fill('{failed-steps.failedTotal}');
   await form(page).getByRole('button', { name: 'cases: new' }).click();
@@ -87,7 +87,7 @@ test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboa
   await press(page, 'retry all');
   await rename(page, 'again');
 
-  await press(page, 'tell');
+  await press(page, 'notice');
   await rename(page, 'told');
   await text(page, 'title').fill('tried again');
   for (const [name, value] of [
@@ -131,9 +131,8 @@ test('R.C46 the palette: its groups, a search, a step after the selected one, an
   await expect(row(page, 'storage')).toHaveAttribute('aria-current', 'true');
   await expect(row(page, 'storage')).toBeFocused();
   await expect(text(page, 'id')).toHaveValue('storage');
-  // It stands between the two.
-  await saved(page).toMatch(/command: catalog failed\n {4}next: storage/);
-  await saved(page).toMatch(/command: portal storage\n {4}next: again/);
+  // Its next leads on already: the step is connected to the first exit that leads nowhere.
+  await saved(page).toMatch(/command: catalog failed\n {4}next: again\n {4}late: storage/);
 });
 
 test('R.C46 A on a step asks for the next, Escape goes back, “new step” connects the exit', async ({ page }) => {
