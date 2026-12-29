@@ -56,7 +56,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
     const hint = marks.some((m) => m.id === card.id && m.hint);
     return {
       id: card.id,
-      position: dragged[card.id] ?? card.position,
+      position: card.position,
       ...(card.frame === undefined ? null : { frame: card.frame }),
       label: [kind, name, ...(calls.get(card.id) ?? [])].map(shown).join(' '),
       exits: card.exits.map((e) => {
@@ -77,42 +77,52 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
     };
   }
 
-  const cards: CanvasCard[] = shownAt.cards.map((card) => {
-    const detail = calls.get(card.id)?.[0];
-    return {
-      ...item(card),
-      width: CARD_WIDTH,
-      // Where the flow begins.
-      accent: card.start,
-      content: (
+  // The canvas draws anew what is another object than before, so a card stays
+  // the same one until something of it changes: a drag redraws what is dragged.
+  const still = useMemo(() => {
+    const cards: CanvasCard[] = shownAt.cards.map((card) => {
+      const detail = calls.get(card.id)?.[0];
+      return {
+        ...item(card),
+        width: CARD_WIDTH,
+        // Where the flow begins.
+        accent: card.start,
+        content: (
+          <CanvasText
+            icon={<KindIcon kind={card.kind} start={card.start} />}
+            kind={kindWord(card.kind, card.start)}
+            title={<Data text={card.title ?? card.id} />}
+            detail={detail === undefined ? undefined : <Data text={detail} />}
+          />
+        ),
+      };
+    });
+    const frames: CanvasFrame[] = shownAt.frames.map((frame) => ({
+      ...item(frame),
+      size: frame.size,
+      head: (
         <CanvasText
-          icon={<KindIcon kind={card.kind} start={card.start} />}
-          kind={kindWord(card.kind, card.start)}
-          title={<Data text={card.title ?? card.id} />}
-          detail={detail === undefined ? undefined : <Data text={detail} />}
+          inline
+          icon={<KindIcon kind={frame.kind} start={false} />}
+          kind={kindWord(frame.kind, false)}
+          title={<Data text={frame.title ?? frame.id} />}
         />
       ),
-    };
-  });
-
-  const frames: CanvasFrame[] = shownAt.frames.map((frame) => ({
-    ...item(frame),
-    size: frame.size,
-    head: (
-      <CanvasText
-        inline
-        icon={<KindIcon kind={frame.kind} start={false} />}
-        kind={kindWord(frame.kind, false)}
-        title={<Data text={frame.title ?? frame.id} />}
-      />
-    ),
-    // Each branch is named above the first of its steps.
-    captions: (frame.branches ?? []).flatMap((branch) => {
-      const its = shownAt.cards.filter((c) => c.frame === frame.id && c.branch === branch);
-      if (!its.length) return [];
-      return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
-    }),
-  }));
+      // Each branch is named above the first of its steps.
+      captions: (frame.branches ?? []).flatMap((branch) => {
+        const its = shownAt.cards.filter((c) => c.frame === frame.id && c.branch === branch);
+        if (!its.length) return [];
+        return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
+      }),
+    }));
+    return { cards, frames };
+  }, [shownAt, calls, marks, remarks, selected]);
+  const cards = useMemo(() => still.cards.map((c) => (dragged[c.id] ? { ...c, position: dragged[c.id] } : c)), [still, dragged]);
+  const frames = useMemo(() => still.frames.map((f) => (dragged[f.id] ? { ...f, position: dragged[f.id] } : f)), [still, dragged]);
+  const connections = useMemo(
+    () => shownAt.connections.map((c) => ({ ...c, tone: c.exit === 'failed' ? ('failed' as const) : ('plain' as const), selected: c.id === connection })),
+    [shownAt, connection],
+  );
 
   function change(changes: CanvasChange[]) {
     const moves: { id: string; position: Point }[] = [];
@@ -146,7 +156,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
       label={words.part.flow}
       cards={cards}
       frames={frames}
-      connections={shownAt.connections.map((c) => ({ ...c, tone: c.exit === 'failed' ? ('failed' as const) : ('plain' as const), selected: c.id === connection }))}
+      connections={connections}
       readOnly={readOnly}
       onChange={change}
       onOpen={onSelect}

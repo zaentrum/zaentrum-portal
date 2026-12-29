@@ -5,10 +5,12 @@ import { expect, test, type Page } from './test';
 
 const main = (page: Page) => page.getByRole('main');
 const canvas = (page: Page) => main(page).locator('.flow__drawing');
-const card = (page: Page, id: string) => canvas(page).locator(`.react-flow__node[data-id="${id}"]`);
+const card = (page: Page, id: string) => canvas(page).locator(`.react-flow__node[data-nc-card="${id}"]`);
+// The canvas writes an exit's id in its own letters.
+const handle = (exit: string) => `k${exit.replace(/[^A-Za-z0-9]/gu, (c) => `_${c.codePointAt(0)!.toString(16)}_`)}`;
 const cards = (page: Page) => canvas(page).locator('.react-flow__node');
 const edges = (page: Page) => canvas(page).locator('.react-flow__edge');
-const out = (page: Page, id: string, exit = 'next') => card(page, id).locator(`.react-flow__handle[data-handleid="${exit}"]`);
+const out = (page: Page, id: string, exit = 'next') => card(page, id).locator(`.react-flow__handle[data-handleid="${handle(exit)}"]`);
 const form = (page: Page) => main(page).locator('aside.flow__form');
 const palette = (page: Page) => main(page).locator('.flow-palette');
 const item = (page: Page, name: string) => palette(page).getByRole('button', { name, exact: true });
