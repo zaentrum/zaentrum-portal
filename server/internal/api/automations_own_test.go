@@ -1,0 +1,478 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+)
+
+// portal-api's own commands an automation may call, the pass it takes for
+// them, and their keys (chapter 23, sections What an automation acts as and
+// The runner).
+
+// passFor is the claims of a pass of own.mine for one request of portal-api.
+func passFor(command, method, target, body string) pass.AutomationClaims {
+	return pass.AutomationClaims{Iss: "https://media.example/api/portal", Aud: portalServiceName, Sub: "own.mine",
+		Run: "6f0c2a", Step: "s0:1", Call: 1, Command: command,
+		Request: pass.RequestHash(method, "/api/portal"+target, []byte(body))}
+}
+
+// signed is the header of the pass with the claims.
+func (e *callEnv) signed(claims pass.AutomationClaims) string {
+	e.t.Helper()
+	token, err := e.api.pass.SignAutomation(claims)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return "Bearer " + token
+}
+
+// sent has handler h answer a request with these headers.
+func sent(h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/api/portal"+target, bytes.NewReader([]byte(body)))
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Add(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// passed sends a pause or a resume of own.other with a pass of own.mine and
+// its key.
+func (e *callEnv) passed(h http.Handler, verb string, change func(*pass.AutomationClaims)) *httptest.ResponseRecorder {
+	e.t.Helper()
+	target := "/automations/own.other/" + verb
+	claims := passFor("portal automations "+verb, "POST", target, "")
+	if change != nil {
+		change(&claims)
+	}
+	return sent(h, "POST", target, "", "Authorization", e.signed(claims), keyHeader,
+		claims.Run+"/"+claims.Step+"/"+strconv.Itoa(claims.Call))
+}
+
+// pausedBy are who paused the automation, as "kind name".
+func (e *callEnv) pausedBy(name string) []string {
+	e.t.Helper()
+	rows, err := e.st.Pool().Query(context.Background(),
+		`SELECT by_kind || ' ' || by_name FROM automation_pauses WHERE name = $1 ORDER BY 1`, name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, strings.TrimSpace(s))
+	}
+	return out
+}
+
+func (e *callEnv) keys() (n int) {
+	e.t.Helper()
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT count(*) FROM command_keys`).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+// saidAs holds a call's answer to a JSON object.
+func saidAs(t *testing.T, end callEnd, want string) {
+	t.Helper()
+	got, ok := end.(callAnswered)
+	if !ok {
+		t.Fatalf("ended %#v, want an answer", end)
+	}
+	var said bytes.Buffer
+	if err := json.Compact(&said, got.Answer); err != nil || said.String() != want {
+		t.Errorf("answered %s, want %s", got.Answer, want)
+	}
+}
+
+// An automation pauses another by portal-api's own command, which portal-api
+// answers through its own handler: a pause of its own beside the others, which
+// it alone lifts.
+func TestAnAutomationPausesAndResumesByItsOwnCommand(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	e.published("third", "catalog hold")
+	run := e.approved("portal automations pause", "portal automations resume")
+	step := func(n int) automationRun {
+		r := run
+		r.Step = "s" + strconv.Itoa(n) + ":1"
+		return r
+	}
+	name := map[string]any{"name": "own.other"}
+
+	saidAs(t, e.call(step(0), "portal automations pause", name), `{"name":"own.other","state":"paused"}`)
+	if got := e.pausedBy("own.other"); !slices.Equal(got, []string{"automation own.mine"}) {
+		t.Fatalf("paused by %v", got)
+	}
+
+	// Another automation's and an admin's stand beside it, and stay.
+	if rec := e.passed(e.h, "pause", func(c *pass.AutomationClaims) { c.Sub, c.Run = "own.third", "aaaa" }); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	e.must(200, "POST", "/automations/own.other/pause", nil)
+	saidAs(t, e.call(step(1), "portal automations resume", name), `{"name":"own.other","state":"paused"}`)
+	got := e.pausedBy("own.other")
+	if !slices.Equal(got, []string{"admin", "automation own.third"}) {
+		t.Fatalf("paused by %v", got)
+	}
+
+	// What it did not pause, it does not resume.
+	saidAs(t, e.call(step(2), "portal automations resume", name), `{"name":"own.other","state":"paused"}`)
+	if after := e.pausedBy("own.other"); !slices.Equal(after, got) {
+		t.Errorf("paused by %v", after)
+	}
+}
+
+// Where there is nothing to pause, the command answers and changes nothing.
+func TestAPauseWithNothingToDoChangesNothing(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	e.draft("sketch", flowOf("Sketch", "catalog retry all"))
+	e.install(e.code("sweeping", flowOf("Sweeping", "example sweep")))
+	run := e.approved("portal automations pause", "portal automations resume")
+	e.must(200, "POST", "/automations/own.other/pause", nil)
+	for i, c := range []struct{ name, state string }{
+		{"own.sketch", "draft"}, {"example.sweeping", "waiting"}, {"own.other", "paused"},
+	} {
+		r := run
+		r.Call = i + 1
+		saidAs(t, e.call(r, "portal automations pause", map[string]any{"name": c.name}),
+			`{"name":"`+c.name+`","state":"`+c.state+`"}`)
+	}
+	for name, want := range map[string][]string{"own.sketch": {}, "example.sweeping": {}, "own.other": {"admin"}} {
+		if got := e.pausedBy(name); !slices.Equal(got, want) {
+			t.Errorf("%s paused by %v", name, got)
+		}
+	}
+}
+
+// An automation changes neither itself nor the free-space floor.
+func TestAPassPausesNeitherItselfNorTheFreeSpaceFloor(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	run := e.approved("portal automations pause", "portal automations resume")
+	for _, c := range []struct {
+		command, name, code string
+	}{
+		{"portal automations pause", "own.mine", "refused"},
+		{"portal automations resume", "own.mine", "refused"},
+		{"portal automations pause", "zaentrum.free-space-floor", "refused"},
+		{"portal automations resume", "zaentrum.free-space-floor", "refused"},
+		{"portal automations pause", "own.none", "no-automation"},
+	} {
+		run.Call++
+		// portal-api's own sentence is its code.
+		if end := e.call(run, c.command, map[string]any{"name": c.name}); end != (callRefused{Code: c.code, Said: c.code}) {
+			t.Errorf("%s %s: %#v", c.command, c.name, end)
+		}
+	}
+	for _, name := range []string{"own.mine", "zaentrum.free-space-floor"} {
+		if got := e.pausedBy(name); len(got) != 0 {
+			t.Errorf("%s paused by %v", name, got)
+		}
+	}
+}
+
+// storage is answered to an automation without what the catalog says, which is
+// asked with a person's sign-in.
+func TestAnAutomationReadsTheStorageWithoutTheCatalog(t *testing.T) {
+	e := newCallEnv(t)
+	run := e.approved("portal storage")
+	end := e.call(run, "portal storage", nil)
+	got, ok := end.(callAnswered)
+	if !ok {
+		t.Fatalf("%#v", end)
+	}
+	var said jsonMap
+	if err := json.Unmarshal(got.Answer, &said); err != nil {
+		t.Fatal(err)
+	}
+	if said["library"] != nil || said["libraryError"] != nil || len(said["largest"].([]any)) != 0 || said["reason"] != "no-operator" {
+		t.Errorf("answered %s", got.Answer)
+	}
+	if n := len(e.calls()); n != 0 {
+		t.Errorf("the catalog was asked %d times", n)
+	}
+}
+
+// Of portal-api's own commands three are open to automations, and no other.
+func TestTheOpenCommandsOfPortalApi(t *testing.T) {
+	e := newCallEnv(t)
+	world := e.api.callWorld(context.Background())
+	var open []string
+	closed := map[string]bool{}
+	for name, c := range world.commands {
+		switch {
+		case c.Service != portalServiceName:
+		case c.Closed == "":
+			open = append(open, name)
+		default:
+			closed[name] = true
+		}
+	}
+	slices.Sort(open)
+	if want := []string{"portal automations pause", "portal automations resume", "portal storage"}; !slices.Equal(open, want) {
+		t.Errorf("open: %v", open)
+	}
+	for _, name := range []string{"portal alerts", "portal backups", "portal mail"} {
+		if !closed[name] {
+			t.Errorf("%s is not closed", name)
+		}
+	}
+}
+
+// A pass is refused at every route but the three.
+func TestAPassIsRefusedAtEveryOtherRoute(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	param := regexp.MustCompile(`\{[^}]*\}`)
+	open := []string{"GET /storage", "POST /automations/{}/pause", "POST /automations/{}/resume"}
+	seen, routes := 0, 0
+	try := func(method, target string) {
+		t.Helper()
+		claims := passFor("portal automations pause", method, target, "")
+		rec := sent(e.h, method, target, "", "Authorization", e.signed(claims), keyHeader, "6f0c2a/s0:1/1")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"refused"`) {
+			t.Errorf("%s %s: %d %s", method, target, rec.Code, rec.Body)
+		}
+		routes++
+	}
+	err := chi.Walk(e.h.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		path, ours := strings.CutPrefix(route, "/api/portal")
+		if !ours || method == http.MethodConnect {
+			return nil
+		}
+		if slices.Contains(open, method+" "+param.ReplaceAllString(path, "{}")) {
+			seen++
+			return nil
+		}
+		target := strings.ReplaceAll(param.ReplaceAllString(path, "own.other"), "*", "x")
+		try(method, target)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	try("GET", "/nothing")
+	try("POST", "/storage")
+	try("GET", "/automations/own.other/pause")
+	try("POST", "/automations/own.other/pause?x=1")
+	if seen != 3 || routes < 80 {
+		t.Errorf("%d of the three routes, %d others", seen, routes)
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 {
+		t.Errorf("paused by %v", got)
+	}
+}
+
+// At the three routes a pass is held to what it says.
+func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	target := "/automations/own.other/pause"
+	claims := passFor("portal automations pause", "POST", target, "")
+	key := "6f0c2a/s0:1/1"
+	changed := func(change func(*pass.AutomationClaims)) string {
+		c := claims
+		change(&c)
+		return e.signed(c)
+	}
+	good := e.signed(claims)
+	for name, c := range map[string]struct {
+		status  int
+		body    string
+		headers []string
+	}{
+		"another service's":  {401, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Aud = "catalog" }), keyHeader, key}},
+		"another request's":  {401, `{}`, []string{"Authorization", good, keyHeader, key}},
+		"with a body":        {403, `{}`, []string{"Authorization", e.signed(passFor("portal automations pause", "POST", target, `{}`)), keyHeader, key}},
+		"another command's":  {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Command = "portal automations resume" }), keyHeader, key}},
+		"no automation's":    {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Sub = "first" }), keyHeader, key}},
+		"a test's":           {403, "", []string{"Authorization", changed(func(c *pass.AutomationClaims) { c.Test = true }), keyHeader, key}},
+		"without a key":      {403, "", []string{"Authorization", good}},
+		"with another key":   {403, "", []string{"Authorization", good, keyHeader, "6f0c2a/s0:1/2"}},
+		"with two keys":      {403, "", []string{"Authorization", good, keyHeader, key, keyHeader, key}},
+		"beside a sign-in":   {403, "", []string{"Authorization", good, "Authorization", "Bearer x", keyHeader, key}},
+		"written in another": {401, "", []string{"Authorization", "bearer " + strings.TrimPrefix(changed(func(c *pass.AutomationClaims) { c.Aud = "catalog" }), "Bearer "), keyHeader, key}},
+	} {
+		rec := sent(e.h, "POST", target, c.body, c.headers...)
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), `"refused"`) {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 || e.keys() != 0 {
+		t.Errorf("paused by %v, %d keys", got, e.keys())
+	}
+	// A test reads.
+	test := passFor("portal storage", "GET", "/storage", "")
+	test.Test = true
+	if rec := sent(e.h, "GET", "/storage", "", "Authorization", e.signed(test)); rec.Code != 200 {
+		t.Errorf("a test's read: %d %s", rec.Code, rec.Body)
+	}
+
+	// With the switch off the platform does what it does today: a pass is
+	// no sign-in.
+	e.api.cfg.AutomationsEnabled = false
+	if rec := sent(e.h, "POST", target, "", "Authorization", good, keyHeader, key); rec.Code != 401 {
+		t.Errorf("switched off: %d %s", rec.Code, rec.Body)
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 {
+		t.Errorf("paused by %v", got)
+	}
+}
+
+// The same key twice at the same moment, at two portal-apis on one database:
+// the command is done once.
+func TestTheSameKeyAtTheSameMomentIsDoneOnce(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	first := e.h
+	e.restart()
+	second := e.h
+
+	// The first is held where it takes the automation's row.
+	ctx := context.Background()
+	lock, err := e.st.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(ctx)
+	if _, err := lock.Exec(ctx, `SELECT 1 FROM automations WHERE name = 'own.other' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answered <- e.passed(first, "pause", nil) }()
+	for deadline := time.Now().Add(10 * time.Second); e.keys() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the key was not written before the work began")
+		}
+	}
+	if rec := e.passed(second, "pause", nil); rec.Code != 409 || !strings.Contains(rec.Body.String(), `"key-running"`) {
+		t.Errorf("while the first runs: %d %s", rec.Code, rec.Body)
+	}
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := <-answered
+	if done.Code != 200 {
+		t.Fatalf("%d %s", done.Code, done.Body)
+	}
+
+	// After an admin's resume the same call answers as it did, and pauses
+	// nothing again.
+	e.must(200, "POST", "/automations/own.other/resume", nil)
+	again := e.passed(second, "pause", nil)
+	if again.Code != 200 || again.Body.String() != done.Body.String() {
+		t.Errorf("again: %d %s, at first %s", again.Code, again.Body, done.Body)
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 {
+		t.Errorf("done a second time: paused by %v", got)
+	}
+
+	// The key for another request.
+	other := e.passed(first, "resume", nil)
+	if other.Code != 409 || !strings.Contains(other.Body.String(), `"key-used"`) {
+		t.Errorf("another request: %d %s", other.Code, other.Body)
+	}
+
+	// The same key is another caller's own.
+	if rec := e.passed(first, "pause", func(c *pass.AutomationClaims) { c.Sub = "own.third" }); rec.Code != 200 {
+		t.Errorf("another caller: %d %s", rec.Code, rec.Body)
+	}
+	if got := e.pausedBy("own.other"); !slices.Equal(got, []string{"automation own.third"}) {
+		t.Errorf("paused by %v", got)
+	}
+}
+
+// A call that broke off is never done a second time.
+func TestACallThatBrokeOffIsNotDoneAgain(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := e.st.Pool().Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE FUNCTION no_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken'; END $$`)
+	exec(`CREATE TRIGGER no_pause BEFORE INSERT ON automation_pauses FOR EACH ROW EXECUTE FUNCTION no_pause()`)
+	if rec := e.passed(e.h, "pause", nil); rec.Code != 500 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	exec(`DROP TRIGGER no_pause ON automation_pauses`)
+	broken := func(why string) {
+		t.Helper()
+		rec := e.passed(e.h, "pause", nil)
+		if rec.Code != 500 || !strings.Contains(rec.Body.String(), `"key-broken-off"`) {
+			t.Errorf("%s: %d %s", why, rec.Code, rec.Body)
+		}
+		if got := e.pausedBy("own.other"); len(got) != 0 {
+			t.Errorf("%s: done a second time: paused by %v", why, got)
+		}
+	}
+	broken("after a failure")
+	// One whose run says nothing for a minute broke off too: its portal-api
+	// is gone.
+	exec(`UPDATE command_keys SET seen_at = now() - interval '2 minutes'`)
+	broken("after a run that is gone")
+	// One that still says so runs.
+	exec(`UPDATE command_keys SET seen_at = now()`)
+	if rec := e.passed(e.h, "pause", nil); rec.Code != 409 {
+		t.Errorf("while it runs: %d %s", rec.Code, rec.Body)
+	}
+	// A key is kept for 7 days.
+	exec(`UPDATE command_keys SET seen_at = '-infinity', started_at = now() - interval '6 days'`)
+	broken("after six days")
+	exec(`UPDATE command_keys SET started_at = now() - interval '8 days'`)
+	if rec := e.passed(e.h, "pause", nil); rec.Code != 200 {
+		t.Errorf("after 8 days: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A person's key is kept too, and a request without one is as before.
+func TestAPersonsKeyIsKeptForAPause(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	admin := "Bearer " + e.iss.Token(t, adminOne)
+	pause := func(key string) *httptest.ResponseRecorder {
+		return sent(e.h, "POST", "/automations/own.other/pause", "", "Authorization", admin, keyHeader, key)
+	}
+	first := pause("mine-1")
+	if first.Code != 200 {
+		t.Fatalf("%d %s", first.Code, first.Body)
+	}
+	e.must(200, "POST", "/automations/own.other/resume", nil)
+	if again := pause("mine-1"); again.Code != 200 || again.Body.String() != first.Body.String() {
+		t.Errorf("again: %d %s", again.Code, again.Body)
+	}
+	if got := e.pausedBy("own.other"); len(got) != 0 {
+		t.Errorf("done a second time: paused by %v", got)
+	}
+	if rec := pause(""); rec.Code != 400 {
+		t.Errorf("an empty key: %d %s", rec.Code, rec.Body)
+	}
+	e.must(200, "POST", "/automations/own.other/pause", nil)
+	if got := e.pausedBy("own.other"); !slices.Equal(got, []string{"admin"}) || e.keys() != 1 {
+		t.Errorf("paused by %v, %d keys", got, e.keys())
+	}
+}

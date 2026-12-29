@@ -213,22 +213,7 @@ func callCatalog(more ...jsonMap) jsonMap {
 // that names commands, each with what its step gives it.
 func (e *callEnv) approved(commands ...string) automationRun {
 	e.t.Helper()
-	var b strings.Builder
-	b.WriteString("flow: 1\ntitle: mine\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s0\n\nsteps:\n")
-	for i, command := range commands {
-		b.WriteString("  - id: s" + numeral(float64(i)) + "\n    kind: action\n    command: " + command + "\n")
-		if with := stepInputs[command]; with != "" {
-			b.WriteString("    with:\n" + with)
-		}
-		if i+1 < len(commands) {
-			b.WriteString("    next: s" + numeral(float64(i+1)) + "\n")
-		}
-	}
-	e.draft("mine", b.String())
-	version := e.publish("own.mine")
-	if version["state"] == nil {
-		e.t.Fatalf("publishing: %v", version)
-	}
+	e.published("mine", commands...)
 	return automationRun{Automation: "own.mine", Version: 1, Approval: e.standing("own.mine"),
 		Run: "6f0c2a", Step: "s0:1", Call: 1}
 }
@@ -245,9 +230,30 @@ func (e *callEnv) standing(name string) (id int64) {
 	return id
 }
 
+// published publishes own.<key>, a flow of one step for each command.
+func (e *callEnv) published(key string, commands ...string) {
+	e.t.Helper()
+	var b strings.Builder
+	b.WriteString("flow: 1\ntitle: " + key + "\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s0\n\nsteps:\n")
+	for i, command := range commands {
+		b.WriteString("  - id: s" + numeral(float64(i)) + "\n    kind: action\n    command: " + command + "\n")
+		if with := stepInputs[command]; with != "" {
+			b.WriteString("    with:\n" + with)
+		}
+		if i+1 < len(commands) {
+			b.WriteString("    next: s" + numeral(float64(i+1)) + "\n")
+		}
+	}
+	e.draft(key, b.String())
+	if version := e.publish("own." + key); version["state"] == nil {
+		e.t.Fatalf("publishing: %v", version)
+	}
+}
+
 // stepInputs are what a flow's step gives the commands that need something.
 var stepInputs = map[string]string{
 	"catalog hold": "      id: x\n", "catalog unhold": "      id: x\n", "catalog read": "      id: x\n",
+	"portal automations pause": "      name: own.other\n", "portal automations resume": "      name: own.other\n",
 }
 
 // call prepares and sends a command, as a runner would.

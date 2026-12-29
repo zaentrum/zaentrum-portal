@@ -202,6 +202,11 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 func (a *API) Register(r chi.Router, mw *auth.Middleware) {
 	a.self = r
 	r.Route("/api/portal", func(r chi.Router) {
+		// A request that carries an automation's pass is answered by the
+		// pass's own rules, or refused: it reaches no route below
+		// (automationgate.go).
+		r.Use(a.automationGate)
+
 		// Embedded apps: the shell hosts an app in its own page and everything
 		// that app loads — its module bundle and its API — comes back through
 		// here, so the portal stays the single front door. Its public bundle

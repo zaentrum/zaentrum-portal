@@ -363,14 +363,14 @@ func (t *AutomationTx) pauses(where, arg string) ([]AutomationPause, error) {
 	})
 }
 
-// freeSpaceFloor is the platform's automation that pauses what fills the
+// FreeSpaceFloor is the platform's automation that pauses what fills the
 // library when the disk runs low.
-const freeSpaceFloor = "zaentrum.free-space-floor"
+const FreeSpaceFloor = "zaentrum.free-space-floor"
 
 // Pause sets a pause; one that is there already stays as it is. The free-space
 // floor takes no automation's pause: that one is no failure and sets nothing.
 func (t *AutomationTx) Pause(p AutomationPause) error {
-	if p.Name == freeSpaceFloor && p.Kind == "automation" {
+	if p.Name == FreeSpaceFloor && p.Kind == "automation" {
 		return nil
 	}
 	_, err := t.tx.Exec(t.ctx, `INSERT INTO automation_pauses (name, by_kind, by_name, who, paused_at)
@@ -381,6 +381,14 @@ func (t *AutomationTx) Pause(p AutomationPause) error {
 // Resume lifts every pause of the automation.
 func (t *AutomationTx) Resume(name string) error {
 	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1`, name)
+	return err
+}
+
+// ResumeOwn lifts the pause the automation by set on the automation name, and
+// no other.
+func (t *AutomationTx) ResumeOwn(name, by string) error {
+	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1 AND by_kind = 'automation' AND by_name = $2`,
+		name, by)
 	return err
 }
 
