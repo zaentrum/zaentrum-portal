@@ -150,7 +150,9 @@ test('R.C46 the drawing opens with the whole flow in view, at its full height, n
   await page.reload();
   await expect(cards(page)).toHaveCount(1);
   await expect.poll(() => allInside(page)).toBe(1);
-  await expect.poll(() => zoom(page)).toBe(100);
+  // Before the first look at the flow is taken the zoom is 100 % too.
+  await page.waitForTimeout(800);
+  expect(await zoom(page)).toBe(100);
 });
 
 test('R.C46 moved or zoomed by the person, the drawing is not brought into view again', async ({ page }) => {
