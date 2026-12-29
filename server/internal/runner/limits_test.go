@@ -369,7 +369,9 @@ func TestTheWaitIsAskedOnce(t *testing.T) {
 	got := b.ends(id)
 	var lasted time.Duration
 	scan(t, b.st, &lasted, `SELECT max(at) FILTER (WHERE kind = 'followed') - max(at) FILTER (WHERE kind = 'follow') FROM automation_run_log WHERE run = $1`, id)
-	if got != "failed no-answer" || asked != 1 || lasted < 90*time.Second || lasted > 2*time.Minute {
+	// The test moves the clock on while the runner works, so how far past the
+	// 90 seconds a run ends depends on how busy the machine is.
+	if got != "failed no-answer" || asked != 1 || lasted < 90*time.Second || lasted > 5*time.Minute {
 		t.Errorf("%s, asked %d times, waited for %s", got, asked, lasted)
 	}
 

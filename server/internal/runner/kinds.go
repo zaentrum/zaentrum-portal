@@ -9,7 +9,7 @@ import "github.com/zaentrum/zaentrum-portal/server/internal/flow"
 // A wait for a fact is not run either, which the check's problems say.
 var NotYet = flow.NotYet{
 	Starts: []string{"fact", "measured", "point", "flow", "failed"},
-	Steps:  []string{"each", "parallel", "script", "flow", "model", "tell", "ask", "answer"},
+	Steps:  []string{"each", "parallel", "script", "flow", "model", "ask", "answer"},
 }
 
 // The kinds of start a run is made of: a person's press, and a schedule's time.

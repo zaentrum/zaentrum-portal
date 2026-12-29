@@ -594,6 +594,7 @@
       "action",
       "choose",
       "wait",
+      "tell",
       "end"
     ],
     "automations": [],

@@ -137,6 +137,7 @@ func TestRC33TheRowsOfARun(t *testing.T) {
 	want := []string{
 		"u:1 action done 1 afr [answered]",
 		"u:1 plan done 1 a [answered]",
+		"t:1 tell done 0 g []",
 		"c:2 choose done 0 g []",
 		"w:2 wait done 0 g []",
 		"a:2 action done 1 agr [answered]",

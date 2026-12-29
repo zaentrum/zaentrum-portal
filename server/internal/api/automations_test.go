@@ -245,20 +245,14 @@ func TestAutomationsFieldsStayOutOfDiscovery(t *testing.T) {
 
 // ─── loading ─────────────────────────────────────────────────────────────────
 
-// nightly is the shared example as it can ship today: it waits where it tells,
-// as the runner does not tell yet and what it can't run isn't loaded.
+// nightly is the shared example, as it ships.
 func nightly(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile("../flow/testdata/shared/examples/nightly.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const tells = "    kind: tell\n    title: tried again\n    show:\n" +
-		"      \"failed steps\": \"{failed-steps.failedTotal}\"\n      \"tried again\": \"{again.retried}\"\n"
-	if !strings.Contains(string(b), tells) {
-		t.Fatal("the shared example tells otherwise than it did")
-	}
-	return strings.Replace(string(b), tells, "    kind: wait\n    title: tried again\n    for: 1m\n", 1)
+	return string(b)
 }
 
 // A shipped one is loaded once, by two servers at once too; one that differs is
