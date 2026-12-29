@@ -34,9 +34,11 @@ import (
 
 // automationRun is what a call is made for.
 type automationRun struct {
-	// Automation is its full name, Version the number the run began with.
+	// Automation is its full name, Version the number the run began with,
+	// Approval the id of the approval it began with.
 	Automation string
 	Version    int
+	Approval   int64
 	// Run, Step and Call are the run, the step's path and the call's number
 	// within it, which the pass and the key name.
 	Run, Step string
@@ -124,9 +126,10 @@ type automationCheck func(ctx context.Context, run automationRun, world automati
 
 // automationMayCall is portal-api's check (section What an automation acts
 // as): the runner is on; the automation is installed and not paused; the
-// version the run began with was approved and its approval not withdrawn; and
-// the command is one that version names, declared as it was approved. That the
-// runner still holds the run is its own to add.
+// approval the run began with is still there, of this version, and not
+// withdrawn; and the command is one the version's newest approval names,
+// declared as it was approved. That the runner still holds the run is its own
+// to add.
 func (a *API) automationMayCall(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
 	stopped, changed, refused := callBlocked{"stopped"}, callBlocked{"command-changed"}, callBlocked{codeRefused}
 	if !a.cfg.AutomationsEnabled {
@@ -142,9 +145,17 @@ func (a *API) automationMayCall(ctx context.Context, run automationRun, world au
 		case err != nil:
 			return err
 		}
-		approval, err := tx.ApprovalOf(run.Automation, run.Version)
+		// One removed and made anew under its name has other approvals: no
+		// run of the old one goes on under them.
+		stands, err := tx.ApprovalStands(run.Approval, run.Automation, run.Version)
 		if err != nil {
 			return err
+		}
+		var approval *store.AutomationApproval
+		if stands {
+			if approval, err = tx.ApprovalOf(run.Automation, run.Version); err != nil {
+				return err
+			}
 		}
 		if approval == nil {
 			end = stopped
@@ -196,15 +207,18 @@ func sameDeclaration(old, now keptCommand) bool {
 }
 
 // callWorld is the installation a call is held to: its reading is waited for,
-// where the last is no longer fresh.
+// where the last is no longer fresh. Where no current one can be had, or the
+// installed addons can't be listed, the installation is unread, and nothing is
+// signed: a command is not gone for that.
 func (a *API) callWorld(ctx context.Context) automationWorld {
-	found, ok := a.discover(ctx)
+	found, ok := a.currentReading(ctx)
 	if !ok {
-		found = nil
+		return installationOf(nil, nil)
 	}
 	installed, err := a.addons.ListAddons(ctx)
 	if err != nil {
 		log.Printf("automations: the installed addons could not be listed: %v", err)
+		return installationOf(nil, nil)
 	}
 	return installationOf(found, installed)
 }

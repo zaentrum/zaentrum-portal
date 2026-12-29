@@ -229,7 +229,20 @@ func (e *callEnv) approved(commands ...string) automationRun {
 	if version["state"] == nil {
 		e.t.Fatalf("publishing: %v", version)
 	}
-	return automationRun{Automation: "own.mine", Version: 1, Run: "6f0c2a", Step: "s0:1", Call: 1}
+	return automationRun{Automation: "own.mine", Version: 1, Approval: e.standing("own.mine"),
+		Run: "6f0c2a", Step: "s0:1", Call: 1}
+}
+
+// standing is the id of the newest approval of the automation that holds, as a
+// run keeps it when it begins.
+func (e *callEnv) standing(name string) (id int64) {
+	e.t.Helper()
+	err := e.st.Pool().QueryRow(context.Background(), `SELECT id FROM automation_approvals
+		WHERE name = $1 AND withdrawn_at IS NULL ORDER BY id DESC LIMIT 1`, name).Scan(&id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
 }
 
 // stepInputs are what a flow's step gives the commands that need something.
@@ -791,6 +804,9 @@ func TestWhereTheCheckSaysNoNothingIsSigned(t *testing.T) {
 	e.must(200, "POST", "/automations/own.mine/withdraw", nil)
 	nothing("withdrawn", callBlocked{"stopped"})
 	e.approve("own.mine", 1)
+	// A run that began with the withdrawn approval stays stopped.
+	nothing("approved again after a withdrawal", callBlocked{"stopped"})
+	run.Approval = e.standing("own.mine")
 
 	other := run
 	other.Version = 2

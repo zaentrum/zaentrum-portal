@@ -90,6 +90,9 @@ type discoveryCache struct {
 	found *discovered
 	// until is when found stops being fresh.
 	until time.Time
+	// unlisted: the reading that filed found could not list the registry, so
+	// no call is held to it.
+	unlisted bool
 	// complete is the last complete reading: one made to its end with the
 	// registry listed, whatever platform service answered in it (R.C28). A
 	// reading that broke off or stopped on a fault is never kept, nor one
@@ -117,7 +120,8 @@ type discoveryBuild struct {
 	// join it.
 	started int
 	// failed: the reading broke off, and holds nothing to answer with.
-	failed bool
+	// listed: the registry could be listed in it.
+	failed, listed bool
 }
 
 // discovered is one reading of the instance: the document in each version,
@@ -227,6 +231,28 @@ func (a *API) discover(ctx context.Context) (found *discovered, ok bool) {
 	}
 }
 
+// currentReading is a reading a call may be held to: one that is still fresh,
+// or is made now, and in which the registry could be listed. ok is false where
+// there is none. A page may be answered from an older one, a call may not: its
+// command may be declared otherwise by now.
+func (a *API) currentReading(ctx context.Context) (found *discovered, ok bool) {
+	c := &discCache
+	c.mu.Lock()
+	if c.found != nil && time.Now().Before(c.until) {
+		found, ok = c.found, !c.unlisted
+		c.mu.Unlock()
+		return found, ok
+	}
+	b := a.building(ctx)
+	c.mu.Unlock()
+	select {
+	case <-b.done:
+		return b.found, !b.failed && b.listed
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
 // building is the reading under way, which it begins where none is or the one
 // under way began before the cache was dropped; discCache.mu is held.
 func (a *API) building(ctx context.Context) *discoveryBuild {
@@ -296,8 +322,9 @@ func (a *API) read(parent context.Context, b *discoveryBuild) {
 		if !b.failed && !listed && c.complete != nil {
 			b.found = c.complete
 		}
+		b.listed = listed
 		if c.invalidated == b.started && !b.failed {
-			c.found = b.found
+			c.found, c.unlisted = b.found, !listed
 			if listed {
 				c.complete = b.found
 			}

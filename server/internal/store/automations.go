@@ -310,6 +310,15 @@ func (t *AutomationTx) ApprovalOf(name string, number int) (*AutomationApproval,
 	return &p, nil
 }
 
+// ApprovalStands says that the approval of that id is still there, is of this
+// version of this automation, and was not withdrawn.
+func (t *AutomationTx) ApprovalStands(id int64, name string, number int) (bool, error) {
+	var stands bool
+	err := t.tx.QueryRow(t.ctx, `SELECT EXISTS (SELECT 1 FROM automation_approvals
+		WHERE id = $1 AND name = $2 AND number = $3 AND withdrawn_at IS NULL)`, id, name, number).Scan(&stands)
+	return stands, err
+}
+
 // ApprovedTo is the highest number that was ever approved, withdrawn or not.
 func (t *AutomationTx) ApprovedTo(name string) (int, error) {
 	var n int
