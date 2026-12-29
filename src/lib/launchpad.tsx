@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { usePortalApi, type Launchpad } from './api';
-import { holdsConsoles, withAutomations } from './automationsTile';
 import { failureOf, type LoadFailure } from './couldntLoad';
 
 // The launchpad's answer, held once at the shell's level: the person's spaces
@@ -59,26 +58,8 @@ export function LaunchpadProvider({ children }: { children: ReactNode }) {
     };
   }, [api, round]);
 
-  // Whether automations run, asked with the answer of someone who has the
-  // consoles, for their tile (R.C38). An answer that doesn't come changes
-  // nothing of what was said before.
-  const [automations, setAutomations] = useState(false);
-  const consoles = holdsConsoles(answer);
-  useEffect(() => {
-    if (!consoles) return;
-    let live = true;
-    api<{ enabled?: unknown } | undefined>('/automations').then(
-      (d) => live && setAutomations(d?.enabled === true),
-      (e) => live && failureOf(e).status === 404 && setAutomations(false),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, settled, consoles]);
-  const shown = useMemo(() => withAutomations(answer, automations), [answer, automations]);
-
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return <Answer.Provider value={{ answer: shown, error, settled, reload }}>{children}</Answer.Provider>;
+  return <Answer.Provider value={{ answer, error, settled, reload }}>{children}</Answer.Provider>;
 }
 
 // useLaunchpad is the answer the shell holds. It is used under a

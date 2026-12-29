@@ -241,8 +241,7 @@ The automations' pages are at `at=/automations`, one automation at
 `at=/automations/<full name>`. `mock-automations.mjs` answers them from the
 answers in `server/internal/api/testdata/automations/`; `automations=` picks
 what stands (`loaded`, `paused`, `copied`, `removed`, `none`, `down`, `old`,
-`slow`), and `automations-on=1` says that automations run, which brings the
-tile:
+`slow`), and `automations-on=1` says that automations run:
 
     http://localhost:8792/?view=shell&at=/automations                  # off
     http://localhost:8792/?view=shell&at=/automations&automations-on=1&automations=paused

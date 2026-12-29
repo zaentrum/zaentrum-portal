@@ -25,12 +25,14 @@ for (const [server, query] of [
     // A portal-api from before answers no addon's setup tile (H.C17).
     const addons = query ? [] : ['Example'];
     await expect(groupNames(page)).toHaveText(['platform', 'diagnostics', ...(query ? [] : ['addons'])]);
-    await expect(tilesIn(page, 'platform')).toHaveText(PLATFORM);
+    // Nor does it have automations.
+    const platform = query ? PLATFORM : [...PLATFORM, 'automations'];
+    await expect(tilesIn(page, 'platform')).toHaveText(platform);
     await expect(tilesIn(page, 'diagnostics')).toHaveText(DIAGNOSTICS);
-    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS, ...addons]);
+    await expect(tileNames(page)).toHaveText([...platform, ...DIAGNOSTICS, ...addons]);
 
     // The tiles stay one stop: the arrow keys go on from group to group.
-    await main(page).locator('[data-nc-tile]').nth(PLATFORM.length - 1).focus();
+    await main(page).locator('[data-nc-tile]').nth(platform.length - 1).focus();
     await page.keyboard.press('ArrowRight');
     expect(await focused(page)).toBe('logs');
   });
@@ -60,8 +62,9 @@ test('H.C6 the tiles of a registry space keyed settings stand after the groups, 
     await page.goto(`/?view=shell&at=%2Fspaces%2Fsettings${query}`);
     const addons = query ? [] : ['Example'];
     await expect(groupNames(page)).toHaveText(['platform', 'diagnostics', ...(query ? [] : ['addons'])]);
-    await expect(tilesIn(page, 'platform')).toHaveText(PLATFORM);
+    const platform = query ? PLATFORM : [...PLATFORM, 'automations'];
+    await expect(tilesIn(page, 'platform')).toHaveText(platform);
     await expect(tilesIn(page, 'diagnostics')).toHaveText(DIAGNOSTICS);
-    await expect(tileNames(page)).toHaveText([...PLATFORM, ...DIAGNOSTICS, ...addons, 'mine']);
+    await expect(tileNames(page)).toHaveText([...platform, ...DIAGNOSTICS, ...addons, 'mine']);
   }
 });

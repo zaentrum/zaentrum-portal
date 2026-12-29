@@ -48,7 +48,7 @@ const changed = (page: Page, url: string, change: (body: any) => void) =>
   );
 const questions = (name: string) => `**/api/portal/automations/${name}/changes*`;
 
-test('R.C38 the tile stands where automations run, and opens the list', async ({ page }) => {
+test('R.C38 where they run the tile opens the list', async ({ page }) => {
   await page.goto('/?view=shell&at=%2Fspaces%2Fsettings&automations-on=1');
   const tile = main(page).locator('[data-nc-tile]').filter({ has: page.getByText('automations', { exact: true }) });
   await expect(tile).toContainText('Flows, runs, decision points');
@@ -58,16 +58,12 @@ test('R.C38 the tile stands where automations run, and opens the list', async ({
   await expect(banner(page, 'automations off')).toHaveCount(0);
 });
 
-test('R.C38 where they are off there is no tile, and the address typed by hand says so', async ({ page }) => {
-  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/portal/automations');
+test('R.C38 where they are off the tile leads to the page, which says so and has the switch', async ({ page }) => {
   await page.goto('/?view=shell&at=%2Fspaces%2Fsettings');
-  await asked;
-  await expect(main(page).locator('[data-nc-tile]').filter({ has: page.getByText('storage', { exact: true }) })).toBeVisible();
-  await expect(main(page).locator('[data-nc-tile]').filter({ has: page.getByText('automations', { exact: true }) })).toHaveCount(0);
-
-  await page.goto('/?view=shell&at=%2Fautomations');
+  await main(page).locator('[data-nc-tile]').filter({ has: page.getByText('automations', { exact: true }) }).click();
   await expect(h1(page)).toHaveAccessibleName('automations');
   await expect(banner(page, 'automations off')).toBeVisible();
+  await expect(button(page, 'switch on')).toBeVisible();
   // The table stays, with its states.
   await expect(row(page, 'zaentrum.nightly-retry')).toContainText('waits for approval');
   await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep');
@@ -681,29 +677,6 @@ test('R.C38 the pages: a late read is not taken, and another user starts from em
   silent = true;
   await page.evaluate(() => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs('other'));
   await expect(fact(page, 'name')).toHaveCount(0);
-});
-
-test('R.C38 the tile is taken away by a 404 alone', async ({ page }) => {
-  await page.goto('/?view=shell&at=%2Fspaces%2Fsettings&automations-on=1');
-  const tile = main(page).locator('[data-nc-tile]').filter({ has: page.getByText('automations', { exact: true }) });
-  await expect(tile).toBeVisible();
-  let status = 502;
-  await page.route('**/api/portal/automations', (r) => r.fulfill({ status, body: 'no' }));
-  const leaveAndReturn = async () => {
-    await tile.click();
-    await expect(h1(page)).toHaveAccessibleName('automations');
-    const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/portal/launchpad');
-    const again = page.waitForEvent('requestfinished', { predicate: (r) => new URL(r.url()).pathname === '/api/portal/automations' });
-    await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
-    await asked;
-    await again;
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
-  };
-  await leaveAndReturn();
-  await expect(tile).toBeVisible();
-  status = 404;
-  await leaveAndReturn();
-  await expect(tile).toHaveCount(0);
 });
 
 test('R.C27 a value that went back to its default says so', async ({ page }) => {

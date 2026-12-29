@@ -32,8 +32,6 @@ import {
   type Parameter,
   type Question,
 } from './automations.ts';
-import { AUTOMATIONS_TILE, holdsConsoles, withAutomations } from './automationsTile.ts';
-import type { Launchpad } from './api.ts';
 
 const answer = <T>(name: string): T =>
   (JSON.parse(readFileSync(new URL(`../../server/internal/api/testdata/automations/${name}.json`, import.meta.url), 'utf8')) as { body: T }).body;
@@ -282,22 +280,4 @@ test('a parameter’s value outside its range is not taken', () => {
   assert.equal(typedValue(p('percent'), '101'), null);
   assert.equal(typedValue(p('duration', '1m', '1h'), '90s'), '90s');
   assert.equal(typedValue(p('duration', '1m', '1h'), '2h'), null);
-});
-
-test('the tile stands where automations run, in the settings space alone', () => {
-  const launchpad = {
-    spaces: [
-      { key: 'home', tiles: [] },
-      { key: 'settings', tiles: [{ key: 'settings.registry' }, { key: 'settings.storage' }, { key: 'settings.export' }] },
-    ],
-  } as unknown as Launchpad;
-  assert.equal(holdsConsoles(launchpad), true);
-  assert.equal(withAutomations(launchpad, false), launchpad);
-  const shown = withAutomations(launchpad, true)!;
-  assert.deepEqual(
-    shown.spaces[1].tiles.map((t) => t.key),
-    ['settings.registry', 'settings.storage', AUTOMATIONS_TILE.key, 'settings.export'],
-  );
-  assert.equal(shown.spaces[0].tiles.length, 0);
-  assert.equal(holdsConsoles({ spaces: [{ key: 'home', tiles: [] }] } as unknown as Launchpad), false);
 });

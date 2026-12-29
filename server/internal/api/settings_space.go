@@ -26,8 +26,9 @@ const settingsRefusal = "settings is the portal's own space. Choose another key.
 // settingsTiles are the consoles, in the specification's order and words: a
 // name as the tile shows it, in lowercase, and a description in sentence
 // case. None has a badge or a status (H.C9). mail, alerts, backups and storage
-// stand after operator (H.C19). Each stands in one of the space's groups,
-// platform or diagnostics (H.C6).
+// stand after operator (H.C19), and automations after storage, whatever the
+// automations' switch says (R.C38): its page is where it is switched on. Each
+// stands in one of the space's groups, platform or diagnostics (H.C6).
 var settingsTiles = []model.LaunchTile{
 	{Key: "settings.registry", Title: "registry", Description: "Apps, spaces, tiles and addons", Icon: "settings", Href: "/portal/settings", Group: "platform"},
 	{Key: "settings.people", Title: "people", Description: "Accounts, invites and rating caps", Icon: "users", Href: "/portal/people", Group: "platform"},
@@ -36,6 +37,7 @@ var settingsTiles = []model.LaunchTile{
 	{Key: "settings.alerts", Title: "alerts", Description: "What is watched, and what is wrong", Icon: "bell", Href: "/portal/alerts", Group: "platform"},
 	{Key: "settings.backups", Title: "backups", Description: "Backups of the databases, and restoring", Icon: "database-backup", Href: "/portal/backups", Group: "platform"},
 	{Key: "settings.storage", Title: "storage", Description: "Volumes, and what takes the room", Icon: "hard-drive", Href: "/portal/storage", Group: "platform"},
+	{Key: "settings.automations", Title: "automations", Description: "Flows, runs, decision points", Icon: "workflow", Href: "/portal/automations", Group: "platform"},
 	{Key: "settings.logs", Title: "logs", Description: "Every container's logs, redacted", Icon: "scroll-text", Href: "/portal/logs", Group: "diagnostics"},
 	{Key: "settings.events", Title: "events", Description: "The event bus and a live tail", Icon: "radio", Href: "/portal/events", Group: "diagnostics"},
 	{Key: "settings.database", Title: "database", Description: "Chosen tables, read-only", Icon: "database", Href: "/portal/database", Group: "diagnostics"},

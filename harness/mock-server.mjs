@@ -1270,6 +1270,7 @@ const SETTINGS_TILES = [
   ['alerts', 'What is watched, and what is wrong', 'bell', '/portal/alerts'],
   ['backups', 'Backups of the databases, and restoring', 'database-backup', '/portal/backups'],
   ['storage', 'Volumes, and what takes the room', 'hard-drive', '/portal/storage'],
+  ['automations', 'Flows, runs, decision points', 'workflow', '/portal/automations'],
   ['logs', "Every container's logs, redacted", 'scroll-text', '/portal/logs'],
   ['events', 'The event bus and a live tail', 'radio', '/portal/events'],
   ['database', 'Chosen tables, read-only', 'database', '/portal/database'],

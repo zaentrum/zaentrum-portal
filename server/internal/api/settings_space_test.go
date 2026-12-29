@@ -55,6 +55,7 @@ func TestHC4AnAdminIsAnsweredSettingsLastWithTheConsoles(t *testing.T) {
 		{"alerts", "What is watched, and what is wrong", "/portal/alerts"},
 		{"backups", "Backups of the databases, and restoring", "/portal/backups"},
 		{"storage", "Volumes, and what takes the room", "/portal/storage"},
+		{"automations", "Flows, runs, decision points", "/portal/automations"},
 		{"logs", "Every container's logs, redacted", "/portal/logs"},
 		{"events", "The event bus and a live tail", "/portal/events"},
 		{"database", "Chosen tables, read-only", "/portal/database"},
@@ -90,6 +91,31 @@ func TestHC4NoOneButAnAdminOfThePortalIsAnsweredSettings(t *testing.T) {
 	}
 }
 
+// R.C38: an admin has the tile of the automations whatever their switch says,
+// as its page is where it is switched on. Nobody else has it.
+func TestRC38TheTileStandsWhateverTheSwitchSays(t *testing.T) {
+	e := audienceEnv(t)
+	tile := func(claims map[string]any) (out []string) {
+		for _, sp := range launchpadOf(t, e, claims).Spaces {
+			for _, tl := range sp.Tiles {
+				if tl.Key == "settings.automations" {
+					out = append(out, sp.Key+" "+tl.Group+" "+tl.Href)
+				}
+			}
+		}
+		return out
+	}
+	for _, on := range []bool{false, true} {
+		e.api.cfg.AutomationsEnabled = on
+		if got := tile(adminPortal); !slices.Equal(got, []string{"settings platform /portal/automations"}) {
+			t.Errorf("switched on %v, an admin has %v", on, got)
+		}
+		if got := tile(viewerPortal); got != nil {
+			t.Errorf("switched on %v, a viewer has %v", on, got)
+		}
+	}
+}
+
 // H.C4: a space of the registry keyed settings, made before the key was
 // refused, gives an admin its tiles after the consoles, in one settings
 // space, and is a space like any other for anyone else.
@@ -102,7 +128,7 @@ func TestHC4ARegistrySpaceKeyedSettingsJoinsThePortalsOwn(t *testing.T) {
 		t.Fatalf("an admin's spaces are %v, want one settings, last", got)
 	}
 	tiles := lp.Spaces[2].Tiles
-	if len(tiles) != 12 || tiles[11].Key != "chino.settings" || tiles[0].Title != "registry" {
+	if len(tiles) != 13 || tiles[12].Key != "chino.settings" || tiles[0].Title != "registry" {
 		t.Errorf("settings' tiles are %+v, want the consoles and then the registry's", tiles)
 	}
 	if got := tileKeysOf(launchpadOf(t, e, viewerPortal)); !slices.Contains(got, "settings/chino.settings") {
@@ -224,7 +250,7 @@ func TestHC6TheConsolesAreAnsweredInTheirGroups(t *testing.T) {
 		}
 	}
 	want := []string{
-		"platform/registry", "platform/people", "platform/operator", "platform/mail", "platform/alerts", "platform/backups", "platform/storage",
+		"platform/registry", "platform/people", "platform/operator", "platform/mail", "platform/alerts", "platform/backups", "platform/storage", "platform/automations",
 		"diagnostics/logs", "diagnostics/events", "diagnostics/database", "diagnostics/export",
 		"<nil>/mine",
 	}

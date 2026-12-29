@@ -23,7 +23,9 @@ for (const [server, query] of [
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('settings');
       // After them, where portal-api answers the space, the setup tile of the
       // mock's one addon with setup sections (H.C17).
-      await expect(tileNames(page)).toHaveText(query ? CONSOLES : [...CONSOLES, 'Example']);
+      // A portal-api from before has no automations.
+      const consoles = query ? CONSOLES : [...CONSOLES.slice(0, 7), 'automations', ...CONSOLES.slice(7), 'Example'];
+      await expect(tileNames(page)).toHaveText(consoles);
       await expect(page.getByRole('navigation', { name: 'spaces' }).getByRole('link')).toHaveText(['apps', 'manage', 'settings']);
       // No tile falls back to the grid icon of a name the page doesn't know.
       await expect(page.getByRole('main').locator('.nc-tile svg.lucide-layout-grid')).toHaveCount(0);
