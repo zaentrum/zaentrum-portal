@@ -634,6 +634,11 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
             // A press on a card, not the end of a drag, opens its form.
             <div
               className="flow__list flow__list--drawing"
+              // One thing is selected: a card that gets the focus lets go of a
+              // connection, by Tab as by a press.
+              onFocus={(event) => {
+                if ((event.target as HTMLElement).dataset.ncCard !== undefined) setConnection(null);
+              }}
               onClick={(event) => {
                 const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
                 if (id !== undefined) show(id);

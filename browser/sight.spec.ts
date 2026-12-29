@@ -90,3 +90,25 @@ test('R.C46 a press on the card that is selected already ends a request for a st
   await expect(starts).toHaveCount(1);
 });
 
+test('R.C46 a card reached by Tab lets go of a selected connection', async ({ page }) => {
+  await holds(page, THREE);
+  await open(page);
+  await expect.poll(() => allInside(page)).toBe(3);
+  const middle = await page.evaluate(() => {
+    const path = document.querySelector('[data-nc-connection="look:next"] path') as SVGPathElement;
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const m = path.getScreenCTM()!;
+    return { x: p.x * m.a + p.y * m.c + m.e, y: p.x * m.b + p.y * m.d + m.f };
+  });
+  await page.mouse.click(middle.x, middle.y);
+  const selected = canvas(page).locator('.react-flow__edge.selected');
+  await expect(selected).toHaveCount(1);
+  // By Tab to the first card there is.
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    if (await page.evaluate(() => (document.activeElement as HTMLElement).dataset.ncCard !== undefined)) break;
+  }
+  await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement).dataset.ncCard)).not.toBeUndefined();
+  await expect(selected).toHaveCount(0);
+});
+
