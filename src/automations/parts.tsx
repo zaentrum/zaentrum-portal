@@ -6,6 +6,7 @@ import { useLocation } from 'react-router-dom';
 import { QUIET_MS } from '../home/Loading';
 import { usePortalApi } from '../lib/api';
 import { cut, isLong, shown, type PausedBy, type Row, type State } from '../lib/automations';
+import { nextOrder } from '../lib/automationSwitch';
 import { words } from '../lib/automationsWords';
 import { problemOf, type Problem } from '../lib/mail';
 
@@ -19,16 +20,20 @@ export function useLoad<T>(path: string) {
     latest.current = api;
   }, [api]);
   const [data, setData] = useState<T | null>(null);
+  // When data was asked for, against presses.
+  const [order, setOrder] = useState(0);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [reading, setReading] = useState(false);
   const reads = useRef(0);
 
   const load = useCallback(async () => {
     const nth = ++reads.current;
+    const began = nextOrder();
     setReading(true);
     try {
       const next = await latest.current<T>(path);
       if (nth !== reads.current) return;
+      setOrder(began);
       setData(next);
       setProblem(null);
     } catch (e) {
@@ -47,10 +52,11 @@ export function useLoad<T>(path: string) {
     reads.current++;
     setReading(false);
     setProblem(null);
+    setOrder(nextOrder());
     setData(next);
   }, []);
 
-  return { data, problem, reading, load, set };
+  return { data, order, problem, reading, load, set };
 }
 
 // How long what is being sent has to be answered.

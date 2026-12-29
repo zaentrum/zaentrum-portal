@@ -30,7 +30,7 @@ function LastRunOf({ run }: { run: Row['lastRun'] }) {
 export function ListPage() {
   const read = useLoad<List>('/automations');
   const { problem, reading, load } = read;
-  const sw = useSwitch(read.data, load);
+  const sw = useSwitch(read.data, read.order, load);
   const data = sw.list;
   // Without the operator nothing writes the switch. The alerts say whether
   // there is one.

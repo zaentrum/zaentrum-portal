@@ -1,95 +1,87 @@
 // The switch of the runner (R.C38): the resource's value, not the runner's
 // state. It stands where it was put, and the list is read again until
 // `enabled` agrees, as portal-api is started again by it. Nothing of that is an
-// error before two minutes are over. What is under way is kept here, so that a
-// page left and opened again meanwhile still knows.
-import { useEffect, useRef, useState } from 'react';
-import { refusalOf, saidOf, type List, type Said } from '../lib/automations';
-import { words } from '../lib/automationsWords';
-import { unanswered } from '../lib/automationRuns';
-import { problemOf } from '../lib/mail';
+// error before two minutes are over. What was asked and what came of it is one
+// store of this module, so that whichever page is open by then says it.
+import { useEffect, useSyncExternalStore } from 'react';
+import type { List } from '../lib/automations';
+import { NOT_SWITCHED, SWITCH_LIMIT_MS, failed, nextOrder, switched, type Happened } from '../lib/automationSwitch';
 import { useSend } from './parts';
 
 export const SWITCH_READ_MS = 5_000;
-export const SWITCH_LIMIT_MS = 120_000;
 
-interface Switching {
-  to: boolean;
-  since: number;
-  // The list as it was last read.
-  list: List;
+let state = NOT_SWITCHED;
+const listeners = new Set<() => void>();
+function happened(what: Happened) {
+  const next = switched(state, what);
+  if (next === state) return;
+  state = next;
+  listeners.forEach((changed) => changed());
 }
-let held: Switching | null = null;
-
-export function useSwitch(data: List | null, load: () => Promise<void>) {
-  const send = useSend();
-  const [pending, setPending] = useState(held);
-  const [late, setLate] = useState(false);
-  const [refused, setRefused] = useState<Said | null>(null);
-  const sending = useRef(false);
-  // What was read when it was pressed: only a later read can agree.
-  const before = useRef<List | null>(null);
-
-  const keep = (next: Switching | null) => {
-    held = next;
-    setPending(next);
-    if (!next) setLate(false);
+const subscribe = (changed: () => void) => {
+  listeners.add(changed);
+  return () => {
+    listeners.delete(changed);
   };
+};
+const current = () => state;
+
+// How many pages show the switch.
+let pages = 0;
+
+export function useSwitch(data: List | null, order: number, load: () => Promise<void>) {
+  const send = useSend();
+  const { asked, late, refused, list } = useSyncExternalStore(subscribe, current);
 
   useEffect(() => {
-    if (!data || !held) return;
-    if (data !== before.current && data.enabled === held.to && !sending.current) keep(null);
-    else held.list = data;
-  }, [data, pending]);
+    pages++;
+    // Left once no page is left: one that is drawn twice in a row stays.
+    return () => {
+      pages--;
+      queueMicrotask(() => pages === 0 && happened({ type: 'left' }));
+    };
+  }, []);
 
-  const since = pending?.since;
+  useEffect(() => {
+    if (data) happened({ type: 'read', list: data, order });
+  }, [data, order]);
+
+  const since = asked?.since;
   useEffect(() => {
     if (since === undefined) return;
-    const over = () => Date.now() - since >= SWITCH_LIMIT_MS;
     const read = () => {
-      if (document.visibilityState !== 'visible' || sending.current) return;
-      void load().finally(() => over() && setLate(true));
+      if (document.visibilityState !== 'visible' || state.sending) return;
+      // Looked at before the read, not after it: a read that hangs ends nothing.
+      if (Date.now() - since >= SWITCH_LIMIT_MS) happened({ type: 'limit' });
+      void load();
     };
     const every = window.setInterval(read, SWITCH_READ_MS);
-    // A read that hangs ends nothing.
-    const limit = window.setTimeout(() => document.visibilityState === 'visible' && setLate(true), Math.max(0, since + SWITCH_LIMIT_MS - Date.now()));
     document.addEventListener('visibilitychange', read);
     return () => {
       window.clearInterval(every);
-      window.clearTimeout(limit);
       document.removeEventListener('visibilitychange', read);
     };
   }, [since, load]);
 
   async function put(to: boolean) {
-    const list = data ?? held?.list;
-    if (sending.current || !list) return;
-    sending.current = true;
-    const was = held;
-    before.current = data;
-    setRefused(null);
-    setLate(false);
-    keep({ to, since: Date.now(), list });
+    if (state.sending || !(data ?? state.list)) return;
+    happened({ type: 'pressed', to, at: Date.now(), order: nextOrder() });
     try {
       await send('/automations/settings', { method: 'PATCH', body: JSON.stringify({ enabled: to }) });
+      happened({ type: 'answered' });
     } catch (e) {
-      // Without an answer it may have been written: the reads will say.
-      if (!unanswered(e)) {
-        keep(was);
-        const r = refusalOf(e);
-        setRefused(r ? saidOf(words.switch, r) : { message: `${words.switch}: ${words.runFailed}`, detail: problemOf(e).detail ?? problemOf(e).message });
-      }
+      happened(failed(e));
     }
-    sending.current = false;
   }
 
+  // The list to show: what was read, or what was read last where this page was
+  // opened while portal-api is away.
+  const shownList = data ?? (asked ? list : null);
   return {
-    // The list to show: what was read, or what was read last where this page
-    // was opened while portal-api is away.
-    list: data ?? pending?.list ?? null,
-    on: pending ? pending.to : (data?.enabled ?? false),
-    pending: !!pending,
-    late: !!pending && late,
+    list: shownList,
+    on: asked ? asked.to : (data?.enabled ?? false),
+    pending: !!asked,
+    late,
     refused,
     put,
   };
