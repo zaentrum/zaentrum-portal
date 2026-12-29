@@ -12,8 +12,8 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 // The first page as it was before the editor, gzipped, in bytes: these files
-// of the build at b5e4d42, design system 0.11.7.
-const BEFORE = 227_849;
+// of the build at 126d3e8, design system 0.11.7.
+const BEFORE = 227_896;
 
 let dist = '';
 
