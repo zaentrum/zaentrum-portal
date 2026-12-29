@@ -148,6 +148,15 @@ test('R.C46 the whole flow is in view however late the palette is, and stays whe
   await card(page, 'four').click();
   await expect(form(page)).toBeVisible();
   await expect.poll(() => inside(page, 'four')).toBe(true);
+
+  // So by key: opened with Enter, the card stays in view.
+  await button(page, 'close').click();
+  await canvas(page).getByRole('button', { name: 'all in view' }).click();
+  await card(page, 'four').hover({ trial: true });
+  await card(page, 'four').focus();
+  await page.keyboard.press('Enter');
+  await expect(form(page)).toBeVisible();
+  await expect.poll(() => inside(page, 'four')).toBe(true);
 });
 
 test('R.C46 a command dragged from the palette stands where it is let go', async ({ page }) => {
@@ -176,6 +185,8 @@ test('R.C46 a connection is drawn from an exit to a card, and one let go over no
   await expect(card(page, 'items')).toBeFocused();
   await expect(edges(page)).toHaveCount(3);
   await saved(page).toMatch(/command: catalog retry all\n {4}next: items/);
+  // It stands where the connection was let go, under the others.
+  expect(Number(/\n {2}items: \[-?\d+, (-?\d+)\]/.exec(await code(page))?.[1])).toBeGreaterThan(120);
 });
 
 test('R.C46 by key: A adds after a card, Escape goes back, Delete takes it out with its connections', async ({ page }) => {
@@ -304,6 +315,26 @@ test('R.C46 one thing is selected, never two, and Delete takes out that one', as
   await expect(selectedEdges(page)).toHaveCount(0);
 });
 
+test('R.C46 a connection pressed takes Delete from a card with the focus, and closes the flow’s own form', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  await main(page).getByRole('heading', { level: 1 }).getByRole('button').click();
+  await expect(form(page)).toBeVisible();
+  await pressConnection(page, 'by-hand:next');
+  await expect(selectedEdges(page)).toHaveCount(1);
+  await expect(form(page)).toHaveCount(0);
+
+  // Pressed while a card has the focus, with no other press between.
+  await card(page, 'again').focus();
+  const p = await onEdge(page, 'look:next');
+  await page.mouse.click(p.x, p.y);
+  await page.keyboard.press('Delete');
+  await expect(edges(page)).toHaveCount(1);
+  await expect(cards(page)).toHaveCount(3);
+  await saved(page).not.toContain('next: again');
+});
+
 test('R.C46 a step asked for is forgotten once something else is done', async ({ page }) => {
   // Nine rounds, and one of them waits for the other admin's draft to be seen.
   test.slow();
@@ -365,6 +396,12 @@ test('R.C46 a step asked for is forgotten once something else is done', async ({
       },
     ],
   ];
+  // Escape with nothing selected and no form to close.
+  await ask();
+  await card(page, 'look').focus();
+  await page.keyboard.press('Escape');
+  expect(await added(), 'Escape with nothing selected').not.toContain('failed: items');
+
   for (const [how, give] of ways) {
     await ask();
     await give();
@@ -539,6 +576,12 @@ test('R.C46 a press beside closes the flow’s own form, in the drawing and in t
   const box = (await canvas(page).boundingBox())!;
   await page.mouse.click(box.x + 40, box.y + 40);
   await expect(form(page)).toHaveCount(0);
+  await card(page, 'look').click();
+  await expect(id(page)).toHaveValue('look');
+  // And the step's, which lets go of the card.
+  await page.mouse.click(box.x + 40, box.y + 40);
+  await expect(form(page)).toHaveCount(0);
+  await expect(selectedCards(page)).toHaveCount(0);
   await card(page, 'look').click();
   await expect(id(page)).toHaveValue('look');
 
