@@ -80,7 +80,8 @@ func TestAutomationsMigration(t *testing.T) {
 		}
 	}
 	is := tablesAsTheyAre(t, st)
-	if len(is) != len(was)+6 {
+	// Six of migration 025 and six of 027.
+	if len(is) != len(was)+12 {
 		t.Errorf("%d tables before and %d after", len(was), len(is))
 	}
 	for name, digest := range was {
