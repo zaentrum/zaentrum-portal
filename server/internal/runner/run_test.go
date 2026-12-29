@@ -363,55 +363,63 @@ func TestPlaces(t *testing.T) {
 		}
 	}
 	var mu sync.Mutex
-	going, taken, begun := map[string]bool{}, []string{}, map[string]int{}
+	taken, full := []string{}, 0
 	var wg sync.WaitGroup
 	for _, by := range []string{"one", "two"} {
 		for range 4 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for range 400 {
+				mine := []store.HeldRun{}
+				for range 5000 {
 					run, _, ok, err := st.TakePlace(ctx, by, nil)
 					if err != nil {
 						t.Error(err)
 						return
 					}
-					if !ok {
-						mu.Lock()
-						over := len(taken) == len(order)
-						mu.Unlock()
-						if over {
+					// It ends one of its runs only where there is no place left.
+					if !ok && len(mine) > 0 {
+						r, err := Open(ctx, st, mine[0].ID, time.UTC)
+						if err != nil {
+							t.Error(err)
 							return
 						}
+						if err := r.Write(ctx, st, mine[0], []Entry{End("done", "", "")}); err != nil {
+							t.Error(err)
+						}
+						mine = mine[1:]
 						continue
 					}
 					mu.Lock()
-					going[run.ID] = true
-					taken = append(taken, run.ID)
-					begun[of[run.ID]]++
-					if len(going) > store.Places || begun[of[run.ID]] > most[of[run.ID]] {
-						t.Errorf("%d go on at once, %v", len(going), begun)
+					if ok {
+						mine, taken = append(mine, run), append(taken, run.ID)
 					}
+					over := !ok && len(taken) == len(order)
 					mu.Unlock()
-					r, err := Open(ctx, st, run.ID, time.UTC)
-					if err != nil {
+					if over {
+						return
+					}
+					var all int
+					var past bool
+					if err := st.Pool().QueryRow(ctx, `SELECT coalesce(sum(n), 0), coalesce(bool_or(n > at_once), false) FROM (
+						SELECT count(*) AS n, at_once FROM automation_runs WHERE place GROUP BY automation, at_once) x`).Scan(&all, &past); err != nil {
 						t.Error(err)
 						return
 					}
-					mu.Lock()
-					delete(going, run.ID)
-					begun[of[run.ID]]--
-					mu.Unlock()
-					if err := r.Write(ctx, st, run, []Entry{End("done", "", "")}); err != nil {
-						t.Error(err)
+					if all > store.Places || past {
+						t.Errorf("%d go on at once, more than their automation allows: %v", all, past)
+						return
 					}
+					mu.Lock()
+					full = max(full, all)
+					mu.Unlock()
 				}
 			}()
 		}
 	}
 	wg.Wait()
-	if len(taken) != len(order) {
-		t.Fatalf("%d of %d had a place", len(taken), len(order))
+	if len(taken) != len(order) || full != store.Places {
+		t.Fatalf("%d of %d had a place, %d at once", len(taken), len(order), full)
 	}
 	// Those of one automation that go one at a time go in their order.
 	ones := func(ids []string) []string {
