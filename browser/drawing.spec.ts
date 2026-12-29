@@ -223,6 +223,409 @@ test('R.C46 marks on a card: its problems with their number, and a remark', asyn
   await expect(card(page, 'again')).toHaveAccessibleName(/problems 1/);
   await expect(card(page, 'alone')).toHaveAccessibleName(/hint/);
   await expect(card(page, 'alone')).toHaveAccessibleName(/remark/);
+  // A hint is no problem.
+  await expect(card(page, 'alone')).not.toHaveAccessibleName(/problems/);
+  // A problem pressed reaches its card.
+  await main(page).getByRole('button', { name: /problems 1/ }).click();
+  await main(page).locator('#flow-problems button').first().click();
+  await expect(card(page, 'again')).toBeFocused();
+});
+
+// The middle of a connection's line, on the screen.
+async function onEdge(page: Page, of: string) {
+  await expect(canvas(page).locator(`[data-nc-connection="${of}"]`)).toHaveCount(1);
+  return page.evaluate((want) => {
+    const path = document.querySelector(`[data-nc-connection="${want}"] path`) as SVGPathElement;
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const m = path.getScreenCTM()!;
+    return { x: p.x * m.a + p.y * m.c + m.e, y: p.x * m.b + p.y * m.d + m.f };
+  }, of);
+}
+// Everything in view again, and still: beside a form the drawing is narrower and
+// a part of the flow may be out of it.
+async function whole(page: Page) {
+  await canvas(page).getByRole('button', { name: 'all in view' }).click();
+  await card(page, 'by-hand').hover({ trial: true });
+}
+async function pressConnection(page: Page, of: string) {
+  await whole(page);
+  const p = await onEdge(page, of);
+  await page.mouse.click(p.x, p.y);
+}
+const selectedCards = (page: Page) => canvas(page).locator('.react-flow__node.selected');
+const selectedEdges = (page: Page) => canvas(page).locator('.react-flow__edge.selected');
+const places = (page: Page) =>
+  page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('.react-flow__node')].map((n) => [n.dataset.ncCard!, n.style.transform])));
+// Another admin saves another flow, and the page has taken it.
+async function theirs(page: Page, body: string, shown: () => Promise<void>) {
+  await holds(page, body);
+  await shown();
+}
+
+test('R.C46 one thing is selected, never two, and Delete takes out that one', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await card(page, 'again').click();
+  await expect(form(page)).toBeVisible();
+
+  // A connection selected closes the step's form and lets go of the card.
+  await pressConnection(page, 'look:next');
+  await expect(selectedEdges(page)).toHaveCount(1);
+  await expect(selectedCards(page)).toHaveCount(0);
+  await expect(form(page)).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  await expect(edges(page)).toHaveCount(1);
+  await expect(cards(page)).toHaveCount(3);
+  await saved(page).not.toContain('next: again');
+
+  // A card selected by key lets go of the connection.
+  await pressConnection(page, 'by-hand:next');
+  await card(page, 'look').focus();
+  await page.keyboard.press(' ');
+  await expect(selectedCards(page)).toHaveCount(1);
+  await expect(selectedEdges(page)).toHaveCount(0);
+
+  // So does one added from the palette: Delete takes the new one alone.
+  await pressConnection(page, 'by-hand:next');
+  await item(page, 'items').click();
+  await expect(card(page, 'items')).toBeFocused();
+  await expect(selectedEdges(page)).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  await expect(card(page, 'items')).toHaveCount(0);
+  await expect(edges(page)).toHaveCount(1);
+  await saved(page).toContain('next: look');
+
+  // And one pressed as a row of the list.
+  await pressConnection(page, 'by-hand:next');
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+  await main(page).locator('button[data-flow-id="again"]').click();
+  await page.getByRole('tab', { name: 'drawing', exact: true }).click();
+  await expect(selectedCards(page)).toHaveCount(1);
+  await expect(selectedEdges(page)).toHaveCount(0);
+});
+
+test('R.C46 a step asked for is forgotten once something else is done', async ({ page }) => {
+  // Nine rounds, and one of them waits for the other admin's draft to be seen.
+  test.slow();
+  await holds(page, FLOW);
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  // A connection from look's failed, let go over nothing.
+  const ask = async () => {
+    await whole(page);
+    await drag(page, await middle(page, out(page, 'look', 'failed')), await beneath(page));
+    await expect(search(page)).toBeFocused();
+  };
+  const added = async () => {
+    await item(page, 'items').click();
+    await expect(card(page, 'items')).toBeVisible();
+    await saved(page).toContain('- id: items');
+    const body = await code(page);
+    await button(page, 'undo').click();
+    await expect(card(page, 'items')).toHaveCount(0);
+    return body;
+  };
+  const ground = async () => {
+    const box = (await canvas(page).boundingBox())!;
+    await page.mouse.click(box.x + 40, box.y + 40);
+  };
+  const ways: [string, () => Promise<unknown>][] = [
+    ['another card pressed', () => card(page, 'again').click()],
+    ['a connection pressed', () => pressConnection(page, 'by-hand:next')],
+    ['a press beside', ground],
+    [
+      'another view',
+      async () => {
+        await page.getByRole('tab', { name: 'list', exact: true }).click();
+        await page.getByRole('tab', { name: 'drawing', exact: true }).click();
+      },
+    ],
+    [
+      'Escape',
+      async () => {
+        await card(page, 'look').focus();
+        await page.keyboard.press('Escape');
+      },
+    ],
+    [
+      'the flow’s own form',
+      async () => {
+        await main(page).getByRole('heading', { level: 1 }).getByRole('button').click();
+        await button(page, 'close').click();
+      },
+    ],
+    [
+      'a change to the flow, and back',
+      async () => {
+        await button(page, 'tidy').click();
+        await button(page, 'undo').click();
+      },
+    ],
+  ];
+  for (const [how, give] of ways) {
+    await ask();
+    await give();
+    expect(await added(), how).not.toContain('failed: items');
+  }
+
+  // Typing in the search, scrolling the palette, zooming and moving the drawing
+  // keep it.
+  await ask();
+  await page.keyboard.type('ite');
+  await palette(page).hover();
+  await page.mouse.wheel(0, 200);
+  await canvas(page).getByRole('button', { name: 'zoom in' }).click();
+  const at = await beneath(page);
+  await drag(page, at, { x: at.x + 60, y: at.y - 30 });
+  await canvas(page).getByRole('button', { name: 'all in view' }).click();
+  expect(await added()).toContain('failed: items');
+
+  // Another admin's draft taken ends it.
+  await ask();
+  await theirs(page, FLOW.replace('title: my sweep', 'title: theirs'), () => expect(main(page).getByRole('heading', { level: 1 })).toHaveAccessibleName('theirs', { timeout: 12000 }));
+  expect(await added()).not.toContain('failed: items');
+});
+
+test('R.C46 a drag forgets a card that is gone: it comes back where the code says', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  await card(page, 'again').hover({ trial: true });
+  const where = (await places(page)).again;
+  const from = await middle(page, card(page, 'again'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y + 120, { steps: 5 });
+  const without = FLOW.replace('    next: again\n', '').replace('  - id: again\n    kind: action\n    command: catalog retry all\n\n', '').replace('  again: [480, 40]\n', '');
+  await theirs(page, without, () => expect(cards(page)).toHaveCount(2, { timeout: 12000 }));
+  await page.mouse.up();
+  await theirs(page, FLOW, () => expect(cards(page)).toHaveCount(3, { timeout: 12000 }));
+  await expect.poll(async () => (await places(page)).again).toBe(where);
+});
+
+test('R.C46 the first place written by hand leaves the other cards where they are', async ({ page }) => {
+  await holds(page, FLOW.slice(0, FLOW.indexOf('layout:')));
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  await card(page, 'again').hover({ trial: true });
+  const before = await places(page);
+  const p = await onEdge(page, 'by-hand:next');
+  const box = (await canvas(page).boundingBox())!;
+  await item(page, 'items').dragTo(canvas(page), { targetPosition: { x: p.x - box.x, y: p.y - box.y } });
+  await expect(cards(page)).toHaveCount(4);
+  const after = await places(page);
+  for (const [of, at] of Object.entries(before)) expect(after[of], of).toBe(at);
+  await saved(page).toMatch(/layout:\n(?: {2}[a-z-]+: \[-?\d+, -?\d+\]\n){4}/);
+});
+
+const LONG = 'w'.repeat(200);
+const SPACED = 'a title of many words that goes on and on '.repeat(5).trim();
+
+for (const size of [100, 200]) {
+  test(`R.C46 a title of 200 signs is one line on its card at ${size}% text, whole under the pointer`, async ({ page }) => {
+    await holds(
+      page,
+      FLOW.replace('    command: catalog failed\n', `    title: ${LONG}\n    command: catalog failed\n`)
+        .replace('    command: catalog retry all\n', `    title: ${SPACED}\n    command: catalog ${'x'.repeat(90)}\n`)
+        .replace('layout:\n', '  - id: every\n    kind: each\n    title: ' + LONG + '\n    in: "{look.items}"\n\nlayout:\n'),
+    );
+    await open(page);
+    await expect(cards(page)).toHaveCount(4);
+    if (size !== 100) await page.addStyleTag({ content: `html { font-size: ${size}% }` });
+    for (const [of, title, rows] of [['look', LONG, 2], ['again', SPACED, 2]] as const) {
+      await expect(card(page, of)).toHaveAccessibleName(new RegExp(title));
+      await expect(card(page, of).locator(`[title="${title}"]`)).toHaveCount(1);
+      // Its height in the canvas's own units.
+      expect(await card(page, of).evaluate((el) => (el as HTMLElement).offsetHeight), of).toBeLessThanOrEqual(62 + rows * 18);
+      // Cut, not wrapped.
+      expect(await card(page, of).locator('.nc-canvas-text__title').evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow), of).toBe('ellipsis');
+    }
+    const head = card(page, 'every').locator('.nc-canvas__framehead');
+    await expect(head.locator(`[title="${LONG}"]`)).toHaveCount(1);
+    expect(await head.locator('.nc-canvas-text__title').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // The list stays in sight beside it.
+    await expect(head.locator('.nc-canvas-text__detail')).toBeInViewport({ ratio: 0.5 });
+  });
+}
+
+const SHAPES = `flow: 1
+title: my sweep
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: read-floor
+
+steps:
+  - id: read-floor
+    kind: action
+    command: portal storage
+    next: hold-back
+
+  - id: hold-back
+    kind: each
+    in: "{read-floor.volumes}"
+    first: later
+    steps:
+      - id: later
+        kind: answer
+        outcome: later
+        reason: below-floor
+    next: side
+
+  - id: side
+    kind: parallel
+    branches:
+      - name: first way
+        first: deep
+        steps:
+          - id: deep
+            kind: each
+            in: "{read-floor.volumes}"
+      - name: second way
+        first: now
+        steps:
+          - id: now
+            kind: answer
+            outcome: now
+    next: not-measured
+
+  - id: not-measured
+    kind: end
+    outcome: failed
+    reason: no-answer
+`;
+
+test('R.C46 what a card says: an outcome with its reason, a frame’s list, every branch by name', async ({ page }) => {
+  await holds(page, SHAPES);
+  await open(page);
+  await expect(cards(page)).toHaveCount(8);
+  await expect(card(page, 'not-measured').locator('.nc-canvas-text__detail')).toHaveText('failed · no answer');
+  await expect(card(page, 'later').locator('.nc-canvas-text__detail')).toHaveText('later · below-floor');
+  await expect(card(page, 'now').locator('.nc-canvas-text__detail')).toHaveText('now');
+  await expect(card(page, 'hold-back').locator('.nc-canvas__framehead .nc-canvas-text__title')).toHaveText('hold-back');
+  await expect(card(page, 'hold-back').locator('.nc-canvas__framehead .nc-canvas-text__detail')).toHaveText('read-floor');
+  // The first way holds a frame and no card.
+  await expect(card(page, 'side').locator('.nc-canvas__caption')).toHaveText(['first way', 'second way']);
+});
+
+test('R.C46 a press beside closes the flow’s own form, in the drawing and in the list', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  const title = main(page).getByRole('heading', { level: 1 }).getByRole('button');
+  // By key: Enter opens a card's form.
+  await expect(card(page, 'look')).toBeVisible();
+  await card(page, 'look').focus();
+  await page.keyboard.press('Enter');
+  await expect(id(page)).toHaveValue('look');
+  await title.click();
+  await expect(selectedCards(page)).toHaveCount(0);
+  const box = (await canvas(page).boundingBox())!;
+  await page.mouse.click(box.x + 40, box.y + 40);
+  await expect(form(page)).toHaveCount(0);
+  await card(page, 'look').click();
+  await expect(id(page)).toHaveValue('look');
+
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+  await title.click();
+  await expect(form(page)).toBeVisible();
+  // Under the last row, where the window still shows the list.
+  const list = (await main(page).locator('.flow__list').boundingBox())!;
+  await page.mouse.click(list.x + list.width / 2, Math.min(list.y + list.height, page.viewportSize()!.height) - 4);
+  await expect(form(page)).toHaveCount(0);
+});
+
+// A flow 4 signs short of the most a draft may be, without a place.
+function full() {
+  const base = FLOW.slice(0, FLOW.indexOf('layout:')).replace('    next: again\n', '');
+  const room = 256 * 1024 - 4 - base.length;
+  const line = (n: number) => `  # ${'x'.repeat(n - 5)}\n`;
+  const lines = Math.floor(room / 200) - 1;
+  return base.replace('  - id: look\n', `${line(200).repeat(lines)}${line(room - 200 * lines)}  - id: look\n`);
+}
+
+test('R.C46 a change the flow can’t take is said, and the flow stays as it was', async ({ page }) => {
+  const body = full();
+  await holds(page, body);
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  const said = main(page).getByText('flow: too large');
+  const stays = async (how: string) => {
+    await expect(said, how).toBeVisible();
+    expect(await code(page), how).toBe(body);
+  };
+  // Connected.
+  await drag(page, await middle(page, out(page, 'look')), await middle(page, card(page, 'again')));
+  await stays('a connection');
+  await expect(edges(page)).toHaveCount(1);
+  await page.reload();
+  await expect(cards(page)).toHaveCount(3);
+  // Tidied.
+  await button(page, 'tidy').click();
+  await stays('tidy');
+  await page.reload();
+  await expect(cards(page)).toHaveCount(3);
+  // Moved.
+  await card(page, 'again').hover({ trial: true });
+  const where = (await places(page)).again;
+  const from = await middle(page, card(page, 'again'));
+  await drag(page, from, { x: from.x, y: from.y + 100 });
+  await stays('a move');
+  await expect.poll(async () => (await places(page)).again).toBe(where);
+});
+
+test('R.C46 a flow with a fault takes no change on the drawing', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await expect(cards(page)).toHaveCount(3);
+  const broken = `${FLOW}  broken: [\n`;
+  await theirs(page, broken, () => expect(button(page, 'tidy')).toHaveCount(0, { timeout: 12000 }));
+  await card(page, 'again').hover({ trial: true });
+  const where = (await places(page)).again;
+  const from = await middle(page, card(page, 'again'));
+  await drag(page, from, { x: from.x, y: from.y + 100 });
+  expect((await places(page)).again).toBe(where);
+  await card(page, 'again').focus();
+  await page.keyboard.press('Delete');
+  await expect(cards(page)).toHaveCount(3);
+  await expect(button(page, 'undo')).toBeDisabled();
+  expect(await code(page)).toBe(broken);
+});
+
+test('R.C46 no connection is offered across two branches, and a failed one is drawn as such', async ({ page }) => {
+  await holds(
+    page,
+    `flow: 1
+title: my sweep
+
+steps:
+  - id: side
+    kind: parallel
+    branches:
+      - name: a
+        first: one
+        steps:
+          - id: one
+            kind: action
+            command: catalog retry all
+            failed: after
+          - id: after
+            kind: end
+      - name: b
+        first: two
+        steps:
+          - id: two
+            kind: action
+            command: catalog retry all
+`,
+  );
+  await open(page);
+  await expect(cards(page)).toHaveCount(4);
+  await expect(canvas(page).locator('.nc-canvas__wire--failed')).toHaveCount(1);
+  await drag(page, await middle(page, out(page, 'one')), await middle(page, card(page, 'two')));
+  await expect(edges(page)).toHaveCount(1);
+  await expect(main(page).getByRole('alert')).toHaveCount(0);
+  await expect(button(page, 'undo')).toBeDisabled();
 });
 
 const many = (n: number) =>
@@ -237,35 +640,47 @@ starts:
 steps:
 ${Array.from({ length: n }, (_, i) => `  - id: step-${i + 1}\n    kind: action\n    command: catalog retry all\n${i + 1 < n ? `    next: step-${i + 2}\n` : ''}`).join('\n')}`;
 
-test('R.C46 200 steps: the page opens within 2 seconds, and a drag stays above 30 frames a second', async ({ page }) => {
-  await holds(page, many(200));
+// The same steps laid out by hand, twenty to a row.
+const laid = (n: number) =>
+  `${many(n)}\nlayout:\n  by-hand: [0, 0]\n${Array.from({ length: n }, (_, i) => `  step-${i + 1}: [${((i + 1) % 20) * 240}, ${Math.floor((i + 1) / 20) * 140}]\n`).join('')}`;
+
+test('R.C46 200 steps: the page opens within 2 seconds, and a card’s drag stays above 30 frames a second', async ({ page }) => {
+  await holds(page, laid(200));
   const began = Date.now();
   await open(page);
   await expect(cards(page)).toHaveCount(201);
   const opened = Date.now() - began;
 
-  const from = await middle(page, canvas(page));
-  await page.evaluate(() => {
-    const w = window as unknown as { frames_: number; since: number; counting: boolean };
-    w.frames_ = 0;
-    w.since = performance.now();
-    w.counting = true;
-    const tick = () => {
-      w.frames_++;
-      if (w.counting) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  await page.mouse.move(from.x, from.y + 150);
+  // A first drag, so that what is measured is no first one; it also writes the
+  // flow in the editor's own form.
+  const first = await middle(page, card(page, 'step-25'));
+  await drag(page, first, { x: first.x, y: first.y + 12 });
+  await saved(page).not.toBe(laid(200));
+  await expect(main(page).locator('.flow__heading')).not.toContainText('not saved');
+  const before = await code(page);
+
+  // What the page itself takes for each move of the drag, by the browser's own
+  // count: under 33 ms is above 30 frames a second. Frames counted say what the
+  // machine's screen gives, also for a page with nothing on it.
+  const from = await middle(page, card(page, 'step-50'));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const busy = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration')!.value * 1000;
+  await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  for (let i = 0; i < 90; i++) await page.mouse.move(from.x + (i % 30) * 6, from.y + 150 + (i % 20) * 4);
+  const worked = await busy();
+  for (let i = 0; i < 90; i++) await page.mouse.move(from.x + (i % 30) * 2, from.y + 6 + (i % 20));
+  const move = ((await busy()) - worked) / 90;
   await page.mouse.up();
-  const fps = await page.evaluate(() => {
-    const w = window as unknown as { frames_: number; since: number; counting: boolean };
-    w.counting = false;
-    return (w.frames_ * 1000) / (performance.now() - w.since);
-  });
-  console.log(`200 steps: opened in ${opened} ms, dragged at ${fps.toFixed(0)} frames a second`);
+  console.log(`200 steps: opened in ${opened} ms; a card's drag takes the page ${move.toFixed(1)} ms a move`);
   expect(opened).toBeLessThan(2000);
-  expect(fps).toBeGreaterThan(30);
+  expect(move).toBeLessThan(1000 / 30);
+
+  // The card's place changed in the code, and no other line did.
+  await saved(page).not.toBe(before);
+  const [was, now] = [before.split('\n'), (await code(page)).split('\n')];
+  expect(now.length).toBe(was.length);
+  const changed = now.filter((line, i) => line !== was[i]);
+  expect(changed).toHaveLength(1);
+  expect(changed[0]).toMatch(/^ {2}step-50: \[-?\d+, -?\d+\]$/);
 });
