@@ -66,7 +66,10 @@ const pausedBy = (by: PausedBy[], rows: Row[]) => ({ id: 'by', name: words.field
 export default function AutomationsPaused() {
   const { list, problem, load } = useList();
   const [asking, setAsking] = useState(false);
-  const [done, setDone] = useState<Resumed | null>(null);
+  const [done, setDone] = useState<{ answer: Resumed; of: Row[] } | null>(null);
+  // Once it said how many, it stays until the page is left: it goes neither
+  // from under an open question nor from under the focus.
+  const had = useRef(false);
 
   const banner = problem && (
     <Banner
@@ -84,8 +87,13 @@ export default function AutomationsPaused() {
 
   if (!list) return banner || null;
   const paused = list.pausedByRestore ?? 0;
-  if (!done && paused === 0) return null;
-  const state = (name: string, fallback: 'on' | 'paused') => list.automations.find((a) => a.name === name)?.state ?? fallback;
+  if (paused > 0) had.current = true;
+  if (!done && !had.current) return null;
+  const state = (name: string, fallback: Row['state']) => list.automations.find((a) => a.name === name)?.state ?? fallback;
+  // Those the question listed and the answer names in neither list: a draft, or
+  // one that waits for approval.
+  const rest = done ? done.of.filter((a) => ![...done.answer.resumed, ...done.answer.paused].some((n) => n.name === a.name)) : [];
+  const count = <Facts items={[{ id: 'paused', name: words.restored.paused, value: paused }]} />;
 
   return (
     <div className="automations__after">
@@ -94,25 +102,35 @@ export default function AutomationsPaused() {
         // What had the focus is gone with the question: it is here now.
         <Seen of={done}>
           <ul className="automations__list automations__restoredlist" aria-label={words.title}>
-            {done.resumed.map((a) => (
+            {done.answer.resumed.map((a) => (
               <Titled key={a.name} of={a}>
                 <StateStatus state={state(a.name, 'on')} />
               </Titled>
             ))}
-            {done.paused.map((a) => (
+            {done.answer.paused.map((a) => (
               <Titled key={a.name} of={a}>
                 <StateStatus state="paused" />
                 <Facts items={[pausedBy(a.pausedBy, list.automations)]} />
               </Titled>
             ))}
+            {rest.map((a) => (
+              <Titled key={a.name} of={a}>
+                <StateStatus state={state(a.name, a.state)} />
+              </Titled>
+            ))}
           </ul>
         </Seen>
+      ) : paused === 0 && !asking ? (
+        // Nothing is left to resume, and the button is gone with it.
+        <Seen of="none">{count}</Seen>
       ) : (
         <>
-          <Facts items={[{ id: 'paused', name: words.restored.paused, value: paused }]} />
-          <div>
-            <Button onClick={() => setAsking(true)}>{words.restored.resume}</Button>
-          </div>
+          {count}
+          {paused > 0 && (
+            <div>
+              <Button onClick={() => setAsking(true)}>{words.restored.resume}</Button>
+            </div>
+          )}
         </>
       )}
       {asking && (
@@ -122,7 +140,7 @@ export default function AutomationsPaused() {
           onClose={() => setAsking(false)}
           onDone={(answer) => {
             setAsking(false);
-            setDone(answer);
+            setDone({ answer, of: restored(list) });
             void load();
           }}
         />
@@ -146,6 +164,12 @@ function Question({ list, load, onClose, onDone }: { list: List; load: () => Pro
     });
   }, [load]);
   useEffect(read, [read]);
+  // Another admin was faster, or an answer was lost and its work done: nothing
+  // is left to ask about.
+  const none = fresh && !busy && restored(list).length === 0;
+  useEffect(() => {
+    if (none) onClose();
+  }, [none]);
 
   async function resume() {
     if (sent.current || !fresh) return;
@@ -159,6 +183,9 @@ function Question({ list, load, onClose, onDone }: { list: List; load: () => Pro
       setRefused(r ? saidOf(words.restored.resume, r) : { message: `${words.restored.resume}: ${words.runFailed}`, detail: problemOf(e).detail ?? problemOf(e).message });
       setBusy(false);
       sent.current = false;
+      // Another admin may have been faster, or the work done and its answer
+      // lost: the list says.
+      void load();
     }
   }
 
@@ -201,6 +228,8 @@ function Question({ list, load, onClose, onDone }: { list: List; load: () => Pro
       <ul className="automations__list automations__restoredlist" aria-label={words.title} aria-busy={!fresh}>
         {restored(list).map((a) => (
           <Titled key={a.name} of={a}>
+            {/* One that isn't just paused doesn't go on by this. */}
+            {a.state !== 'paused' && <StateStatus state={a.state} />}
             <Facts
               items={[
                 ...(a.approvedBy ? [{ id: 'who', name: words.field.approvedBy, value: <Data text={a.approvedBy} /> }] : []),
