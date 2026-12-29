@@ -1,0 +1,158 @@
+package api
+
+// The keys of the calls of portal-api's own commands (section The runner,
+// Calling): pausing an automation and resuming it are done once for a
+// caller's key.
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"runtime/debug"
+	"time"
+	"unicode"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
+	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// keyHeader names a call's key.
+const keyHeader = "Idempotency-Key"
+
+// The longest key, how long a call with one may take, and how often its run
+// says that it still does.
+const (
+	mostKey     = 600
+	mostKeyed   = time.Minute
+	keyBeatEach = 10 * time.Second
+)
+
+// keyed has next, a command of portal-api's own, done once for a person's key,
+// where the request names one.
+func (a *API) keyed(command string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		values := r.Header.Values(keyHeader)
+		p, _ := auth.PrincipalFrom(r.Context())
+		if len(values) == 0 || p == nil {
+			next(w, r)
+			return
+		}
+		a.once(w, r, "person:"+p.Subject, values[0], command, next)
+	}
+}
+
+// once does next once for caller's key. The key is written before the work
+// begins; a second call with it gets the first one's answer, key-running
+// while the first runs and key-broken-off where it broke off: it is never done
+// again. The same key for another request is key-used.
+func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command string, next http.HandlerFunc) {
+	said := func(status int, code string) { writeJSON(w, status, refusing(status, code)) }
+	if key == "" || len(key) > mostKey || !printable(key) {
+		said(http.StatusBadRequest, "key")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mostAutomationBody))
+	if err != nil {
+		said(http.StatusBadRequest, "body")
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	holder := rand.Text()
+	state, kept, err := a.autos.TakeCommandKey(r.Context(), store.CommandKey{
+		Caller: caller, Key: key, Command: command, Request: pass.RequestHash(r.Method, r.URL.RequestURI(), body),
+	}, holder)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	switch state {
+	case store.KeyUsed:
+		said(http.StatusConflict, "key-used")
+		return
+	case store.KeyRunning:
+		said(http.StatusConflict, keyRunning)
+		return
+	case store.KeyBrokenOff:
+		said(http.StatusInternalServerError, "key-broken-off")
+		return
+	case store.KeyAnswered:
+		w.Header().Set("Content-Type", kept.ContentType)
+		w.WriteHeader(kept.Status)
+		_, _ = w.Write(kept.Body)
+		return
+	}
+
+	// The work goes on where whoever asked for it leaves.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), mostKeyed)
+	defer cancel()
+	done := make(chan struct{})
+	go a.beatCommandKey(ctx, caller, key, holder, done)
+	held := &heldAnswer{header: http.Header{}}
+	ended := carriedOut(next, held, r.WithContext(ctx))
+	close(done)
+
+	// What a fault or a failure left is not known: the key stays broken off.
+	after, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer stop()
+	if !ended || held.status() >= http.StatusInternalServerError {
+		if err := a.autos.BreakCommandKey(after, caller, key, holder); err != nil {
+			log.Printf("command keys: %q of %q could not be marked as broken off: %v", key, caller, err)
+		}
+		if !ended {
+			said(http.StatusInternalServerError, "key-broken-off")
+			return
+		}
+	} else if err := a.autos.AnswerCommandKey(after, caller, key, holder, store.KeyedAnswer{
+		Status: held.status(), ContentType: held.header.Get("Content-Type"), Body: held.body.Bytes(),
+	}); err != nil {
+		log.Printf("command keys: the answer of %q of %q could not be kept: %v", key, caller, err)
+	}
+	maps.Copy(w.Header(), held.header)
+	w.WriteHeader(held.status())
+	_, _ = w.Write(held.body.Bytes())
+}
+
+// beatCommandKey says until done is closed that the holder's work runs.
+func (a *API) beatCommandKey(ctx context.Context, caller, key, holder string, done <-chan struct{}) {
+	tick := time.NewTicker(keyBeatEach)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if err := a.autos.BeatCommandKey(ctx, caller, key, holder); err != nil {
+				log.Printf("command keys: %q of %q: %v", key, caller, err)
+			}
+		}
+	}
+}
+
+// carriedOut runs next and says whether it ended on its own.
+func carriedOut(next http.HandlerFunc, w http.ResponseWriter, r *http.Request) (ended bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			log.Printf("command keys: a call stopped on a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))
+		}
+	}()
+	next(w, r)
+	return true
+}
+
+// printable says that s holds no control character.
+func printable(s string) bool {
+	for _, c := range s {
+		if unicode.IsControl(c) {
+			return false
+		}
+	}
+	return true
+}
