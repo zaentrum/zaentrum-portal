@@ -19,7 +19,10 @@ import {
 } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
+import { listOf, remarksOf } from '../lib/flowList';
 import { Copy, CopyResume, NamedList, Refused, Remove, Withdraw, refused } from './Dialogs';
+import { FlowList } from './FlowList';
+import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
 import { Question } from './Question';
 import { FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
@@ -35,6 +38,7 @@ type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' } | 
 function Automation({ name }: { name: string }) {
   const send = useSend();
   const navigate = useNavigate();
+  const narrow = useNarrow();
   const path = `/automations/${encodeURIComponent(name)}`;
   const { data: doc, problem, reading, load, set } = useLoad<Doc>(path);
   // For the titles of those that paused it, and for whether automations run.
@@ -119,6 +123,7 @@ function Automation({ name }: { name: string }) {
   }
 
   const can = actionsOf(doc);
+  const editing = `/automations/${encodeURIComponent(doc.name)}/edit`;
   const menu = [
     ...(can.copy ? [{ id: 'copy', label: words.action.copy, onSelect: () => ask({ of: 'copy' }) }] : []),
     ...(can.withdraw ? [{ id: 'withdraw', label: words.action.withdraw, onSelect: () => ask({ of: 'withdraw' }) }] : []),
@@ -137,6 +142,11 @@ function Automation({ name }: { name: string }) {
         </div>
         <div className="automations__actions">
           {can.approve && <Button variant="primary" onClick={() => ask({ of: 'approve' })}>{words.action.approve}</Button>}
+          {doc.from === 'own' && doc.state !== 'removed' && !narrow && (
+            <Button variant="default" onClick={() => navigate(editing)}>
+              {words.action.edit}
+            </Button>
+          )}
           {can.pause && (
             <Button variant="default" loading={busy === 'pause'} onClick={() => void act('pause')}>
               {words.action.pause}
@@ -194,8 +204,19 @@ function Automation({ name }: { name: string }) {
         </Card>
       )}
       {doc.definition && (
-        <Card name="flow" heading={words.part.flow}>
+        <Card
+          name="flow"
+          heading={words.part.flow}
+          action={
+            !narrow && (
+              <Button variant="ghost" size="sm" onClick={() => navigate(editing)}>
+                {words.action.open}
+              </Button>
+            )
+          }
+        >
           <Facts items={[{ name: words.part.steps, value: stepsOf(doc.definition) }]} />
+          {narrow && <FlowList list={listOf(doc.definition)} remarks={remarksOf(doc.definition)} />}
         </Card>
       )}
       </div>

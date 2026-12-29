@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Banner, Button, Checkbox, Facts, Field, Heading, Input, Modal } from '@nalet/design-system';
-import { refusalOf, saidOf, type CopyAsks, type Doc, type Named, type Said } from '../lib/automations';
+import { isKey, keyOf, refusalOf, saidOf, type CopyAsks, type Doc, type Named, type Said } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { problemOf } from '../lib/mail';
 import { FullName, Seen, Titled, useSend } from './parts';
@@ -27,7 +27,7 @@ export function Refused({ said }: { said: Said | null }) {
 
 // A question of one action: the title with the full name under it, and the
 // action's button, off while it can't be done.
-function Dialog({
+export function Dialog({
   title,
   name,
   action,
@@ -39,7 +39,8 @@ function Dialog({
   children,
 }: {
   title: string;
-  name: string;
+  // None before the automation is there.
+  name?: string;
   action: string;
   off?: boolean;
   danger?: boolean;
@@ -86,7 +87,7 @@ function Dialog({
       }
     >
       <form id={form} className="automations__body" onSubmit={(e) => void submit(e)}>
-        <FullName name={name} />
+        {name && <FullName name={name} />}
         <Refused said={said} />
         {children}
       </form>
@@ -150,6 +151,73 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
         <Input value={key} maxLength={32} autoComplete="off" spellCheck={false} onChange={(e) => setKey(e.target.value)} />
       </Field>
     </Dialog>
+  );
+}
+
+// A new automation: its title, and its name made from the title until it is
+// typed. A name that can't be taken is said at its field.
+export function New({ onClose, onMade }: { onClose: () => void; onMade: (name: string) => void }) {
+  const send = useSend();
+  const [title, setTitle] = useState('');
+  const [typed, setTyped] = useState<string | null>(null);
+  // What the server said of a field, of the value it was sent.
+  const [refusedOf, setRefusedOf] = useState<{ field: 'name' | 'title'; value: string; word: string } | null>(null);
+  const key = typed ?? keyOf(title);
+  const allowed = isKey(key);
+  const said = (field: 'name' | 'title', value: string) => (refusedOf?.field === field && refusedOf.value === value ? refusedOf.word : undefined);
+  const nameError = said('name', key) ?? (typed !== null && key !== '' && !allowed ? words.problem.name : undefined);
+  const titleError = said('title', title);
+  return (
+    <Dialog
+      title={words.new.title}
+      action={words.action.new}
+      off={!title.trim() || !allowed}
+      onClose={onClose}
+      onDo={async () => {
+        try {
+          const made = await send<{ name: string }>('/automations', { method: 'POST', body: JSON.stringify({ title: title.trim(), key }) });
+          onMade(made.name);
+        } catch (e) {
+          const code = refusalOf(e)?.code;
+          if (code === 'name-taken') setRefusedOf({ field: 'name', value: key, word: words.nameTaken });
+          else if (code === 'name') setRefusedOf({ field: 'name', value: key, word: words.problem.name });
+          else if (code === 'title') setRefusedOf({ field: 'title', value: title, word: words.problem.form });
+          else throw e;
+        }
+      }}
+    >
+      <Field label={words.new.name} error={titleError}>
+        <Input value={title} maxLength={40} autoComplete="off" invalid={!!titleError} onChange={(e) => setTitle(e.target.value)} />
+      </Field>
+      <Field label={words.new.key} error={nameError}>
+        <Input
+          value={key}
+          maxLength={32}
+          autoComplete="off"
+          spellCheck={false}
+          leading="own."
+          invalid={!!nameError}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+      </Field>
+    </Dialog>
+  );
+}
+
+// The draft is dropped: the automation goes back to the version that runs.
+export function DropDraft({ name, title, onClose, onDrop }: { name: string; title: string; onClose: () => void; onDrop: () => Promise<void> }) {
+  return (
+    <Dialog
+      title={title}
+      name={name}
+      action={words.edit.drop}
+      danger
+      onClose={onClose}
+      onDo={async () => {
+        await onDrop();
+        onClose();
+      }}
+    />
   );
 }
 

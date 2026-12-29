@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { Banner, Button, DataTable, EmptyState, Heading, Status } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import { faultText, fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
 import { words } from '../lib/automationsWords';
+import { New } from './Dialogs';
 import { FullName, Loading, Paused, StateStatus, useHeadingFocus, useLoad } from './parts';
+import { useNarrow } from './useNarrow';
 
 type Line = { key: string; row: Row } | { key: string; left: LeftOut };
 
@@ -13,6 +16,8 @@ export function ListPage() {
   const { data, problem, reading, load } = useLoad<List>('/automations');
   const navigate = useNavigate();
   const page = useHeadingFocus(true);
+  const narrow = useNarrow();
+  const [making, setMaking] = useState(false);
 
   const rows: Line[] = [
     ...(data?.automations ?? []).map((row) => ({ key: row.name, row })),
@@ -87,9 +92,18 @@ export function ListPage() {
 
   return (
     <div className="automations" ref={page}>
-      <Heading level={1} chevron>
-        {words.title}
-      </Heading>
+      <header className="automations__head">
+        <Heading level={1} chevron>
+          {words.title}
+        </Heading>
+        {/* The editor doesn't open on a phone, so nothing new is made there. */}
+        {data && !narrow && (
+          <Button variant="primary" onClick={() => setMaking(true)}>
+            {words.action.new}
+          </Button>
+        )}
+      </header>
+      {making && <New onClose={() => setMaking(false)} onMade={(name) => navigate(`${encodeURIComponent(name)}/edit`, { state: { heading: true } })} />}
       {!data ? (
         problem ? (
           <EmptyState

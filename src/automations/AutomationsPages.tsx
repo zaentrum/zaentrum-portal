@@ -1,8 +1,13 @@
+import { Suspense, lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { useAuth } from 'react-oidc-context';
+import { loadedAnew } from '../lib/loadedAnew';
 import { AutomationPage } from './AutomationPage';
 import { ListPage } from './ListPage';
 import './automations.css';
+
+// The editor is loaded with its page alone.
+const EditorPage = lazy(() => loadedAnew(import('./editor/EditorPage')));
 
 // The automations' pages (R.C38), for admins: the list, and one automation.
 export default function AutomationsPages() {
@@ -12,6 +17,14 @@ export default function AutomationsPages() {
     <Routes key={who}>
       <Route index element={<ListPage />} />
       <Route path=":name" element={<AutomationPage />} />
+      <Route
+        path=":name/edit"
+        element={
+          <Suspense>
+            <EditorPage />
+          </Suspense>
+        }
+      />
     </Routes>
   );
 }

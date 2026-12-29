@@ -1,7 +1,7 @@
 // The view list (R.C46): a flow's starts and steps in the order of the flow,
 // each step with its number, what it calls and where its exits lead. Pure, so
 // npm test runs it under node.
-import { durationOf, lineOf, scheduleText, titlesOf } from './automations.ts';
+import { durationOf, labelsOf, placeOf, scheduleText } from './automations.ts';
 import { words } from './automationsWords.ts';
 import { isHint, stepOf } from './flow/check.ts';
 import { exitsOf, isFrame, type Exit } from './flow/drawing.ts';
@@ -133,13 +133,15 @@ export interface Mark {
 // marksOf are the problems of a definition in the table's words: the field by
 // its word, and a code the table has none for as it is.
 export function marksOf(d: Definition, problems: { path: string; code: string }[]): Mark[] {
-  const titles = titlesOf(d);
+  const titles = new Map(allOf(listOf(d)).map((e) => [e.id, e.title ?? e.id]));
+  const labels = labelsOf(d);
   return problems.map((p) => {
-    const line = lineOf({ path: p.path, kind: 'changed' }, titles);
+    const place = placeOf(p.path, labels);
+    const inEntry = p.path.startsWith('steps/') || p.path.startsWith('starts/');
     return {
-      of: line.of,
+      of: inEntry ? (titles.get(place.of) ?? place.of) : place.of,
       id: entryOf(p.path),
-      field: line.field.join(' '),
+      field: place.field.join(' '),
       word: Object.hasOwn(words.problem, p.code) ? words.problem[p.code] : p.code,
       hint: isHint(p.code),
     };

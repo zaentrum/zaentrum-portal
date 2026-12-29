@@ -1,0 +1,66 @@
+/* the editor (R.C46): its header, its problems and the starts of a new flow.
+   a title may be long and has no place to break: it wraps anywhere. reads
+   design-system tokens. */
+.automations.flow {
+  max-width: none;
+}
+.flow__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3, 12px);
+}
+.flow__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.flow__count {
+  min-height: 2rem;
+}
+.flow__problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  max-height: 16rem;
+  overflow: auto;
+}
+.flow__problems button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--s-2, 8px) var(--s-3, 12px);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.flow__problems li:last-child button {
+  border-bottom: 0;
+}
+.flow__problems button:focus-visible {
+  outline: 2px solid var(--cloud-blue);
+  outline-offset: -2px;
+}
+.flow__starts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2, 8px);
+}
+.flow__kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2, 8px);
+}

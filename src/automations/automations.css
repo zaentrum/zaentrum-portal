@@ -299,6 +299,113 @@
   display: none;
 }
 
+/* the view list: each start and step as a row, a frame's steps set in. a title
+   and an id are one word at times: both wrap anywhere */
+.flow-list {
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.flow-list__level {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.flow-list__level .flow-list__level {
+  margin-inline-start: var(--s-4, 16px);
+  border-inline-start: 1px solid var(--border);
+}
+.flow-list__item {
+  min-width: 0;
+}
+.flow-list__row {
+  display: flex;
+  gap: var(--s-2, 8px);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--s-2, 8px) var(--s-3, 12px);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+}
+button.flow-list__row {
+  cursor: pointer;
+}
+.flow-list__row[aria-current] {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--cloud-blue);
+}
+.flow-list__row:focus-visible {
+  outline: 2px solid var(--cloud-blue);
+  outline-offset: -2px;
+}
+.flow-list__number {
+  flex: none;
+  min-inline-size: 1.5rem;
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
+.flow-list__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.flow-list__kind,
+.flow-list__calls,
+.flow-list__field {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
+.flow-list__kind,
+.flow-list__mark,
+.flow-list__exit,
+.flow-list__remark {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.flow-list__title {
+  font-weight: 600;
+}
+.flow-list__case {
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.flow-list__to {
+  overflow-wrap: anywhere;
+}
+.flow-list__branch > .flow-list__case {
+  display: block;
+  margin-inline-start: var(--s-4, 16px);
+  padding: 4px var(--s-3, 12px);
+}
+.flow-list--grey {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.flow-list__unseen {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* loading: the shape of what comes, holding still */
 .automations__loading {
   display: flex;
