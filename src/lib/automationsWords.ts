@@ -151,6 +151,8 @@ export const words = {
     gives: 'keeps',
     for: 'after',
     until: 'time of day',
+    // The select of a wait: after a time, or until one of the day.
+    waits: 'until',
     fact: 'fact',
     where: 'where',
     show: 'shows',
@@ -309,8 +311,6 @@ export const words = {
     newStep: 'new step',
     value: 'value',
     required: 'required',
-    // The select of a wait, as section The editor names it.
-    until: 'until',
     close: 'close',
     case: { is: 'is', not: 'is not', least: 'at least', most: 'at most', set: 'is there', unset: 'is missing' },
     type: {

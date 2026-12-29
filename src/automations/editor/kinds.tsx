@@ -155,7 +155,7 @@ export function WaitFields(form: Form) {
   const until = Object.hasOwn(entry, 'until') ? 'until' : Object.hasOwn(entry, 'for') ? 'for' : chosen;
   return (
     <>
-      <Field label={words.edit.until} error={form.error('')}>
+      <Field label={words.fieldOf.waits} error={form.error('')}>
         <Select
           value={until}
           options={[

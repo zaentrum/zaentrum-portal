@@ -9,7 +9,7 @@ import { write } from './flow/write.ts';
 import type { Palette } from './palette.ts';
 import { added, groupsOf, type Item } from './steps.ts';
 
-const palette = (JSON.parse(readFileSync(new URL('../../harness/automation-steps/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
+const palette = (JSON.parse(readFileSync(new URL('../../server/internal/api/testdata/automations/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
 const empty: Definition = { flow: 1, title: 'x', starts: [], steps: [] };
 const item = (key: string): Item => groupsOf(palette).flatMap((g) => g.items).find((l) => l.key === key)!.item;
 const stepsOf = (d: Definition) => entries(own(d, 'steps'));

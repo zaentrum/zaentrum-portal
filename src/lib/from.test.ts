@@ -8,7 +8,7 @@ import { clone, type Definition, type M } from './flow/form.ts';
 import { fieldAt, namedBy, valuesFor, type Field } from './from.ts';
 import { installationOf, type Palette } from './palette.ts';
 
-const palette = (JSON.parse(readFileSync(new URL('../../harness/automation-steps/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
+const palette = (JSON.parse(readFileSync(new URL('../../server/internal/api/testdata/automations/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
 
 const flow: Definition = {
   flow: 1,
@@ -19,9 +19,9 @@ const flow: Definition = {
   ],
   starts: [{ id: 'by-hand', kind: 'hand', takes: [{ name: 'term', label: 'search term', type: 'text' }], next: 'look' }],
   steps: [
-    { id: 'look', kind: 'action', title: 'read the storage', command: 'portal storage', next: 'hold', failed: 'said' },
+    { id: 'look', kind: 'action', title: 'read the failed', command: 'catalog failed', next: 'hold', failed: 'said' },
     { id: 'hold', kind: 'action', command: 'portal automations pause', next: 'again' },
-    { id: 'again', kind: 'action', command: 'portal storage' },
+    { id: 'again', kind: 'action', command: 'catalog failed' },
     { id: 'said', kind: 'tell', show: { what: 'x' } },
   ],
 };
@@ -58,7 +58,7 @@ test('the start’s and the parameters’ come first, then the steps before, eac
   ]);
   const steps = listed.filter((v) => v.group === 'steps');
   assert.ok(steps.length > 0);
-  assert.ok(steps.every((v) => v.of === 'read the storage' && v.value.startsWith('{look.')), JSON.stringify(steps));
+  assert.ok(steps.every((v) => v.of === 'read the failed' && v.value.startsWith('{look.')), JSON.stringify(steps));
   assert.equal(namedBy(listed, '{setting.who}')!.label, 'who');
   assert.equal(namedBy(listed, 'own.sweep'), undefined);
 });

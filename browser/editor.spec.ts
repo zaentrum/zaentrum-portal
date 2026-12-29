@@ -619,10 +619,13 @@ test('R.C46 narrower than 768 pixels the same draft is read as it stands, and wi
   await open(page);
   await takeOut(page, 'again');
   await page.clock.runFor(12_000);
+  await row(page, 'look').click();
+  await expect(main(page).locator('aside.flow__form')).toBeVisible();
   await page.setViewportSize({ width: 767, height: 800 });
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(2);
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, 'undo')).toHaveCount(0);
+  await expect(main(page).locator('aside.flow__form, .flow-palette, .flow__title')).toHaveCount(0);
   await expect(state(page)).toHaveText('not saved');
   const late = banner(page, 'draft: not saved');
   await expect(late).toBeVisible();
