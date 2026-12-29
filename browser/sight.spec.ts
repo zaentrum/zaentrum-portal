@@ -112,3 +112,141 @@ test('R.C46 a card reached by Tab lets go of a selected connection', async ({ pa
   await expect(selected).toHaveCount(0);
 });
 
+// Six cards in a row, wider than the drawing at 100 %.
+const ROW = `flow: 1
+title: a row
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: one
+
+steps:
+${['one', 'two', 'three', 'four', 'five'].map((id, i, all) => `  - id: ${id}\n    kind: wait\n    for: 1m\n${all[i + 1] ? `    next: ${all[i + 1]}\n` : ''}`).join('\n')}
+layout:
+  by-hand: [0, 0]
+  one: [220, 0]
+  two: [440, 0]
+  three: [660, 0]
+  four: [880, 0]
+  five: [1100, 0]
+`;
+
+test('R.C46 the drawing opens with the whole flow in view, at its full height, never above 100 %', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await holds(page, FLOOR);
+  await open(page);
+  await expect.poll(() => allInside(page)).toBe(16);
+  const opened = await zoom(page);
+  // No smaller than "all in view" makes it of the same drawing.
+  await button(page, 'all in view').click();
+  await expect.poll(() => zoom(page)).toBe(opened);
+  expect(opened).toBeGreaterThanOrEqual(65);
+  expect(opened).toBeLessThanOrEqual(100);
+
+  // A small flow is not made larger than it is, whatever the text's size.
+  await holds(page, 'flow: 1\ntitle: small\n\nstarts:\n  - id: by-hand\n    kind: hand\n');
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = '200%')));
+  await page.reload();
+  await expect(cards(page)).toHaveCount(1);
+  await expect.poll(() => allInside(page)).toBe(1);
+  await expect.poll(() => zoom(page)).toBe(100);
+});
+
+test('R.C46 moved or zoomed by the person, the drawing is not brought into view again', async ({ page }) => {
+  await holds(page, ROW);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(
+    '**/api/portal/automation-steps',
+    outlasting(async (route: Route) => {
+      await held;
+      await route.fallback();
+    }),
+  );
+  await open(page);
+  await expect(card(page, 'five')).toBeVisible();
+  await button(page, 'zoom in').click();
+  await button(page, 'zoom in').click();
+  await page.waitForTimeout(500);
+  const at = await view(page);
+  release();
+  await expect(palette(page)).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await view(page)).toBe(at);
+});
+
+test('R.C46 a step whose form opens is brought into sight by as little as it takes; closed, nothing moves', async ({ page }) => {
+  // The form lies over the drawing's right side.
+  await page.setViewportSize({ width: 1024, height: 860 });
+  await holds(page, ROW);
+  await open(page);
+  await expect.poll(() => allInside(page)).toBe(6);
+  // One that the form doesn't cover: nothing moves.
+  const opened = await view(page);
+  await card(page, 'by-hand').click();
+  await expect(idField(page)).toHaveValue('by-hand');
+  await page.waitForTimeout(500);
+  expect(await view(page)).toBe(opened);
+  await button(page, 'close').click();
+
+  // One that it covers stands 8 px left of it, no farther, at the same zoom.
+  const size = await zoom(page);
+  await card(page, 'five').click();
+  await expect(form(page)).toBeVisible();
+  await expect.poll(async () => Math.round((await boxOf(page, 'aside.flow__form')).x - (await card(page, 'five').boundingBox())!.x - (await card(page, 'five').boundingBox())!.width)).toBe(8);
+  expect(await zoom(page)).toBe(size);
+  const moved = await view(page);
+  expect(moved.replace(/translate\([^,]+,/, '')).toBe(opened.replace(/translate\([^,]+,/, ''));
+
+  await button(page, 'close').click();
+  await expect(form(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await view(page)).toBe(moved);
+});
+
+test('R.C46 closing the form moves nothing, also where the step is out of sight by then', async ({ page }) => {
+  await holds(page, ROW);
+  await open(page);
+  await expect.poll(() => allInside(page)).toBe(6);
+  await card(page, 'one').click();
+  await expect(form(page)).toBeVisible();
+  // The person moves the drawing by its ground until the card is gone.
+  const around = (await canvas(page).boundingBox())!;
+  await page.mouse.move(around.x + 100, around.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(around.x + 100, around.y + 700, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => inside(page, 'one')).toBe(false);
+  await idField(page).press('Escape');
+  await expect(form(page)).toHaveCount(0);
+  const at = await view(page);
+  await page.waitForTimeout(500);
+  expect(await view(page)).toBe(at);
+});
+
+for (const width of [768, 1280, 1920]) {
+  test(`R.C46 at ${width} px a step opened by key stands clear of the form and what lies over the drawing`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await holds(page, FLOOR);
+    await open(page);
+    await expect.poll(() => allInside(page)).toBe(16);
+    for (let i = 0; i < 3; i++) await button(page, 'zoom in').click();
+    await page.waitForTimeout(500);
+    await card(page, 'now').focus();
+    await page.keyboard.press('Enter');
+    await expect(idField(page)).toHaveValue('now');
+    await expect
+      .poll(async () => {
+        const its = (await card(page, 'now').boundingBox())!;
+        const over = ['aside.flow__form', '.nc-canvas__bar', '.react-flow__minimap'];
+        for (const selector of over) {
+          const other = await main(page).locator(selector).boundingBox();
+          if (other && !apart(its, other)) return selector;
+        }
+        return (await inside(page, 'now')) ? 'clear' : 'outside';
+      })
+      .toBe('clear');
+  });
+}
+

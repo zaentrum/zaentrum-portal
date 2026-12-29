@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Tabs } from '@nalet/design-system';
-import type { CanvasDrop, CanvasHandle } from '@nalet/design-system/canvas';
+import type { CanvasDrop } from '@nalet/design-system/canvas';
 import { useParams } from 'react-router-dom';
 import { Plus, Redo2, Undo2, X } from 'lucide-react';
 import { shown, type Doc, type Said } from '../../lib/automations';
@@ -31,6 +31,7 @@ import { formOf, type Editor as Forms } from './form';
 import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
 import { FormBody } from './landing';
 import { Palette } from './Palette';
+import type { Sight } from './reach';
 import { StepForm } from './StepForm';
 import './editor.css';
 
@@ -173,7 +174,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];
 
   const [view, setView] = useState<View>('drawing');
-  const canvas = useRef<CanvasHandle>(null);
+  const sight = useRef<Sight>(null);
   // What is selected stays selected from view to view. One thing is: an entry,
   // or in the drawing a connection.
   const [selected, setSelected] = useState<string | null>(null);
@@ -194,8 +195,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   // Opened by an action that took away what had the focus: it goes to the title.
   const pageRef = useHeadingFocus(true);
   // The row the focus moves to once it stands, or once the one that had it is
-  // gone.
+  // gone; still: after a form is closed, where nothing moves.
   const landing = useRef<string | null>(null);
+  const still = useRef(false);
 
   const rowOf = (id: string) => pageRef.current?.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
   useEffect(() => {
@@ -206,22 +208,25 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     const to = landing.current;
     if (to === null) return;
     landing.current = null;
-    focusOn(to);
+    focusOn(to, still.current);
+    still.current = false;
   });
 
-  // The form takes room from the drawing: a step opened stays in view. Two
-  // frames on, the drawing knows its new width.
-  const show = (id: string) => requestAnimationFrame(() => requestAnimationFrame(() => canvas.current?.reveal(id)));
+  // A step whose form opens is in sight: where the form or the palette would
+  // cover its card or it stands outside, the drawing moves to it.
+  const show = (id: string) => sight.current?.show(id);
+  useEffect(() => {
+    if (!flowOpen && selected !== null && view === 'drawing' && !narrow) show(selected);
+  }, [opening, view, narrow, unfolded]);
 
-  // The entry's card or row; the title where there is none.
-  function focusOn(id: string) {
+  // The entry's card or row; the title where there is none. A card is brought
+  // into sight first, unless nothing may move.
+  function focusOn(id: string, unmoved = false) {
     const h1 = () => pageRef.current?.querySelector<HTMLElement>('h1')?.focus();
     if (id === '') h1();
-    // The canvas gives a card its focus once it is drawn.
-    else if (view === 'drawing' && !narrow) {
-      canvas.current?.focus(id);
-      show(id);
-    } else {
+    // The drawing gives a card its focus once it is drawn.
+    else if (view === 'drawing' && !narrow) sight.current?.focus(id, !unmoved);
+    else {
       const row = rowOf(id);
       if (row) row.focus();
       else h1();
@@ -253,9 +258,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     setFlowOpen(true);
   }
 
-  // Closed, the focus goes back to what was open.
+  // Closed, the focus goes back to what was open, and nothing moves.
   function close() {
     landing.current = flowOpen ? '' : selected;
+    still.current = true;
     setPending(null);
     setFlowOpen(false);
     setSelected(null);
@@ -646,7 +652,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
             >
               {definition && (
                 <Drawing
-                  handle={canvas}
+                  sight={sight}
                   definition={definition}
                   marks={marks}
                   selected={flowOpen ? null : selected}

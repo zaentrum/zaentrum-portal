@@ -1,7 +1,7 @@
 // The view drawing (R.C46): the flow's cards on the design system's canvas.
 // The canvas keeps nothing: what a person does on it is a change to the
 // definition (lib/drawn), and only a drag under way is held here.
-import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Button } from '@nalet/design-system';
 import {
   Canvas,
@@ -23,6 +23,7 @@ import type { Definition } from '../../lib/flow/form';
 import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { KindIcon, kindWord } from '../FlowList';
+import Reach, { type Sight } from './reach';
 
 // One object for good: the canvas draws every card anew for other words.
 const CANVAS_WORDS = { allInView: words.edit.all };
@@ -49,14 +50,16 @@ export interface DrawingProps {
   onAdd: (after: string) => void;
   onDrop: (drop: CanvasDrop) => void;
   onOpenEnd: (end: CanvasOpenEnd) => void;
-  handle: Ref<CanvasHandle>;
+  // What brings a card into sight and gives it the focus.
+  sight: Ref<Sight>;
   // What a flow without a start shows: the starts.
   empty?: ReactNode;
 }
 
 export default function Drawing(props: DrawingProps) {
   const { definition, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
-  const { onOpen, onAdd, onDrop, onOpenEnd, handle, empty } = props;
+  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty } = props;
+  const handle = useRef<CanvasHandle>(null);
   const shownAt = useMemo(() => drawing(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
   const remarks = useMemo(() => remarksOf(definition), [definition]);
@@ -208,11 +211,14 @@ export default function Drawing(props: DrawingProps) {
       onOpenEnd={onOpenEnd}
       canConnect={(a) => mayConnect(definition, a.from, a.exit, a.to)}
       tools={
-        readOnly ? undefined : (
-          <Button size="sm" onClick={() => onChange(tidy)}>
-            {words.edit.tidy}
-          </Button>
-        )
+        <>
+          {!readOnly && (
+            <Button size="sm" onClick={() => onChange(tidy)}>
+              {words.edit.tidy}
+            </Button>
+          )}
+          <Reach sight={sight} handle={handle} ids={[...shownAt.cards, ...shownAt.frames].map((c) => c.id)} />
+        </>
       }
       words={CANVAS_WORDS}
     />
