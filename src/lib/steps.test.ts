@@ -18,7 +18,7 @@ test('the palette is the answer’s: the starts, the flow’s own kinds, then ea
   const groups = groupsOf(palette);
   assert.deepEqual(groups.slice(0, 2).map((g) => [g.title, g.items.map((l) => l.label)]), [
     ['start', ['by hand', 'schedule']],
-    ['flow', ['choice', 'wait', 'notice', 'end']],
+    ['flow', ['choice', 'wait', 'end']],
   ]);
   assert.deepEqual(groups.slice(2).map((g) => g.key), palette.services.map((s) => `service:${s.service}`));
   for (const [i, service] of palette.services.entries()) {
@@ -58,7 +58,7 @@ test('a start stands by itself, and a step goes after what is named', () => {
   assert.equal(stepsOf(made.definition).find((s) => s.id === first)!.late, 'end');
   assert.equal(stepsOf(made.definition).find((s) => s.id === first)!.next, 'wait');
   // Nothing goes after an end: what is added stands by itself.
-  made = added(made.definition, item('step:tell'), { id: made.id });
+  made = added(made.definition, item('step:wait'), { id: made.id });
   assert.equal(own(stepsOf(made.definition).find((s) => s.id === 'end') as M, 'next'), undefined);
   const read = parse(write(made.definition));
   assert.ok(!read.fault);
