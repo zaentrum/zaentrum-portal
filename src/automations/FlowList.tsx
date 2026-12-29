@@ -62,19 +62,26 @@ export interface FlowListProps {
   selected?: string | null;
   onSelect?: (id: string) => void;
   onRemove?: (id: string) => void;
+  // A, on a row: a new step after it.
+  onAdd?: (id: string) => void;
   // The flow as the code last could be read, which takes no change.
   grey?: boolean;
 }
 
 // The view list (R.C46): each start and step with its number, its kind, its
 // title, what it calls, its problems and where each exit leads.
-export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, grey }: FlowListProps) {
+export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, onAdd, grey }: FlowListProps) {
   const entriesById = new Map(allOf(list).map((e) => [e.id, { number: e.number, title: e.title ?? e.id }]));
 
   const keys = (id: string) => (event: KeyboardEvent) => {
-    if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-    event.preventDefault();
-    onRemove?.(id);
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      onRemove?.(id);
+    } else if (event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      onAdd?.(id);
+    }
   };
 
   const inside = (e: Entry): ReactNode => (

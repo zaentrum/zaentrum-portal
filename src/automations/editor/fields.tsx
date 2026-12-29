@@ -7,7 +7,8 @@ import { Button, Checkbox, Field, IconButton, Input, Select, Switch } from '@nal
 import { Braces, X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
 import { GROUPS, namedBy, type Given } from '../../lib/from';
-import { durationOf } from '../../lib/automations';
+import { durationOf, valueText } from '../../lib/automations';
+import { Data } from '../parts';
 
 // What a field of a form is given: what stands there, what a change writes
 // (undefined takes it out), and what the problems say of it.
@@ -22,7 +23,6 @@ export interface FieldProps {
   values?: () => Given[];
 }
 
-const written = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
 const isValue = (v: unknown): v is string => typeof v === 'string' && /^\{[^{}]+\}$/.test(v);
 
 // A field's label and, where one may name a value from before, its button.
@@ -89,8 +89,8 @@ function Framed({ label, error, required, values, onSet, children }: FieldProps 
 export function Named({ value }: { value: Given }) {
   return (
     <span className="flow-named">
-      {value.of && <span className="automations__data">{value.of}</span>}
-      <span>{value.label}</span>
+      {value.of && <Data text={value.of} />}
+      <Data text={value.label} />
     </span>
   );
 }
@@ -99,8 +99,8 @@ export function Named({ value }: { value: Given }) {
 function AsWritten({ id, value, onSet, label }: { id: string; value: unknown; onSet: (v: unknown) => void; label: string }) {
   return (
     <span className="flow-field__written">
-      <code id={id} tabIndex={0}>
-        {written(value)}
+      <code id={id} tabIndex={0} className="automations__data automations__exact">
+        {valueText(value)}
       </code>
       <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
         <X aria-hidden size={14} />
@@ -125,7 +125,7 @@ export function TextValue(props: FieldProps) {
         value === undefined || typeof value === 'string' ? (
           <Input
             id={id}
-            value={value ?? ''}
+            value={typeof value === 'string' ? value : ''}
             onChange={(e) => onSet(e.target.value === '' ? undefined : e.target.value)}
             onBlur={onLeave}
             trailing={<Holding value={value} values={props.values} />}
@@ -298,7 +298,7 @@ export function ListValue({ choices, ...props }: FieldProps & { choices?: string
             {choices.map((c) => (
               <Checkbox
                 key={c}
-                label={<span className="automations__data">{c}</span>}
+                label={<Data text={c} />}
                 checked={lines.includes(c)}
                 onChange={(e) => set(e.target.checked ? [...lines, c] : lines.filter((x) => x !== c))}
               />

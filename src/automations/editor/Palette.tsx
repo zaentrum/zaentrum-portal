@@ -4,10 +4,12 @@
 import { useState, type RefObject } from 'react';
 import { Button, Input } from '@nalet/design-system';
 import { Search } from 'lucide-react';
+import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import type { Palette as Answer } from '../../lib/palette';
 import { groupsOf, type Item } from '../../lib/steps';
 import { KindIcon } from '../FlowList';
+import { Data } from '../parts';
 
 export function Palette({
   palette,
@@ -57,15 +59,15 @@ export function Palette({
       {groups.map((group) => (
         <div key={group.key} role="group" aria-labelledby={`flow-palette-${group.key}`} className="flow-palette__group">
           <span id={`flow-palette-${group.key}`} className="automations__label">
-            {group.title}
+            <Data text={group.title} />
           </span>
           {group.items.map((listed) => (
-            <Button key={listed.key} variant="ghost" size="sm" title={listed.summary} onClick={() => add(listed.item)}>
+            <Button key={listed.key} variant="ghost" size="sm" title={listed.summary && shown(listed.summary)} onClick={() => add(listed.item)}>
               <KindIcon
                 kind={listed.item.of === 'command' ? 'action' : listed.item.kind}
                 start={listed.item.of === 'start'}
               />
-              <span className="automations__data">{listed.label}</span>
+              <Data text={listed.label} />
             </Button>
           ))}
         </div>

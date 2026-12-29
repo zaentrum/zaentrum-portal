@@ -6,23 +6,28 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status } from '@nalet/design-system';
 import { useParams } from 'react-router-dom';
-import { Redo2, Undo2 } from 'lucide-react';
+import { Plus, Redo2, Undo2, X } from 'lucide-react';
 import type { Doc, Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
 import { Draft, unsavedOf } from '../../lib/draft';
 import { Session } from '../../lib/editing';
 import { entries, own, str, type Definition } from '../../lib/flow/form';
-import { addStart, freeID, removeStep } from '../../lib/flow/model';
+import { Refused as NotTaken, removeStep } from '../../lib/flow/model';
 import { parse } from '../../lib/flow/read';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
-import { problemsOf, type Palette } from '../../lib/palette';
+import { problemsOf, type Palette as Steps } from '../../lib/palette';
+import { added, entryOfID, type After, type Item } from '../../lib/steps';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow } from '../useNarrow';
+import { FlowForm } from './FlowForm';
+import { formOf, type Editor as Forms } from './form';
 import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
+import { Palette } from './Palette';
+import { StepForm } from './StepForm';
 import './editor.css';
 
 // A second admin's save shows within this long.
@@ -64,11 +69,18 @@ function NotThere({ problem, busy, onAgain }: { problem: Failure | null; busy: b
   );
 }
 
-function Title({ text, children }: { text: string; children?: ReactNode }) {
+// With onOpen the title is pressed: the flow's own form opens at it.
+function Title({ text, open, onOpen, children }: { text: string; open?: boolean; onOpen?: () => void; children?: ReactNode }) {
   return (
     <div className="flow__heading">
       <Heading level={1} chevron tabIndex={-1}>
-        <Data text={text} />
+        {onOpen ? (
+          <button type="button" className="flow__title" aria-expanded={open} onClick={onOpen}>
+            <Data text={text} />
+          </button>
+        ) : (
+          <Data text={text} />
+        )}
       </Heading>
       {children}
     </div>
@@ -119,7 +131,7 @@ const timeText = (at: string) => new Date(at).toLocaleTimeString('en-GB', { hour
 function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session }) {
   const { draft, editing } = useSyncExternalStore(session.subscribe, session.get);
   const narrow = useNarrow();
-  const palette = useLoad<Palette>('/automation-steps');
+  const palette = useLoad<Steps>('/automation-steps');
   const code = editing.history.now;
   const read = useMemo(() => parse(code), [code]);
   const unsaved = unsavedOf(draft);
@@ -146,6 +158,16 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];
 
   const [selected, setSelected] = useState<string | null>(null);
+  const [flowOpen, setFlowOpen] = useState(false);
+  // One more for each entry opened: a form starts with nothing half typed.
+  const [opening, setOpening] = useState(0);
+  // Where the next step of the palette goes, when something asked for one.
+  // None of this shows on the narrow page; wide again, it stands as it was.
+  const [pending, setPending] = useState<After | null>(null);
+  // Where the palette is folded into its button.
+  const [unfolded, setUnfolded] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const seek = useRef(false);
   const [opened, setOpened] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
@@ -157,9 +179,73 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   const rowOf = (id: string) => pageRef.current?.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
   useEffect(() => {
+    if (seek.current && search.current) {
+      seek.current = false;
+      search.current.focus();
+    }
     if (landing.current === null) return;
     (rowOf(landing.current) ?? pageRef.current?.querySelector<HTMLElement>('h1'))?.focus();
     landing.current = null;
+  });
+
+  function select(id: string) {
+    if (id !== selected || flowOpen) setOpening((n) => n + 1);
+    setSelected(id);
+    setFlowOpen(false);
+  }
+
+  function openFlow() {
+    setOpening((n) => n + 1);
+    setFlowOpen(true);
+  }
+
+  // Closed, the focus goes back to what was open.
+  function close() {
+    landing.current = flowOpen ? '' : selected;
+    setFlowOpen(false);
+    setSelected(null);
+  }
+
+  // A new step is asked for: the palette's search has the focus, and what is
+  // chosen there stands after the entry named.
+  function ask(after: After) {
+    setPending(after);
+    setUnfolded(true);
+    seek.current = true;
+  }
+
+  function add(item: Item) {
+    const after = pending ?? (selected !== null && !flowOpen ? { id: selected } : null);
+    let id = '';
+    setSaid(null);
+    try {
+      session.change((d) => {
+        const made = added(d, item, after);
+        id = made.id;
+        return made.definition;
+      });
+    } catch (e) {
+      if (!(e instanceof NotTaken)) throw e;
+      return setSaid({ message: words.fault[e.code] ?? `${words.part.steps}: ${words.runFailed}`, detail: e.code });
+    }
+    setPending(null);
+    setUnfolded(false);
+    select(id);
+    landing.current = id;
+  }
+
+  // Escape closes the form; in a dialog and where something else took it, not.
+  const openForm = !narrow && (flowOpen || selected !== null);
+  useEffect(() => {
+    if (!openForm) return;
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if ((event.target as HTMLElement).closest?.('[role="dialog"], [role="menu"]')) return;
+      event.preventDefault();
+      close();
+    };
+    document.addEventListener('keydown', keys);
+    return () => document.removeEventListener('keydown', keys);
   });
 
   // The draft outlives the page: what is open when it goes is sent at once.
@@ -202,19 +288,13 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     landing.current = order.slice(at + 1).find((x) => after.has(x)) ?? order.slice(0, at).reverse().find((x) => after.has(x)) ?? '';
   }
 
-  function start(kind: string) {
-    session.change((d) => {
-      const id = freeID(d, kind);
-      landing.current = id;
-      return addStart(d, { id, kind });
-    });
-  }
-
+  // A problem's press goes to its row; on the narrow page there is no form.
   function go(id: string) {
-    setSelected(id);
-    const row = rowOf(id);
-    if (narrow) row?.scrollIntoView({ block: 'nearest' });
-    else row?.focus();
+    if (narrow) return rowOf(id)?.scrollIntoView({ block: 'nearest' });
+    // A problem of the flow itself stands in no row.
+    if (id === '') return openFlow();
+    select(id);
+    rowOf(id)?.focus();
   }
 
   const settle = (action: string, run: () => Promise<void>) => {
@@ -240,10 +320,28 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     <Status state="success" appearance="text">{`${words.edit.saved} ${timeText(draft.savedAt)}`}</Status>
   ) : null;
 
+  // The form beside the flow: the flow's own, or the selected entry's.
+  const forms: Forms | null =
+    narrow || fault || !definition
+      ? null
+      : {
+          definition,
+          palette: palette.data,
+          problems,
+          change: (change, group) => session.change(change, group),
+          leftField: () => session.leftField(),
+          onRenamed: (to) => setSelected(to),
+          onNewStep: (exit) => selected !== null && ask({ id: selected, exit }),
+        };
+  const entry = forms && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
+  const kind = entry ? str(own(entry.entry, 'kind')) : '';
+
   return (
     <div className="automations flow" ref={pageRef}>
       <header className="flow__head">
-        <Title text={title}>{state}</Title>
+        <Title text={title} open={flowOpen} onOpen={narrow || fault ? undefined : openFlow}>
+          {state}
+        </Title>
         {!narrow && (
           <div className="automations__actions">
             <IconButton label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
@@ -315,30 +413,86 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
       {opened && count > 0 && <Problems marks={marks} onGo={go} />}
 
-      {!narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data && (
-        <section className="flow__starts" aria-labelledby="flow-starts">
-          <Heading level={2} id="flow-starts">
-            {words.edit.start}
-          </Heading>
-          <div className="flow__kinds">
-            {palette.data.starts.map((kind) => (
-              <Button key={kind} onClick={() => start(kind)}>
-                <KindIcon kind={kind} start /> {kindWord(kind, true)}
+      <div className="flow__frame">
+        <div className="flow__work">
+          {forms && palette.data && (
+            <div className={unfolded ? 'flow__steps flow__steps--open' : 'flow__steps'}>
+              <Button
+                className="flow__fold"
+                size="sm"
+                aria-expanded={unfolded}
+                onClick={() => {
+                  setPending(null);
+                  setUnfolded(!unfolded);
+                  seek.current = !unfolded;
+                }}
+              >
+                <Plus aria-hidden size={14} /> {words.edit.steps}
               </Button>
-            ))}
-          </div>
-        </section>
-      )}
+              <Palette
+                palette={palette.data}
+                onAdd={add}
+                onBack={() => {
+                  setPending(null);
+                  setUnfolded(false);
+                  landing.current = selected ?? '';
+                }}
+                searchRef={search}
+              />
+            </div>
+          )}
 
-      <FlowList
-        list={list}
-        marks={marks}
-        remarks={definition ? remarksOf(definition) : undefined}
-        selected={narrow ? undefined : selected}
-        onSelect={narrow || fault ? undefined : setSelected}
-        onRemove={remove}
-        grey={!!fault}
-      />
+          {/* A press beside a step closes the form. */}
+          <div
+            className="flow__list"
+            onClick={(event) => {
+              if (openForm && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) close();
+            }}
+          >
+            {!narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data && (
+              <section className="flow__starts" aria-labelledby="flow-starts">
+                <Heading level={2} id="flow-starts">
+                  {words.edit.start}
+                </Heading>
+                <div className="flow__kinds">
+                  {palette.data.starts.map((of) => (
+                    <Button key={of} onClick={() => add({ of: 'start', kind: of })}>
+                      <KindIcon kind={of} start /> {kindWord(of, true)}
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <FlowList
+              list={list}
+              marks={marks}
+              remarks={definition ? remarksOf(definition) : undefined}
+              selected={narrow || flowOpen ? null : selected}
+              onSelect={narrow || fault ? undefined : select}
+              onRemove={remove}
+              onAdd={(id) => ask({ id })}
+              grey={!!fault}
+            />
+          </div>
+
+          {forms && (flowOpen || entry) && (
+            <aside className="flow__form" aria-label={entry ? kindWord(kind, entry.start) : words.part.flow}>
+              <IconButton className="flow__close" label={words.edit.close} size="sm" onClick={close}>
+                <X aria-hidden size={16} />
+              </IconButton>
+              {entry && selected !== null ? (
+                <StepForm key={opening} {...formOf(forms, selected, entry.entry, entry.start)} />
+              ) : (
+                <div key={opening} className="flow-form">
+                  <p className="flow-form__kind">{words.part.flow}</p>
+                  <FlowForm {...forms} />
+                </div>
+              )}
+            </aside>
+          )}
+        </div>
+      </div>
 
       {!narrow && dropping && <DropDraft name={doc.name} title={title} onClose={() => setDropping(false)} onDrop={() => session.draft.drop()} />}
     </div>

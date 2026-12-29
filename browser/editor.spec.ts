@@ -711,6 +711,15 @@ for (const width of [768, 1024, 1280, 1920]) {
       await expect(row(page, 'marked').locator('.flow-list__title')).toHaveText(MARKUP);
       await main(page).getByRole('button', { name: /problems \d+$/ }).click();
       await expect.poll(() => overflow(page)).toEqual([]);
+      // Each form with its longest beside the flow.
+      for (const id of [LONG_ID, 'marked', 'by-hand']) {
+        await row(page, id).press('Enter');
+        await expect(main(page).locator('aside.flow__form')).toBeVisible();
+        await expect.poll(() => overflow(page)).toEqual([]);
+        await page.keyboard.press('Escape');
+      }
+      await h1(page).getByRole('button').click();
+      await expect.poll(() => overflow(page)).toEqual([]);
       expect(await page.evaluate(() => (window as unknown as { broke?: number }).broke)).toBeUndefined();
     });
   }
@@ -742,6 +751,14 @@ test('R.C46 the accessibility check finds nothing: the editor, its problems, its
   await holds(page, LONG);
   await open(page);
   await main(page).getByRole('button', { name: /problems \d+$/ }).click();
+  expect(await violations(page)).toEqual([]);
+  for (const id of [LONG_ID, 'marked', 'by-hand']) {
+    await row(page, id).press('Enter');
+    await expect(main(page).locator('aside.flow__form')).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    await page.keyboard.press('Escape');
+  }
+  await h1(page).getByRole('button').click();
   expect(await violations(page)).toEqual([]);
 
   await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');

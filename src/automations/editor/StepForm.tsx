@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { Facts, Field, IconButton, Input, Select, Textarea, Tooltip } from '@nalet/design-system';
 import { X } from 'lucide-react';
+import { shown, valueText } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { exitsOf } from '../../lib/flow/drawing';
 import { own, str, type M, type Note } from '../../lib/flow/form';
@@ -12,6 +13,7 @@ import { connect, disconnect, rename, scriptsNaming, setRemark } from '../../lib
 import { fieldAt, valuesFor } from '../../lib/from';
 import { codeOf, levelOf, pathOf } from '../../lib/forms';
 import { kindWord, KindIcon } from '../FlowList';
+import { Data } from '../parts';
 import type { Editor, Form } from './form';
 import { ChoiceValue, DurationValue, ListValue, NumberValue, SwitchValue, TextValue } from './fields';
 import { CaseFields, EndFields, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
@@ -21,7 +23,7 @@ export function StepForm(form: Form) {
   const kind = str(own(entry, 'kind'));
   const run = runs(kind, start, entry);
   return (
-    <>
+    <div className="flow-form">
       <p className="flow-form__kind">
         <KindIcon kind={kind} start={start} /> {kindWord(kind, start)}
       </p>
@@ -37,7 +39,7 @@ export function StepForm(form: Form) {
       {run && kind === 'hand' && <TakesFields {...form} />}
       {exitsOf(entry, start).length > 0 && <Exits {...form} />}
       <Remark {...form} path={pathOf(definition, id)} />
-    </>
+    </div>
   );
 }
 
@@ -114,12 +116,18 @@ function ActionFields(form: Form) {
             name: words.fieldOf.command,
             value: (
               <>
-                <span className="automations__data">{command?.summary ? <Tooltip content={command.summary}>{name}</Tooltip> : name}</span>
+                {command?.summary ? (
+                  <Tooltip content={shown(command.summary)}>
+                    <Data text={name} />
+                  </Tooltip>
+                ) : (
+                  <Data text={name} />
+                )}
                 {form.error('command') && <span className="flow-form__problem">{form.error('command')}</span>}
               </>
             ),
           },
-          ...(service ? [{ id: 'service', name: words.approve.service, value: <span className="automations__data">{service.title || service.service}</span> }] : []),
+          ...(service ? [{ id: 'service', name: words.approve.service, value: <Data text={service.title || service.service} /> }] : []),
           ...(command ? [{ id: 'changes', name: words.approve.changes, value: command.changes ? words.approve.yes : words.approve.no }] : []),
         ]}
       />
@@ -138,7 +146,7 @@ function ActionFields(form: Form) {
           {other.map((k) => (
             <div key={k} className="flow-form__gone">
               <span className="automations__label">{k}</span>
-              <code>{typeof given[k] === 'string' ? (given[k] as string) : JSON.stringify(given[k])}</code>
+              <code className="automations__data automations__exact">{valueText(given[k])}</code>
               {form.error(`with/${k}`) && <span className="flow-form__problem">{form.error(`with/${k}`)}</span>}
               <IconButton label={`${k}: ${words.action.remove}`} size="sm" onClick={() => setInput(k)(undefined)}>
                 <X aria-hidden size={14} />

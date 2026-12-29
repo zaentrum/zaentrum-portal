@@ -94,7 +94,7 @@ export function CaseFields(form: Form) {
             <div key={i} className="flow-form__entry">
               <NameField label={words.fieldOf.name} value={name} taken={names} error={form.error(at)} onName={(to) => put({ ...c, name: to }, 'name')} />
               <Select
-                aria-label={name}
+                aria-label={`${name}: ${words.fieldOf.value}`}
                 value={how}
                 options={HOW.map((h) => ({ value: h, label: words.edit.case[h] }))}
                 onChange={(e) => put(held(e.target.value as How, undefined), 'how')}
