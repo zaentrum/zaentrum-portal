@@ -97,7 +97,9 @@ func (a *API) takePass(w http.ResponseWriter, r *http.Request, token string, hea
 	}
 	keys, err := a.pass.Set(r.Context())
 	if err != nil {
-		serverError(w, err)
+		// What went wrong is for the log: nobody is signed in yet.
+		log.Printf("automations: the keys of passes can't be read: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, refusing(http.StatusServiceUnavailable, codeUnavailable))
 		return
 	}
 	claims, err := pass.CheckAutomation(token, keys, portalServiceName,

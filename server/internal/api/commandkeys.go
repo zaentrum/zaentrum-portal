@@ -25,6 +25,10 @@ import (
 // keyHeader names a call's key.
 const keyHeader = "Idempotency-Key"
 
+// codeUnavailable answers a request portal-api can't take now: why is in its
+// log.
+const codeUnavailable = "unavailable"
+
 // The longest key, how long a call with one may take, and how often its run
 // says that it still does.
 const (
@@ -50,7 +54,9 @@ func (a *API) keyed(command string, next http.HandlerFunc) http.HandlerFunc {
 // once does next once for caller's key. The key is written before the work
 // begins; a second call with it gets the first one's answer, key-running
 // while the first runs and key-broken-off where it broke off: it is never done
-// again. The same key for another request is key-used.
+// again. A call that ends in a failure of portal-api or in a fault broke off:
+// it too is answered key-broken-off, and what went wrong is for the log. The
+// same key for another request is key-used.
 func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command string, next http.HandlerFunc) {
 	said := func(status int, code string) { writeJSON(w, status, refusing(status, code)) }
 	if key == "" || len(key) > mostKey || !printable(key) {
@@ -68,7 +74,8 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command 
 		Caller: caller, Key: key, Command: command, Request: pass.RequestHash(r.Method, r.URL.RequestURI(), body),
 	}, holder)
 	if err != nil {
-		serverError(w, err)
+		log.Printf("command keys: %q of %q could not be taken: %v", key, caller, err)
+		said(http.StatusServiceUnavailable, codeUnavailable)
 		return
 	}
 	switch state {
@@ -104,10 +111,11 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, caller, key, command 
 		if err := a.autos.BreakCommandKey(after, caller, key, holder); err != nil {
 			log.Printf("command keys: %q of %q could not be marked as broken off: %v", key, caller, err)
 		}
-		if !ended {
-			said(http.StatusInternalServerError, "key-broken-off")
-			return
+		if ended {
+			log.Printf("command keys: %q of %q ended with %d: %.1000q", key, caller, held.status(), held.body.String())
 		}
+		said(http.StatusInternalServerError, "key-broken-off")
+		return
 	} else if err := a.autos.AnswerCommandKey(after, caller, key, holder, store.KeyedAnswer{
 		Status: held.status(), ContentType: held.header.Get("Content-Type"), Body: held.body.Bytes(),
 	}); err != nil {

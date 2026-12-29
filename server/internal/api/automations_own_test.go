@@ -502,6 +502,48 @@ func TestACallThatBrokeOffIsNotDoneAgain(t *testing.T) {
 	}
 }
 
+// What went wrong inside is for the log alone: an answer is a code.
+func TestNoInternalTextLeavesWithAPassOrAKey(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	admin := "Bearer " + e.iss.Token(t, adminOne)
+	person := func(key string) *httptest.ResponseRecorder {
+		return sent(e.h, "POST", "/automations/own.other/pause", "", "Authorization", admin, keyHeader, key)
+	}
+	only := func(what string, rec *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != status || got != `{"error":"`+code+`"}` {
+			t.Errorf("%s: %d %s", what, rec.Code, got)
+		}
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := e.st.Pool().Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A keyed call that ends in a failure, a person's and an automation's, the
+	// first time and every time after.
+	exec(`CREATE FUNCTION no_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the inside'; END $$`)
+	exec(`CREATE TRIGGER no_pause BEFORE INSERT ON automation_pauses FOR EACH ROW EXECUTE FUNCTION no_pause()`)
+	for range 2 {
+		only("a person's that failed", person("mine-1"), 500, "key-broken-off")
+		only("an automation's that failed", e.passed(e.h, "pause", nil), 500, "key-broken-off")
+	}
+	exec(`DROP TRIGGER no_pause ON automation_pauses`)
+
+	// The keys of calls can't be read.
+	exec(`DROP TABLE command_keys`)
+	only("a person's, no command keys", person("mine-2"), 503, "unavailable")
+	only("an automation's, no command keys", e.passed(e.h, "pause", nil), 503, "unavailable")
+
+	// Nor can the keys passes are signed with.
+	good := e.signed(passFor("portal storage", "GET", "/storage", ""))
+	e.st.Pool().Close()
+	only("no signing keys", sent(e.h, "GET", "/storage", "", "Authorization", good), 503, "unavailable")
+}
+
 // A person's key is kept too, and a request without one is as before.
 func TestAPersonsKeyIsKeptForAPause(t *testing.T) {
 	e := newCallEnv(t)
