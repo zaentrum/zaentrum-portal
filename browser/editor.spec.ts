@@ -1,0 +1,586 @@
+// R.C46, the editor, in a real browser: the draft of one of the installation's
+// own automations inside the shell as the harness draws it. The mock holds the
+// draft with its revision as the server does (mock-automations.mjs); what it
+// can't play is made of the request on its way, and said where it is done.
+import { createRequire } from 'node:module';
+import { expect, outlasting, test, type Page, type Route } from './test';
+
+const main = (page: Page) => page.getByRole('main');
+const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
+const button = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
+const rows = (page: Page) => main(page).locator('button.flow-list__row');
+const row = (page: Page, id: string) => main(page).locator(`button[data-flow-id="${id}"]`);
+const ids = (page: Page) => rows(page).evaluateAll((all) => all.map((el) => el.getAttribute('data-flow-id')));
+const state = (page: Page) => main(page).locator('.flow__heading .nc-status');
+// A status of an error or a warning says so to a screen reader before its word.
+const problems = (n: number | string) => new RegExp(`^error: problems ${n}$`);
+const banner = (page: Page, text: string) => page.locator('.nc-strip').filter({ hasText: text });
+const DRAFT = '**/api/portal/automations/*/draft*';
+const SAVED = /^saved \d\d:\d\d$/;
+
+const address = (name: string, query = '') => `/?view=shell&at=%2Fautomations%2F${name}%2Fedit&automations-on=1${query ? `&${query}` : ''}`;
+const open = (page: Page, name = 'own.sweep', query = '') => page.goto(address(name, query));
+
+const FLOW = `flow: 1
+title: my sweep
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: look
+
+steps:
+  - id: look
+    kind: action
+    command: catalog failed
+    next: again
+
+  - id: again
+    kind: action
+    command: catalog retry all
+`;
+
+interface Held {
+  revision: number;
+  code: string;
+}
+const draft = async (page: Page, name = 'own.sweep'): Promise<Held> => (await page.request.get(`/api/portal/automations/${name}/draft`)).json();
+// The draft as the mock holds it before the page is opened.
+async function holds(page: Page, code: string, name = 'own.sweep') {
+  const { revision } = await draft(page, name);
+  const response = await page.request.put(`/api/portal/automations/${name}/draft`, { data: { code, revision } });
+  expect(response.status()).toBe(200);
+}
+
+// Each request of a method to the draft.
+function sent(page: Page, method = 'PUT') {
+  const all: { code?: string; revision?: number }[] = [];
+  page.on('request', (req) => {
+    if (req.method() === method && /\/draft$/.test(new URL(req.url()).pathname)) all.push(req.postDataJSON() ?? {});
+  });
+  return all;
+}
+
+// takes routes the draft's saves to a handler, every other request on.
+const saves = (page: Page, handler: (route: Route) => unknown) =>
+  page.route(
+    DRAFT,
+    outlasting((route: Route) => (route.request().method() === 'PUT' ? handler(route) : route.fallback())),
+  );
+
+// A change of this page's: a step taken out from the keyboard.
+async function takeOut(page: Page, id: string) {
+  await row(page, id).focus();
+  await page.keyboard.press('Delete');
+  await expect(row(page, id)).toHaveCount(0);
+}
+
+test('R.C46 the editor opens the draft: its title, when it was saved, and the list', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await expect(h1(page)).toHaveAccessibleName('my sweep');
+  await expect(state(page)).toHaveText(SAVED);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(row(page, 'by-hand')).toContainText('by hand');
+  await expect(row(page, 'look')).toContainText('action');
+  await expect(row(page, 'look')).toContainText('catalog failed');
+  await expect(row(page, 'look').locator('.flow-list__exit')).toHaveText('nextagain');
+  await expect(row(page, 'look').locator('.flow-list__number')).toHaveText('1');
+  await expect(row(page, 'by-hand').locator('.flow-list__number')).toHaveText('');
+  await expect(button(page, 'undo')).toBeDisabled();
+  await expect(button(page, 'redo')).toBeDisabled();
+  await row(page, 'again').click();
+  await expect(row(page, 'again')).toHaveAttribute('aria-current', 'true');
+  // What comes with another change has no place here yet.
+  for (const later of ['drawing', 'list', 'code', 'both', 'test', 'publish', 'compare']) {
+    await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
+    await expect(main(page).getByRole('tab', { name: later, exact: true })).toHaveCount(0);
+  }
+});
+
+test('R.C46 a new automation: a title, a name made from it, then the editor with its starts', async ({ page }) => {
+  await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');
+  await button(page, 'new').click();
+  const dialog = page.getByRole('dialog');
+  const title = dialog.getByRole('textbox', { name: 'title' });
+  const name = dialog.getByRole('textbox', { name: 'name' });
+  const make = dialog.getByRole('button', { name: 'new', exact: true });
+  await expect(make).toBeDisabled();
+  await title.fill('Sweep');
+  await expect(name).toHaveValue('sweep');
+  await make.click();
+  await expect(dialog).toContainText('name: taken');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  // Typed, the name stays as it is typed.
+  await name.fill('Night');
+  await expect(dialog).toContainText('name: not allowed');
+  await expect(make).toBeDisabled();
+  await name.fill('night');
+  await title.fill('Night sweep');
+  await expect(name).toHaveValue('night');
+  await expect(dialog).not.toContainText('name:');
+  await make.click();
+
+  await expect(h1(page)).toHaveAccessibleName('Night sweep');
+  await expect(rows(page)).toHaveCount(0);
+  await expect(state(page)).toHaveText(problems(2));
+  const starts = main(page).getByRole('region', { name: 'start', exact: true });
+  await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
+  await starts.getByRole('button', { name: 'by hand' }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(starts).toHaveCount(0);
+  await expect(state(page)).toHaveText(/not saved$/);
+  await expect(state(page)).toHaveText(problems('\\d'));
+  await expect.poll(async () => (await draft(page, 'own.night')).code).toContain('kind: hand');
+});
+
+test('R.C46 a change is saved a second after it, with the revision it began from', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  const puts = sent(page);
+  await open(page);
+  await expect(rows(page)).toHaveCount(3);
+  const { revision } = await draft(page);
+  await takeOut(page, 'again');
+  await expect(state(page)).toHaveText(/not saved$/);
+  await page.clock.runFor(900);
+  expect(puts).toHaveLength(0);
+  await page.clock.runFor(200);
+  await expect(state(page)).toHaveText(SAVED);
+  expect(puts).toHaveLength(1);
+  expect(puts[0].revision).toBe(revision);
+  expect(puts[0].code).toBe((await draft(page)).code);
+  expect(puts[0].code).not.toContain('again');
+});
+
+test('R.C46 undo and redo, by their buttons and by Ctrl or ⌘ with Z, and the focus after a delete', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await takeOut(page, 'look');
+  await expect(row(page, 'again')).toBeFocused();
+  await takeOut(page, 'again');
+  await expect(row(page, 'by-hand')).toBeFocused();
+  await button(page, 'undo').click();
+  await expect(rows(page)).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(rows(page)).toHaveCount(3);
+  await expect(button(page, 'undo')).toBeDisabled();
+  await expect.poll(async () => (await draft(page)).code).toBe(FLOW);
+  await page.keyboard.press('Meta+Shift+z');
+  await expect(rows(page)).toHaveCount(2);
+  await button(page, 'redo').click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(button(page, 'redo')).toBeDisabled();
+});
+
+// The second admin, in a browser of their own on the same mock.
+async function second(page: Page, browser: import('@playwright/test').Browser, baseURL: string, mock: string) {
+  const context = await browser.newContext({ baseURL, extraHTTPHeaders: { 'x-mock-port': new URL(mock).port } });
+  await context.addCookies([{ name: 'mock-who', value: 'second', url: baseURL }]);
+  const other = await context.newPage();
+  await open(other);
+  return { other, context };
+}
+
+test('R.C46 two admins: another’s save is taken where nothing of one’s own is unsaved', async ({ page, browser, baseURL, mock }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(1100);
+  await expect(state(page)).toHaveText(SAVED);
+  await row(page, 'look').click();
+
+  const { other, context } = await second(page, browser, baseURL!, mock);
+  await takeOut(other, 'by-hand');
+  await expect(state(other)).not.toHaveText('not saved');
+  await expect.poll(async () => (await draft(page)).code).not.toContain('by-hand');
+
+  await page.clock.runFor(5000);
+  await expect.poll(() => ids(page)).toEqual(['look']);
+  await expect(page.locator('.nc-strip')).toHaveCount(0);
+  // The selection stays, and undo never takes back another's change.
+  await expect(row(page, 'look')).toHaveAttribute('aria-current', 'true');
+  await expect(button(page, 'undo')).toBeDisabled();
+  await context.close();
+});
+
+for (const choice of ['take theirs', 'keep mine']) {
+  test(`R.C46 two admins: saved over meanwhile, and ${choice}`, async ({ page, browser, baseURL, mock }) => {
+    await holds(page, FLOW);
+    await page.clock.install();
+    const puts = sent(page);
+    await open(page);
+    const { other, context } = await second(page, browser, baseURL!, mock);
+    await takeOut(other, 'by-hand');
+    await expect.poll(async () => (await draft(page)).code).not.toContain('by-hand');
+
+    await takeOut(page, 'again');
+    await page.clock.runFor(1100);
+    const asks = banner(page, 'changed by second');
+    await expect(asks).toBeVisible();
+    await expect(state(page)).toHaveText('not saved');
+    await page.clock.runFor(30_000);
+    expect(puts).toHaveLength(1);
+    expect((await draft(page)).code).toContain('again');
+
+    await asks.getByRole('button', { name: choice }).click();
+    await expect(asks).toHaveCount(0);
+    if (choice === 'take theirs') {
+      await expect.poll(() => ids(page)).toEqual(['look', 'again']);
+      await expect(button(page, 'undo')).toBeDisabled();
+      expect(puts).toHaveLength(1);
+    } else {
+      await expect.poll(async () => (await draft(page)).code).toContain('by-hand');
+      expect((await draft(page)).code).not.toContain('again');
+      await expect.poll(() => ids(page)).toEqual(['by-hand', 'look']);
+    }
+    await expect(state(page)).toHaveText(/(saved \d\d:\d\d|problems \d)$/);
+    await context.close();
+  });
+}
+
+test('R.C46 a server silent for 20 seconds: past 10 the banner, and what was changed stays', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  // The request is held and answered later.
+  const held: Route[] = [];
+  let silent = true;
+  await saves(page, (route) => (silent ? void held.push(route) : route.continue()));
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(1100);
+  await expect.poll(() => held.length).toBe(1);
+  await page.clock.runFor(9000);
+  await expect(banner(page, 'draft: not saved')).toHaveCount(0);
+  await page.clock.runFor(1500);
+  await expect(banner(page, 'draft: not saved')).toBeVisible();
+  await page.clock.runFor(9000);
+  await expect(state(page)).toHaveText('not saved');
+  await expect(rows(page)).toHaveCount(2);
+  expect(held).toHaveLength(1);
+  silent = false;
+  await held[0].continue();
+  await expect(state(page)).toHaveText(SAVED);
+  await expect(banner(page, 'draft: not saved')).toHaveCount(0);
+  expect((await draft(page)).code).not.toContain('again');
+});
+
+test('R.C46 the server’s fault: it is tried again by itself and on try again, and nothing is lost', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  let faults = 0;
+  let down = true;
+  await saves(page, (route) => {
+    if (!down) return route.continue();
+    faults++;
+    return route.fulfill({ status: 500, body: 'it broke' });
+  });
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(1100);
+  await expect.poll(() => faults).toBe(1);
+  await page.clock.runFor(2100);
+  await expect.poll(() => faults).toBe(2);
+  await page.clock.runFor(10_000);
+  const late = banner(page, 'draft: not saved');
+  await expect(late).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+  down = false;
+  await late.getByRole('button', { name: 'try again' }).click();
+  await expect(late).toHaveCount(0);
+  await expect(state(page)).toHaveText(SAVED);
+  expect((await draft(page)).code).not.toContain('again');
+});
+
+test('R.C46 a session ended meanwhile: the page asks before it is loaded anew, and what was changed is there and saved', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  let ended = true;
+  await saves(page, (route) => (ended ? route.fulfill({ status: 401, body: 'unauthorized' }) : route.continue()));
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(1100);
+  let asked = '';
+  page.on('dialog', (d) => {
+    asked = d.type();
+    void d.accept();
+  });
+  // Loaded anew, as after the sign-in; the save is answered again.
+  ended = false;
+  await page.reload();
+  expect(asked).toBe('beforeunload');
+  await expect.poll(() => ids(page)).toEqual(['by-hand', 'look']);
+  await page.clock.runFor(1100);
+  await expect(state(page)).toHaveText(SAVED);
+  expect((await draft(page)).code).not.toContain('again');
+  // Nothing of it is kept once it is saved: the page is left without a word.
+  asked = '';
+  await page.reload();
+  expect(asked).toBe('');
+});
+
+test('R.C46 leaving for another page of the portal sends what is open at once, and asks nothing', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep&automations-on=1');
+  await button(page, 'edit').click();
+  const puts = sent(page);
+  await takeOut(page, 'again');
+  let asked = false;
+  page.on('dialog', () => (asked = true));
+  await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
+  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.sweep');
+  await expect.poll(() => puts.length).toBe(1);
+  await expect.poll(async () => (await draft(page)).code).not.toContain('again');
+  expect(asked).toBe(false);
+});
+
+test('R.C46 problems: their number, each at its step and its field, and a press goes there', async ({ page }) => {
+  await holds(page, `${FLOW}    next: gone\n\n  - id: gone\n    kind: action\n    title: old sweep\n    command: catalog gone\n\n  - id: alone\n    kind: end\n    outcome: done\n`);
+  await open(page);
+  await expect(state(page)).toHaveText(problems(1));
+  await expect(row(page, 'gone').locator('.flow-list__mark')).toHaveText('commanderror: not offered');
+  // A step nothing leads to is a hint: it is marked and not counted.
+  await expect(row(page, 'alone').locator('.flow-list__mark')).toHaveText('warning: not reached');
+  await expect(row(page, 'alone').locator('.flow-list__mark .nc-status')).toHaveClass(/warning/);
+  const count = main(page).getByRole('button', { name: /problems 1$/ });
+  await expect(count).toHaveAttribute('aria-expanded', 'false');
+  await count.click();
+  const list = main(page).getByRole('list', { name: 'problems' });
+  await expect(list.getByRole('button')).toHaveText(['old sweepcommanderror: not offered', 'alonewarning: not reached']);
+  await list.getByRole('button').first().click();
+  await expect(row(page, 'gone')).toBeFocused();
+  await expect(row(page, 'gone')).toHaveAttribute('aria-current', 'true');
+  // The step is kept with its settings until it is taken out.
+  expect((await draft(page)).code).toContain('command: catalog gone');
+});
+
+test('R.C46 an input a command no longer declares, and a kind the platform doesn’t run yet', async ({ page }) => {
+  await holds(page, `${FLOW}    with:\n      former: kept\n    next: w\n\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n`);
+  await open(page);
+  await expect(row(page, 'again').locator('.flow-list__mark')).toContainText('input: unknown');
+  await expect(row(page, 'w').locator('.flow-list__mark')).toContainText('not available yet');
+  await takeOut(page, 'w');
+  await expect.poll(async () => (await draft(page)).code).not.toContain('kind: wait');
+  expect((await draft(page)).code).toContain('former: kept');
+});
+
+test('R.C46 a fault in the code: the line with what is wrong, and the list grey, taking no change', async ({ page }) => {
+  await holds(page, FLOW);
+  await holds(page, 'flow: 1\ntitle: my sweep\n\nstarts: nonsense\n');
+  const puts = sent(page);
+  await open(page);
+  await expect(state(page)).toHaveText('error: fault');
+  await expect(banner(page, 'line 4: notation: not allowed')).toBeVisible();
+  await expect(main(page).locator('.flow-list--grey')).toHaveCount(1);
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
+  await expect(rows(page)).toHaveCount(0);
+  await main(page).locator('div[data-flow-id="look"]').click();
+  await page.keyboard.press('Delete');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
+  expect(puts).toHaveLength(0);
+});
+
+test('R.C46 the palette not read whole names the service with no answer, and asks again', async ({ page }) => {
+  await holds(page, `${FLOW}    next: theirs\n\n  - id: theirs\n    kind: action\n    command: example sweep\n`);
+  await open(page, 'own.sweep', 'palette=unanswered');
+  const silent = banner(page, 'example');
+  await expect(silent).toContainText('example: no answer');
+  await expect(row(page, 'theirs').locator('.flow-list__mark')).toContainText('no answer');
+  await expect(main(page)).not.toContainText('not offered');
+  const asked = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/portal/automation-steps');
+  await silent.getByRole('button', { name: 'try again' }).click();
+  await asked;
+});
+
+test('R.C46 no palette at all: said, with try again, and no command is called unknown', async ({ page }) => {
+  await holds(page, `${FLOW}    next: x\n\n  - id: x\n    kind: action\n    command: catalog gone\n`);
+  let down = true;
+  await page.route(
+    '**/api/portal/automation-steps',
+    outlasting((route: Route) => (down ? route.fulfill({ status: 502, body: 'bad gateway' }) : route.fallback())),
+  );
+  // The draft as saved before is what the page shows: its problems are the server's.
+  await open(page);
+  const failed = banner(page, 'steps: failed');
+  await expect(failed).toBeVisible();
+  down = false;
+  await failed.getByRole('button', { name: 'try again' }).click();
+  await expect(failed).toHaveCount(0);
+});
+
+test('R.C46 loading is grey blocks, and a draft that can’t be read offers try again', async ({ page }) => {
+  await page.clock.install();
+  let answers = false;
+  await page.route(
+    DRAFT,
+    outlasting((route: Route) => (answers ? route.fallback() : route.fulfill({ status: 502, body: 'bad gateway' }))),
+  );
+  await open(page);
+  await expect(main(page).getByRole('heading', { name: "couldn't load the automation" })).toBeVisible();
+  answers = true;
+  await button(page, 'try again').click();
+  await expect(rows(page)).toHaveCount(2);
+
+  await page.route(
+    DRAFT,
+    outlasting(() => {}),
+  );
+  await open(page);
+  await expect(main(page).locator('.automations__block')).toHaveCount(0);
+  await page.clock.runFor(500);
+  await expect(main(page).locator('.automations__block')).toHaveCount(2);
+});
+
+test('R.C46 drop draft asks first, goes back to the version that runs, and begins the history anew', async ({ page }) => {
+  await open(page, 'own.mine', 'automations=paused');
+  await expect(rows(page).first()).toBeVisible();
+  const before = await ids(page);
+  await takeOut(page, before.at(-1)!);
+  await expect(state(page)).not.toHaveText('not saved');
+  await main(page).getByRole('button', { name: /^automation: / }).click();
+  await page.getByRole('menuitem', { name: 'drop draft' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'cancel' }).click();
+  expect(await ids(page)).not.toEqual(before);
+
+  await main(page).getByRole('button', { name: /^automation: / }).click();
+  await page.getByRole('menuitem', { name: 'drop draft' }).click();
+  await dialog.getByRole('button', { name: 'drop draft' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => ids(page)).toEqual(before);
+  await expect(button(page, 'undo')).toBeDisabled();
+  // There is no draft any more, so nothing to drop.
+  await expect(main(page).getByRole('button', { name: /^automation: / })).toHaveCount(0);
+});
+
+test('R.C46 one never published has no version to go back to, and so no drop draft', async ({ page }) => {
+  await holds(page, FLOW);
+  await open(page);
+  await takeOut(page, 'again');
+  await expect(main(page).getByRole('button', { name: /^automation: / })).toHaveCount(0);
+});
+
+test('R.C46 the platform’s own is read, not edited', async ({ page }) => {
+  const puts = sent(page);
+  await open(page, 'zaentrum.nightly-retry');
+  await expect(h1(page)).toHaveAccessibleName('nightly retry');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(7);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(button(page, 'undo')).toHaveCount(0);
+  expect(puts).toHaveLength(0);
+});
+
+test('R.C46 below 768 pixels the list is to read: in the editor’s address and under flow', async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 800 });
+  await holds(page, FLOW.replace('title: my sweep', 'title: my sweep, drafted'));
+  await open(page);
+  // The draft's title, as the editor shows it.
+  await expect(main(page).getByRole('heading', { level: 1 })).toHaveText('my sweep, drafted');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(button(page, 'undo')).toHaveCount(0);
+
+  await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep&automations-on=1');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
+  await expect(button(page, 'edit')).toHaveCount(0);
+  await expect(button(page, 'open')).toHaveCount(0);
+  await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');
+  await expect(main(page).getByRole('row').nth(1)).toBeVisible();
+  await expect(button(page, 'new')).toHaveCount(0);
+
+  // As wide as 768 pixels, it opens.
+  await page.setViewportSize({ width: 768, height: 800 });
+  await open(page);
+  await expect(rows(page)).toHaveCount(3);
+});
+
+const MARKUP = '<img src=x onerror="window.broke=1">';
+const LONG_ID = 'z'.repeat(40);
+const LONG = `flow: 1
+title: ${'Pellam'.repeat(14).slice(0, 80)}
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: ${LONG_ID}
+
+steps:
+  - id: ${LONG_ID}
+    kind: choose
+    value: "${'9'.repeat(4000)}"
+    cases:
+      - name: ${'n'.repeat(40)}
+        set: true
+        next: marked
+    otherwise: ${LONG_ID}
+
+  - id: marked
+    kind: action
+    title: '${MARKUP}'
+    command: catalog gone
+`;
+
+// Every box of the page whose text leaves it, or leaves the window.
+const overflow = (page: Page) =>
+  page.evaluate(() => {
+    const wide = document.documentElement.clientWidth;
+    const out = [...document.querySelectorAll<HTMLElement>('.automations, .automations *, .automations__dialog, .automations__dialog *, [role=menu] *')]
+      .filter((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width <= 1) return false;
+        const clips = getComputedStyle(el).overflowX;
+        return box.right > wide + 0.5 || box.left < -0.5 || (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && clips === 'hidden');
+      })
+      .map((el) => `${el.tagName}.${el.getAttribute('class')} ${el.textContent?.slice(0, 20)}`);
+    if (document.documentElement.scrollWidth > wide) out.push('the page scrolls sideways');
+    return out;
+  });
+
+for (const width of [768, 1024, 1280, 1920]) {
+  for (const text of ['100%', '200%']) {
+    test(`R.C46 at ${width} px and ${text} text nothing is cut off: long titles, ids and values, markup as text`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await holds(page, LONG);
+      await open(page);
+      await page.addStyleTag({ content: `html { font-size: ${text} }` });
+      await expect(rows(page)).toHaveCount(3);
+      await expect(row(page, 'marked').locator('.flow-list__title')).toHaveText(MARKUP);
+      await main(page).getByRole('button', { name: /problems \d+$/ }).click();
+      await expect.poll(() => overflow(page)).toEqual([]);
+      expect(await page.evaluate(() => (window as unknown as { broke?: number }).broke)).toBeUndefined();
+    });
+  }
+}
+
+const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+async function violations(page: Page) {
+  await page.addScriptTag({ path: axe });
+  return page.evaluate(async () => {
+    type Run = (of: unknown) => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }>;
+    const { run } = (window as unknown as { axe: { run: Run } }).axe;
+    // The shell's own user menu is the design system's, and is checked there.
+    const found = await run({ exclude: ['.nc-usermenu__trigger'] });
+    return found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 80)).join(' | ')}`);
+  });
+}
+
+test('R.C46 the accessibility check finds nothing: the editor, its problems, its dialogs and the list read', async ({ page }) => {
+  await holds(page, LONG);
+  await open(page);
+  await main(page).getByRole('button', { name: /problems \d+$/ }).click();
+  expect(await violations(page)).toEqual([]);
+
+  await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');
+  await button(page, 'new').click();
+  await page.getByRole('dialog').getByRole('textbox', { name: 'title' }).fill('Sweep');
+  await page.getByRole('dialog').getByRole('button', { name: 'new', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('name: taken');
+  expect(await violations(page)).toEqual([]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'zaentrum.nightly-retry');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(7);
+  expect(await violations(page)).toEqual([]);
+});

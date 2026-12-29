@@ -16,12 +16,52 @@
 // server answers today. The actions change what this mock holds. The answers
 // hold no paused copy and no first approval in a list: those two are answers
 // of their own, with their state set here.
+//
+// The editor's routes: a draft is held with its revision, and saved over only
+// with the newest one, as the server does it; the cookie mock-who names who
+// saved. The problems of a saved draft are listed by the front end's own
+// check, which its tests hold to the server's answers. ?palette=unanswered|
+// leftout picks what the palette says.
 import { readFileSync } from 'node:fs';
+import { parse } from '../src/lib/flow/read.ts';
+import { write } from '../src/lib/flow/write.ts';
+import { problemsOf } from '../src/lib/palette.ts';
 
 const DIR = new URL('../server/internal/api/testdata/automations/', import.meta.url);
 const answer = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, DIR), 'utf8'));
 
 const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9]*)`))?.[1] ?? '';
+
+// The palette's answers, in the harness until they are on main.
+const STEPS = new URL('./automation-steps/', import.meta.url);
+const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
+const paletteOf = (req) => JSON.parse(readFileSync(new URL(`${PALETTES[cookie(req, 'mock-palette')] ?? 'steps'}.json`, STEPS), 'utf8')).body;
+
+// The draft as the server answers it.
+function draftDoc(req, name, held) {
+  const { code, revision, savedBy, savedAt } = held;
+  const read = code === null ? null : parse(code);
+  const palette = paletteOf(req);
+  return {
+    name,
+    revision,
+    ...(code === null ? null : { savedBy, savedAt }),
+    code,
+    definition: read && !read.fault ? read.definition : null,
+    fault: read?.fault ?? null,
+    problems: read && !read.fault ? problemsOf(read.definition, read.lines, palette) : [],
+    noAnswer: code === null ? [] : palette.noAnswer,
+    same: false,
+  };
+}
+
+// The draft of an automation as this mock first finds it.
+function firstDraft(doc) {
+  const file = answer('draft').body;
+  if (doc.name === file.name) return { code: file.code, revision: file.revision, savedBy: file.savedBy, savedAt: file.savedAt };
+  if (doc.draft && doc.definition) return { code: write(doc.definition), revision: 3, savedBy: 'first', savedAt: '2026-03-01T09:08:00Z' };
+  return { code: null, revision: 1 };
+}
 
 const ROW = ['name', 'title', 'from', 'fromTitle', 'version', 'newer', 'draft', 'state', 'fills', 'pausedBy', 'approvedBy', 'approvedOn', 'lastRun', 'nextRun', 'fault'];
 const rowOf = (doc) => Object.fromEntries(ROW.filter((k) => k in doc).map((k) => [k, doc[k]]));
@@ -66,7 +106,7 @@ function standing(mode) {
     docs.set(doc.name, doc);
     list.automations.unshift(rowOf(doc));
   }
-  return { list, docs };
+  return { list, docs, drafts: new Map() };
 }
 
 const QUESTIONS = { 'zaentrum.set 2': 'changes-newer', 'zaentrum.set 1': 'changes-loaded', 'own.mine 1': 'changes-command' };
@@ -76,8 +116,9 @@ const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.s
 export function automationsMock() {
   const states = new Map();
   return async function serveAutomations(req, res, pathname, searchParams, readBody) {
-    const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?$/.exec(pathname);
-    if (!at) return false;
+    const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?(?:\/(\d+))?$/.exec(pathname);
+    const palette = pathname === '/api/portal/automation-steps';
+    if (!at && !palette) return false;
     const mode = cookie(req, 'mock-automations');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -99,11 +140,26 @@ export function automationsMock() {
       return true;
     }
     if (mode === 'slow') return true;
+    if (palette) return send(200, paletteOf(req));
 
     if (!states.has(mode)) states.set(mode, standing(mode));
-    const { list, docs } = states.get(mode);
+    const { list, docs, drafts } = states.get(mode);
     const name = at[1] && decodeURIComponent(at[1]);
     const action = at[2];
+    const saved = () => ({ savedBy: cookie(req, 'mock-who') || 'harness', savedAt: new Date().toISOString() });
+    if (!name && req.method === 'POST') {
+      const { title, key } = await readBody(req);
+      if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(key)) return file('made-name-refused');
+      if (docs.has(`own.${key}`)) return file('made-name-taken');
+      if (!title?.trim() || [...title].length > 40) return send(400, { error: 'title' });
+      const code = write({ flow: 1, title, starts: [], steps: [] });
+      const { body } = answer('automation-draft');
+      const made = { ...body, name: `own.${key}`, title, version: null, definition: parse(code).definition, versions: [], versionsTotal: 0 };
+      docs.set(made.name, made);
+      list.automations.push(rowOf(made));
+      drafts.set(made.name, { code, revision: 1, ...saved() });
+      return send(201, draftDoc(req, made.name, drafts.get(made.name)));
+    }
     if (!name) {
       return send(200, {
         ...list,
@@ -117,6 +173,23 @@ export function automationsMock() {
       docs.set(next.name, next);
       return send(status, next);
     };
+    if (action === 'draft') {
+      if (doc.from !== 'own') return file('draft-not-own');
+      if (!drafts.has(name)) drafts.set(name, firstDraft(doc));
+      const held = drafts.get(name);
+      if (req.method === 'GET') return send(200, draftDoc(req, name, held));
+      const body = req.method === 'PUT' ? await readBody(req) : { revision: Number(searchParams.get('revision')) };
+      if (body.revision !== held.revision) return send(409, { error: 'changed-meanwhile', values: { by: held.savedBy ?? '', at: held.savedAt ?? '' } });
+      const next = { code: req.method === 'PUT' ? body.code : null, revision: held.revision + 1, ...saved() };
+      drafts.set(name, next);
+      const answered = draftDoc(req, name, next);
+      docs.set(name, { ...doc, draft: next.code !== null, ...(doc.version === null && answered.definition ? { definition: answered.definition } : null) });
+      return send(200, answered);
+    }
+    if (req.method === 'GET' && action === 'versions') {
+      const { body } = answer('version');
+      return send(200, { ...body, number: Number(at[3]), code: write(doc.definition), definition: doc.definition });
+    }
     if (req.method === 'GET' && !action) return send(200, doc);
     if (req.method === 'GET' && action === 'changes') {
       const question = QUESTIONS[`${name} ${searchParams.get('version')}`];

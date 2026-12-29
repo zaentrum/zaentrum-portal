@@ -162,10 +162,12 @@ test('R.C38 an automation’s page: what it is, may do, its steps and its versio
   await expect(card(page, 'flow')).toContainText('steps');
   await expect(card(page, 'versions').locator('dt')).toHaveText(['2', '1']);
   await expect(card(page, 'sent to a model')).toContainText('none');
-  // Nothing of what comes later is shown, not as off either.
-  for (const later of ['run now', 'runs', 'edit', 'compare', 'new', 'import', 'export', 'open', 'publish']) {
+  // Nothing of what comes later is shown, not as off either. The platform's
+  // own is opened to read, never edited.
+  for (const later of ['run now', 'runs', 'edit', 'compare', 'new', 'import', 'export', 'publish']) {
     await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
   }
+  await expect(card(page, 'flow').getByRole('button', { name: 'open', exact: true })).toHaveCount(1);
   await expect(main(page).getByRole('tab')).toHaveCount(0);
   await expect(main(page).getByRole('switch')).toHaveCount(0);
 });

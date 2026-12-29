@@ -247,6 +247,17 @@ tile:
     http://localhost:8792/?view=shell&at=/automations                  # off
     http://localhost:8792/?view=shell&at=/automations&automations-on=1&automations=paused
 
+The editor is at `at=/automations/<full name>/edit` for one of the
+installation's own. The mock holds each draft with its revision, as the server
+does, and lists a saved draft's problems with the front end's own check. The
+cookie `mock-who=` names who saves, so two browsers play two admins.
+`palette=unanswered` leaves a service out as one that did not answer, and
+`palette=leftout` names commands the palette leaves out. The palette's three
+answers stand in `automation-steps/`, copied from portal-api's tests, until
+they are on main:
+
+    http://localhost:8792/?view=shell&at=/automations/own.sweep/edit&automations-on=1
+
 The shell view keeps its routes in memory: `window.harnessGo(-1)` and
 `harnessGo(1)` in the browser's console go back and forward.
 
