@@ -414,6 +414,26 @@ test('R.C46 the focus: after a line is taken out, after a value is picked, and E
   await expect(text(page, 'a')).toBeFocused();
 });
 
+test('R.C46 a value picked that the field holds already: the focus goes there at once, and what is typed next stays where it is typed', async ({ page }) => {
+  await holds(page, step(`  - id: look
+    kind: tell
+    show:
+      a: "{start.term}"
+`).replace('kind: hand\n', 'kind: hand\n    takes:\n      - name: term\n        label: term\n        type: text\n'));
+  await open(page);
+  await row(page, 'look').click();
+  await button(page, 'a: value').click();
+  await form(page).locator('.flow-field__values').getByRole('button', { name: 'term' }).click();
+  await expect(text(page, 'a')).toBeFocused();
+  await text(page, 'title').click();
+  await page.keyboard.type('xyz');
+  await expect(text(page, 'title')).toBeFocused();
+  await expect(text(page, 'title')).toHaveValue('xyz');
+  await expect(text(page, 'a')).toHaveValue('{start.term}');
+  await saved(page).toContain('title: xyz');
+  await saved(page).toContain('a: "{start.term}"');
+});
+
 test('R.C46 asked for after a step: no starts, Enter in an empty search adds nothing, and another step forgets it', async ({ page }) => {
   await holds(page, step(`  - id: look
     kind: action

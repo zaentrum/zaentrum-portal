@@ -1,7 +1,7 @@
 // Where the focus goes once what had it is gone, or a value was picked: to the
 // first field of the line that stands there now, else to the button that adds
 // one, else to the line before (R.C46).
-import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 const FIELD = 'input, textarea, select';
 const ANY = `${FIELD}, button:not([data-add]), [tabindex="0"]`;
@@ -19,24 +19,22 @@ export function useLines(): { key: string; land: (at?: number) => void } {
 
 export function FormBody({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const goal = useRef<{ list: string; at: number } | null>(null);
-  // Once the page is drawn anew with the change in it.
-  useEffect(() => {
-    if (!goal.current || !box.current) return;
-    const { list, at } = goal.current;
-    goal.current = null;
+  // State, set with the change it follows: it is applied once, when the page is
+  // drawn anew with both, also where the change says what stood there already.
+  // Nothing the person does comes between, and nothing of it waits for later.
+  const [goal, setGoal] = useState<{ list: string; at: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!goal || !box.current) return;
+    const { list, at } = goal;
+    setGoal(null);
     const form = box.current;
     const of = form.querySelector(`[data-lines="${CSS.escape(list)}"]`) ?? form;
     const lines = of.querySelectorAll<HTMLElement>(':scope > [data-line]');
     const first = (line: Element | undefined) => line?.querySelector<HTMLElement>(FIELD) ?? line?.querySelector<HTMLElement>(ANY);
     (first(lines[at]) ?? of.querySelector<HTMLElement>(':scope > [data-add]') ?? first(lines[at - 1]) ?? first(of) ?? first(form))?.focus();
-  });
+  }, [goal]);
   return (
-    <Landing.Provider
-      value={(list, at) => {
-        goal.current = { list, at };
-      }}
-    >
+    <Landing.Provider value={(list, at) => setGoal({ list, at })}>
       <div className="flow-form" ref={box}>
         {children}
       </div>
