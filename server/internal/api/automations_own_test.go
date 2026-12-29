@@ -249,10 +249,13 @@ func TestAPassIsRefusedAtEveryOtherRoute(t *testing.T) {
 	seen, routes := 0, 0
 	try := func(method, target string) {
 		t.Helper()
-		claims := passFor("portal automations pause", method, target, "")
-		rec := sent(e.h, method, target, "", "Authorization", e.signed(claims), keyHeader, "6f0c2a/s0:1/1")
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"refused"`) {
-			t.Errorf("%s %s: %d %s", method, target, rec.Code, rec.Body)
+		// With the pass of each of the three.
+		for _, command := range []string{"portal storage", "portal automations pause", "portal automations resume"} {
+			claims := passFor(command, method, target, "")
+			rec := sent(e.h, method, target, "", "Authorization", e.signed(claims), keyHeader, "6f0c2a/s0:1/1")
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"refused"`) {
+				t.Errorf("%s %s as %s: %d %s", method, target, command, rec.Code, rec.Body)
+			}
 		}
 		routes++
 	}

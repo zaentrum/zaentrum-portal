@@ -674,19 +674,28 @@ func TestAnAddonIsCalledAtItsOwnAddress(t *testing.T) {
 	}
 }
 
-// A plan that changes something closes its command, which is never called.
-func TestACommandWhosePlanChangesIsNeverCalled(t *testing.T) {
+// A plan or a wait that changes something closes its command, which is never
+// called.
+func TestACommandWhosePlanOrWaitChangesIsNeverCalled(t *testing.T) {
 	e := newCallEnv(t)
 	planned := gql("planned", "mutation", "Planned { done: planned }", jsonMap{}, openChange(), jsonMap{
 		"confirm": jsonMap{"plan": jsonMap{"method": "DELETE", "path": "/all"}}})
-	e.catalog.serve(callCatalog(planned))
+	waited := gql("waited", "mutation", "Waited { done: waited }", jsonMap{}, openChange(), jsonMap{
+		"wait": jsonMap{"read": jsonMap{"method": "DELETE", "path": "/all"}, "until": jsonMap{"path": "left", "is": []any{0}}}})
+	e.catalog.serve(callCatalog(planned, waited))
 	run := e.approved("catalog hold")
-	if end := e.call(run, "catalog planned", nil); end != (callBlocked{"refused"}) {
-		t.Errorf("%#v", end)
-	}
 	yes := func(context.Context, automationRun, automationWorld, string) callEnd { return nil }
-	if _, end := e.api.prepareCall(context.Background(), run, "catalog planned", nil, yes); end != (callBlocked{"refused"}) {
-		t.Errorf("with a check that says yes: %#v", end)
+	world := e.api.callWorld(context.Background())
+	for _, command := range []string{"catalog planned", "catalog waited"} {
+		if why := world.commands[command].Closed; why != closedNotARead {
+			t.Errorf("%s is closed as %q", command, why)
+		}
+		if end := e.call(run, command, nil); end != (callBlocked{"refused"}) {
+			t.Errorf("%s: %#v", command, end)
+		}
+		if _, end := e.api.prepareCall(context.Background(), run, command, nil, yes); end != (callBlocked{"refused"}) {
+			t.Errorf("%s with a check that says yes: %#v", command, end)
+		}
 	}
 	if n := len(e.calls()); n != 0 {
 		t.Errorf("%d calls", n)

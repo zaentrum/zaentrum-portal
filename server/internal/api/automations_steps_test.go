@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth/authtest"
 )
@@ -147,7 +148,12 @@ func TestRC47ThePaletteWaitsForNoService(t *testing.T) {
 	defer release()
 	invalidateDiscovery()
 	e.asleep = true
+	// A reading of the held service takes seconds before it is given up.
+	started := time.Now()
 	out := e.must(200, "GET", "/automation-steps", nil)
+	if took := time.Since(started); took > platformReadTimeout/2 {
+		t.Errorf("the palette waited %s", took)
+	}
 	if names := out["services"].([]any); len(names) == 0 {
 		t.Errorf("no step of what was read last: %v", out)
 	}
