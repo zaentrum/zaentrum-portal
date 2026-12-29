@@ -209,7 +209,11 @@ func (a *API) RunAlerts(ctx context.Context) {
 		return
 	}
 	a.alertsBegan = a.clock()
-	log.Printf("alerts: the platform's status is read every 60s; an alert is kept 90 days after it ends")
+	looked := "the platform's status is read"
+	if a.op == nil {
+		looked = "the run log is read"
+	}
+	log.Printf("alerts: %s every 60s; an alert is kept 90 days after it ends", looked)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

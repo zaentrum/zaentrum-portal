@@ -7,6 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
@@ -79,7 +82,25 @@ func TestARestoreIsDealtWithOnce(t *testing.T) {
 		t.Errorf("a place is given in a restored database: %v %v", run, err)
 	}
 
-	// Many at once deal with it once.
+	// Many at once deal with it once. The automations are held until two of
+	// them wait for a lock, so that they are at it together.
+	outside := func() *pgx.Conn {
+		t.Helper()
+		conn, err := pgx.ConnectConfig(ctx, b.st.Pool().Config().ConnConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		return conn
+	}
+	holding, watching := outside(), outside()
+	hold, err := holding.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM automations FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
 	var met atomic.Int32
 	var all sync.WaitGroup
 	for range 8 {
@@ -92,6 +113,18 @@ func TestARestoreIsDealtWithOnce(t *testing.T) {
 				met.Add(1)
 			}
 		}()
+	}
+	for began, waiting := time.Now(), 0; waiting < 2; time.Sleep(5 * time.Millisecond) {
+		if err := watching.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("they never waited")
+		}
+	}
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	all.Wait()
 	if met.Load() != 1 {
