@@ -269,6 +269,20 @@ test('R.C46 another’s draft taken forgets what the form kept of the cases and 
   await expect(text(page, 'after')).toHaveValue('');
 });
 
+test('R.C46 a line of a list the flow can’t take is said at that line, and what was typed stays', async ({ page }) => {
+  await holds(page, CASES);
+  await open(page);
+  await row(page, 'look').click();
+  // More than a flow may hold.
+  const long = 'x'.repeat(300_000);
+  await text(page, 'is 2').fill(long);
+  await expect(form(page).locator('span[data-line]').nth(1)).toContainText('flow: too large');
+  await expect(form(page).locator('span[data-line]').nth(0)).not.toContainText('flow: too large');
+  expect((await text(page, 'is 2').inputValue()).length).toBe(long.length);
+  await page.waitForTimeout(1300);
+  expect(await code(page)).toContain('is: [p, q]');
+});
+
 test('R.C46 each “remove” of what a form has no control for is named by its line first', async ({ page }) => {
   await holds(page, `flow: 1
 title: my sweep
@@ -614,13 +628,16 @@ test('R.C46 the inputs of a command whose service didn’t answer are read, and 
   await holds(page, step(`  - id: look
     kind: action
     command: example items
+    until-done: true
     with:
       kind: one
       first: 5
 `));
   await open(page, '&palette=unanswered');
   await row(page, 'look').click();
-  await expect(left(page)).toHaveCount(2);
+  // Whether the command waits isn't known either: until done stays too.
+  await expect(left(page)).toHaveCount(3);
+  await expect(left(page).filter({ hasText: 'until done' })).toContainText('true');
   await expect(left(page).filter({ hasText: 'kind' })).toContainText('one');
   await expect(left(page).getByRole('button')).toHaveCount(0);
   await expect(form(page)).not.toContainText('input: unknown');
