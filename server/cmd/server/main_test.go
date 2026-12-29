@@ -94,7 +94,7 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = runner.Begin(tx, runner.Asked{Automation: "own.a", Approval: id, Version: 1, Code: waits, Declared: "{}", Def: d, Start: "by-hand", By: "first"})
+		_, _, err = runner.Begin(tx,runner.Asked{Automation: "own.a", Approval: id, Version: 1, Code: waits, Declared: "{}", Def: d, Start: "by-hand", By: "first"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
