@@ -39,6 +39,9 @@ test('the search finds a command, its summary and its service', () => {
   // A service by its title, where no command's name says it.
   const renamed = { ...palette, services: [{ ...palette.services[0], title: 'Shelves' }] };
   assert.equal(groupsOf(renamed, 'shelves').flatMap((g) => g.items).length, palette.services[0].commands.length);
+  // A service titled otherwise than it is named: the command's name still finds it.
+  const titled = { ...palette, services: palette.services.map((s) => ({ ...s, title: s.service === 'catalog' ? 'Library' : s.title })) };
+  assert.deepEqual(groupsOf(titled, 'catalog unhold').flatMap((g) => g.items.map((l) => l.key)), ['command:catalog unhold']);
 });
 
 test('a start stands by itself, and a step goes after what is named', () => {
