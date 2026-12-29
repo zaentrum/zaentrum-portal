@@ -224,11 +224,11 @@ func TestHowACallEndsForTheRunner(t *testing.T) {
 	}
 	for code, want := range map[string]runner.Came{"value-missing": runner.Never, "not-declared": runner.Never, "answer-too-large": runner.TooLarge,
 		"selection-changed": runner.Refused, "not-now": runner.Refused} {
-		end := callRefused{Code: code}
-		if got := outcomeOf(automationRun{}, end, true); got.Kind != want {
+		end := callRefused{Code: code, Said: "its sentence"}
+		if got := outcomeOf(automationRun{}, end, true); got.Kind != want || got.Details != end.Said && want != runner.TooLarge {
 			t.Errorf("%s before it is sent: %+v", code, got)
 		}
-		if got := outcomeOf(automationRun{}, end, false); got.Kind != runner.Refused || got.Code != code {
+		if got := outcomeOf(automationRun{}, end, false); got.Kind != runner.Refused || got.Code != code || got.Details != end.Said {
 			t.Errorf("%s of the service: %+v", code, got)
 		}
 	}
@@ -328,30 +328,49 @@ func TestTheWaitOfACommand(t *testing.T) {
 	}
 }
 
-// Switched off, portal-api ends what goes on with one statement, and nothing of
-// the runner is there after it.
+// Switched off, portal-api ends what goes on with one statement, and again what
+// another began after it, also where the database didn't take it once.
 func TestTheRunnerIsOff(t *testing.T) {
 	e := newCallEnv(t)
 	e.approved("catalog hold")
 	id := e.beginRun("own.mine")
 	e.api.cfg.AutomationsEnabled = false
 	used := e.st.Pool().Stat().AcquireCount()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		e.api.RunRuns(context.Background())
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("it goes on")
-	}
+	stop := e.running()
+	time.Sleep(100 * time.Millisecond)
+	stop()
 	if n := e.st.Pool().Stat().AcquireCount() - used; n != 1 {
 		t.Errorf("the database was used %d times", n)
 	}
 	if got := e.ended(id); got != "stopped switched-off" {
 		t.Error(got)
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	table := func(from, to string) {
+		t.Helper()
+		if _, err := e.st.Pool().Exec(ctx, `ALTER TABLE `+from+` RENAME TO `+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id = e.beginRun("own.mine")
+	table("automation_runs", "gone")
+	go func() {
+		defer close(done)
+		// The first time fails; only what failed is made again this soon.
+		e.api.endRuns(ctx, 50*time.Millisecond, 5*time.Millisecond)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	table("gone", "automation_runs")
+	for range 2 {
+		if got := e.ended(id); got != "stopped switched-off" {
+			t.Error(got)
+		}
+		id = e.beginRun("own.mine")
+	}
+	cancel()
+	<-done
 	if n := len(e.calls()); n != 0 {
 		t.Errorf("%d calls", n)
 	}

@@ -17,21 +17,41 @@ import (
 // here, to prepareCall and sendCall (automationcall.go).
 
 // RunRuns runs the runner until ctx ends. Switched off, it ends every run that
-// goes on, in one statement, and does nothing else.
+// goes on, now and once a minute, and does nothing else: another portal-api that
+// has not stopped yet may begin one still.
 func (a *API) RunRuns(ctx context.Context) {
-	if a.autos == nil {
-		return
+	switch {
+	case a.autos == nil:
+	case a.cfg.AutomationsEnabled:
+		a.newRunner().Run(ctx)
+	default:
+		a.endRuns(ctx, time.Minute, 5*time.Second)
 	}
-	if !a.cfg.AutomationsEnabled {
-		n, err := runner.EndAll(ctx, a.autos, "switched-off")
-		if err != nil {
-			log.Printf("automations: switched off, and the runs that go on could not be ended: %v", err)
-		} else if n > 0 {
+}
+
+// endRuns ends the runs that go on, each time in one statement: every so often,
+// and again sooner where it failed.
+func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
+	for {
+		wait := every
+		use, cancel := context.WithTimeout(ctx, 30*time.Second)
+		n, err := runner.EndAll(use, a.autos, "switched-off")
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Printf("automations: switched off, and the runs that go on could not be ended, again in %s: %v", again, err)
+			wait = again
+		case n > 0:
 			log.Printf("automations: %d runs ended: switched-off", n)
 		}
-		return
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
-	a.newRunner().Run(ctx)
 }
 
 func (a *API) newRunner() *runner.Loop {
@@ -100,10 +120,10 @@ func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
 			case "answer-too-large":
 				return runner.Outcome{Kind: runner.TooLarge}
 			case codeNotDeclared, codeValueMissing:
-				return runner.Outcome{Kind: runner.Never, Reason: end.Code}
+				return runner.Outcome{Kind: runner.Never, Reason: end.Code, Details: end.Said}
 			}
 		}
-		return runner.Outcome{Kind: runner.Refused, Code: end.Code}
+		return runner.Outcome{Kind: runner.Refused, Code: end.Code, Details: end.Said}
 	case callBlocked:
 		switch end.Why {
 		case "command-changed", codeRefused:
@@ -172,7 +192,7 @@ func (s runnerServices) waitOf(ctx context.Context, run automationRun, command s
 		return world, c, wait, end
 	}
 	if !given(c.Command.Wait) || json.Unmarshal(c.Command.Wait, &wait) != nil || wait.Read == nil {
-		return world, c, wait, callRefused{codeNotDeclared}
+		return world, c, wait, callRefused{Code: codeNotDeclared}
 	}
 	return world, c, wait, nil
 }
@@ -208,7 +228,7 @@ func (s runnerServices) Look(ctx context.Context, c runner.Calling, with, answer
 	}
 	values, code := callValues(command.Command, inputsOf(with))
 	if code != "" {
-		return outcomeOf(run, callRefused{code}, true), false
+		return outcomeOf(run, callRefused{Code: code}, true), false
 	}
 	prefix, ok := s.a.servicePrefix(command)
 	if !ok {

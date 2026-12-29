@@ -140,6 +140,11 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 		return Outcome{Kind: NoAnswer}
 	}
 	key := keyOf(c)
+	var kept bool
+	if err := s.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_run_log
+		WHERE run = $1 AND kind = 'call' AND entry::json->>'key' = $2)`, c.Run, key).Scan(&kept); err != nil || !kept {
+		s.t.Errorf("%s is sent and is not in the log: %v", key, err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sends++
@@ -255,6 +260,8 @@ func (b *lab) ends(id string) string {
 		case run.WaitsFor == forAction:
 			b.later(5 * time.Second)
 		}
+		// Whoever held it may be gone, and told its hold last just before.
+		b.later(100 * time.Millisecond)
 	}
 }
 
@@ -340,7 +347,8 @@ func (s *services) everything() {
 	s.say = func(c Calling) Outcome {
 		switch {
 		case c.Step == "a:1" && c.Call == 1:
-			return Outcome{Kind: Refused, Code: "not-now"}
+			// The one refusal a try after a lost answer goes on from.
+			return Outcome{Kind: Refused, Code: selectionChanged}
 		case c.Step == "a:2":
 			return Outcome{Kind: Answered, Answer: `{"n":2}`}
 		}
@@ -436,6 +444,8 @@ func TestEndedAnywhere(t *testing.T) {
 			<-release
 			return nil
 		})
+		free := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(free) // before the loop is stopped
 		id = begin(t, b.st, a)
 		stopped := make(chan string, 1)
 		go func() {
@@ -476,7 +486,7 @@ func TestEndedAnywhere(t *testing.T) {
 			var before, after int
 			scan(t, b.st, &before, `SELECT last_entry FROM automation_runs WHERE id = $1`, id)
 			dead.Store(false)
-			close(release)
+			free()
 			one.stop()
 			if scan(t, b.st, &after, `SELECT count(*) FROM automation_run_log WHERE run = $1`, id); after != before {
 				t.Errorf("%s at %s %d: %d entries, then %d", mode, point, nth, before, after)
@@ -489,9 +499,7 @@ func TestEndedAnywhere(t *testing.T) {
 			t.Errorf("%s at %s %d: done %v, want %v", mode, point, nth, is, calls)
 		}
 		held(t, b.st, id)
-		if mode == "killed" {
-			close(release)
-		}
+		free()
 		one.stop()
 		if two.stop != nil {
 			two.stop()
@@ -510,6 +518,84 @@ func TestEndedAnywhere(t *testing.T) {
 				return
 			}
 		}
+	}
+}
+
+// What is refused after a call that may have been done is not called again: the
+// answer was there and got lost, by the network or with the portal-api.
+func TestRefusedAfterALostAnswer(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	b.svc.say = func(Calling) Outcome { return Outcome{Kind: Answered, Answer: "{}"} }
+	b.svc.lost = func(c Calling, sends int) bool {
+		if sends == 1 {
+			// Such a refusal is said before the key is looked at.
+			b.svc.kept[keyOf(c)] = Outcome{Kind: Refused, Code: "busy", Details: "too many"}
+			return true
+		}
+		return false
+	}
+	id := begin(t, b.st, approved(t, b.st, "own.a", flowText(oneAction+"    retry:\n      times: 5\n")))
+	if got := b.ends(id); got != "failed no-answer" || b.svc.sends != 2 || len(b.svc.took()) != 1 {
+		t.Errorf("%s, %d sent, done %v:\n%s", got, b.svc.sends, b.svc.took(), b.log(id))
+	}
+}
+
+// A hold is told again while its run waits: nobody else takes it up.
+func TestHoldsAreTold(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	id := begin(t, b.st, approved(t, b.st, "own.a", flowText("  - id: a\n    kind: wait\n    for: 1h\n")))
+	b.is("it waits", `SELECT waits_for = 'clock' FROM automation_runs WHERE id = $1`, id)
+	for range 5 {
+		b.later(50 * time.Second)
+		b.is("it is told", `SELECT held_at > clock_timestamp() - interval '40 seconds' FROM automation_runs WHERE id = $1`, id)
+	}
+	var hold int
+	if scan(t, b.st, &hold, `SELECT hold FROM automation_runs WHERE id = $1`, id); hold != 1 {
+		t.Errorf("it has the hold %d", hold)
+	}
+}
+
+// A place whose answer was lost: whoever asked lets its runs go, so that the one
+// that has it is taken up at once.
+func TestAPlaceIsLost(t *testing.T) {
+	b := newLab(t)
+	lost := false
+	b.start(b.st, func(point string) error {
+		if point != "placed" || lost {
+			return nil
+		}
+		var places int
+		if err := b.st.Pool().QueryRow(context.Background(), `SELECT count(*) FROM automation_run_log WHERE kind = 'place'`).Scan(&places); err != nil || places < 2 {
+			return err
+		}
+		lost = true
+		return errors.New("the connection broke")
+	})
+	id := begin(t, b.st, approved(t, b.st, "own.a", flowText("  - id: a\n    kind: wait\n    for: 30s\n    next: b\n  - id: b\n    kind: action\n    command: catalog do\n")))
+	b.is("it waits", `SELECT waits_for = 'clock' FROM automation_runs WHERE id = $1`, id)
+	b.later(30 * time.Second)
+	b.is("done, though the clock stands", `SELECT state = 'done' FROM automation_runs WHERE id = $1`, id)
+	var hold int
+	if scan(t, b.st, &hold, `SELECT hold FROM automation_runs WHERE id = $1`, id); hold != 2 {
+		t.Errorf("it has the hold %d", hold)
+	}
+}
+
+// A database that is away is no fault of the runner's, however often.
+func TestAwayIsNoFault(t *testing.T) {
+	b := newLab(t)
+	var n atomic.Int64
+	b.start(b.st, func(point string) error {
+		if point == "prepared" && n.Add(1) <= 5 {
+			return errors.New("the connection broke")
+		}
+		return nil
+	})
+	id := begin(t, b.st, approved(t, b.st, "own.a", flowText(oneAction)))
+	if got := b.ends(id); got != "done" || n.Load() != 6 {
+		t.Errorf("%s after %d", got, n.Load())
 	}
 }
 
