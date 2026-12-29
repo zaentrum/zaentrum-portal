@@ -24,8 +24,14 @@ import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { namer } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
+import { stateWord } from '../../lib/automationRuns';
+import { redExit, type Sight as RunSight } from '../../lib/runDrawing';
 import { KindIcon, kindWord } from '../FlowList';
+import { RunStatus } from '../runParts';
 import Reach, { type Sight } from './reach';
+
+const CANVAS_MARKS = ['done', 'failed', 'running', 'waiting', 'unreached'] as const;
+const isCanvasMark = (state: string): state is (typeof CANVAS_MARKS)[number] => (CANVAS_MARKS as readonly string[]).includes(state);
 
 // One object for good: the canvas draws every card anew for other words.
 const CANVAS_WORDS = { allInView: words.edit.all };
@@ -58,11 +64,38 @@ export interface DrawingProps {
   sight: Ref<Sight>;
   // What a flow without a start shows: the starts.
   empty?: ReactNode;
+  // A run drawn on the flow, to read: what each card and connection shows of
+  // it. It comes with readOnly.
+  run?: RunSight;
+  // The card that stands in the middle where all in view would be too small.
+  middle?: string | null;
 }
 
 export default function Drawing(props: DrawingProps) {
   const { definition, palette, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
-  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty } = props;
+  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, run, middle } = props;
+  // In a run a card stays the same object while nothing of it changes: the
+  // marks are read anew every 5 seconds.
+  const kept = useRef(new WeakMap<Card, { as: string; drawn: unknown }>());
+  function once<T>(card: Card, make: () => T): T {
+    if (!run) return make();
+    const as = JSON.stringify([calls.get(card.id), over(card.id)?.props.title, selected === card.id, run.cards.get(card.id)]);
+    const held = kept.current.get(card);
+    if (held?.as === as) return held.drawn as T;
+    const drawn = make();
+    kept.current.set(card, { as, drawn });
+    return drawn;
+  }
+
+  // What a card shows of the run: the canvas's own mark, its sign with the
+  // value and the word read out; for the states it has none for, the sign with
+  // its word.
+  function seenOn(id: string) {
+    const seen = run?.cards.get(id);
+    if (!seen) return { notes: [] };
+    if (isCanvasMark(seen.state)) return { notes: [], mark: seen.state, markText: seen.value };
+    return { notes: [{ label: stateWord(seen.state), icon: <RunStatus state={seen.state} appearance="text" className="nc-canvas__mark" /> }] };
+  }
   const handle = useRef<CanvasHandle>(null);
   const shownAt = useMemo(() => drawing(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition, namer(definition, palette))).map((e) => [e.id, e.calls])), [definition, palette]);
@@ -83,6 +116,7 @@ export default function Drawing(props: DrawingProps) {
     const name = card.title ?? card.id;
     const errors = marks.filter((m) => m.id === card.id && !m.hint).length;
     const hint = marks.some((m) => m.id === card.id && m.hint);
+    const { notes, mark, markText } = seenOn(card.id);
     return {
       id: card.id,
       position: card.position,
@@ -97,7 +131,9 @@ export default function Drawing(props: DrawingProps) {
         };
       }),
       entry: !card.start,
+      ...(mark ? { mark, markText } : null),
       marks: [
+        ...notes,
         ...(errors ? [{ label: `${words.edit.problems} ${errors}`, tone: 'error' as const, icon: <CircleAlert aria-hidden size={12} />, text: String(errors) }] : []),
         ...(hint ? [{ label: words.edit.hint, tone: 'warning' as const, icon: <TriangleAlert aria-hidden size={12} /> }] : []),
         ...(remarks.has(card.id) ? [{ label: words.fieldOf.remark, icon: <StickyNote aria-hidden size={12} /> }] : []),
@@ -125,7 +161,7 @@ export default function Drawing(props: DrawingProps) {
   // The canvas draws anew what is another object than before, so a card stays
   // the same one until something of it changes: a drag redraws what is dragged.
   const still = useMemo(() => {
-    const cards: CanvasCard[] = shownAt.cards.map((card) => {
+    const cards: CanvasCard[] = shownAt.cards.map((card) => once(card, () => {
       const detail = under(card);
       return {
         ...item(card),
@@ -141,8 +177,8 @@ export default function Drawing(props: DrawingProps) {
           />
         ),
       };
-    });
-    const frames: CanvasFrame[] = shownAt.frames.map((frame) => ({
+    }));
+    const frames: CanvasFrame[] = shownAt.frames.map((frame) => once(frame, () => ({
       ...item(frame),
       size: frame.size,
       head: (
@@ -160,14 +196,22 @@ export default function Drawing(props: DrawingProps) {
         if (!its.length) return [];
         return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
       }),
-    }));
+    })));
     return { cards, frames };
-  }, [shownAt, calls, marks, remarks, selected]);
+  }, [shownAt, calls, marks, remarks, selected, run]);
   const cards = useMemo(() => still.cards.map((c) => (dragged[c.id] ? { ...c, position: dragged[c.id] } : c)), [still, dragged]);
   const frames = useMemo(() => still.frames.map((f) => (dragged[f.id] ? { ...f, position: dragged[f.id] } : f)), [still, dragged]);
+  const went = run && [...run.taken].join(' ');
+  // In a run a connection taken is bright, and red by failed or late; the
+  // others are grey.
   const connections = useMemo(
-    () => shownAt.connections.map((c) => ({ ...c, tone: c.exit === 'failed' ? ('failed' as const) : ('plain' as const), selected: c.id === connection })),
-    [shownAt, connection],
+    () =>
+      shownAt.connections.map((c) => {
+        const taken = run?.taken.has(c.id);
+        const red = run ? taken && redExit(c.exit) : c.exit === 'failed';
+        return { ...c, tone: red ? ('failed' as const) : ('plain' as const), selected: c.id === connection, ...(run ? { taken, dimmed: !taken } : null) };
+      }),
+    [shownAt, connection, went],
   );
 
   function change(changes: CanvasChange[]) {
@@ -201,7 +245,7 @@ export default function Drawing(props: DrawingProps) {
   return (
     <Canvas
       ref={handle}
-      className={readOnly ? 'flow__drawing flow__drawing--grey' : 'flow__drawing'}
+      className={readOnly && !run ? 'flow__drawing flow__drawing--grey' : 'flow__drawing'}
       empty={empty}
       label={words.part.flow}
       cards={cards}
@@ -221,7 +265,7 @@ export default function Drawing(props: DrawingProps) {
               {words.edit.tidy}
             </Button>
           )}
-          <Reach sight={sight} handle={handle} ids={[...shownAt.cards, ...shownAt.frames].map((c) => c.id)} />
+          <Reach sight={sight} handle={handle} ids={[...shownAt.cards, ...shownAt.frames].map((c) => c.id)} middle={middle} />
         </>
       }
       words={CANVAS_WORDS}

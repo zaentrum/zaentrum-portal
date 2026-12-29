@@ -5,9 +5,11 @@ import { words } from '../lib/automationsWords';
 // Between two calls of one press.
 export const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
-export function RunStatus({ state, appearance }: { state: string; appearance?: 'chip' | 'text' }) {
+// The sign and its word, of a row of steps and of a card of the drawing
+// (R.C52).
+export function RunStatus({ state, appearance, className }: { state: string; appearance?: 'chip' | 'text'; className?: string }) {
   return (
-    <Status state={STATE_STATUS[state] ?? 'neutral'} appearance={appearance}>
+    <Status state={STATE_STATUS[state] ?? 'neutral'} appearance={appearance} className={className}>
       {stateWord(state)}
     </Status>
   );

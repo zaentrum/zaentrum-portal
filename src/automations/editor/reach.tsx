@@ -18,6 +18,8 @@ export interface Sight {
 const PADDING = { top: '24px', right: '24px', bottom: '64px', left: '24px' } as const;
 // What a card brought into sight keeps to the edge.
 const MARGIN = 8;
+// Below this zoom the cards' words are too small to read.
+const READABLE = 0.6;
 // How many frames a card is waited for.
 const PATIENCE = 120;
 // What lies over the drawing: its zoom and tidy, the overview, the palette's
@@ -27,7 +29,7 @@ const OVER = ['.nc-canvas__bar', '.react-flow__minimap', '.flow__fold'];
 const overlaps = (a: DOMRect, left: number, right: number) => a.width > 0 && a.left < right && a.right > left;
 
 // Stands among the canvas's tools, where the flow library's own hooks reach.
-export default function Reach({ sight, handle, ids }: { sight: Ref<Sight>; handle: RefObject<CanvasHandle | null>; ids: string[] }) {
+export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight>; handle: RefObject<CanvasHandle | null>; ids: string[]; middle?: string | null }) {
   const flow = useReactFlow();
   const here = useRef<HTMLSpanElement>(null);
   const canvas = () => here.current?.closest<HTMLElement>('.nc-canvas') ?? null;
@@ -73,7 +75,11 @@ export default function Reach({ sight, handle, ids }: { sight: Ref<Sight>; handl
       measured = ready ? measured + 1 : 0;
       if (measured > 2) {
         fitted.current = true;
-        void flow.fitView({ padding: PADDING, maxZoom: 1, duration: 0 });
+        void flow.fitView({ padding: PADDING, maxZoom: 1, duration: 0 }).then(() => {
+          // Too small to read: the one card in the middle instead.
+          const one = flow.getZoom() < READABLE && flow.getNodes().find((n) => (n.domAttributes as Record<string, unknown> | undefined)?.['data-nc-card'] === middle);
+          if (one) void flow.fitView({ nodes: [{ id: one.id }], minZoom: 1, maxZoom: 1, duration: 0 });
+        });
       } else frame.current.fit = requestAnimationFrame(fit);
     };
     fit();
