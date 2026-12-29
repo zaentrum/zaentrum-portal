@@ -329,7 +329,19 @@ func oneWord(name string) bool {
 // spelled out, percent-encoded, encoded twice — a path holds no % once it is
 // decoded — and with a parameter after it, /a/.;x/b, which some servers take
 // off before they resolve the segment. zae holds every path to the same rule.
-func capabilityPath(p string) error {
+func capabilityPath(p string) error { return pathRule(p, printableASCII) }
+
+// targetPath is the rule of the path of a request as it is sent: that of a
+// declared path, but that a value in it, which goes percent-encoded as zae
+// sends it, may decode to any text without a control character.
+func targetPath(p string) error {
+	return pathRule(p, func(decoded string) bool {
+		return utf8.ValidString(decoded) && !strings.ContainsFunc(decoded, unicode.IsControl)
+	})
+}
+
+// pathRule is the rule of a path, with what may stand in it once it is decoded.
+func pathRule(p string, holds func(decoded string) bool) error {
 	switch {
 	case !strings.HasPrefix(p, "/"):
 		return errors.New("must start with '/'")
@@ -353,7 +365,7 @@ func capabilityPath(p string) error {
 	switch {
 	case strings.Contains(decoded, "%"):
 		return errors.New("must not contain an encoded '%'")
-	case !printableASCII(decoded):
+	case !holds(decoded):
 		return errors.New("must hold printable ASCII only once it is decoded")
 	case strings.Contains(decoded, ".."):
 		return errors.New("must not contain '..'")

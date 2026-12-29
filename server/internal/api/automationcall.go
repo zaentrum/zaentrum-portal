@@ -69,6 +69,16 @@ type callRequest struct {
 	Key string `json:"key,omitempty"`
 	// Timeout is how long one call may take, in seconds.
 	Timeout int `json:"timeout"`
+	// GraphQL, Result and Secrets are how the answer is read, as the
+	// declaration said when the request was written.
+	GraphQL bool     `json:"graphql,omitempty"`
+	Result  string   `json:"result,omitempty"`
+	Secrets []string `json:"secrets,omitempty"`
+}
+
+// form is how the answer to the request is read.
+func (r callRequest) form() answerForm {
+	return answerForm{graphQL: r.GraphQL, result: r.Result, secrets: r.Secrets, secretive: len(r.Secrets) > 0}
 }
 
 // preparedCall is a call that is ready to be sent, and what its plan answered,
@@ -312,6 +322,11 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 	if !reads(c.Command.Method, c.Command.Body) {
 		request.Key = run.key()
 	}
+	form := answerOf(c.Command.Body, secrets)
+	request.GraphQL, request.Result = form.graphQL, form.result
+	if len(secrets) > 0 {
+		request.Secrets = secrets
+	}
 	prepared.Request = request
 	return prepared, nil
 }
@@ -321,7 +336,7 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 func (c automationCommand) request(prefix string, built builtRequest) (callRequest, error) {
 	u, err := url.Parse(prefix + built.path)
 	if err == nil {
-		err = capabilityPath(u.EscapedPath())
+		err = targetPath(u.EscapedPath())
 	}
 	if err != nil || u.Host != "" || u.Scheme != "" {
 		return callRequest{}, errors.New("the call's path is none of the service's")
@@ -405,9 +420,10 @@ func (a *API) readPlan(ctx context.Context, run automationRun, world automationW
 	}
 }
 
-// sendCall sends a prepared request, with a pass signed for it now. The same
-// request with the same key may be sent again, by any portal-api of the
-// installation, and with run.Again for a later run.
+// sendCall sends a prepared request, with a pass signed for it now, and reads
+// the answer as the request was written. The same request with the same key may
+// be sent again, by any portal-api of the installation, and with run.Again for a
+// later run.
 func (a *API) sendCall(ctx context.Context, request callRequest, run automationRun, may automationCheck) callEnd {
 	world := a.callWorld(ctx)
 	if end := may(ctx, run, world, request.Command); end != nil {
@@ -421,7 +437,22 @@ func (a *API) sendCall(ctx context.Context, request callRequest, run automationR
 	if request.Service != c.Service || changes && request.Key != run.key() {
 		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
 	}
-	return a.signAndSend(ctx, run, world, c, request, answerOf(c.Command.Body, c.Command.Auto.Secrets), may)
+	return a.signAndSend(ctx, run, world, c, request, request.form(), may)
+}
+
+// callHTTP sends the calls of automations, each on a connection of its own: on
+// one that was used before, Go sends a request with a key a second time by
+// itself where the connection closes without an answer.
+var callHTTP = &http.Client{Transport: unkept(addonHTTP.Transport), CheckRedirect: addonHTTP.CheckRedirect}
+
+// unkept is t, or Go's own, with no connection kept for a next request.
+func unkept(t http.RoundTripper) http.RoundTripper {
+	if t == nil {
+		t = http.DefaultTransport
+	}
+	own := t.(*http.Transport).Clone()
+	own.DisableKeepAlives = true
+	return own
 }
 
 // automationIssuer is the iss of an automation's pass: the platform's public
@@ -451,10 +482,22 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, request.Method, origin+request.Target, strings.NewReader(request.Body))
+	// The address is put together from its parts, the service's scheme and
+	// host and the request's path and query: a written target can name no
+	// other host.
+	if err := targetPath(request.Target); err != nil {
+		return callNotMade{fmt.Errorf("the request of %s has no path of its service: %w", request.Command, err)}
+	}
+	target, err := url.ParseRequestURI(request.Target)
 	if err != nil {
 		return callNotMade{err}
 	}
+	target.Scheme, target.Host = origin.Scheme, origin.Host
+	out, err := http.NewRequestWithContext(ctx, request.Method, origin.String(), strings.NewReader(request.Body))
+	if err != nil {
+		return callNotMade{err}
+	}
+	out.URL = target
 	iss, err := a.automationIssuer()
 	if err != nil {
 		return callNotMade{err}
@@ -485,7 +528,7 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 	if c.Service == portalServiceName && !c.Addon {
 		return a.callSelf(out, shape)
 	}
-	resp, err := addonHTTP.Do(out)
+	resp, err := callHTTP.Do(out)
 	if err != nil {
 		return callNoAnswer{}
 	}
@@ -518,15 +561,15 @@ func (a *API) servicePrefix(c automationCommand) (string, bool) {
 // serviceOrigin is the scheme and the host a command's service is reached at
 // inside the platform: never the app proxy. portal-api's own calls go to no
 // host.
-func (a *API) serviceOrigin(c automationCommand) (string, bool) {
+func (a *API) serviceOrigin(c automationCommand) (*url.URL, bool) {
 	if c.Service == portalServiceName && !c.Addon {
-		return "http://portal-api", true
+		return &url.URL{Scheme: "http", Host: "portal-api"}, true
 	}
 	u, ok := a.serviceAddress(c)
 	if !ok {
-		return "", false
+		return nil, false
 	}
-	return u.Scheme + "://" + u.Host, true
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, true
 }
 
 // serviceAddress is where a service is reached inside the platform: where its
@@ -544,11 +587,18 @@ func (a *API) serviceAddress(c automationCommand) (*url.URL, bool) {
 }
 
 // callSelf has portal-api answer its own call through its handler, with the
-// pass and every check of it, without leaving the process.
+// pass and every check of it, without leaving the process. The route is asked
+// afresh: of the caller's context it has the deadline and the end, and nothing
+// else, as a router goes on from what an outer one left in it.
 func (a *API) callSelf(out *http.Request, shape answerForm) callEnd {
 	if a.self == nil {
 		return callNotMade{errors.New("portal-api serves no route")}
 	}
+	deadline, _ := out.Context().Deadline()
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	defer context.AfterFunc(out.Context(), cancel)()
+	out = out.WithContext(ctx)
 	out.RequestURI = out.URL.RequestURI()
 	answer := &heldAnswer{header: http.Header{}}
 	done := make(chan bool, 1)
