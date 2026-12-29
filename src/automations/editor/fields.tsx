@@ -126,11 +126,17 @@ function Framed({ label, error, required, values, onSet, children }: FieldProps 
   );
 }
 
-// A value from before by its step's title or id and its path's label.
+// A value from before by its step's title or id and its path's label, a dot
+// between them.
 export function Named({ value }: { value: Given }) {
   return (
     <span className="flow-named">
-      {value.of && <Data text={value.of} />}
+      {value.of && (
+        <>
+          <Data text={value.of} />
+          <span aria-hidden="true">·</span>
+        </>
+      )}
       <Data text={value.label} />
     </span>
   );

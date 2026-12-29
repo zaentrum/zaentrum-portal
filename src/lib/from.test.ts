@@ -94,6 +94,9 @@ test('inside an each its item and the item’s columns are listed, after it what
   assert.ok(columns.length > 0);
   const inside = valuesFor(walked, 'one', fieldAt.shown('what'), palette);
   for (const c of columns) assert.ok(inside.some((v) => v.value === `{item.${c.path}}` && v.label === (c.label || c.path)), c.path);
+  // A column is the item's; the item itself and its number stand alone.
+  assert.ok(inside.filter((v) => v.value.startsWith('{item.')).every((v) => v.of === 'item'));
+  assert.deepEqual(inside.filter((v) => v.value === '{item}' || v.value === '{index}').map((v) => v.of), ['', '']);
   assert.ok(!inside.some((v) => /\{all\.(results|done)\}/.test(v.value)));
   const outside = valuesFor(walked, 'after', fieldAt.shown('what'), palette).map((v) => v.value);
   for (const value of ['{all.results}', '{all.done}', '{all.failed}', '{all.left}']) assert.ok(outside.includes(value), value);

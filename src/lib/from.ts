@@ -12,7 +12,8 @@ import { installationOf, type Palette, type PaletteCommand, type PaletteOutput }
 
 export interface Given {
   group: 'start' | 'parameters' | 'steps' | 'run';
-  // of: the step's title or id, "" for the start's, a parameter's and the run's.
+  // of: the step's title or id, "item" for a column of an each's item, "" for
+  // the start's, a parameter's, the run's, the item itself and its number.
   of: string;
   // label: the path's label, or the parameter's.
   label: string;
@@ -73,14 +74,15 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
   const here = g.places(id);
   const title = (step: string) => str(own(g.at.get(step)!.step, 'title')) || step;
   // Inside a for each, its item, the item's number and the item's columns. The
-  // item of a frame further out has no name.
+  // item of a frame further out has no name. A column is "item · name", as
+  // figure 7 writes it; the item itself and its number stand alone.
   const frame = eachOf(g, here);
   if (frame !== '') {
-    given('steps', title(frame), 'item', 'item');
+    given('steps', '', 'item', 'item');
     for (const c of columnsOf(g, commands, frame)) {
-      if (path(c.path)) given('steps', title(frame), c.label || c.path, `item.${c.path}`);
+      if (path(c.path)) given('steps', 'item', c.label || c.path, `item.${c.path}`);
     }
-    given('steps', title(frame), 'index', 'index');
+    given('steps', '', 'index', 'index');
   }
   for (const y of g.ids) {
     const mine = y === id;

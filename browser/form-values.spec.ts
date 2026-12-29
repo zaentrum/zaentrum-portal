@@ -680,6 +680,8 @@ test('R.C46 what may be named from before: the item’s columns in an each, what
   await expect(values.getByRole('group', { name: 'run' }).getByRole('button')).toHaveText(['id', 'began']);
   await values.getByRole('button', { name: /itemTitle|title/i }).first().click();
   await saved(page).toContain('a: "{item.itemTitle}"');
+  // As figure 7 writes it: of the item, not of the frame's name, a dot between.
+  await expect(form(page).locator('.flow-named').first()).toHaveText(/^item\s*·\s*(?!item)\S/);
   await row(page, 'after').click();
   await button(page, 'b: value').click();
   await expect(values).toContainText('left');
