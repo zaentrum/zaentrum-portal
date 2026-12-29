@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automation-notices/22222222-2222-2222-2222-222222222222/read",
+  "status": 200,
+  "body": {
+    "unseen": 1
+  }
+}

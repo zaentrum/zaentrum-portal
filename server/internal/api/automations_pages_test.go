@@ -238,6 +238,10 @@ func TestAutomationsPages(t *testing.T) {
 	// The runs, each carried out by the runner against the test services.
 	runPages(p, newCallEnv(t))
 
+	// What automations told, on a portal of its own.
+	p.e = newAutoEnv(t)
+	toldPages(p)
+
 	// Every file there is of this test's.
 	files, err := os.ReadDir(autoPages)
 	if err != nil {

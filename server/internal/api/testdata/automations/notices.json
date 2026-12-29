@@ -1,0 +1,49 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-notices",
+  "status": 200,
+  "body": {
+    "more": false,
+    "notices": [
+      {
+        "id": "22222222-2222-2222-2222-222222222222",
+        "automation": "zaentrum.nightly-retry",
+        "title": "nightly retry",
+        "step": "",
+        "shows": [],
+        "run": null,
+        "at": "2026-03-01T08:59:00Z",
+        "count": 40,
+        "seen": false
+      },
+      {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "automation": "own.sweep",
+        "title": "my sweep",
+        "step": "what was found",
+        "shows": [
+          {
+            "name": "found",
+            "value": 12
+          },
+          {
+            "name": "title",
+            "value": null,
+            "reason": "value-missing"
+          },
+          {
+            "name": "words",
+            "value": "aaaa",
+            "cut": true,
+            "size": 2048
+          }
+        ],
+        "run": "0123456789abcdef0123456789abcdef",
+        "at": "2026-03-01T08:00:00Z",
+        "count": 1,
+        "seen": false
+      }
+    ],
+    "unseen": 2
+  }
+}

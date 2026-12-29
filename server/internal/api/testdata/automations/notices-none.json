@@ -1,0 +1,10 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-notices",
+  "status": 200,
+  "body": {
+    "more": false,
+    "notices": [],
+    "unseen": 0
+  }
+}
