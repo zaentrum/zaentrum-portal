@@ -2,10 +2,13 @@ package pass
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -109,6 +112,34 @@ func IsAutomation(token string) bool {
 	}
 	typ, _ := tok.Headers[0].ExtraHeaders[jose.HeaderType].(string)
 	return typ == AutomationType
+}
+
+// Carried says that a word of an Authorization header, split at spaces, tabs
+// and commas, has a head that names the type of an automation's pass, in any
+// writing of it. A request that carries one is the pass's alone: no sign-in is
+// looked for beside it. It checks nothing. The services that take these passes
+// recognise one the same way.
+func Carried(header string) bool {
+	words := strings.FieldsFunc(header, func(c rune) bool { return c == ' ' || c == '\t' || c == ',' })
+	return slices.ContainsFunc(words, func(word string) bool {
+		head, _, ok := strings.Cut(word, ".")
+		if !ok {
+			return false
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(head, "="))
+		var fields map[string]any
+		if err != nil || json.Unmarshal(raw, &fields) != nil {
+			return false
+		}
+		for name, v := range fields {
+			typ, _ := v.(string)
+			if strings.EqualFold(name, "typ") &&
+				strings.TrimPrefix(strings.ToLower(typ), "application/") == AutomationType {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // ErrNotAutomation is a token that is no automation's pass for the request.

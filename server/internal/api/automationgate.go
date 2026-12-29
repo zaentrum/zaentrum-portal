@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,31 +58,25 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 func (a *API) automationGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := r.Header.Values("Authorization")
-		token := ""
-		for _, header := range headers {
-			for _, word := range strings.Fields(header) {
-				if pass.IsAutomation(word) {
-					token = word
-				}
-			}
-		}
-		if token == "" || !a.cfg.AutomationsEnabled {
+		if !slices.ContainsFunc(headers, pass.Carried) || !a.cfg.AutomationsEnabled {
 			next.ServeHTTP(w, r)
 			return
 		}
-		a.takePass(w, r, token, len(headers))
+		a.takePass(w, r, headers)
 	})
 }
 
-// takePass holds a request to its pass and answers it: the signature, the type,
-// the audience and the time, the request's hash, the command the route is, and
-// the key.
-func (a *API) takePass(w http.ResponseWriter, r *http.Request, token string, headers int) {
+// takePass holds a request that carries a pass to it and answers it: the pass
+// stands alone, then the signature, the type, the audience and the time, the
+// request's hash, the command the route is, and the key.
+func (a *API) takePass(w http.ResponseWriter, r *http.Request, headers []string) {
 	no := func(status int, why string) {
 		log.Printf("automations: a pass refused at %s %s: %s", r.Method, strconv.Quote(r.URL.Path), why)
 		writeJSON(w, status, refusing(status, codeRefused))
 	}
-	if headers != 1 {
+	// One Authorization header, "Bearer " and the pass, and nothing else.
+	token, bearer := strings.CutPrefix(headers[0], "Bearer ")
+	if len(headers) != 1 || !bearer || token == "" || strings.ContainsAny(token, " \t,") {
 		no(http.StatusForbidden, "a pass stands alone")
 		return
 	}

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -350,6 +351,8 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 		return e.signed(c)
 	}
 	good := e.signed(claims)
+	token := strings.TrimPrefix(good, "Bearer ")
+	person := "Bearer " + e.iss.Token(t, adminOne)
 	for name, c := range map[string]struct {
 		status  int
 		body    string
@@ -365,7 +368,19 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 		"with another key":   {403, "", []string{"Authorization", good, keyHeader, "6f0c2a/s0:1/2"}},
 		"with two keys":      {403, "", []string{"Authorization", good, keyHeader, key, keyHeader, key}},
 		"beside a sign-in":   {403, "", []string{"Authorization", good, "Authorization", "Bearer x", keyHeader, key}},
-		"written in another": {401, "", []string{"Authorization", "bearer " + strings.TrimPrefix(changed(func(c *pass.AutomationClaims) { c.Aud = "catalog" }), "Bearer "), keyHeader, key}},
+		// A pass stands alone: one header, "Bearer " and the pass. In any
+		// other form it is refused, and no sign-in beside it is taken.
+		"after a sign-in's header":      {403, "", []string{"Authorization", person, "Authorization", good, keyHeader, key}},
+		"after a sign-in, one header":   {403, "", []string{"Authorization", person + " " + token, keyHeader, key}},
+		"after a sign-in and a comma":   {403, "", []string{"Authorization", person + "," + token, keyHeader, key}},
+		"after a sign-in and a tab":     {403, "", []string{"Authorization", person + "\t" + token, keyHeader, key}},
+		"before a sign-in":              {403, "", []string{"Authorization", good + " " + person, keyHeader, key}},
+		"under Basic":                   {403, "", []string{"Authorization", "Basic " + token, keyHeader, key}},
+		"bare":                          {403, "", []string{"Authorization", token, keyHeader, key}},
+		"with bearer written otherwise": {403, "", []string{"Authorization", "bearer " + token, keyHeader, key}},
+		"with two spaces":               {403, "", []string{"Authorization", "Bearer  " + token, keyHeader, key}},
+		"the type written otherwise": {403, "", []string{"Authorization", person, "Authorization",
+			"Basic " + base64.RawURLEncoding.EncodeToString([]byte(`{"TYP":"application/Automation+JWT"}`)) + ".e30.AA", keyHeader, key}},
 	} {
 		rec := sent(e.h, "POST", target, c.body, c.headers...)
 		if rec.Code != c.status || !strings.Contains(rec.Body.String(), `"refused"`) {
