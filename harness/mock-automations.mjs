@@ -378,13 +378,15 @@ export function automationsMock() {
     if (name === 'resume-restored' && req.method === 'POST') return send(200, resumeRestored(list));
     const saved = () => ({ savedBy: cookie(req, 'mock-who') || 'harness', savedAt: new Date().toISOString() });
     if (!name && req.method === 'POST') {
-      const { title, key } = await readBody(req);
+      // With code where it is imported.
+      const sent = await readBody(req);
+      const { title, key } = sent;
       if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(key)) return file('made-name-refused');
       if (docs.has(`own.${key}`)) return file('made-name-taken');
       if (!title?.trim() || [...title].length > 40) return send(400, { error: 'title' });
-      const code = write({ flow: 1, title, starts: [], steps: [] });
+      const code = sent.code ?? write({ flow: 1, title, starts: [], steps: [] });
       const { body } = answer('automation-draft');
-      const made = { ...body, name: `own.${key}`, title, version: null, definition: parse(code).definition, versions: [], versionsTotal: 0 };
+      const made = { ...body, name: `own.${key}`, title, version: null, definition: parse(code).definition ?? null, versions: [], versionsTotal: 0 };
       docs.set(made.name, made);
       list.automations.push(rowOf(made));
       drafts.set(made.name, { code, revision: 1, ...saved() });
@@ -417,6 +419,7 @@ export function automationsMock() {
       return send(200, answered);
     }
     if (req.method === 'GET' && action === 'versions') {
+      if (at[3] === undefined) return send(200, { versions: doc.versions.slice(Number(searchParams.get('offset') ?? 0)), total: doc.versionsTotal });
       const { body } = answer('version');
       const code = codes?.[at[3]] ?? write(doc.definition);
       return send(200, { ...body, number: Number(at[3]), code, definition: parse(code).definition });

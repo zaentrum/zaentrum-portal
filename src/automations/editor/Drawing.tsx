@@ -41,6 +41,8 @@ export interface DrawingProps {
   // For what a value from before and a decision point are called.
   palette: Palette | null;
   marks: Mark[];
+  // In a comparison: the word at a start or a step that is new or changed.
+  differs?: Map<string, string>;
   // One thing at most is selected: an entry or a connection.
   selected: string | null;
   connection: string | null;
@@ -71,7 +73,7 @@ export interface DrawingProps {
 
 export default function Drawing(props: DrawingProps) {
   const { definition, palette, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
-  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, grey, run, middle } = props;
+  const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, grey, run, middle, differs } = props;
   // In a run a card stays the same object while nothing of it changes: the
   // marks are read anew every 5 seconds.
   const kept = useRef(new WeakMap<Card, { as: string; drawn: unknown }>());
@@ -132,6 +134,7 @@ export default function Drawing(props: DrawingProps) {
       ...(mark ? { mark, markText } : null),
       marks: [
         ...notes,
+        ...(differs?.has(card.id) ? [{ label: differs.get(card.id)!, tone: 'information' as const }] : []),
         ...(errors ? [{ label: `${words.edit.problems} ${errors}`, tone: 'error' as const, icon: <CircleAlert aria-hidden size={12} />, text: String(errors) }] : []),
         ...(hint ? [{ label: words.edit.hint, tone: 'warning' as const, icon: <TriangleAlert aria-hidden size={12} /> }] : []),
         ...(remarks.has(card.id) ? [{ label: words.fieldOf.remark, icon: <StickyNote aria-hidden size={12} /> }] : []),
@@ -196,7 +199,7 @@ export default function Drawing(props: DrawingProps) {
       }),
     })));
     return { cards, frames };
-  }, [shownAt, calls, marks, remarks, selected, run]);
+  }, [shownAt, calls, marks, differs, remarks, selected, run]);
   // Own keys only: constructor is a step's id too.
   const cards = useMemo(() => still.cards.map((c) => (Object.hasOwn(dragged, c.id) ? { ...c, position: dragged[c.id] } : c)), [still, dragged]);
   const frames = useMemo(() => still.frames.map((f) => (Object.hasOwn(dragged, f.id) ? { ...f, position: dragged[f.id] } : f)), [still, dragged]);

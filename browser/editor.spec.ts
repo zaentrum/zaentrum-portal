@@ -621,7 +621,7 @@ test('R.C46 a change kept over a draft that was dropped meanwhile: draft: change
   const asks = banner(page, 'draft: changed');
   await expect(asks).toBeVisible();
   await expect(asks).not.toContainText('changed by');
-  await expect(asks.getByRole('button')).toHaveText(['take theirs', 'keep mine']);
+  await expect(asks.getByRole('button')).toHaveText(['compare', 'take theirs', 'keep mine']);
   await expect(rows(page)).toHaveCount(2);
   await asks.getByRole('button', { name: 'take theirs' }).click();
   await expect(asks).toHaveCount(0);

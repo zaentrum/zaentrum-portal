@@ -1,0 +1,139 @@
+/* compare (R.C53): the two sides named above, then the code or the drawing. */
+.compare__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3, 12px);
+}
+.compare__side {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-2, 8px);
+  min-width: 0;
+}
+.compare__side > :first-child {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+@media (max-width: 767.98px) {
+  .compare__sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.compare__same {
+  margin: 0;
+  font-family: var(--ff-mono);
+}
+
+/* The code: read alone, one scroll for both sides. */
+.compare__code {
+  --code-key: #7fb6f5;
+  --code-quoted: #e3b873;
+  --code-remark: #7fa88c;
+  border: 1px solid var(--border);
+  direction: ltr;
+}
+.compare__code .cm-mergeView,
+.compare__code > .cm-editor {
+  max-height: 60vh;
+  overflow: auto;
+}
+.compare__code--beside .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-inline-start: 1px solid var(--border);
+}
+.compare__code .cm-editor {
+  background: var(--bg);
+  color: var(--fg);
+}
+.compare__code .cm-editor.cm-focused {
+  outline: 2px solid var(--cloud-blue);
+  outline-offset: -2px;
+}
+.compare__code .cm-scroller {
+  font: 500 0.8125rem/1.25rem var(--ff-mono);
+}
+.compare__code .cm-content {
+  min-width: 0;
+  padding: var(--s-2, 8px) 0;
+}
+.compare__code .cm-line,
+.compare__code .cm-deletedLine {
+  position: relative;
+  padding: 0 var(--s-2, 8px) 0 1.5rem;
+  overflow-wrap: anywhere;
+}
+.compare__code .cm-gutters {
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-dim);
+}
+.compare__code .cm-unseen {
+  color: var(--state-warning);
+}
+/* A line that differs: its ground, and a sign, so that the colour is not all
+   that says it. */
+.compare__code .cm-merge-a .cm-changedLine,
+.compare__code .cm-deletedChunk {
+  background: color-mix(in srgb, var(--state-error) 16%, transparent);
+}
+.compare__code .cm-merge-b .cm-changedLine,
+.compare__code .cm-insertedLine,
+.compare__code > .cm-editor .cm-changedLine {
+  background: color-mix(in srgb, var(--state-success) 16%, transparent);
+}
+.compare__code .cm-merge-a .cm-changedLine::before,
+.compare__code .cm-deletedLine::before {
+  content: '−';
+  position: absolute;
+  inset-inline-start: 0.5rem;
+}
+.compare__code .cm-merge-b .cm-changedLine::before,
+.compare__code > .cm-editor .cm-changedLine::before {
+  content: '+';
+  position: absolute;
+  inset-inline-start: 0.5rem;
+}
+.compare__code .cm-merge-a .cm-changedText,
+.compare__code .cm-deletedChunk .cm-deletedText {
+  background: color-mix(in srgb, var(--state-error) 30%, transparent);
+}
+.compare__code .cm-merge-b .cm-changedText,
+.compare__code > .cm-editor .cm-changedText {
+  background: color-mix(in srgb, var(--state-success) 30%, transparent);
+}
+.compare__code .cm-deletedChunk {
+  padding: 0;
+}
+.compare__code del {
+  text-decoration: none;
+}
+.compare__code .cm-collapsedLines {
+  padding: 2px var(--s-2, 8px);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.compare__code .cm-collapsedLines:focus-visible {
+  outline: 2px solid var(--cloud-blue);
+  outline-offset: -2px;
+}
+
+/* The drawing, and beside it what is gone. */
+.compare__drawn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3, 12px);
+}
+.compare__drawn > .flow__drawing {
+  flex: 3 1 24rem;
+  min-width: 0;
+  height: 60vh;
+}
+.compare__gone {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-height: 60vh;
+  overflow: auto;
+}

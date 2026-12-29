@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Banner, Button, DataTable, EmptyState, Facts, Heading, Status, Switch } from '@nalet/design-system';
+import { ActionMenu, Banner, Button, DataTable,EmptyState, Facts, Heading, Status, Switch } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import type { AlertsDoc } from '../lib/alerts';
@@ -46,7 +46,8 @@ export function ListPage() {
   const navigate = useNavigate();
   const page = useHeadingFocus(true);
   const narrow = useNarrow();
-  const [making, setMaking] = useState(false);
+  // The question of a new one: empty, or from a file.
+  const [making, setMaking] = useState<'new' | 'import' | null>(null);
 
   const rows: Line[] = [
     ...(data?.automations ?? []).map((row) => ({ key: row.name, row })),
@@ -145,13 +146,16 @@ export function ListPage() {
           {switches && <Switch ref={theSwitch} label={words.switch} checked={sw.on} disabled={unrun} onChange={(e) => void sw.put(e.target.checked)} />}
           {/* The editor doesn't open on a phone, so nothing new is made there. */}
           {data && !narrow && (
-            <Button variant="primary" onClick={() => setMaking(true)}>
-              {words.action.new}
-            </Button>
+            <>
+              <Button variant="primary" onClick={() => setMaking('new')}>
+                {words.action.new}
+              </Button>
+              <ActionMenu label={words.title} items={[{ id: 'import', label: words.action.import, onSelect: () => setMaking('import') }]} />
+            </>
           )}
         </div>
       </header>
-      {making && <New onClose={() => setMaking(false)} onMade={(name) => navigate(`${encodeURIComponent(name)}/edit`, { state: { heading: true } })} />}
+      {making && <New importing={making === 'import'} onClose={() => setMaking(null)} onMade={(name) => navigate(`${encodeURIComponent(name)}/edit`, { state: { heading: true } })} />}
       {!data ? (
         problem ? (
           <EmptyState

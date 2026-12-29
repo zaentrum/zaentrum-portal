@@ -26,6 +26,9 @@ import { Copy, CopyResume, NamedList, Refused, Remove, Withdraw, refused } from 
 import { FlowList } from './FlowList';
 import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
+import { CompareVersions } from './CompareVersions';
+import { download } from './files';
+import { ImportDraft } from './ImportDraft';
 import { Question } from './Question';
 import { Card, FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunNow, RunQuestion } from './RunNow';
@@ -38,7 +41,7 @@ export function AutomationPage() {
   return <Automation key={name} name={name} />;
 }
 
-type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' } | { of: 'resume'; asks: CopyAsks } | { of: 'run'; starts: HandStart[] } | null;
+type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' | 'import' } |{ of: 'resume'; asks: CopyAsks } | { of: 'run'; starts: HandStart[] } | null;
 
 function Automation({ name }: { name: string }) {
   const send = useSend();
@@ -82,6 +85,18 @@ function Automation({ name }: { name: string }) {
     setActed((n) => n + 1);
     void list.load();
     if (next.pausedByOriginal) setKept(next.pausedByOriginal);
+  }
+
+  // export (R.C53): the version that runs, or the one that waits where none
+  // does; the draft of one that was never published.
+  async function exportCode(of: Doc) {
+    setSaid(null);
+    try {
+      const { code } = await send<{ code: string | null }>(of.version === null ? `${path}/draft` : `${path}/versions/${of.version}`);
+      download(of.name, code ?? '');
+    } catch (e) {
+      setSaid(refused(words.action.export, e));
+    }
   }
 
   // Refused: the automation may not be as the page shows it, nor its runs.
@@ -142,7 +157,10 @@ function Automation({ name }: { name: string }) {
   const editing = `/automations/${encodeURIComponent(doc.name)}/edit`;
   const menu = [
     ...(can.copy ? [{ id: 'copy', label: words.action.copy, onSelect: () => ask({ of: 'copy' }) }] : []),
-    ...(can.withdraw ? [{ id: 'withdraw', label: words.action.withdraw, onSelect: () => ask({ of: 'withdraw' }) }] : []),
+    { id: 'export', label: words.action.export, onSelect: () => void exportCode(doc) },
+    // The editor, where an import leads, doesn't open on a phone.
+    ...(doc.from === 'own' && doc.state !== 'removed' && !narrow ? [{ id: 'import', label: words.action.import, onSelect: () => ask({ of: 'import' }) }] : []),
+    ...(can.withdraw ? [{ id: 'withdraw',label: words.action.withdraw, onSelect: () => ask({ of: 'withdraw' }) }] : []),
     ...(can.remove ? [{ id: 'remove', label: words.action.remove, danger: true, onSelect: () => ask({ of: 'remove' }) }] : []),
   ];
   const close = () => setOpen(null);
@@ -240,7 +258,7 @@ function Automation({ name }: { name: string }) {
       <div className="automations__column">
       <MayDoCards doc={doc} />
       {doc.versions.length > 0 && (
-        <Card name="versions" heading={words.part.versions}>
+        <Card name="versions" heading={words.part.versions} action={<CompareVersions doc={doc} onSaid={setSaid} />}>
           <Facts
             items={doc.versions.map((v) => ({
               id: String(v.number),
@@ -290,7 +308,8 @@ function Automation({ name }: { name: string }) {
           }}
         />
       )}
-      {open?.of === 'remove' && <Remove doc={doc} onClose={close} onRemoved={() => here.current && navigate('/automations', { state: { heading: true } })} />}
+      {open?.of === 'import' && <ImportDraft doc={doc} onClose={close} />}
+      {open?.of === 'remove' &&<Remove doc={doc} onClose={close} onRemoved={() => here.current && navigate('/automations', { state: { heading: true } })} />}
       {open?.of === 'parameters' && (
         <ParametersDialog
           doc={doc}

@@ -4,6 +4,7 @@ import { Banner, Button, Checkbox, Facts, Field, Heading, Input, Modal } from '@
 import { isKey, keyOf, refusalOf, saidOf, type CopyAsks, type Doc, type Named, type Said } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { problemOf } from '../lib/mail';
+import { FileField } from './FileField';
 import { FullName, Seen, Titled, useSend } from './parts';
 
 // refused is what an action that did not come through says.
@@ -156,8 +157,10 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
 
 // A new automation: its title, and its name made from the title until it is
 // typed. A name that can't be taken is said at its field.
-export function New({ onClose, onMade }: { onClose: () => void; onMade: (name: string) => void }) {
+// importing: made from a file's code (R.C53).
+export function New({ importing = false, onClose, onMade }: { importing?: boolean; onClose: () => void; onMade: (name: string) => void }) {
   const send = useSend();
+  const [code, setCode] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [typed, setTyped] = useState<string | null>(null);
   // What the server said of a field, of the value it was sent.
@@ -170,12 +173,13 @@ export function New({ onClose, onMade }: { onClose: () => void; onMade: (name: s
   return (
     <Dialog
       title={words.new.title}
-      action={words.action.new}
-      off={!title.trim() || !allowed}
+      action={importing ? words.action.import : words.action.new}
+      off={!title.trim() || !allowed || (importing && code === null)}
       onClose={onClose}
       onDo={async () => {
         try {
-          const made = await send<{ name: string }>('/automations', { method: 'POST', body: JSON.stringify({ title: title.trim(), key }) });
+          const body = JSON.stringify({ title: title.trim(), key, ...(importing ? { code } : {}) });
+          const made = await send<{ name: string }>('/automations', { method: 'POST', body });
           onMade(made.name);
         } catch (e) {
           const code = refusalOf(e)?.code;
@@ -186,6 +190,7 @@ export function New({ onClose, onMade }: { onClose: () => void; onMade: (name: s
         }
       }}
     >
+      {importing && <FileField onCode={setCode} />}
       <Field label={words.new.name} error={titleError}>
         <Input value={title} maxLength={40} autoComplete="off" invalid={!!titleError} onChange={(e) => setTitle(e.target.value)} />
       </Field>

@@ -61,22 +61,30 @@ export function TakeDraft({ doc, version, onSaid }: { doc: Doc; version: number;
       </Button>
       {asked && (
         <Dialog title={doc.title} name={doc.name} action={words.versions.take} danger onClose={() => setAsked(null)} onDo={() => take(asked)}>
-          <Facts
-            items={[
-              { name: words.field.version, value: version },
-              {
-                name: words.field.draft,
-                value: (
-                  <span className="automations__titled">
-                    {asked.draft.savedAt && <span>{dateText(asked.draft.savedAt)}</span>}
-                    {asked.draft.savedBy && <span className="automations__data">{asked.draft.savedBy}</span>}
-                  </span>
-                ),
-              },
-            ]}
-          />
+          <DraftFacts draft={asked.draft} version={version} />
         </Dialog>
       )}
     </>
+  );
+}
+
+// The draft that would be lost: when it was saved and by whom; before it the
+// version that takes its place, where it is one.
+export function DraftFacts({ draft, version }: { draft: DraftDoc; version?: number }) {
+  return (
+    <Facts
+      items={[
+        ...(version === undefined ? [] : [{ name: words.field.version, value: version }]),
+        {
+          name: words.field.draft,
+          value: (
+            <span className="automations__titled">
+              {draft.savedAt && <span>{dateText(draft.savedAt)}</span>}
+              {draft.savedBy && <span className="automations__data">{draft.savedBy}</span>}
+            </span>
+          ),
+        },
+      ]}
+    />
   );
 }

@@ -54,6 +54,9 @@ export const words = {
     resume: 'resume',
     copy: 'copy',
     remove: 'remove',
+    compare: 'compare',
+    import: 'import',
+    export: 'export',
     withdraw: 'withdraw approval',
     change: 'change',
     save: 'save',
@@ -107,7 +110,7 @@ export const words = {
     lines: ['runs: stopped', 'open questions: default or hold', 'holds: stay', 'begun actions: continue', 'retiring: stops'],
   },
   copy: { title: (title: string) => `copy ${title}`, name: 'title', key: 'name' },
-  new: { title: 'new automation', name: 'title', key: 'name' },
+  new: { title: 'new automation', name: 'title', key: 'name', file: 'file' },
   nameTaken: 'name: taken',
   resume: {
     title: (title: string) => `resume ${title}`,
@@ -136,8 +139,9 @@ export const words = {
     version: 'version',
     same: 'changes: none',
   },
-  // automations.versions.*: a version that comes back.
-  versions: { take: 'take as draft' },
+  // automations.versions.*: a version that comes back; and of compare what was
+  // left out of the two, and the state where nothing differs.
+  versions: { take: 'take as draft', without: 'places: left out', same: 'same' },
   // A run's state word, for an action that did not come through.
   runFailed: 'failed',
   reasonLine: (line: number) => `line ${line}`,

@@ -28,6 +28,7 @@ import {
 import { words } from '../lib/automationsWords';
 import { entries, own, str } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
+import { Comparison, draftSource, versionSource } from './Comparison';
 import { Data, FullName, Loading, Rows, Seen, Value, useSend } from './parts';
 import { wait } from './runParts';
 
@@ -71,6 +72,14 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
   const shownAt = useRef(publish);
   // A publishing got no answer.
   const lost = useRef(false);
+  // The whole flow is compared, in the question's place, from the script that
+  // was asked about. Back, its button has the focus again.
+  const [comparing, setComparing] = useState(false);
+  const [from, setFrom] = useState<string | null>(null);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!comparing) compareButton.current?.focus();
+  }, [comparing]);
 
   // The question of a version, or with null of the draft, with the number that
   // publishing would give it.
@@ -177,9 +186,33 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
   const blocked =
     !asked || sending || !!asked.fault || asked.problems.length > 0 || asked.noAnswer.length > 0 || (asked.person && !person);
 
+  // What is compared: the approved version, and what is asked about.
+  const against = asked?.against ?? null;
+  const later = !asked || against === null ? null : publishing ? draftSource(send, path) : versionSource(send, path, asked.version!);
+  const compare = later
+    ? (script: string) => (
+        <Button
+          ref={script === from ? compareButton : undefined}
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setFrom(script);
+            setComparing(true);
+          }}
+        >
+          {words.action.compare}
+        </Button>
+      )
+    : undefined;
+
   return (
+    <>
+    {comparing && later && (
+      <Comparison title={doc.title} name={doc.name} sources={[versionSource(send, path, against!), later]} older={String(against)} later={later.id} onClose={() => setComparing(false)} />
+    )}
     <Modal
-      open
+      // One dialog at a time: what was asked and ticked stays meanwhile.
+      open={!comparing}
       sheet={false}
       width={880}
       className="automations__dialog"
@@ -217,12 +250,13 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
           </Seen>
         )}
         {asked ? (
-          <Asks asked={asked} note={publishing ? <Input aria-label={words.publish.note} value={note} autoComplete="off" onChange={(e) => setNote(clipped(e.target.value, note, NOTE_MOST))} /> : undefined} />
+          <Asks asked={asked} compare={compare} note={publishing ? <Input aria-label={words.publish.note} value={note} autoComplete="off" onChange={(e) => setNote(clipped(e.target.value, note, NOTE_MOST))} /> : undefined} />
         ) : (
           !problem && !gone && <Loading blocks={[3, 4]} />
         )}
       </div>
     </Modal>
+    </>
   );
 }
 
@@ -245,8 +279,9 @@ function tagged<R>(rows: R[], isNew: (row: R) => boolean) {
   return rows.some(isNew) ? [{ header: '', cell: (row: R) => (isNew(row) ? <NewTag /> : null) }] : [];
 }
 
-// note: publishing's field, which stands beside the version.
-function Asks({ asked, note }: { asked: Asked; note?: React.ReactNode }) {
+// note: publishing's field, which stands beside the version. compare: the
+// button at a script that changed, where there is a version to compare with.
+function Asks({ asked, note, compare }: { asked: Asked; note?: React.ReactNode; compare?: (script: string) => React.ReactNode }) {
   // What publishing asks where the meaning is the approved one's (R.C46).
   const same = note !== undefined && asked.against !== null && asked.changes.length === 0;
   const [sameName, sameValue] = words.publish.same.split(': ');
@@ -381,7 +416,7 @@ function Asks({ asked, note }: { asked: Asked; note?: React.ReactNode }) {
         </Part>
       )}
       {scripts.map((c) => (
-        <Script key={c.path} change={c} step={placeOf(c.path, labels).of} />
+        <Script key={c.path} change={c} step={placeOf(c.path, labels).of} action={compare?.(c.path)} />
       ))}
       {same && <Facts items={[{ name: sameName, value: sameValue }]} />}
     </>
@@ -425,13 +460,16 @@ function Field({ line }: { line: Line }) {
 }
 
 // A script's changed lines, the old beside the new.
-function Script({ change, step }: { change: Change; step: string }) {
+function Script({ change, step, action }: { change: Change; step: string; action?: React.ReactNode }) {
   const [old, now] = sides(change.lines ?? []);
   return (
     <section className="automations__part">
-      <Heading level={2}>
-        {words.approve.script} <Data text={step} />
-      </Heading>
+      <div className="automations__cardhead">
+        <Heading level={2}>
+          {words.approve.script} <Data text={step} />
+        </Heading>
+        {action}
+      </div>
       <div className="automations__sides">
         {[old, now].map((lines, i) => (
           <div key={i}>

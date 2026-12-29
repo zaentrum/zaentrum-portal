@@ -81,7 +81,7 @@ const MARKS = { key: Decoration.mark({ class: 'cm-key' }), quoted: Decoration.ma
 
 // The whole text is painted once after a change: a block of text is only known
 // from where it begins. What is drawn is what is seen.
-const colours = ViewPlugin.fromClass(
+export const colours = ViewPlugin.fromClass(
   class {
     spans: Span[][];
     decorations: DecorationSet;
@@ -306,7 +306,7 @@ const MOVES: KeyBinding[] = [
   { key: 'Enter', run: keepIndent, shift: keepIndent },
 ];
 
-const special = highlightSpecialChars({
+export const special = highlightSpecialChars({
   specialChars: unseen(),
   // As every page writes a sign that can't be seen.
   render: (code) => {

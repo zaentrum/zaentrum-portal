@@ -23,7 +23,8 @@ import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
 import { addedAt, dropped } from '../../lib/drawn';
-import { DropDraft, Refused, refused } from '../Dialogs';
+import { CompareTheirs } from '../CompareTheirs';
+import { DropDraft,Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow, useWide } from '../useNarrow';
@@ -703,6 +704,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
             state="warning"
             actions={
               <>
+                <CompareTheirs name={doc.name} title={title} by={draft.conflict.by} code={() => session.get().editing.history.now} />
                 <Button size="sm" onClick={() => settle(words.edit.theirs, () => session.draft.takeTheirs())}>
                   {words.edit.theirs}
                 </Button>
