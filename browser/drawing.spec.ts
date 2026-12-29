@@ -370,6 +370,22 @@ test('R.C46 a step asked for is forgotten once something else is done', async ({
 
   // Typing in the search, scrolling the palette, zooming and moving the drawing
   // keep it.
+  page.on('console', (m) => m.text().startsWith('TRACE') && console.log(m.text().slice(0, 200)));
+  await page.evaluate(() => {
+    const log = (text: string) => console.log('TRACE', Math.round(performance.now()), text);
+    const of = (el: HTMLElement) => el.closest?.('[data-nc-card]')?.getAttribute('data-nc-card') ?? el.closest?.('button')?.textContent ?? String(el.className).slice(0, 40);
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click', 'keydown', 'focusin'])
+      document.addEventListener(type, (e) => log(`${type} ${(e as KeyboardEvent).key ?? ''} ${of(e.target as HTMLElement)}`), true);
+    let start = !!document.getElementById('flow-palette-start');
+    new MutationObserver((all) => {
+      for (const m of all) {
+        const el = m.target as HTMLElement;
+        if (m.type === 'attributes' && el.matches('.react-flow__node, .react-flow__edge')) log(`class ${el.getAttribute('data-id')} ${el.classList.contains('selected')}`);
+      }
+      const now = !!document.getElementById('flow-palette-start');
+      if (now !== start) log(`starts offered ${(start = now)}`);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  });
   await ask();
   // Asked for, the palette offers no start: the request is seen to stand after
   // each of these.
