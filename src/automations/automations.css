@@ -631,6 +631,38 @@ button.flow-list__row {
   min-width: 0;
 }
 .automations__drawing .flow__drawing {
+  box-sizing: border-box; /* its line stays inside the page's width */
   flex: none;
   height: clamp(24rem, 55vh, 48rem);
+}
+/* With the drawing the page is as wide as the edit page. */
+.automations.automations__run--wide {
+  max-width: none;
+}
+/* A mark with its word takes the head's right; where the kind doesn't fit
+   beside it, the kind goes below it whole, and a date on a second line. */
+.automations__drawing .nc-canvas__card > .nc-canvas__notes {
+  max-width: 100%;
+}
+.automations__drawing .nc-canvas__card .nc-canvas-text__kind {
+  min-width: max-content;
+}
+.automations__drawing .nc-canvas__note,
+.automations__drawing .nc-canvas__note .nc-status.nc-canvas__mark {
+  height: auto;
+  white-space: normal;
+}
+/* The step below (figure 12): what it is at the left, what went in and came out
+   at the right. */
+.automations__stepcols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4, 16px);
+  align-items: start;
+  white-space: normal;
+}
+@media (min-width: 1024px) {
+  .automations__stepcols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

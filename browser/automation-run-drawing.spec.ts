@@ -126,14 +126,16 @@ test('R.C52 a run that failed: the drawing first, the step that failed selected,
 test('R.C52 a run that goes on, one that waits, one that is done, one without a step', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
   await openRun(page, GOING, 'own.going');
-  await expect(mark(page, 's1')).toHaveText(/^1\d s$/);
-  await expect(card(page, 's1')).toHaveAttribute('aria-label', /, running, 1\d s/);
+  // The two have one sign: the word stands on the card, and is read out once.
+  await expect(mark(page, 's1')).toHaveText(/^running 1\d s$/);
+  await expect(card(page, 's1')).toHaveAttribute('aria-label', /^(?!(.*running){2}).*, running, 1\d s/);
+  await expect(card(page, 's1').locator('.nc-canvas__notes')).toHaveAttribute('aria-hidden', 'true');
   await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('s1');
   await expect(wire(page, 's0:next')).toHaveClass(/is-taken/);
 
   await openRun(page, WAITING, 'own.waiting');
-  await expect(mark(page, 's1')).toHaveText('09:05');
-  await expect(card(page, 's1')).toHaveAttribute('aria-label', /, waiting, 09:05/);
+  await expect(mark(page, 's1')).toHaveText('waiting 09:05');
+  await expect(card(page, 's1')).toHaveAttribute('aria-label', /^(?!(.*waiting){2}).*, waiting, 09:05/);
   await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('s1');
 
   await openRun(page, DONE, 'own.short');
@@ -234,7 +236,7 @@ test('R.C52 the run goes on: the marks change, the view and the selection stay, 
   });
   const all = reads(page);
   await openRun(page, GOING, 'own.going');
-  await expect(mark(page, 's1')).toHaveText(/^1\d s$/);
+  await expect(mark(page, 's1')).toHaveText(/^running 1\d s$/);
   await expect(step(page)).toContainText('id: hang');
   await card(page, 's0').click();
   await expect(step(page)).toContainText('id: t1');
@@ -258,6 +260,65 @@ test('R.C52 the run goes on: the marks change, the view and the selection stay, 
   await expect.poll(() => steps(all).length).toBe(running + 1);
   await expect(step(page).locator('.automations__cardhead .nc-status')).toHaveText(/done/);
   expect(await view(page)).toBe(before);
+});
+
+test('R.C52 a step that goes on shows the newest the list holds, its own read not asked again', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  let brought = false;
+  await served(page, (body, at) => {
+    // What its wait last read, in the list's row alone: the mark stays as it was.
+    if (brought && !at.searchParams.has('step')) for (const r of body.steps) if (r.path === 's1:1') r.followed = { text: 'read: newest', size: 12, cut: false };
+  });
+  const all = reads(page);
+  await openRun(page, GOING, 'own.going');
+  await expect(step(page)).toContainText('id: hang');
+  await expect(step(page)).not.toContainText('read: newest');
+  const asked = steps(all).length;
+  brought = true;
+  await page.clock.fastForward(5_000);
+  await expect(step(page)).toContainText('read: newest');
+  expect(steps(all)).toHaveLength(asked);
+});
+
+test('R.C52 the step below as figure 12 has it: two columns from 1024 pixels, one below that', async ({ page }) => {
+  await openRun(page, FAILED);
+  await expect(step(page)).toContainText('this title has no original');
+  const columns = step(page).locator('.automations__stepcols').first();
+  await expect(columns.locator(':scope > :first-child dt')).toHaveText(['command', 'reason', 'started']);
+  await expect(columns.locator(':scope > :last-child')).toContainText('id: refused');
+  const sides = () => columns.evaluate((el) => Array.from(el.children, (c) => c.getBoundingClientRect()).map((b) => ({ x: b.x, y: b.y, right: b.right, bottom: b.bottom })));
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [left, right] = await sides();
+    expect(right.x).toBeGreaterThanOrEqual(left.right);
+    expect(right.y).toBe(left.y);
+  }
+  await page.setViewportSize({ width: 1023, height: 900 });
+  const [first, second] = await sides();
+  expect(second.x).toBe(first.x);
+  expect(second.y).toBeGreaterThanOrEqual(first.bottom);
+  // The row in steps is as it was: the failed one stands open, says why, and
+  // nothing the row itself has.
+  await tab(page, 'steps').click();
+  await expect(main(page).locator('.automations__steps tbody tr[data-nc-details] dt')).toHaveText(['reason']);
+});
+
+test('R.C52 with the drawing the page is as wide as the shell, with the steps as before', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await openRun(page, FAILED);
+  await expect(card(page, 's3')).toBeVisible();
+  const root = main(page).locator('.automations__run');
+  // What the page leaves of the shell's column, and the widths of its parts.
+  const spare = () => root.evaluate((el) => {
+    const s = getComputedStyle(el.parentElement!);
+    return el.parentElement!.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - el.getBoundingClientRect().width;
+  });
+  expect(await spare()).toBeLessThan(1);
+  const wide = (await root.boundingBox())!.width;
+  for (const part of [strip(page), canvas(page), step(page)]) expect((await part.boundingBox())!.width).toBeCloseTo(wide, 0);
+  await tab(page, 'steps').click();
+  expect((await root.boundingBox())!.width).toBeLessThan(wide);
+  expect(await root.evaluate((el) => getComputedStyle(el).maxWidth)).not.toBe('none');
 });
 
 test('R.C52 the step’s texts can’t be read: the beginnings with try again', async ({ page }) => {

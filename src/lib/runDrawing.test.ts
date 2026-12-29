@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { keyed, visitsOf, type RunMark, type StepRow } from './automationRuns.ts';
 import { drawing } from './flow/drawing.ts';
 import type { Definition } from './flow/form.ts';
-import { openingStep, readAs, redExit, sightOf } from './runDrawing.ts';
+import { openingStep, ownWords, readAs, redExit, sightOf } from './runDrawing.ts';
 
 const answer = (name: string) => JSON.parse(readFileSync(new URL(`../../server/internal/api/testdata/automations/${name}.json`, import.meta.url), 'utf8')).body;
 
@@ -48,6 +48,10 @@ test('R.C52 the mark of each state: its value, and the word alone where there is
   assert.match(of({ state: 'waiting', ended: undefined, until: time(300) }).value!, /^\d\d:05$/);
   assert.deepEqual(of({ state: 'waiting', ended: undefined }), { state: 'waiting' });
   assert.deepEqual(of({ state: 'stopped' }), { state: 'stopped' });
+  // On the card a state whose sign isn't its own shows its word; it is heard once.
+  assert.deepEqual(ownWords({ state: 'running', value: '12 s' }), { shown: 'running 12 s', heard: 'running, 12 s' });
+  assert.deepEqual(ownWords({ state: 'waiting' }), { shown: 'waiting', heard: 'waiting' });
+  for (const state of ['done', 'failed', 'unreached']) assert.equal(ownWords({ state, value: '2 s' }), null);
 });
 
 test('R.C52 a start: the one that began the run shows when, its connection bright once a step began', () => {

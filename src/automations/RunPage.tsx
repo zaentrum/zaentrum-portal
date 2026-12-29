@@ -19,6 +19,7 @@ import {
   stepTime,
   tookText,
   tryWord,
+  visitsOf,
   waitsWord,
   type Keyed,
   type RunMark,
@@ -26,6 +27,7 @@ import {
   type ShownText,
   type StepRow,
   type Try,
+  type Visit,
 } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
@@ -144,7 +146,7 @@ function Run({ id }: { id: string }) {
   }
 
   return (
-    <div className="automations automations__run" ref={pageRef}>
+    <div className={drawn && view === 'drawing' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
       <KeptPlace box={box} />
       <header className="automations__head">
         <div className="automations__heading">
@@ -196,7 +198,7 @@ function Run({ id }: { id: string }) {
               card={[...shape!.cards, ...shape!.frames].find((c) => c.id === selected)}
               id={selected}
               mark={mark}
-              rows={step.rows ?? data.visits.find((v) => v.path === mark?.path)?.rows}
+              listed={data.visits.filter((v) => v.path === mark?.path)}
               read={step.rows}
               problem={step.problem}
               began={run.began}
@@ -320,13 +322,15 @@ function Strip({ run }: { run: Answer }) {
 }
 
 // The step selected below the drawing: what an opened row of steps holds, a
-// plan before its call. One that wasn't come to has its title alone. listed
-// are its rows as far as they are at hand, read those of its own read.
+// plan before its call. One that wasn't come to has its title alone. As in
+// steps, a row is the list's, which is read anew while the run goes on, and its
+// own read has the whole of its texts; a step older than what the list holds is
+// its own read's alone.
 function Step({
   card,
   id,
   mark,
-  rows,
+  listed,
   read,
   problem,
   began,
@@ -335,13 +339,17 @@ function Step({
   card: { title?: string } | undefined;
   id: string;
   mark: RunMark | undefined;
-  rows: StepRow[] | undefined;
+  listed: Visit[];
   read: StepRow[] | undefined;
   problem: ReturnType<typeof useStep>['problem'];
   began: string;
   onRetry: () => void;
 }) {
-  const inTurn = [...(rows ?? [])].reverse();
+  const own = keyed(visitsOf(read ?? []));
+  const held = keyed(visitsOf(listed.flatMap((v) => v.rows)));
+  const whole = new Map(own.map((k) => [k.key, k.row]));
+  // The list's page may end inside a step: its own read then holds more of it.
+  const inTurn = [...(held.length && held.length >= own.length ? held : own)].reverse();
   return (
     <Card name="step" heading={card?.title ?? id} action={mark && <RunStatus state={mark.state} />}>
       {mark &&
@@ -352,10 +360,10 @@ function Step({
             <Loading blocks={[3]} />
           )
         ) : (
-          inTurn.map((row, i) => (
-            <div key={i} className="automations__box">
+          inTurn.map(({ key, row }, i) => (
+            <div key={key} className="automations__box">
               {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
-              <Opened row={row} began={began} whole={{ row: read && row, problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
+              <Opened below row={row} began={began} whole={{ row: whole.get(key), problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
             </div>
           ))
         ))}
@@ -448,7 +456,9 @@ const says = (row: StepRow) => !!(row.reason || detailsOf(row) || row.given || r
 
 // What a step's row opens: why, its tries, what it was given, what it answered
 // and what its wait brought. The texts are the whole ones once they are read.
-function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void }) {
+// Below the drawing there is no row beside it: the command, why and when it
+// started stand at the left (figure 12), the rest at the right.
+function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void; below?: boolean }) {
   const details = detailsOf(row);
   const tries = triesOf(row);
   const given = fuller(row.given, whole.row?.given);
@@ -457,9 +467,14 @@ function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; w
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
   const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
-  return (
-    <div className="automations__opened">
-      {row.reason && <Facts items={[{ name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> }]} />}
+  const why = row.reason && { name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> };
+  const facts = [
+    ...(below && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),
+    ...(why ? [why] : []),
+    ...(below ? [{ name: words.run.started, value: <time dateTime={row.began}>{dateText(row.began)}</time> }] : []),
+  ];
+  const rest = (
+    <>
       {tries.length > 0 && (
         <div className="automations__box">
           <span className="automations__label">{words.run.tries}</span>
@@ -481,6 +496,18 @@ function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; w
       {answer && <Text heading={words.run.answer} of={answer} />}
       {followed && <Text heading={words.run.untilDone} of={followed} />}
       {whole.row && trouble}
+    </>
+  );
+  const said = facts.length > 0 && <Facts items={facts} />;
+  return below ? (
+    <div className="automations__stepcols">
+      <div>{said}</div>
+      <div className="automations__opened">{rest}</div>
+    </div>
+  ) : (
+    <div className="automations__opened">
+      {said}
+      {rest}
     </div>
   );
 }

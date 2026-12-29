@@ -24,14 +24,10 @@ import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { namer } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
-import { stateWord } from '../../lib/automationRuns';
-import { redExit, type Sight as RunSight } from '../../lib/runDrawing';
+import { ownWords, redExit, type Sight as RunSight } from '../../lib/runDrawing';
 import { KindIcon, kindWord } from '../FlowList';
 import { RunStatus } from '../runParts';
 import Reach, { type Sight } from './reach';
-
-const CANVAS_MARKS = ['done', 'failed', 'running', 'waiting', 'unreached'] as const;
-const isCanvasMark = (state: string): state is (typeof CANVAS_MARKS)[number] => (CANVAS_MARKS as readonly string[]).includes(state);
 
 // One object for good: the canvas draws every card anew for other words.
 const CANVAS_WORDS = { allInView: words.edit.all };
@@ -87,14 +83,14 @@ export default function Drawing(props: DrawingProps) {
     return drawn;
   }
 
-  // What a card shows of the run: the canvas's own mark, its sign with the
-  // value and the word read out; for the states it has none for, the sign with
-  // its word.
+  // What a card shows of the run: the canvas's own mark, or the sign with the
+  // word and its value as a note, which is read out by its label alone.
   function seenOn(id: string) {
     const seen = run?.cards.get(id);
     if (!seen) return { notes: [] };
-    if (isCanvasMark(seen.state)) return { notes: [], mark: seen.state, markText: seen.value };
-    return { notes: [{ label: stateWord(seen.state), icon: <RunStatus state={seen.state} appearance="text" className="nc-canvas__mark" /> }] };
+    const own = ownWords(seen);
+    if (!own) return { notes: [], mark: seen.state as 'done' | 'failed' | 'unreached', markText: seen.value };
+    return { notes: [{ label: own.heard, icon: <RunStatus state={seen.state} appearance="text" text={own.shown} className="nc-canvas__mark" /> }] };
   }
   const handle = useRef<CanvasHandle>(null);
   const shownAt = useMemo(() => drawing(definition), [definition]);

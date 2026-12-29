@@ -1,7 +1,7 @@
 // A run drawn on its flow (R.C52): what each card and each connection of the
 // drawing shows of the run's marks, and which step is selected when the page
 // opens. Pure, so npm test runs it under node.
-import { failedRows, stepTime, tookText, type Keyed, type RunMark } from './automationRuns.ts';
+import { failedRows, stateWord, stepTime, tookText, type Keyed, type RunMark } from './automationRuns.ts';
 import type { Drawing } from './flow/drawing.ts';
 
 export interface Seen {
@@ -37,6 +37,15 @@ function seenOf(mark: RunMark, run: Began, now: number): Seen {
           ? stepTime(mark.until, run.began)
           : null;
   return value === null ? { state } : { state, value };
+}
+
+// done, failed and a step not come to are the canvas's own marks, the sign with
+// the value and the word read out. Every other state shows its word on the card,
+// before its value: their signs are alike. It is read out once.
+export function ownWords({ state, value }: Seen): { shown: string; heard: string } | null {
+  if (state === 'done' || state === 'failed' || state === 'unreached') return null;
+  const word = stateWord(state);
+  return value === undefined ? { shown: word, heard: word } : { shown: `${word} ${value}`, heard: `${word}, ${value}` };
 }
 
 // A mark of a step the flow doesn't have, and an exit a step doesn't have, draw
