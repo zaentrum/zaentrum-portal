@@ -91,6 +91,18 @@ func (m *mail) poke() {
 	}
 }
 
+// next takes the first of it. An error with that one leaves the others where
+// they are, and the end of the work waits for them there.
+func (m *mail) next() (c came, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.all) == 0 {
+		return came{}, false
+	}
+	c, m.all = m.all[0], m.all[1:]
+	return c, true
+}
+
 func (m *mail) take() []came {
 	m.mu.Lock()
 	defer m.mu.Unlock()

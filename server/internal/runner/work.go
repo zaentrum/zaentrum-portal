@@ -86,7 +86,7 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 	s := &h.run.State
 	for {
 		// What came back is written first, and nothing long of it is held then.
-		for _, c := range h.mail.take() {
+		for c, ok := h.mail.next(); ok; c, ok = h.mail.next() {
 			if err := l.takes(h, c); err != nil {
 				return false, err
 			}

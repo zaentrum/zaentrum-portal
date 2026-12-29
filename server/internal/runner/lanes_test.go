@@ -968,6 +968,65 @@ func TestTheWorkEndsWithATurnHeld(t *testing.T) {
 	}
 }
 
+// Two calls come back at once, and with the first the work ends: the second is
+// not waited for a second time.
+func TestTwoComeBackAsTheWorkEnds(t *testing.T) {
+	b := newLab(t)
+	var armed atomic.Bool
+	var ended atomic.Int64
+	var both sync.WaitGroup
+	both.Add(2)
+	busy, first := make(chan bool), map[string]*sync.Once{"a:1[1]/x:1": {}, "a:1[2]/x:1": {}, "a:1[3]/x:1": {}}
+	b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+		if plan {
+			return nil
+		}
+		first[c.Step].Do(func() {
+			if c.Step == "a:1[3]/x:1" {
+				both.Wait()
+				armed.Store(true)
+				return
+			}
+			both.Done()
+			<-busy
+		})
+		return nil
+	}
+	l := b.start(b.st, func(point string) error {
+		switch point {
+		case "write": // of the third's answer: until both others came back
+			if armed.CompareAndSwap(true, false) {
+				close(busy)
+				for began := time.Now(); ended.Load() < 2 && time.Since(began) < 10*time.Second; {
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		case "sent":
+			select {
+			case <-busy:
+				if ended.Add(1) <= 2 {
+					return errors.New("the connection broke")
+				}
+			default:
+			}
+		}
+		return nil
+	})
+	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 3\n")))
+	a.Input = listed(3)
+	id := begin(t, b.st, a)
+	<-busy
+	if got := b.ends(id); got != "done" {
+		t.Errorf("%s: %s", got, b.log(id))
+	}
+	held(t, b.st, id)
+	if is := fmt.Sprint(b.svc.took()); is != "map[/a:1[1]/x:1/1:1 /a:1[2]/x:1/1:1 /a:1[3]/x:1/1:1]" {
+		t.Errorf("done %s", is)
+	}
+	l.stop()
+}
+
 // besideALoop is a loop with three items at once, and a branch beside it.
 const besideALoop = "  - id: a\n    kind: parallel\n    branches:\n      - name: one\n        first: b\n        steps:\n          - id: b\n            kind: each\n            in: \"{start.list}\"\n            at-once: 3\n" +
 	"            first: x\n            steps:\n              - id: x\n                kind: action\n                command: catalog do\n                with:\n                  x: \"{item}\"\n" +
@@ -1055,7 +1114,8 @@ func TestATurnForNothing(t *testing.T) {
 
 // Random flows with frames at a loop, and every other time the one above, their
 // lists, items and answers long or short, with failures and lost answers between
-// them: each run comes to its end, or can be stopped, and nothing is held after it.
+// them, and the work on one ended now and then by an error: each run comes to its
+// end, or can be stopped, and nothing is held after it.
 func TestRandomFramesAtTheLoop(t *testing.T) {
 	b := newLab(t)
 	big := strings.Repeat("x", Long+1)
@@ -1083,7 +1143,13 @@ func TestRandomFramesAtTheLoop(t *testing.T) {
 	}
 	answers := map[bool]string{true: written(M{"n": big, "list": []any{1, big}}), false: `{"n":1,"list":[1,2]}`}
 	b.svc.say = func(c Calling) Outcome { return Outcome{Kind: Answered, Answer: answers[of(c, false)%3 == 0]} }
-	l := b.start(b.st, nil)
+	var points atomic.Uint32
+	l := b.start(b.st, func(point string) error {
+		if slices.Contains([]string{"prepared", "write", "written", "send", "sent"}, point) && points.Add(1)*2654435761>>16%60 == 0 {
+			return errors.New("the connection broke")
+		}
+		return nil
+	})
 	going := map[string]uint64{}
 	for seed := range uint64(160) {
 		r := rand.New(rand.NewPCG(seed, 2929))
