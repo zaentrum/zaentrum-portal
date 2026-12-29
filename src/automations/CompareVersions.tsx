@@ -12,11 +12,14 @@ import { useSend } from './parts';
 export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said | null) => void }) {
   const send = useSend();
   const path = `/automations/${encodeURIComponent(doc.name)}`;
-  const [versions, setVersions] = useState<Version[] | null>(null);
+  // What can be chosen is what there was when it was opened: a side that is
+  // chosen doesn't go while the comparison is read.
+  const [listed, setListed] = useState<{ versions: Version[]; drafted: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const drafted = doc.from === 'own' && doc.draft;
 
-  if (doc.versions.length + (drafted ? 1 : 0) < 2) return null;
+  // A removed one has no action.
+  if (doc.state === 'removed' || doc.versions.length + (drafted ? 1 : 0) < 2) return null;
 
   // The page holds the newest ones; the older are read for the choice.
   async function open() {
@@ -30,7 +33,7 @@ export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said
         if (page.versions.length === 0) break;
         all.push(...page.versions);
       }
-      setVersions(all.sort((a, b) => b.number - a.number));
+      setListed({ versions: all.sort((a, b) => b.number - a.number), drafted });
     } catch (e) {
       onSaid(refused(words.action.compare, e));
     } finally {
@@ -38,8 +41,8 @@ export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said
     }
   }
 
-  function sides(all: Version[]) {
-    const sources = [...(drafted ? [draftSource(send, path)] : []), ...all.map((v) => versionSource(send, path, v.number))];
+  function sides({ versions, drafted }: { versions: Version[]; drafted: boolean }) {
+    const sources = [...(drafted ? [draftSource(send, path)] : []), ...versions.map((v) => versionSource(send, path, v.number))];
     const later = sources[0].id;
     // Against the one that runs, else against the one before.
     const running = doc.version === null ? '' : String(doc.version);
@@ -52,7 +55,7 @@ export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said
       <Button variant="ghost" size="sm" loading={busy} onClick={() => void open()}>
         {words.action.compare}
       </Button>
-      {versions && <Comparison title={doc.title} name={doc.name} {...sides(versions)} pick onClose={() => setVersions(null)} />}
+      {listed && <Comparison title={doc.title} name={doc.name} {...sides(listed)} pick onClose={() => setListed(null)} />}
     </>
   );
 }

@@ -316,6 +316,17 @@ test('R.C53 a file over 1 MiB and one that is no text are refused; one with a fa
   page.on('request', (r) => r.method() === 'PUT' && puts.push(r.url()));
   await itsPage(page, 'versions');
   await menu(page, 'automation: mine', 'import');
+  // One whose reading fails is not taken either; the ones after it are read.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = () => {
+      File.prototype.arrayBuffer = read;
+      return Promise.reject(new DOMException('gone', 'NotReadableError'));
+    };
+  });
+  await chooser(page).setInputFiles(file(OTHER));
+  await expect(dialog(page)).toContainText('file: not readable');
+  await expect(inDialog(page, 'import')).toBeDisabled();
   for (const [bytes, word] of [
     [Buffer.alloc((1 << 20) + 1, 'a'), 'flow: too large'],
     [Buffer.from([0x66, 0xff, 0x00, 0x01]), 'file: not readable'],

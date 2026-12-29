@@ -17,7 +17,13 @@ export function FileField({ onCode }: { onCode: (code: string | null) => void })
     onCode(null);
     if (!file) return;
     // Its size says it before a byte of it is read.
-    const read: FileRead = file.size > MOST_FILE ? { refused: 'too-large' } : fileText(new Uint8Array(await file.arrayBuffer()));
+    const read: FileRead =
+      file.size > MOST_FILE
+        ? { refused: 'too-large' }
+        : await file.arrayBuffer().then(
+            (bytes) => fileText(new Uint8Array(bytes)),
+            (): FileRead => ({ refused: 'unreadable' }),
+          );
     if (mine !== last.current) return;
     if ('refused' in read) setError(words.leftOut[read.refused]);
     else onCode(read.code);

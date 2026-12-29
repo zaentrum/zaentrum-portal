@@ -157,7 +157,8 @@ function Automation({ name }: { name: string }) {
   const editing = `/automations/${encodeURIComponent(doc.name)}/edit`;
   const menu = [
     ...(can.copy ? [{ id: 'copy', label: words.action.copy, onSelect: () => ask({ of: 'copy' }) }] : []),
-    { id: 'export', label: words.action.export, onSelect: () => void exportCode(doc) },
+    // Of one that is removed there is its page and its runs, and no action.
+    ...(doc.state !== 'removed' ? [{ id: 'export', label: words.action.export, onSelect: () => void exportCode(doc) }] : []),
     // The editor, where an import leads, doesn't open on a phone.
     ...(doc.from === 'own' && doc.state !== 'removed' && !narrow ? [{ id: 'import', label: words.action.import, onSelect: () => ask({ of: 'import' }) }] : []),
     ...(can.withdraw ? [{ id: 'withdraw', label: words.action.withdraw, onSelect: () => ask({ of: 'withdraw' }) }] : []),
