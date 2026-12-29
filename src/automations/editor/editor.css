@@ -250,8 +250,21 @@ button.flow__title:focus-visible {
   flex: none;
   max-width: 50%;
 }
-.flow__views {
-  margin-inline-end: var(--s-3, 12px);
+/* In the fill, the drawing is the flow's whole place: no margin, no line of its
+   own, never a height that makes the page longer. */
+.flow--fill .flow__list--drawing {
+  padding: 0;
+  overflow: hidden;
+}
+.flow--fill .flow__drawing {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  border: 0;
+}
+.flow--fill .flow__views {
+  flex: none;
+  margin: 0;
 }
 .flow__close {
   position: absolute;

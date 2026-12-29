@@ -483,18 +483,19 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           {state}
         </Title>
         {!narrow && (
+          <Tabs
+            className="flow__views"
+            items={(['drawing', 'list'] as const).map((value) => ({ value, label: words.edit[value] }))}
+            value={view}
+            onChange={(value) => {
+              setPending(null);
+              setView(value as View);
+            }}
+          />
+        )}
+        {!narrow && (
           <div className="automations__actions flow__do">
-            <Tabs
-              className="flow__views"
-              items={(['drawing', 'list'] as const).map((value) => ({ value, label: words.edit[value] }))}
-              value={view}
-              onChange={(value) => {
-                setPending(null);
-                setView(value as View);
-              }}
-            />
             <IconButton variant="ghost" label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
-
               <Undo2 aria-hidden size={18} />
             </IconButton>
             <IconButton variant="ghost" label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
@@ -629,7 +630,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           ) : (
             // A press on a card, not the end of a drag, opens its form.
             <div
-              className="flow__list"
+              className="flow__list flow__list--drawing"
               onClick={(event) => {
                 const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
                 if (id !== undefined) show(id);
