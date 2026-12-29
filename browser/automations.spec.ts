@@ -624,6 +624,8 @@ test('R.C32 a copy that is answered after the page was left leads nowhere', asyn
   await inDialog(page, 'copy').click();
   await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
   await expect(h1(page)).toHaveAccessibleName('automations');
+  // A list read after the copy was made rightly has it, so this one is read before.
+  await expect(row(page, 'own.mine')).toBeVisible();
   const answered = page.waitForResponse((r) => r.url().endsWith('/copy'));
   release();
   await answered;
