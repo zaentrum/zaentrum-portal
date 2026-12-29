@@ -65,9 +65,23 @@ const palette = (page: Page) =>
   changed(page, '**/api/portal/automation-steps', (body) => {
     body.services[0].commands.push(
       { name: 'catalog find', summary: 'find', changes: false, key: false, letsGo: false, data: null, plan: false, wait: false, inputs: [], outputs: [{ path: 'total', label: 'found' }] },
-      { name: 'catalog queue', summary: 'queue', changes: true, key: true, letsGo: false, data: null, plan: true, wait: false, inputs: [], outputs: [{ path: 'message' }, { path: 'queueable.titles', label: 'titles' }] },
+      {
+        name: 'catalog queue',
+        summary: 'queue',
+        changes: true,
+        key: true,
+        letsGo: false,
+        data: null,
+        plan: true,
+        wait: false,
+        inputs: [],
+        outputs: [{ path: 'message' }, { path: 'queueable.titles', label: 'of the call' }],
+        planOutputs: [{ path: 'queueable.titles', label: 'titles' }],
+      },
     );
   });
+// The label over each text of an opened row.
+const texts = (page: Page) => opened(page).locator('.automations__box > .automations__label:first-child');
 
 const hidden = (page: Page, is: boolean) =>
   page.evaluate((h) => {
@@ -111,7 +125,7 @@ test('R.C38 a run that is done: what it was, its steps newest first, and what a 
   const cells = (n: number) => steps(page).nth(n).locator('.nc-dt__cell:not(.nc-dt__toggle)');
   await expect(cells(0)).toHaveText(['09:00', 's3', 'end', /done/, '—']);
   // A plan and its call are two rows; a row says what the command labels of its
-  // answer, a path without a label by itself.
+  // answer, a path without a label by itself, a plan's by the plan's own paths.
   await expect(cells(2)).toHaveText(['09:00', 'catalog queue', 'action', /done/, 'message queued']);
   await expect(cells(3)).toHaveText(['09:00', 'catalog queue', 'plan', /done/, 'titles 3']);
   await expect(cells(4)).toHaveText(['09:00', 'catalog find', 'action', /done/, 'found 3']);
@@ -121,7 +135,7 @@ test('R.C38 a run that is done: what it was, its steps newest first, and what a 
   await expect(toggle(page, steps(page).nth(0))).toHaveCount(0);
   await expect(opened(page)).toHaveCount(0);
   await toggle(page, steps(page).nth(4)).click();
-  await expect(opened(page).locator('.automations__box > .automations__label:first-child')).toHaveText(['given', 'answer']);
+  await expect(texts(page)).toHaveText(['given', 'answer']);
   await expect(opened(page).locator('pre')).toHaveText(['kind: movie\nsearch: new', 'total: 3']);
   // A press on the row closes it again.
   await steps(page).nth(4).getByText('catalog find').click();
@@ -159,6 +173,13 @@ test('R.C38 a run that failed: the reason first, the step that failed open, its 
   await expect(opened(page)).toHaveCount(1);
   await expect(opened(page).locator('.automations__table tbody tr')).toHaveCount(2);
   await expect(opened(page).locator('.automations__table tbody tr').first()).toContainText('no answer');
+  await expect(texts(page).filter({ hasText: /^tries$/ })).toHaveCount(1);
+  await expect(opened(page).getByRole('table', { name: 'tries' })).toBeVisible();
+
+  // A plan that failed is open with its step: what the service said stands on the plan.
+  await openRun(page, 'own.planless', 11);
+  await expect(opened(page)).toHaveCount(2);
+  await expect(opened(page).last()).toContainText('the catalog is being read');
 
   await openRun(page, 'own.done', 7);
   await expect(fact(page, 'run', 'reason')).toHaveText('refused');
@@ -185,6 +206,105 @@ test('R.C38 a text that was cut says so with its size; markup stays text; a long
   // Nothing scrolls sideways, and each thing can be read where it stands.
   const wide = () => main(page).evaluate((el) => Array.from(el.querySelectorAll('*')).filter((e) => e.getBoundingClientRect().right > 391 && !e.closest('pre')).length);
   expect(await wide()).toBe(0);
+});
+
+test('R.C38 long texts: the beginnings until the whole is read, once for a row', async ({ page }) => {
+  const { reads } = calls(page);
+  const whole = () => reads.filter((q) => q.includes('step='));
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.searchParams.has('step'),
+    outlasting(async (route) => {
+      await gate;
+      await route.fallback();
+    }),
+  );
+  await openRun(page, 'own.wordy', 10);
+  await expect(steps(page)).toHaveCount(1);
+  // Nothing is asked for a row that stays shut.
+  await page.waitForTimeout(300);
+  expect(whole()).toEqual([]);
+  await toggle(page, steps(page).first()).click();
+  await expect(texts(page)).toHaveText(['given', 'answer', 'until done']);
+  const cut = opened(page).getByText(/^cut · /);
+  await expect(cut).toHaveText(['cut · 3 KiB', 'cut · 4 KiB', 'cut · 4 KiB']);
+  const lengths = () => opened(page).locator('pre').allTextContents().then((all) => all.map((t) => t.length));
+  const begun = await lengths();
+  release();
+  await expect(cut).toHaveCount(0);
+  const full = await lengths();
+  expect(full.every((n, i) => n > begun[i])).toBe(true);
+  expect(whole()).toEqual(['?step=s0%3A1']);
+
+  // Kept while the page is open: shut and opened again, nothing is asked.
+  await toggle(page, steps(page).first()).click();
+  await toggle(page, steps(page).first()).click();
+  await expect(opened(page)).toHaveCount(1);
+  await expect(cut).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(whole()).toHaveLength(1);
+});
+
+test('R.C38 a whole text that can’t be read: the beginning stays, with try again', async ({ page }) => {
+  let down = true;
+  await page.route(
+    (url) => url.searchParams.has('step'),
+    outlasting((route) => (down ? route.fulfill({ status: 502, body: 'bad gateway' }) : route.fallback())),
+  );
+  await openRun(page, 'own.wordy', 10);
+  await toggle(page, steps(page).first()).click();
+  await expect(opened(page).locator('.nc-strip')).toContainText('couldn\'t load the run');
+  await expect(opened(page).locator('.nc-strip')).toContainText('details');
+  await expect(opened(page).getByText(/^cut · /)).toHaveCount(3);
+  down = false;
+  await opened(page).getByRole('button', { name: 'try again' }).click();
+  await expect(opened(page).getByText(/^cut · /)).toHaveCount(0);
+  await expect(opened(page).locator('.nc-strip')).toHaveCount(0);
+});
+
+test('R.C38 what a wait brought stands under “until done”, below the answer', async ({ page }) => {
+  await openRun(page, 'own.lately', 12);
+  await expect(state(page)).toHaveText(/done/);
+  await toggle(page, steps(page).last()).click();
+  await expect(texts(page)).toHaveText(['given', 'answer', 'until done']);
+  await expect(opened(page).locator('pre').last()).toHaveText('id: j0\nstate: RUNNING');
+});
+
+test('R.C38 a step on another day has its date before the time', async ({ page }) => {
+  // No file holds a run over two days: the done one, its end a day later.
+  await changed(page, RUN, (body) => {
+    body.steps[0].began = '2026-12-23T13:01:00Z';
+  });
+  await openRun(page, 'own.done', 1);
+  await expect(steps(page).locator('time')).toHaveText(['23 December, 13:01', '09:00', '09:00', '09:00', '09:00']);
+  // The date is not broken inside: it stands on one line.
+  const lines = await steps(page)
+    .locator('time')
+    .first()
+    .evaluate((el) => {
+      const date = document.createRange();
+      date.setStart(el.firstChild!, 0);
+      date.setEnd(el.firstChild!, el.textContent!.indexOf(',') + 1);
+      return date.getClientRects().length;
+    });
+  expect(lines).toBe(1);
+});
+
+test('R.C38 the run’s automation is a link to its page, and plain text once it is removed', async ({ page }) => {
+  await openRun(page, 'own.done', 1);
+  await fact(page, 'run', 'automation').getByRole('link', { name: 'own.done' }).click();
+  await expect(card(page, 'runs')).toBeVisible();
+  await expect(h1(page)).toHaveAccessibleName('finishes');
+
+  await changed(page, '**/api/portal/automations/own.done', (body) => {
+    body.state = 'removed';
+  });
+  await openRun(page, 'own.done', 1);
+  await expect(steps(page)).toHaveCount(5);
+  await page.waitForTimeout(300);
+  await expect(fact(page, 'run', 'automation')).toHaveText('own.done');
+  await expect(fact(page, 'run', 'automation').getByRole('link')).toHaveCount(0);
 });
 
 test('R.C38 loading, couldn’t load with try again, and no such run', async ({ page }) => {
@@ -284,6 +404,15 @@ test('R.C33 a start that is refused is said in the banner, and none is offered w
   await dialog(page).getByLabel('how many').fill('3');
   await inDialog(page, 'run now').click();
   await expect(dialog(page).locator('.nc-strip')).toContainText('allowed: 1 to 10');
+  await inDialog(page, 'cancel').click();
+
+  // The start went since the page was read.
+  await page.route('**/api/portal/automations/own.done/start', outlasting((route) => route.fulfill({ status: 409, json: answer('start-no-hand').body })));
+  await open(page, 'own.done');
+  await button(page, 'run now').click();
+  await dialog(page).getByLabel('how many').fill('3');
+  await inDialog(page, 'run now').click();
+  await expect(dialog(page).locator('.nc-strip')).toContainText('start by hand: none');
   await inDialog(page, 'cancel').click();
 
   await changed(page, '**/api/portal/automations/own.done', (body) => {
@@ -397,8 +526,31 @@ function manySteps(page: Page, count: number) {
       const n = total - offset - i;
       return { ...one, path: `s0:${n}`, visit: n, name: `step ${n}`, title: `step ${n}`, state: 'done' };
     });
+    body.next = offset + limit < total ? offset + limit : undefined;
   }).then(() => grown);
 }
+
+test('R.C38 the pages of steps go on by next, not by the count of rows', async ({ page }) => {
+  // No file holds a page in which a time has no row: it is counted all the same.
+  const asked: number[] = [];
+  await changed(page, RUN, (body, at) => {
+    const one = answer('run-done').body.steps[0];
+    const offset = Number(at.searchParams.get('offset'));
+    asked.push(offset);
+    body.total = 100;
+    body.steps = Array.from({ length: offset ? 50 : 49 }, (_, i) => ({ ...one, path: `s0:${100 - offset - i}`, title: `step ${100 - offset - i}` }));
+    body.next = offset ? undefined : 50;
+  });
+  await openRun(page, 'own.done', 1);
+  await expect(steps(page)).toHaveCount(49);
+  await expect(shown(page)).toContainText('50 of 100');
+  asked.length = 0;
+  await button(page, 'show more').click();
+  await expect(steps(page)).toHaveCount(99);
+  expect(asked.at(-1)).toBe(50);
+  await expect(shown(page)).toHaveText('99 of 99');
+  await expect(button(page, 'show more')).toHaveCount(0);
+});
 
 test('R.C38 5,000 steps: 50 rows, “show more” adds 50, and rows that come meanwhile move nothing under the reader', async ({ page }) => {
   await evening(page);
@@ -440,9 +592,10 @@ test('R.C38 an automation’s page: its runs, its last run and its next', async 
   await expect(fact(page, 'automation', 'last run')).toHaveText('1 March 2026, 09:00');
   await expect(fact(page, 'automation', 'next run')).toHaveText('in 30 days');
   await expect(card(page, 'runs').getByRole('columnheader')).toHaveText(['started', 'started by', 'state', 'took']);
-  await expect(runs(page)).toHaveCount(2);
+  await expect(runs(page)).toHaveCount(3);
   await expect(runs(page).first().locator('.nc-dt__cell')).toHaveText(['1 March 2026, 09:00', 'by handfirst', /done/, '2 s']);
-  await expect(shown(page)).toHaveText('2 of 2');
+  await expect(runs(page).nth(1).locator('.nc-dt__cell').nth(1)).toHaveText('schedule');
+  await expect(shown(page)).toHaveText('3 of 3');
   await runs(page).first().getByText('by hand').click();
   await expect(page.locator('.automations__run')).toBeVisible();
   await expect(fact(page, 'run', 'automation')).toHaveText('own.done');
@@ -470,6 +623,7 @@ test('R.C38 an automation’s runs: none; why one ended and how far it got; coul
   await page.route('**/api/portal/automations/own.long/runs*', outlasting((route) => (down ? route.fulfill({ status: 500, body: '' }) : route.fallback())));
   await open(page, 'own.long');
   await expect(card(page, 'runs').getByRole('button', { name: 'try again' })).toBeVisible();
+  await expect(card(page, 'runs')).toContainText('couldn\'t load the runs');
   down = false;
   await card(page, 'runs').getByRole('button', { name: 'try again' }).click();
   await expect(runs(page)).toHaveCount(1);
@@ -512,7 +666,8 @@ test('R.C38 the list says each automation’s last run: its state, and how long 
   const row = (name: string) => main(page).getByRole('row').filter({ has: page.getByText(name, { exact: true }) });
   await expect(row('own.done').locator('.automations__last')).toHaveText('done9 hours ago');
   await expect(row('own.failing').locator('.automations__last')).toContainText('failed');
-  await expect(row('own.pausing').locator('.nc-dt__cell').last()).toHaveText('—');
+  // The first of the list, which was made to have none.
+  await expect(row('own.leaving').locator('.nc-dt__cell').last()).toHaveText('—');
 });
 
 test('R.C33 by keyboard alone: run now, a step opened, and stop', async ({ page }) => {
@@ -542,7 +697,7 @@ test('R.C38 at a phone’s width: an automation’s runs, a run and stop', async
   await page.setViewportSize({ width: 390, height: 844 });
   const wide = () => main(page).evaluate((el) => Array.from(el.querySelectorAll('*')).filter((e) => e.getBoundingClientRect().right > 391 && !e.closest('pre')).length);
   await open(page, 'own.done');
-  await expect(runs(page)).toHaveCount(2);
+  await expect(runs(page)).toHaveCount(3);
   await expect(button(page, 'run now')).toBeVisible();
   expect(await wide()).toBe(0);
   await runs(page).first().getByRole('link').click();

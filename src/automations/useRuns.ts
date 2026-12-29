@@ -5,14 +5,18 @@ import {
   MOST_STEPS,
   PAGE,
   appendOlder,
+  hasCut,
   isOver,
+  keyed,
   mergeNewest,
   runKey,
   visitKey,
   visitsOf,
+  type Keyed,
   type RunFacts,
   type RunList,
   type RunPage,
+  type StepRow,
   type Visit,
 } from '../lib/automationRuns';
 import { problemOf, type Problem } from '../lib/mail';
@@ -57,6 +61,9 @@ export interface Run {
   facts: RunPage;
   visits: Visit[];
   total: number;
+  // The offset of the first time a step began that isn't read; null once the
+  // log's last page is.
+  next: number | null;
 }
 
 // useRun is one run with its steps. While the page is seen and the run goes on
@@ -92,10 +99,10 @@ export function useRun(id: string, remember: () => void) {
   const page = useCallback((limit: number, offset: number) => get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}`), [get, id]);
 
   const commit = useCallback(
-    (facts: RunPage, visits: Visit[]) => {
-      held.current = { facts, visits, total: facts.total };
+    (run: Run) => {
+      held.current = run;
       remember();
-      setData(held.current);
+      setData(run);
       setProblem(null);
     },
     [remember],
@@ -103,18 +110,26 @@ export function useRun(id: string, remember: () => void) {
 
   const newest = useCallback(async () => {
     const before = held.current;
-    const size = Math.min(MOST_STEPS, Math.max(PAGE, before?.visits.length ?? 0));
+    // As far as was read before, as one read can.
+    const size = Math.min(MOST_STEPS, Math.max(PAGE, before ? (before.next ?? before.total) : 0));
     const first = await page(size, 0);
     let read = visitsOf(first.steps);
+    let next = first.next;
     // More steps began than a page holds: read on until what is held is met.
     const top = before?.visits[0]?.path;
-    for (let offset = size; top && offset < first.total && !read.some((v) => v.path === top); offset += MOST_STEPS) {
-      read = appendOlder(read, visitsOf((await page(MOST_STEPS, offset)).steps), visitKey);
+    while (top && next !== undefined && !read.some((v) => v.path === top)) {
+      const older = await page(MOST_STEPS, next);
+      read = appendOlder(read, visitsOf(older.steps), visitKey);
+      next = older.next;
     }
     if (!alive.current) return;
     if (!isOver(first.state)) phase.current = 'going';
     else phase.current = before && phase.current === 'going' ? 'last' : 'over';
-    commit(first, mergeNewest(read, before?.visits ?? [], visitKey));
+    // Where what is older goes on: as far down as was read, now or before, which
+    // the steps begun since have moved.
+    let cursor: number | null = next ?? null;
+    if (before && top) cursor = before.next === null || next === undefined ? null : Math.max(before.next + first.total - before.total, next);
+    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor });
   }, [page, commit, alive]);
 
   const read = useCallback(() => {
@@ -127,9 +142,9 @@ export function useRun(id: string, remember: () => void) {
       inTurn(async () => {
         await newest();
         const now = held.current;
-        if (!now) return;
-        const older = await page(PAGE, now.visits.length);
-        if (alive.current) commit(now.facts, appendOlder(now.visits, visitsOf(older.steps), visitKey));
+        if (!now || now.next === null) return;
+        const older = await page(PAGE, now.next);
+        if (alive.current) commit({ facts: now.facts, visits: appendOlder(now.visits, visitsOf(older.steps), visitKey), total: older.total, next: older.next ?? null });
       }),
     [inTurn, newest, page, commit, alive],
   );
@@ -152,6 +167,56 @@ export function useRun(id: string, remember: () => void) {
   }, [read]);
 
   return { data, problem, gone, reading, read, more };
+}
+
+interface Asked {
+  // The rows as they stood when more of their texts was asked for.
+  of: string;
+  rows?: Map<string, StepRow>;
+  problem?: Problem;
+}
+
+// useWhole asks, once for each opened row that has a text only begun, for the
+// rows of that time with more of their texts, and keeps them while the page is
+// open and the rows don't change.
+export function useWhole(id: string, rows: Keyed[], open: Set<string>) {
+  const send = useSend();
+  const [held, setHeld] = useState<Record<string, Asked>>({});
+  const asked = useRef(new Map<string, string>());
+  const [again, setAgain] = useState(0);
+  const of = useCallback((path: string) => JSON.stringify(rows.filter((r) => r.row.path === path).map((r) => r.row)), [rows]);
+
+  useEffect(() => {
+    for (const r of rows) {
+      const { path } = r.row;
+      if (!open.has(r.key) || !hasCut(r.row)) continue;
+      const as = of(path);
+      if (asked.current.get(path) === as) continue;
+      asked.current.set(path, as);
+      const put = (answer: Omit<Asked, 'of'>) => {
+        if (asked.current.get(path) === as) setHeld((now) => ({ ...now, [path]: { of: as, ...answer } }));
+      };
+      setHeld((now) => ({ ...now, [path]: { of: as } }));
+      send<RunPage>(`/automation-runs/${encodeURIComponent(id)}?step=${encodeURIComponent(path)}`).then(
+        (page) => put({ rows: new Map(keyed(visitsOf(page.steps)).map((k) => [k.key, k.row])) }),
+        (e) => put({ problem: problemOf(e) }),
+      );
+    }
+  }, [id, rows, open, of, send, again]);
+
+  return {
+    // The row with more of its texts, or that it couldn't be read; neither while
+    // it is on its way.
+    wholeOf: (r: Keyed): { row?: StepRow; problem?: Problem } => {
+      const at = held[r.row.path];
+      if (!at || at.of !== of(r.row.path)) return {};
+      return { row: at.rows?.get(r.key), problem: at.problem };
+    },
+    retry: (path: string) => {
+      asked.current.delete(path);
+      setAgain((n) => n + 1);
+    },
+  };
 }
 
 export interface Runs {

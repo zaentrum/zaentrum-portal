@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   asText,
-  failedRow,
+  clockText,
+  failedRows,
   handStarts,
+  hasCut,
   keyed,
   labelled,
   logSize,
@@ -16,6 +18,7 @@ import {
   reasonOf,
   relativeText,
   startedBy,
+  stepTime,
   tookText,
   tryWord,
   unanswered,
@@ -132,11 +135,27 @@ test('what is read anew stands first, and nothing shown is dropped', () => {
   );
 });
 
-test('the step that failed: not the end where another did', () => {
-  const rows = keyed(visitsOf([step('e', 'end', 'failed'), step('b', 'action', 'failed'), step('a', 'action')]));
-  assert.equal(failedRow(rows)?.row.path, 'b');
-  assert.equal(failedRow(rows.slice(0, 1))?.row.path, 'e');
-  assert.equal(failedRow([]), undefined);
+test('the step that failed: not the end where another did, and its plan with it', () => {
+  const rows = keyed(visitsOf([step('e', 'end', 'failed'), step('b', 'action', 'failed'), step('b', 'plan', 'failed'), step('a', 'action', 'failed')]));
+  const of = (some: typeof rows) => failedRows(some).map((r) => r.key);
+  assert.deepEqual(of(rows), ['b step 0', 'b plan 0']);
+  assert.deepEqual(of(rows.slice(0, 1)), ['e step 0']);
+  assert.deepEqual(of([]), []);
+});
+
+test('a row with a text the list only began', () => {
+  const of = (cut: boolean) => ({ text: '{}', size: 2, cut });
+  const row = step('s0:1', 'action');
+  assert.equal(hasCut({ ...row, given: of(false), answer: of(false) }), false);
+  for (const name of ['given', 'answer', 'followed']) assert.equal(hasCut({ ...row, [name]: of(true) }), true, name);
+});
+
+// The reader's zone, whatever it is here: the moments are made of its clock.
+test('a step’s time: with its date where it isn’t the day the run began', () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute).toISOString();
+  assert.equal(stepTime(at(22, 23, 59), at(22, 0, 1)), '23:59');
+  assert.equal(stepTime(at(23, 13, 1), at(22, 13, 0)), '23\u00a0December, 13:01');
+  assert.equal(stepTime('', at(22, 0, 1)), clockText(''));
 });
 
 test('the starts by hand with what each takes', () => {

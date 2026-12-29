@@ -40,6 +40,8 @@ export const words = {
     hand: 'by hand',
     flow: 'an automation',
     failed: 'a failed run',
+    // automations.start.no-hand, a start by hand refused.
+    'no-hand': 'start by hand: none',
   } as Record<string, string>,
   part: { parameters: 'parameters', mayDo: 'may do', flow: 'flow', steps: 'steps', versions: 'versions' },
   action: {
@@ -368,7 +370,10 @@ export const words = {
     stopLines: ['begun actions: continue', 'retiring: stops'],
     noSteps: 'no steps yet',
     failed: "couldn't load the run",
+    runsFailed: "couldn't load the runs",
     gone: 'no such run',
+    tries: 'tries',
+    untilDone: 'until done',
     // automations.edit.start, the word for the start that is chosen.
     start: 'start',
   },

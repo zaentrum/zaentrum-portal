@@ -435,6 +435,15 @@ button.flow-list__row {
 .automations .automations__runs a {
   color: inherit;
 }
+/* the run's automation: its full name is the link, and reads as one */
+.automations a > .automations__name {
+  color: inherit;
+}
+/* a date before a step's time breaks after its comma alone */
+.automations__run time {
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .automations__shown {
   display: flex;
   flex-wrap: wrap;

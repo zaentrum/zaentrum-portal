@@ -240,6 +240,8 @@ export function saidOf(action: string, r: Refusal): Said {
       return say(words.problem.missing);
     case 'no-run':
       return say(words.run.gone);
+    case 'no-hand-start':
+      return say(words.start['no-hand']);
     case 'fault':
       return say(words.fault[String(v.code)]);
     case 'problems':

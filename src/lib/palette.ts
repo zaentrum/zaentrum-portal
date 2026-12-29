@@ -31,6 +31,8 @@ export interface PaletteCommand {
   wait: boolean;
   inputs: PaletteInput[];
   outputs: PaletteOutput[];
+  // The paths of its plan's answer, where the plan says how that is shown.
+  planOutputs?: PaletteOutput[];
 }
 export interface PaletteService {
   service: string;

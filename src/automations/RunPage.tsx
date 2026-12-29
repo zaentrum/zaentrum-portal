@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
-import { useParams } from 'react-router-dom';
-import { refusalOf } from '../lib/automations';
+import { Link, useParams } from 'react-router-dom';
+import { refusalOf, type Doc } from '../lib/automations';
 import {
   asText,
-  clockText,
-  failedRow,
+  failedRows,
   keyed,
   kindWordOf,
   labelled,
@@ -16,6 +15,7 @@ import {
   progressOf,
   reasonOf,
   reasonWord,
+  stepTime,
   tryWord,
   waitsWord,
   type Keyed,
@@ -26,12 +26,15 @@ import {
 } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
-import type { Palette, PaletteOutput } from '../lib/palette';
+import type { Palette, PaletteCommand } from '../lib/palette';
 import { Dialog } from './Dialogs';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
 import { useKeptPlace } from './useKeptPlace';
-import { useRun } from './useRuns';
+import { useRun, useWhole } from './useRuns';
+
+// The rows with more of their texts, as far as they were read.
+type WholeOf = ReturnType<typeof useWhole>['wholeOf'];
 
 export function RunPage() {
   const { id = '' } = useParams();
@@ -53,19 +56,20 @@ function Run({ id }: { id: string }) {
   const pageRef = useHeadingFocus(!!data && !stopping);
   const landing = useRef(false);
 
-  const outputs = useMemo(
-    () => new Map<string, PaletteOutput[]>((palette.data?.services ?? []).flatMap((s) => s.commands.map((c) => [c.name, c.outputs ?? []]))),
+  const commands = useMemo(
+    () => new Map<string, PaletteCommand>((palette.data?.services ?? []).flatMap((s) => s.commands.map((c) => [c.name, c]))),
     [palette.data],
   );
   const rows = useMemo(() => keyed(data?.visits ?? []), [data]);
+  const { wholeOf, retry } = useWhole(id, rows, open);
 
   // The step that failed is open when the page opens.
   const first = useRef(true);
   useEffect(() => {
     if (!data || !first.current) return;
     first.current = false;
-    const failed = data.facts.state === 'failed' ? failedRow(rows) : undefined;
-    if (failed) setOpen(new Set([failed.key]));
+    const failed = data.facts.state === 'failed' ? failedRows(rows) : [];
+    if (failed.length) setOpen(new Set(failed.map((r) => r.key)));
   }, [data, rows]);
 
   // The focus is not left on the page's body once stop is gone.
@@ -102,7 +106,7 @@ function Run({ id }: { id: string }) {
   const title = run.title || run.automation;
   // All that began is here: the footer counts the rows, else how often a step
   // began, which is what the server counts.
-  const all = data.visits.length >= data.total;
+  const all = data.next === null;
 
   async function loadMore() {
     setAsked(true);
@@ -153,12 +157,12 @@ function Run({ id }: { id: string }) {
             <DataTable
               className="automations__worklist"
               aria-label={words.run.steps}
-              columns={columnsOf(outputs)}
+              columns={columnsOf(commands, run.began, wholeOf)}
               rows={rows}
               rowKey={(r) => r.key}
               rowLabel={(r) => r.row.title || r.row.name}
               stickyHeader={false}
-              rowDetails={(r) => <Opened row={r.row} />}
+              rowDetails={(r) => <Opened row={r.row} began={run.began} whole={wholeOf(r)} onRetry={() => retry(r.row.path)} />}
               hasRowDetails={(r) => says(r.row)}
               openRows={open}
               onOpenRowsChange={setOpen}
@@ -169,7 +173,7 @@ function Run({ id }: { id: string }) {
                 setOpen(next);
               }}
             />
-            <Shown shown={all ? rows.length : data.visits.length} total={all ? rows.length : data.total} busy={asked} onMore={() => void loadMore()} />
+            <Shown shown={all ? rows.length : data.next!} total={all ? rows.length : data.total} busy={asked} onMore={() => void loadMore()} />
           </div>
         )}
       </Card>
@@ -213,7 +217,7 @@ function RunCard({ run }: { run: Answer }) {
       <Facts
         items={[
           ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
-          { name: words.field.automation, value: <FullName name={run.automation} /> },
+          { name: words.field.automation, value: <AutomationName name={run.automation} /> },
           { name: words.field.version, value: run.version },
           { name: words.run.started, value: dateText(run.began) },
           { name: words.run.startedBy, value: <StartedBy run={run} /> },
@@ -224,6 +228,13 @@ function RunCard({ run }: { run: Answer }) {
       />
     </Card>
   );
+}
+
+// The automation's full name, a link to its page while it has one.
+function AutomationName({ name }: { name: string }) {
+  const { data } = useLoad<Doc>(`/automations/${encodeURIComponent(name)}`);
+  const full = <FullName name={name} />;
+  return data && data.state !== 'removed' ? <Link to={`/automations/${encodeURIComponent(name)}`}>{full}</Link> : full;
 }
 
 function Progress({ progress, state }: { progress: NonNullable<Answer['progress']>; state: string }) {
@@ -238,7 +249,7 @@ function Progress({ progress, state }: { progress: NonNullable<Answer['progress'
   );
 }
 
-function columnsOf(outputs: Map<string, PaletteOutput[]>): DataTableColumn<Keyed>[] {
+function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf: WholeOf): DataTableColumn<Keyed>[] {
   return [
     {
       id: 'time',
@@ -247,7 +258,7 @@ function columnsOf(outputs: Map<string, PaletteOutput[]>): DataTableColumn<Keyed
       width: '5rem',
       cell: ({ row }) => (
         <time dateTime={row.began} title={dateText(row.began)}>
-          {clockText(row.began)}
+          {stepTime(row.began, began)}
         </time>
       ),
     },
@@ -258,8 +269,11 @@ function columnsOf(outputs: Map<string, PaletteOutput[]>): DataTableColumn<Keyed
       id: 'answer',
       header: words.run.answer,
       importance: 'low',
-      cell: ({ row }) => {
-        const said = labelled(row.answer, (row.command && outputs.get(row.command)) || []);
+      cell: (r) => {
+        const { row } = r;
+        // A plan's answer has the paths of the plan.
+        const command = row.command ? commands.get(row.command) : undefined;
+        const said = labelled(wholeOf(r).row?.answer ?? row.answer, (row.kind === 'plan' ? command?.planOutputs : command?.outputs) ?? []);
         if (said.length === 0) return '—';
         return (
           <span className="automations__answers">
@@ -278,30 +292,51 @@ function columnsOf(outputs: Map<string, PaletteOutput[]>): DataTableColumn<Keyed
 // The service's own sentence, else the code where the reason's word is not it.
 const detailsOf = (row: StepRow) => row.details || (row.code && row.code !== row.reason ? row.code : undefined);
 const triesOf = (row: StepRow) => (row.tries && row.tries.length > 1 ? row.tries : []);
-const says = (row: StepRow) => !!(row.reason || detailsOf(row) || row.given || row.answer || triesOf(row).length);
+const says = (row: StepRow) => !!(row.reason || detailsOf(row) || row.given || row.answer || row.followed || triesOf(row).length);
 
-// What a step's row opens: why, its tries, what it was given and what it answered.
-function Opened({ row }: { row: StepRow }) {
+// What a step's row opens: why, its tries, what it was given, what it answered
+// and what its wait brought. The texts are the whole ones once they are read.
+function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void }) {
   const details = detailsOf(row);
   const tries = triesOf(row);
+  const given = whole.row?.given ?? row.given;
+  const answer = whole.row?.answer ?? row.answer;
+  const followed = whole.row?.followed ?? row.followed;
   return (
     <div className="automations__opened">
       {row.reason && <Facts items={[{ name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> }]} />}
       {tries.length > 0 && (
-        <Rows<Try>
-          label={row.title || row.name}
-          rows={tries}
-          rowKey={(t) => t.at}
-          columns={[
-            { header: words.run.time, cell: (t) => clockText(t.at) },
-            { header: words.field.state, cell: (t) => tryWord(t) },
-            ...(tries.some((t) => t.details) ? [{ header: words.details, cell: (t: Try) => <span className="automations__data">{t.details ?? '—'}</span> }] : []),
-          ]}
-        />
+        <div className="automations__box">
+          <span className="automations__label">{words.run.tries}</span>
+          <Rows<Try>
+            label={words.run.tries}
+            rows={tries}
+            rowKey={(t) => t.at}
+            columns={[
+              { header: words.run.time, cell: (t) => <time dateTime={t.at}>{stepTime(t.at, began)}</time> },
+              { header: words.field.state, cell: (t) => tryWord(t) },
+              ...(tries.some((t) => t.details) ? [{ header: words.details, cell: (t: Try) => <span className="automations__data">{t.details ?? '—'}</span> }] : []),
+            ]}
+          />
+        </div>
       )}
       {details && <Box heading={words.details} text={details} />}
-      {row.given && <Text heading={words.run.given} of={row.given} />}
-      {row.answer && <Text heading={words.run.answer} of={row.answer} />}
+      {whole.problem && (
+        <Banner
+          state="error"
+          details={`${whole.problem.message}\n${whole.problem.detail ?? ''}`.trim()}
+          actions={
+            <Button variant="default" size="sm" onClick={onRetry}>
+              {words.tryAgain}
+            </Button>
+          }
+        >
+          {words.run.failed}
+        </Banner>
+      )}
+      {given && <Text heading={words.run.given} of={given} />}
+      {answer && <Text heading={words.run.answer} of={answer} />}
+      {followed && <Text heading={words.run.untilDone} of={followed} />}
     </div>
   );
 }

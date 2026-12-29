@@ -74,16 +74,23 @@ export interface StepRow {
   details?: string;
   number?: number;
   tries?: Try[];
+  // In a page of steps each text is its beginning; the read of one step's time
+  // (?step=) has more of it.
   given?: ShownText;
   answer?: ShownText;
+  // What a wait brought.
+  followed?: ShownText;
 }
 
 export interface RunPage extends RunFacts {
   automation: string;
   title: string;
-  // steps are a page of the rows, newest first; total is how often a step began.
+  // steps are a page of the rows, newest first. total is how often a step
+  // began, which limit, offset and next count; next, the offset of the page
+  // after this one, is left out on the last.
   steps: StepRow[];
   total: number;
+  next?: number;
 }
 
 // ─── states and words ────────────────────────────────────────────────────────
@@ -148,6 +155,17 @@ const two = (n: number) => String(n).padStart(2, '0');
 export function clockText(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long' });
+
+// The time of a step: the time of day alone on the day the run began, else the
+// date before it, “23 December, 13:01”. The date is one word to break at.
+export function stepTime(iso: string, runBegan: string): string {
+  const d = new Date(iso);
+  const began = new Date(runBegan);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(began.getTime()) || d.toDateString() === began.toDateString()) return clockText(iso);
+  return `${d.getDate()}\u00a0${MONTH.format(d)}, ${clockText(iso)}`;
 }
 
 // How long a run took: “1 s”, “11 min”, “3 h 12 min”. Null while it goes on.
@@ -313,11 +331,15 @@ export function keyed(visits: Visit[]): Keyed[] {
 }
 
 // The step that failed: the newest row that failed, an end only where no other
-// did.
-export function failedRow(rows: Keyed[]): Keyed | undefined {
+// did, and with it the other rows of that time that failed, as its plan.
+export function failedRows(rows: Keyed[]): Keyed[] {
   const failed = rows.filter((r) => r.row.state === 'failed');
-  return failed.find((r) => r.row.kind !== 'end') ?? failed[0];
+  const one = failed.find((r) => r.row.kind !== 'end') ?? failed[0];
+  return one ? failed.filter((r) => r.row.path === one.row.path) : [];
 }
+
+// Whether a row has a text that the page of steps only began.
+export const hasCut = (row: StepRow): boolean => !!(row.given?.cut || row.answer?.cut || row.followed?.cut);
 
 // ─── a start by hand ─────────────────────────────────────────────────────────
 

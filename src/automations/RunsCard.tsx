@@ -48,15 +48,18 @@ export function RunsCard({ doc }: { doc: Doc }) {
     <Card name="runs" heading={words.run.runs}>
       {!data ? (
         problem ? (
-          // The table's words name no runs that couldn't be read: the server's.
-          <>
-            <Banner state="error" details={problem.detail}>
-              {problem.message}
-            </Banner>
-            <Button loading={busy} onClick={() => void load()}>
-              {words.tryAgain}
-            </Button>
-          </>
+          <EmptyState
+            size="sm"
+            headingLevel={3}
+            illustration="error"
+            title={words.run.runsFailed}
+            actions={
+              <Button loading={busy} onClick={() => void load()}>
+                {words.tryAgain}
+              </Button>
+            }
+            details={`${problem.message}\n${problem.detail ?? ''}`.trim()}
+          />
         ) : (
           <Loading blocks={[4]} />
         )

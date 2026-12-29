@@ -251,7 +251,9 @@ tile:
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
 hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`
 waiting, `…06` paused, which **stop** stops, `…07` and `…08` failed, `…09` with
-a text that was cut, `…10` in the list):
+a text that was cut, `…10` with texts the list of steps only begins, `…11` with a
+plan that failed, `…12` gone on past a failed step, `…13` by a schedule, `…14`
+stopped as withdrawn; `…15` stands in own.done's list and shows `…01`'s steps):
 
     http://localhost:8792/?view=shell&at=/automations/own.done&automations-on=1&automations=runs
 

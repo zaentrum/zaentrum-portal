@@ -116,7 +116,23 @@ const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.s
 // ?automations=runs: the automations whose runs the server's answer files hold,
 // each with its runs, a run with its steps, stop and a start by hand. What a
 // start answers is the run that the files hold as ended.
-const RUN_FILES = ['run-done', 'run-going', 'run-waiting-place', 'run-waiting-time', 'run-waiting-action', 'run-paused', 'run-failed', 'run-failed-no-answer', 'run-cut-answer'];
+// Each file under the id it holds.
+const RUN_FILES = [
+  'run-done',
+  'run-going',
+  'run-waiting-place',
+  'run-waiting-time',
+  'run-waiting-action',
+  'run-paused',
+  'run-failed',
+  'run-failed-no-answer',
+  'run-cut-answer',
+  'run-short-texts',
+  'run-plan-failed',
+  'run-late',
+  'run-by-schedule',
+  'run-withdrawn',
+];
 const runId = (n) => String(n).padStart(32, '0');
 const factsOf = ({ automation, title, input, steps, total, ...facts }) => facts;
 
@@ -134,8 +150,14 @@ function runsStanding() {
   return { list, docs, drafts: new Map() };
 }
 
-// A run's page: the steps in pages that count how often a step began.
+// A run's page: the steps in pages that count how often a step began, with next
+// on all but the last; ?step= the rows of one time, with more of their texts.
 function runPage(body, searchParams) {
+  const step = searchParams.get('step');
+  if (step !== null) {
+    const whole = answer('run-step').body;
+    return { ...body, steps: body.id === whole.id && step === 's0:1' ? whole.steps : body.steps.filter((r) => r.path === step) };
+  }
   const visits = [];
   for (const row of body.steps) {
     if (visits.at(-1)?.[0].path === row.path) visits.at(-1).push(row);
@@ -143,7 +165,7 @@ function runPage(body, searchParams) {
   }
   const limit = Number(searchParams.get('limit') ?? 50);
   const offset = Number(searchParams.get('offset') ?? 0);
-  return { ...body, steps: visits.slice(offset, offset + limit).flat() };
+  return { ...body, steps: visits.slice(offset, offset + limit).flat(), ...(offset + limit < visits.length ? { next: offset + limit } : null) };
 }
 
 function runsOf(name) {
@@ -160,13 +182,13 @@ export function automationsMock() {
   const stopped = new Map();
 
   function serveRun(searchParams, send, file, id, stop) {
-    const n = Number(id);
-    const name = id === runId(n) && (n === 10 ? 'run-done' : RUN_FILES[n - 1]);
+    // …15 is in the list of runs alone: shown as the run that ended.
+    const name = id === runId(15) ? 'run-done' : RUN_FILES.find((f) => answer(f).body.id === id);
     if (!name) return file(stop ? 'run-stop-none' : 'run-none');
     const body = stopped.get(id) ?? { ...answer(name).body, id };
     if (!stop) return send(200, runPage(body, searchParams));
     if (['done', 'stopped', 'failed'].includes(body.state)) return file('run-stop-ended');
-    if (n === 6) {
+    if (id === runId(6)) {
       stopped.set(id, answer('run-stopped').body);
       return file('run-stop');
     }
