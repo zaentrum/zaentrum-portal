@@ -300,7 +300,7 @@ test('ways back take no column, and exit rows take room', () => {
     + '  - id: go2\n    kind: each\n    steps: []\n    next: a\n    failed: a\n');
   const { cards, frames } = drawing(d);
   const card = (id: string) => [...cards, ...frames].find((c) => c.id === id)!.position;
-  assert.deepStrictEqual([card('go').x, card('a').x, card('b').x, card('c').x], [0, 240, 480, 480]);
+  assert.deepStrictEqual([card('go').x, card('a').x, card('b').x, card('c').x], [0, 216, 432, 432]);
   assert.equal(card('c').y, card('b').y + 62 + 3 * 18 + 24, 'two cases and otherwise');
   const tall = read('steps:\n  - id: f\n    kind: each\n    steps:\n      - id: x\n        kind: tell\n      - id: y\n        kind: tell\n      - id: z\n        kind: tell\n');
   assert.equal(drawing(tall).frames[0].size.height, 48 + 3 * (62 + 18) + 2 * 24 + 8 + 18, 'the frame’s own row');

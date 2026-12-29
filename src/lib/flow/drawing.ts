@@ -44,7 +44,7 @@ const FRAME_HEAD = 48;
 const FRAME_FOOT = 8;
 const BRANCH_GAP = 24;
 const EMPTY_FRAME: Size = { width: 216, height: 118 };
-const GAP_X = 72;
+const GAP_X = 48;
 const GAP_Y = 24;
 
 /** The exit fields a kind has, in the order they are drawn. */

@@ -87,7 +87,7 @@ layout:
   by-hand: [0, 0]
   look: [240, 100]
 `);
-  assert.deepEqual(at(laid, 'again'), { x: 240 + 168 + 72, y: 100 });
+  assert.deepEqual(at(laid, 'again'), { x: 240 + 168 + 48, y: 100 });
   // Two steps after one: the second stands under the first.
   const two = read(`flow: 1
 title: two
@@ -116,7 +116,7 @@ layout:
   look: [100, 50]
 `);
   const [again, told] = [at(two, 'again'), at(two, 'told')];
-  assert.equal(again.x, 100 + 168 + 72);
+  assert.equal(again.x, 100 + 168 + 48);
   assert.equal(told.x, again.x);
   assert.equal(again.y, 50);
   assert.ok(told.y >= again.y + 62 + 24, String(told.y));
@@ -206,13 +206,13 @@ ${layout}`);
 test('R.C46 a step without a place stands free in a frame too, and the frame holds it', () => {
   // Nothing in the frame is placed: its steps stand as tidy puts them.
   const bare = framed('  every: [240, 0]\n');
-  assert.deepEqual([at(bare, 'one'), at(bare, 'two')], [{ x: 16, y: 48 }, { x: 16 + CARD_WIDTH + 72, y: 48 }]);
+  assert.deepEqual([at(bare, 'one'), at(bare, 'two')], [{ x: 16, y: 48 }, { x: 16 + CARD_WIDTH + 48, y: 48 }]);
   // One is placed: the other stands right of the one that leads to it.
   const laid = framed('  every: [240, 0, 216, 118]\n  one: [40, 200]\n');
-  assert.deepEqual(at(laid, 'two'), { x: 40 + CARD_WIDTH + 72, y: 200 });
+  assert.deepEqual(at(laid, 'two'), { x: 40 + CARD_WIDTH + 48, y: 200 });
   const [frame] = drawing(laid).frames;
   // The size the layout names is too small for it, and is the least only.
-  assert.equal(frame.size.width, 40 + CARD_WIDTH + 72 + CARD_WIDTH + 16);
+  assert.equal(frame.size.width, 40 + CARD_WIDTH + 48 + CARD_WIDTH + 16);
   assert.ok(frame.size.height >= 200 + CARD_HEIGHT + 2 * EXIT_LINE + 8, String(frame.size.height));
   // A larger one is kept.
   assert.deepEqual(drawing(framed('  every: [240, 0, 900, 700]\n')).frames[0].size, { width: 900, height: 700 });
