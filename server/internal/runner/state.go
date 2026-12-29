@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -13,22 +14,25 @@ import (
 type Flow struct {
 	Def      flow.Definition
 	Commands map[string]flow.Command
-	steps    map[string]flow.M
+	steps    map[string]flow.M // those in frames too
 	starts   map[string]flow.M
+	spots    map[string]spot
+	inside   map[string][]string // the steps in each frame, however deep
+	strays   map[string]bool     // flow.Strays of a step's input, asked once
 }
 
 // NewFlow reads a definition that is in order.
 func NewFlow(d flow.Definition, commands map[string]flow.Command) *Flow {
-	f := &Flow{Def: d, Commands: commands, steps: map[string]flow.M{}, starts: map[string]flow.M{}}
-	for key, into := range map[string]map[string]flow.M{"steps": f.steps, "starts": f.starts} {
-		list, _ := d[key].([]any)
-		for _, x := range list {
-			if m, ok := x.(flow.M); ok {
-				id, _ := m["id"].(string)
-				into[id] = m
-			}
+	f := &Flow{Def: d, Commands: commands, steps: map[string]flow.M{}, starts: map[string]flow.M{},
+		spots: map[string]spot{}, inside: map[string][]string{}, strays: map[string]bool{}}
+	list, _ := d["starts"].([]any)
+	for _, x := range list {
+		if m, ok := x.(flow.M); ok {
+			id, _ := m["id"].(string)
+			f.starts[id] = m
 		}
 	}
+	f.lay(d["steps"], spot{})
 	return f
 }
 
@@ -50,6 +54,12 @@ type Run struct {
 	Flow       *Flow
 	Zone       *time.Location
 	State      State
+
+	// Values reads the values of ended items, by their entries, which come to
+	// size bytes. Without it they are loaded one by one.
+	Values func(entries []int, size int64, fn func(entry int, text string)) error
+	// fixed is what the progress of each frame that goes on names outside it.
+	fixed map[string]map[string]json.RawMessage
 }
 
 // What a run waits for.
@@ -78,19 +88,18 @@ type State struct {
 	Until  time.Time
 	Asked  time.Time // since when it waits for a place
 
-	Next string   // the step that begins next
-	Cur  *Current // the step that goes on
-	Path string   // of the step that began last
-	Exit Exit     // of the step that ended last
+	Line        // of the steps on the top level
+	Path string // of the step that began last
 
-	Visits  map[string]int    // how often each step began
-	Answers map[string]int    // the entry of each step's answer
-	Reasons map[string]string // why each step that didn't end well didn't
+	// The items and the branches that go on, by their keys, and these in the
+	// order they began.
+	Lines map[string]*Line
+	Open  []string
 
 	Steps    int // in all
-	Straight int // since it last waited
 	Kept     int64
 	Progress *Progress
+	Changed  bool // a step found its command changed: the run ends by that
 }
 
 // Exit is how a step ended. Reason is there where it was failed or late.
@@ -119,26 +128,18 @@ type Current struct {
 
 	Tries int       // made in this step
 	Due   time.Time // when the next one is
+	// Said is why the last try that was refused was, a plan's too.
+	Said string
 
 	Answered bool // and what it began is waited for
+
+	Frame *Frame // of a step that is one
 }
 
 // NewRun is a run without an entry yet.
 func NewRun(id string, f *Flow, zone *time.Location) *Run {
 	return &Run{ID: id, Flow: f, Zone: zone,
-		State: State{Visits: map[string]int{}, Answers: map[string]int{}, Reasons: map[string]string{}}}
-}
-
-// ask has the run wait for a place, unless it has one or waits already.
-func (s *State) ask(now time.Time) {
-	if !s.Place && s.For != forPlace {
-		s.For, s.Until, s.Asked = forPlace, time.Time{}, now
-	}
-}
-
-// wait gives the run's place back while it waits for something.
-func (s *State) wait(what string, until time.Time) {
-	s.Place, s.For, s.Until, s.Asked = false, what, until, time.Time{}
+		State: State{Line: Line{Visits: map[string]int{}, Answers: map[string]int{}, Reasons: map[string]string{}}}}
 }
 
 func timeOf(t *time.Time) time.Time {
@@ -157,10 +158,28 @@ func (r *Run) Apply(e Entry) error {
 	if s.Ended != "" {
 		return fmt.Errorf("run %s: entry %d after its end", r.ID, e.Number)
 	}
-	c := s.Cur
+	var l *Line
+	var c *Current
+	var id string
 	switch e.Kind {
+	case kindStep:
+		var key string
+		var err error
+		key, id = r.Flow.place(e.Path)
+		if l = s.line(key); l == nil {
+			if l, err = r.opened(key); err != nil {
+				return fmt.Errorf("run %s: entry %d: %w", r.ID, e.Number, err)
+			}
+		}
+		if l.Cur != nil {
+			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
+		}
 	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit:
-		if c == nil {
+		key, _ := r.Flow.place(e.Path)
+		if l = s.line(key); l != nil {
+			c = l.Cur
+		}
+		if c == nil || c.Path != e.Path {
 			return fmt.Errorf("run %s: entry %d, %s, belongs to no step", r.ID, e.Number, e.Kind)
 		}
 	}
@@ -169,27 +188,35 @@ func (r *Run) Apply(e Entry) error {
 	switch e.Kind {
 	case kindStart:
 		s.Start, s.Began, s.Next = e.Start, e.At, e.Next
-		s.ask(e.At)
 	case kindPlace:
 		s.Place, s.Begun, s.For, s.Asked = true, true, "", time.Time{}
 	case kindStep:
-		s.Cur = &Current{Step: e.Step, Path: e.Path, Entry: e.Number, Late: timeOf(e.Late)}
-		s.Path, s.Next = e.Path, ""
-		s.Visits[e.Step]++
+		l.Cur = &Current{Step: id, Path: e.Path, Entry: e.Number, Late: timeOf(e.Late)}
+		if e.AtOnce > 0 {
+			l.Cur.Frame = &Frame{Of: e.Of, Do: e.Do, AtOnce: e.AtOnce}
+		}
+		s.Path, l.Next = e.Path, ""
+		if l.Visits == nil {
+			l.Visits = map[string]int{}
+		}
+		l.Visits[id]++
 		// What it answered the last time, and why it failed then, are of the
 		// time before.
-		delete(s.Answers, e.Step)
-		delete(s.Reasons, e.Step)
+		l.begins(r.Flow, id)
 		s.Steps++
-		s.Straight++
+		l.Straight++
 		if e.Until != nil {
-			s.Straight = 0
-			s.wait(forClock, timeOf(e.Until))
+			s.waited(l)
+			l.Waits, l.Till = forClock, timeOf(e.Until)
 		}
 	case kindPlan:
 		c.Tries++
-		s.pause(c, e)
+		if e.Came == cameRefused {
+			c.Said = saidBy(e.Code)
+		}
+		l.pause(e)
 	case kindCall:
+		l.Waits = ""
 		c.Call, c.Open, c.Flying, c.Request = e.Call, true, true, e.Number
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
 		c.Wait = MostFollow
@@ -201,6 +228,7 @@ func (r *Run) Apply(e Entry) error {
 			c.Wait = d
 		}
 	case kindAgain:
+		l.Waits = ""
 		c.Flying, c.before, c.Sent = true, c.Sent, e.At
 		if c.First.IsZero() {
 			c.First = e.At
@@ -210,10 +238,11 @@ func (r *Run) Apply(e Entry) error {
 		switch e.Came {
 		case cameAnswered:
 			c.Open, c.Answered = false, true
-			s.Answers[c.Step] = e.Number
+			l.answered(c.Step, e.Number)
 		case cameRefused, cameTooLarge:
 			c.Open, c.Lost = false, false
 			c.Tries++
+			c.Said = saidBy(e.Code)
 		case cameNothing:
 			c.Lost = true
 			c.Tries++
@@ -229,26 +258,28 @@ func (r *Run) Apply(e Entry) error {
 		default:
 			return fmt.Errorf("run %s: entry %d says %q came back", r.ID, e.Number, e.Came)
 		}
-		s.pause(c, e)
+		l.pause(e)
 	case kindFollow:
-		s.Straight = 0
-		s.wait(forAction, timeOf(e.Until))
+		s.waited(l)
+		l.Waits, l.Till = forAction, timeOf(e.Until)
 	case kindFollowed: // its exit is the next entry
 	case kindDue:
-		s.For = ""
-		s.ask(e.At)
+		l.Waits = ""
 	case kindExit:
-		s.Exit = Exit{e.Exit, e.Reason}
+		l.Exit = Exit{e.Exit, e.Reason}
+		l.takes(e)
 		if e.Reason != "" {
-			s.Reasons[c.Step] = e.Reason
+			l.failed(c.Step, e.Reason)
 		}
 		if e.Progress != nil {
 			s.Progress = e.Progress
 		}
-		s.Cur, s.Next = nil, e.Next
-		if s.For != forPlace {
-			s.For = ""
-			s.ask(e.At)
+		s.Changed = s.Changed || e.Reason == commandChanged
+		l.Cur, l.Next, l.Waits = nil, e.Next, ""
+		delete(r.fixed, e.Path)
+	case kindItem:
+		if err := r.endedLine(e); err != nil {
+			return err
 		}
 	case kindPaused:
 		s.Paused, s.Place = true, false
@@ -258,23 +289,29 @@ func (r *Run) Apply(e Entry) error {
 	case kindResumed:
 		// A wait goes on to the end it had.
 		s.Paused = false
-		if s.For == "" {
-			s.ask(e.At)
-		}
 	case kindEnd:
 		s.Ended, s.Reason, s.EndedAt = e.State, e.Reason, e.At
 		s.Paused, s.Place, s.For, s.Until, s.Asked = false, false, "", time.Time{}, time.Time{}
 	default:
 		return fmt.Errorf("run %s: entry %d is of no kind: %q", r.ID, e.Number, e.Kind)
 	}
+	r.settle(e.At)
 	return nil
 }
 
+// saidBy is the reason of a refusal by its code.
+func saidBy(code string) string {
+	if code == selectionChanged { // only said of a call that was never begun
+		return selectionChanged
+	}
+	return refused
+}
+
 // pause waits for the next try, where the entry says when it is.
-func (s *State) pause(c *Current, e Entry) {
-	c.Due = timeOf(e.Until)
+func (l *Line) pause(e Entry) {
+	l.Cur.Due = timeOf(e.Until)
 	if e.Until != nil {
-		s.wait(forClock, c.Due)
+		l.Waits, l.Till = forClock, l.Cur.Due
 	}
 }
 
@@ -294,10 +331,7 @@ func (s *State) Row() store.RunRow {
 		if s.For == forPlace {
 			row.AskedAt = at(s.Asked)
 		} else {
-			row.Until = at(s.Until)
-			if s.Cur != nil && !s.Cur.Late.IsZero() && s.Cur.Late.Before(s.Until) {
-				row.Until = at(s.Cur.Late)
-			}
+			row.Until = at(s.first().goesOn())
 		}
 	}
 	return row

@@ -3,8 +3,10 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,11 @@ type fault struct{ reason, field string }
 
 func (f *fault) Error() string { return f.reason + ": " + f.field }
 
+func isFault(err error) bool {
+	var f *fault
+	return errors.As(err, &f)
+}
+
 // Load reads a long text of the run's log, by its entry and its part.
 type Load func(entry int, part string) (string, error)
 
@@ -32,6 +39,7 @@ type Load func(entry int, part string) (string, error)
 // step mostly asks for more than one value of the same answer.
 type values struct {
 	run  *Run
+	line *Line // the step's
 	load Load
 	// own is the answer of the step itself, which its progress may name before
 	// it is in the log.
@@ -42,9 +50,14 @@ type values struct {
 	text  string
 	// left is how much the values of one step may still hold.
 	left int
+	// fixed keeps what is named beside own, where it can't change: a value too
+	// long to be shown as one that isn't there.
+	fixed map[string]json.RawMessage
 }
 
-func (r *Run) values(load Load) *values { return &values{run: r, load: load, left: mostAnswer} }
+func (r *Run) values(l *Line, load Load) *values {
+	return &values{run: r, line: l, load: load, left: mostAnswer}
+}
 
 func (v *values) read(entry int, part string) (string, error) {
 	if v.entry != entry || v.part != part {
@@ -59,7 +72,70 @@ func (v *values) read(entry int, part string) (string, error) {
 
 // ref is what a value in braces names, as JSON, and nil where it isn't there.
 func (v *values) ref(ref flow.Ref) (json.RawMessage, error) {
+	if v.fixed == nil || ref.Head == v.own {
+		return v.read1(ref)
+	}
+	name := ref.Head + "." + strings.Join(ref.Path, ".")
+	is, ok := v.fixed[name]
+	if !ok {
+		var err error
+		if is, err = v.read1(ref); err != nil {
+			return nil, err
+		}
+		if len(is) > mostDetails {
+			is = nil
+		}
+		v.fixed[name] = is
+	}
+	return is, nil
+}
+
+// around are the lines a step's values are read from: its own, and each around
+// that.
+func (v *values) around(fn func(l *Line) bool) bool {
+	for l := v.line; ; l = v.run.State.line(l.Up) {
+		if fn(l) {
+			return true
+		}
+		if l.Frame == "" {
+			return false
+		}
+	}
+}
+
+// item is the item of the closest each, or of the one of that id, with its
+// number; ok is false where the step stands in none.
+func (v *values) item(each string) (l *Line, ok bool) {
+	ok = v.around(func(x *Line) bool {
+		l = x
+		return x.Frame != "" && (x.Frame == each || each == "") && v.run.Flow.steps[x.Frame]["kind"] == "each"
+	})
+	return l, ok
+}
+
+func (v *values) read1(ref flow.Ref) (json.RawMessage, error) {
 	s := &v.run.State
+	head, path := ref.Head, ref.Path
+	each := ""
+	if len(path) > 0 && (path[0] == "item" || path[0] == "index") {
+		if _, ok := v.item(head); ok {
+			each, head, path = head, path[0], path[1:]
+		}
+	}
+	if head == "item" || head == "index" {
+		l, ok := v.item(each)
+		if !ok || head == "index" && len(path) > 0 {
+			return nil, nil
+		}
+		if head == "index" {
+			return json.Marshal(l.N)
+		}
+		text, err := v.read(l.Entry, partItem+strconv.Itoa(l.N))
+		if err != nil {
+			return nil, err
+		}
+		return pick(text, path), nil
+	}
 	var text string
 	var err error
 	switch ref.Head {
@@ -77,14 +153,16 @@ func (v *values) ref(ref flow.Ref) (json.RawMessage, error) {
 		if len(ref.Path) > 0 && ref.Path[0] == "reason" {
 			// Why a step failed is the runner's own word, and nothing stands
 			// under it. An answer's field of that name is not read.
-			if reason, ok := s.Reasons[ref.Head]; ok && len(ref.Path) == 1 {
+			var reason string
+			if len(ref.Path) == 1 && v.around(func(l *Line) (ok bool) { reason, ok = l.Reasons[ref.Head]; return ok }) {
 				return json.Marshal(reason)
 			}
 			return nil, nil
 		}
+		entry := 0
 		if v.own != "" && ref.Head == v.own {
 			text = v.ownText
-		} else if entry, ok := s.Answers[ref.Head]; ok {
+		} else if v.around(func(l *Line) (ok bool) { entry, ok = l.Answers[ref.Head]; return ok }) {
 			text, err = v.read(entry, partAnswer)
 		} else {
 			return nil, nil
@@ -171,6 +249,72 @@ func (v *values) value(field string, x any) (any, error) {
 	return b.String(), nil
 }
 
+// asJSON is a value as JSON, "" where it isn't there. One in braces alone is not
+// decoded: it may be long.
+func (v *values) asJSON(field string, x any) (string, error) {
+	if raw, alone, err := v.alone(field, x); alone || err != nil {
+		return string(raw), err
+	}
+	is, err := v.value(field, x)
+	if err != nil || is == nil {
+		return "", err
+	}
+	return written(is), nil
+}
+
+// alone is what a value in braces alone stands for, as it is written.
+func (v *values) alone(field string, x any) (raw json.RawMessage, alone bool, err error) {
+	text, ok := x.(string)
+	if !ok {
+		return nil, false, nil
+	}
+	pieces, ok := flow.Pieces(text)
+	if !ok {
+		return nil, false, &fault{"not-declared", field}
+	}
+	if len(pieces) != 1 || pieces[0].Ref == nil {
+		return nil, false, nil
+	}
+	raw, err = v.ref(*pieces[0].Ref)
+	return raw, true, err
+}
+
+// list is a value that has to be a list, as it is written.
+func (v *values) list(field string, x any) (json.RawMessage, error) {
+	raw, alone, err := v.alone(field, x)
+	switch {
+	case err != nil:
+		return nil, err
+	case alone && raw == nil:
+		return nil, &fault{"value-missing", field}
+	case !alone:
+		if _, err := v.needed(field, x); err != nil {
+			return nil, err
+		}
+	}
+	if !alone || raw[0] != '[' {
+		return nil, &fault{"not-declared", field}
+	}
+	return raw, nil
+}
+
+// whole is a value that has to be a whole number from 1 to most.
+func (v *values) whole(field string, x any, most int) (int, error) {
+	is, err := v.needed(field, x)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := number(is)
+	switch {
+	case !ok || !n.IsInt():
+		return 0, &fault{"not-declared", field}
+	case n.Cmp(big.NewFloat(1)) < 0 || n.Cmp(big.NewFloat(float64(most))) > 0:
+		return 0, &fault{overLimit, field}
+	}
+	i, _ := n.Int64()
+	return int(i), nil
+}
+
 // needed is a value a step can't do without.
 func (v *values) needed(field string, x any) (any, error) {
 	is, err := v.value(field, x)
@@ -178,6 +322,17 @@ func (v *values) needed(field string, x any) (any, error) {
 		err = &fault{"value-missing", field}
 	}
 	return is, err
+}
+
+// stray is flow.Strays of an input of a step, which the definition alone says.
+func (f *Flow) stray(step, name string, x any) bool {
+	key := step + "/" + name
+	is, ok := f.strays[key]
+	if !ok {
+		is = flow.Strays(f.Def, f.Commands, step, x)
+		f.strays[key] = is
+	}
+	return is
 }
 
 // inputs are the values a command is called with. One that isn't there or is
@@ -193,7 +348,7 @@ func (v *values) inputs(step flow.M) (M, error) {
 	slices.Sort(names)
 	for _, name := range names {
 		field, x := "with/"+name, with[name]
-		if flow.Strays(v.run.Flow.Def, v.run.Flow.Commands, step["id"].(string), x) {
+		if v.run.Flow.stray(step["id"].(string), name, x) {
 			return nil, &fault{"not-declared", field}
 		}
 		var is any

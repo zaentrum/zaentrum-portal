@@ -54,12 +54,13 @@ const (
 	// until Until. One taken up after that is read once more before it is late:
 	// what it waits for may have ended while nobody looked.
 	Follow
+	Inside // the lines of a frame go on, or a call is under way before the end
 )
 
 // Action is what a run does next, with what that needs.
 type Action struct {
 	Do      Do
-	Entries []Entry
+	Entries []Entry // to be written together
 	Until   time.Time
 
 	// Of a call.
@@ -75,9 +76,11 @@ type Action struct {
 	Begun bool
 }
 
-// Next is what the run does now.
-func (r *Run) Next(now time.Time, load Load) (Action, error) {
+// NextOf is what a line of the run does now, by its key. Entries of one line are
+// written before another is asked, as they may end what that one would do.
+func (r *Run) NextOf(key string, now time.Time, load Load) (Action, error) {
 	s := &r.State
+	l := s.line(key)
 	switch {
 	case s.Last == 0:
 		return Action{}, fmt.Errorf("run %s has no log", r.ID)
@@ -85,16 +88,39 @@ func (r *Run) Next(now time.Time, load Load) (Action, error) {
 		return Action{Do: Nothing}, nil
 	case s.Paused:
 		return Action{Do: Wait}, nil
-	case s.Cur != nil:
-		return r.goOn(now, load)
-	case s.Next == "":
+	case l == nil:
+		return Action{}, fmt.Errorf("run %s has no line %q", r.ID, key)
+	}
+	if reason := r.Ending(); reason != "" && (l.Cur == nil || !l.Cur.Flying) {
+		if s.flying() {
+			return Action{Do: Inside}, nil
+		}
+		return write(End("failed", reason, "")), nil
+	}
+	switch {
+	case l.Cur != nil:
+		return r.goOn(l, now, load)
+	case l.Next == "" && l.Frame == "":
 		return r.finish(), nil
-	case s.Steps >= mostSteps || s.Straight >= mostStraight:
-		return write(End("failed", overLimit, "")), nil
+	case l.Next == "":
+		state := "done"
+		if l.Exit.Reason != "" {
+			state = "failed"
+		}
+		e, err := r.ends(l, state, l.Exit.Reason, load)
+		return write(e), err
+	case r.stops(l):
+		return r.leaves(l, load)
 	case !s.Place:
 		return Action{Do: AskPlace}, nil
 	}
-	return r.begin(now, load)
+	return r.begin(l, now, load)
+}
+
+// leaves ends an item or a branch before it was through.
+func (r *Run) leaves(l *Line, load Load) (Action, error) {
+	e, err := r.ends(l, stateLeft, "", load)
+	return write(e), err
 }
 
 func write(entries ...Entry) Action { return Action{Do: Write, Entries: entries} }
@@ -128,15 +154,16 @@ func (r *Run) finish() Action {
 
 // begin is the next step's entry, with what it is given. A step that needs
 // nothing from outside has ended with it.
-func (r *Run) begin(now time.Time, load Load) (Action, error) {
+func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 	s := &r.State
-	step, ok := r.Flow.steps[s.Next]
+	step, ok := r.Flow.steps[l.Next]
 	if !ok {
-		return Action{}, fmt.Errorf("run %s: the flow has no step %q", r.ID, s.Next)
+		return Action{}, fmt.Errorf("run %s: the flow has no step %q", r.ID, l.Next)
 	}
-	id, v := s.Next, r.values(load)
-	e := Entry{Kind: kindStep, Step: id, Path: id + ":" + strconv.Itoa(s.Visits[id]+1)}
+	id, v := l.Next, r.values(l, load)
+	e := Entry{Kind: kindStep, Step: id, Path: l.Prefix + id + ":" + strconv.Itoa(l.Visits[id]+1)}
 	given, after := M{}, []Entry(nil)
+	var texts map[string]string // of a frame, in place of given
 	err := func() error {
 		switch step["kind"] {
 		case "action":
@@ -173,11 +200,24 @@ func (r *Run) begin(now time.Time, load Load) (Action, error) {
 				e.Until = at(until)
 			}
 			return err
+		case "each", "parallel":
+			var err error
+			texts, err = r.opens(step, &e, v)
+			return err
 		case "end":
+			state, reason := "done", ""
 			if step["outcome"] == "failed" {
-				reason, _ := step["reason"].(string)
-				after = []Entry{End("failed", reason, "")}
-			} else {
+				state = "failed"
+				reason, _ = step["reason"].(string)
+			}
+			switch {
+			case l.Frame != "":
+				end, err := r.ends(l, state, reason, load)
+				after = []Entry{end}
+				return err
+			case state == "failed":
+				after = []Entry{End(state, reason, "")}
+			default:
 				after = []Entry{r.done()}
 			}
 			return nil
@@ -186,21 +226,25 @@ func (r *Run) begin(now time.Time, load Load) (Action, error) {
 	}()
 	var f *fault
 	if errors.As(err, &f) {
-		e.Late, e.Until, e.Told = nil, nil, nil
-		return write(e, r.failed(step, e.Path, f.reason, f.field)), nil
+		return write(e.bare(), r.failed(step, e.Path, f.reason, f.field)), nil
 	}
 	if err != nil {
 		return Action{}, err
 	}
 	if len(given) > 0 {
-		e.keep(map[string]string{partGiven: written(given)})
+		texts = map[string]string{partGiven: written(given)}
+	}
+	if len(texts) > 0 {
+		e.keep(texts)
 		if s.Kept+e.Size > mostKept {
-			e.Texts, e.Size, e.Late, e.Until, e.Told = nil, 0, nil, nil, nil
-			return write(e, r.failed(step, e.Path, answerTooLarge, "")), nil
+			return write(e.bare(), r.failed(step, e.Path, answerTooLarge, "")), nil
 		}
 	}
 	return write(append([]Entry{e}, after...)...), nil
 }
+
+// bare is the entry of a step that fails before it does anything.
+func (e Entry) bare() Entry { return Entry{Kind: e.Kind, Step: e.Step, Path: e.Path} }
 
 // waitsUntil is when a wait is over.
 func (r *Run) waitsUntil(step flow.M, v *values, given M, now time.Time) (time.Time, error) {
@@ -248,37 +292,51 @@ func (r *Run) late(step flow.M, path string) Entry {
 func (r *Run) ended(step flow.M, path string, v *values) (Entry, error) {
 	next, _ := step["next"].(string)
 	e := Entry{Kind: kindExit, Path: path, Exit: "next", Next: next}
+	var err error
+	e.Progress, err = r.progress(step, v)
+	return e, err
+}
+
+// progress is what a step's progress says, nil where it has none.
+func (r *Run) progress(step flow.M, v *values) (*Progress, error) {
 	p, ok := step["progress"].(flow.M)
 	if !ok {
-		return e, nil
+		return nil, nil
 	}
-	e.Progress = &Progress{}
-	for name, into := range map[string]*[]byte{"done": (*[]byte)(&e.Progress.Done), "of": (*[]byte)(&e.Progress.Of)} {
+	out := &Progress{}
+	for name, into := range map[string]*[]byte{"done": (*[]byte)(&out.Done), "of": (*[]byte)(&out.Of)} {
 		is, err := v.value("progress/"+name, p[name])
 		var f *fault
 		if errors.As(err, &f) {
 			is, err = nil, nil // what is only shown stays empty
 		}
 		if err != nil {
-			return e, err
+			return nil, err
 		}
 		if text := written(is); len(text) <= mostDetails {
 			*into = []byte(text)
 		}
 	}
-	return e, nil
+	return out, nil
 }
 
 // goOn is what the step that goes on does now.
-func (r *Run) goOn(now time.Time, load Load) (Action, error) {
+func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	s := &r.State
-	c := s.Cur
+	c := l.Cur
 	step := r.Flow.steps[c.Step]
+	stops := r.stops(l)
+	if c.Frame != nil {
+		return r.goOnIn(l, stops, now, load)
+	}
 	if step["kind"] == "wait" {
-		if now.Before(s.Until) {
-			return Action{Do: Wait, Until: s.Until}, nil
+		switch {
+		case stops: // nothing is under way
+			return r.leaves(l, load)
+		case now.Before(l.Till):
+			return Action{Do: Wait, Until: l.Till}, nil
 		}
-		e, err := r.ended(step, c.Path, r.values(load))
+		e, err := r.ended(step, c.Path, r.values(l, load))
 		return write(e), err
 	}
 	command, _ := step["command"].(string)
@@ -288,12 +346,20 @@ func (r *Run) goOn(now time.Time, load Load) (Action, error) {
 	late := !c.Late.IsZero() && !now.Before(c.Late)
 	if c.Flying {
 		// Whoever sent it is gone, and nobody knows whether it was done.
-		entries, err := r.Came(Outcome{Kind: NoAnswer}, now, load)
+		entries, err := r.CameOf(l, Outcome{Kind: NoAnswer}, now, load)
 		return write(entries...), err
+	}
+	if stops && !c.Answered && (!c.Open || c.First.IsZero()) {
+		// What was not sent is not sent any more: the step ends as the last
+		// refusal said, or without a word where there was none.
+		if c.Said != "" {
+			return write(r.failed(step, c.Path, c.Said, "")), nil
+		}
+		return r.leaves(l, load)
 	}
 	a := Action{Command: command, UntilDone: step["until-done"] == true, Path: c.Path, Number: c.Call, Late: c.Late}
 	if c.Answered {
-		a.Do, a.Until, a.Begun = Follow, s.Until, s.For == forAction
+		a.Do, a.Until, a.Begun = Follow, l.Till, l.Waits == forAction
 		if late && !a.Begun {
 			return write(r.late(step, c.Path)), nil
 		}
@@ -312,10 +378,10 @@ func (r *Run) goOn(now time.Time, load Load) (Action, error) {
 	if c.Open && !c.First.IsZero() && !now.Before(c.First.Add(mostSending)) {
 		return write(r.failed(step, c.Path, noAnswer, "")), nil
 	}
+	if l.Waits == forClock {
+		return write(Entry{Kind: kindDue, Path: c.Path}), nil
+	}
 	if !s.Place {
-		if s.For == forClock {
-			return write(Entry{Kind: kindDue, Path: c.Path}), nil
-		}
 		return Action{Do: AskPlace, Until: c.Late}, nil
 	}
 	var err error
@@ -333,15 +399,44 @@ func (r *Run) goOn(now time.Time, load Load) (Action, error) {
 	return a, err
 }
 
+// goOnIn is what a frame does now: it begins one more, or ends where nothing in
+// it goes on.
+func (r *Run) goOnIn(l *Line, stops bool, now time.Time, load Load) (Action, error) {
+	f := l.Cur.Frame
+	if r.more(l) {
+		if !r.State.Place {
+			return Action{Do: AskPlace}, nil
+		}
+		_, inner := r.inner(r.keyOf(l), f.Begun+1)
+		return r.begin(inner, now, load)
+	}
+	if f.Going > 0 {
+		return Action{Do: Inside}, nil
+	}
+	if stops && f.Done+f.Failed < f.Do && !(f.Fell && r.Flow.halts(l.Cur.Step)) {
+		return r.leaves(l, load) // it did not end by itself
+	}
+	e, err := r.closes(l, load)
+	return write(e), err
+}
+
+// keyOf is the key of a line that goes on.
+func (r *Run) keyOf(l *Line) string {
+	key, _ := r.Flow.place(l.Cur.Path)
+	return key
+}
+
 func (r *Run) key(path string, number int) string {
 	return r.ID + "/" + path + "/" + strconv.Itoa(number)
 }
 
-// Ready is a prepared call as it is written before it is sent; key is "" for a
-// command that only reads. ok is false where the run's texts would come to more
-// than is kept: then the entry ends the step, and nothing may be sent.
-func (r *Run) Ready(key, plan, request string) (e Entry, ok bool) {
-	c := r.State.Cur
+// ReadyOf is a prepared call of a line as it is written before it is sent; key is
+// "" for a command that only reads. ok is false where the run's texts would come
+// to more than is kept: then the entry ends the step, and nothing may be sent.
+// Where one failed beside the line meanwhile nothing may be sent either, which
+// NextOf says.
+func (r *Run) ReadyOf(l *Line, key, plan, request string) (e Entry, ok bool) {
+	c := l.Cur
 	e = Entry{Kind: kindCall, Path: c.Path, Call: c.Call + 1, Key: key}
 	texts := map[string]string{partRequest: request}
 	if plan != "" {
@@ -380,12 +475,12 @@ type Outcome struct {
 	Field   string    // and what it is about
 }
 
-// Came is what is written of an outcome: what came back, and the step's exit
-// where that ends it. For a plan that came there is nothing to write: Ready
+// CameOf is what is written of an outcome: what came back, and the step's exit
+// where that ends it. For a plan that came there is nothing to write: ReadyOf
 // takes it along.
-func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
+func (r *Run) CameOf(l *Line, o Outcome, now time.Time, load Load) ([]Entry, error) {
 	s := &r.State
-	c := s.Cur
+	c := l.Cur
 	if c == nil || c.Answered || !o.Plan && !c.Flying {
 		return nil, fmt.Errorf("run %s: something came back that wasn't asked for", r.ID)
 	}
@@ -409,7 +504,7 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 		if step["until-done"] == true {
 			return []Entry{e}, nil
 		}
-		v := r.values(load)
+		v := r.values(l, load)
 		v.own, v.ownText = c.Step, e.Texts[partAnswer]
 		exit, err := r.ended(step, c.Path, v)
 		return []Entry{e, exit}, err
@@ -443,9 +538,8 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 	switch o.Kind {
 	case Refused:
 		reason, open, e.Came = refused, false, cameRefused
-		switch {
-		case o.Code == selectionChanged: // only said of a call that was never begun
-			reason = selectionChanged
+		switch reason = saidBy(o.Code); {
+		case reason == selectionChanged:
 		case c.Lost:
 			// It says nothing of the try before, which may have been done.
 			reason, over = noAnswer, true
@@ -505,10 +599,10 @@ func tryAgain(step flow.M, tries int, unanswered bool) (time.Duration, bool) {
 	return min(wait, longest), true
 }
 
-// Following begins the wait for the end of what the call began, for as long as
+// FollowingOf begins the wait for the end of what the call began, for as long as
 // the command's wait says; the step's own limit goes before that.
-func (r *Run) Following(limit time.Duration, now time.Time) Entry {
-	c := r.State.Cur
+func (r *Run) FollowingOf(l *Line, limit time.Duration, now time.Time) Entry {
+	c := l.Cur
 	until := now.Add(limit)
 	if !c.Late.IsZero() {
 		until = c.Late
@@ -516,13 +610,13 @@ func (r *Run) Following(limit time.Duration, now time.Time) Entry {
 	return Entry{Kind: kindFollow, Path: c.Path, Call: c.Call, Until: at(until)}
 }
 
-// Followed ends that wait: Answered where it came to its end, Refused where the
+// FollowedOf ends that wait: Answered where it came to its end, Refused where the
 // command's wait calls it failed, NoAnswer where the time was over, TooLarge, and
 // Never. Any other outcome ends nothing and is an error.
 // Answer is the last one that was read, "" where there was none.
-func (r *Run) Followed(o Outcome, load Load) ([]Entry, error) {
+func (r *Run) FollowedOf(l *Line, o Outcome, load Load) ([]Entry, error) {
 	s := &r.State
-	c := s.Cur
+	c := l.Cur
 	if c == nil || !c.Answered {
 		return nil, fmt.Errorf("run %s: nothing is waited for", r.ID)
 	}
@@ -537,7 +631,7 @@ func (r *Run) Followed(o Outcome, load Load) ([]Entry, error) {
 	switch o.Kind {
 	case Answered:
 		e.Came = cameAnswered
-		exit, err := r.ended(step, c.Path, r.values(load))
+		exit, err := r.ended(step, c.Path, r.values(l, load))
 		return []Entry{e, exit}, err
 	case Refused:
 		e.Came = cameRefused

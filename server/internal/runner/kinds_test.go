@@ -15,7 +15,7 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		"action":   "kind: action\n    command: catalog scan\n",
 		"choose":   "kind: choose\n    value: \"1\"\n    cases:\n      - name: some\n        least: 1\n        next: a\n    otherwise: a\n",
 		"each":     "kind: each\n    in: \"{start.items}\"\n    first: t\n    steps:\n      - id: t\n        kind: end\n",
-		"parallel": "kind: parallel\n    branches:\n      - name: one\n        first: t\n    steps:\n      - id: t\n        kind: end\n",
+		"parallel": "kind: parallel\n    branches:\n      - name: one\n        first: t\n        steps:\n          - id: t\n            kind: end\n",
 		"wait":     "kind: wait\n    for: 1m\n",
 		"ask":      "kind: ask\n    show:\n      x: y\n",
 		"tell":     "kind: tell\n    show:\n      x: y\n",
@@ -35,7 +35,9 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+body)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		_, err := g.run.Next(g.now, g.load)
-		if listed := !slices.Contains(NotYet.Steps, kind); listed != (err == nil) {
+		// The runner has code for the frames, and the editor no form yet.
+		listed := !slices.Contains(NotYet.Steps, kind)
+		if frame := kind == "each" || kind == "parallel"; frame && listed || (listed || frame) != (err == nil) {
 			t.Errorf("a step of the kind %s: listed to run %v, and the runner says %v", kind, listed, err)
 		}
 	}

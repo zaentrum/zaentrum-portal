@@ -108,7 +108,7 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			}
 			continue
 		}
-		a, err := h.run.Next(now, l.texts(h))
+		a, err := h.run.NextOf("", now, l.texts(h))
 		if err != nil {
 			return false, err
 		}
@@ -134,6 +134,8 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			}
 		case Follow:
 			waits, err = l.follow(h, a, now)
+		default:
+			err = ownFault{fmt.Errorf("run %s: the loop carries no frame", h.ID)}
 		}
 		if err != nil || waits {
 			return waits, err
@@ -249,7 +251,7 @@ func (l *Loop) call(h *holding, a Action) (waits bool, err error) {
 	if p == nil || err != nil {
 		return waits, err
 	}
-	e, fits := h.run.Ready(p.Key, p.Plan, p.Request)
+	e, fits := h.run.ReadyOf(&h.run.State.Line, p.Key, p.Plan, p.Request)
 	if fits && a.UntilDone {
 		e.Wait = wait.String()
 	}
@@ -311,7 +313,7 @@ func (l *Loop) send(h *holding, a Action, request string) (waits bool, err error
 // came writes what came of a plan or a call.
 func (l *Loop) came(h *holding, o Outcome) (waits bool, err error) {
 	now := l.now()
-	entries, err := h.run.Came(o, now, l.texts(h))
+	entries, err := h.run.CameOf(&h.run.State.Line, o, now, l.texts(h))
 	if err == nil && len(entries) > 0 {
 		err = l.write(h, entries...)
 	}
@@ -329,7 +331,7 @@ func (l *Loop) came(h *holding, o Outcome) (waits bool, err error) {
 func (l *Loop) follow(h *holding, a Action, now time.Time) (waits bool, err error) {
 	s := &h.run.State
 	if !a.Begun {
-		return false, l.write(h, h.run.Following(s.Cur.Wait, l.now()))
+		return false, l.write(h, h.run.FollowingOf(&s.Line, s.Cur.Wait, l.now()))
 	}
 	again := func() {
 		if h.due = now.Add(l.pace.read); now.Before(a.Until) && a.Until.Before(h.due) {
@@ -404,7 +406,7 @@ func (l *Loop) follow(h *holding, a Action, now time.Time) (waits bool, err erro
 		// Late: what this read brought is the last there is.
 		o = Outcome{Kind: NoAnswer, Answer: o.Answer}
 	}
-	entries, err := h.run.Followed(o, load)
+	entries, err := h.run.FollowedOf(&s.Line, o, load)
 	if err != nil {
 		return false, err
 	}

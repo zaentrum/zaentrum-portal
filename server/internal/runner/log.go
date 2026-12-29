@@ -26,6 +26,7 @@ const (
 	kindFollowed = "followed" // how that ended, with the last answer
 	kindDue      = "due"      // a pause between two tries is over
 	kindExit     = "exit"     // a step ended, by which exit
+	kindItem     = "item"     // an item or a branch of a frame ended
 	kindPaused   = "paused"
 	kindResumed  = "resumed"
 	kindEnd      = "end"
@@ -39,6 +40,8 @@ const (
 	partPlan     = "plan"
 	partRequest  = "request"
 	partAnswer   = "answer"
+	partItem     = "item/" // of a frame's step, with the item's number
+	partValue    = "value" // of an item's end: what gives says
 )
 
 // What an answer entry says came back.
@@ -89,6 +92,13 @@ type Entry struct {
 	Page *Paged `json:"page,omitempty"`
 
 	State string `json:"state,omitempty"`
+
+	// Of a frame's step: how many items or branches there are, how many of them
+	// are done, and how many at once. Branch is the one that ended.
+	Of     int    `json:"of,omitempty"`
+	Do     int    `json:"do,omitempty"`
+	AtOnce int    `json:"atOnce,omitempty"`
+	Branch string `json:"branch,omitempty"`
 
 	Size  int64             `json:"size,omitempty"` // of its texts together
 	Texts map[string]string `json:"-"`

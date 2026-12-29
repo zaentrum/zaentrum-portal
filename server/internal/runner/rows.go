@@ -212,7 +212,7 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 					r.State, r.Reason, r.Ended, r.Until = c.State, e.Reason, &at, nil
 				}
 			}
-		case kindPlace, kindPaused, kindResumed, kindStart:
+		case kindPlace, kindPaused, kindResumed, kindStart, kindItem:
 		default:
 			return nil, fmt.Errorf("entry %d of a run's log is of no kind: %q", e.Number, e.Kind)
 		}
