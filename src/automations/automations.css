@@ -344,6 +344,35 @@ button.flow-list__row {
   outline: 2px solid var(--cloud-blue);
   outline-offset: -2px;
 }
+/* a run's list (R.C52): the open step's row with what stands of it below, and
+   the steps it didn't come to grey, by the text's colour so it stays read */
+.flow-list__row[aria-expanded='true'] {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--cloud-blue);
+}
+.flow-list__under {
+  min-width: 0;
+  padding: var(--s-3, 12px);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.flow-list__row--unreached,
+.flow-list__row--unreached .flow-list__case {
+  color: var(--fg-muted);
+}
+.flow-list__seen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+.flow-list__seen .nc-status {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
 .flow-list__number {
   flex: none;
   min-inline-size: 1.5rem;

@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useId, type KeyboardEvent, type ReactNode } from 'react';
 import { Status } from '@nalet/design-system';
 import {
   ArrowRight,
@@ -24,7 +24,9 @@ import {
 } from 'lucide-react';
 import { words } from '../lib/automationsWords';
 import { allOf, type Entry, type Mark } from '../lib/flowList';
+import type { Came } from '../lib/runDrawing';
 import { Data } from './parts';
+import { RunStatus } from './runParts';
 
 const STARTS = { fact: Radio, schedule: CalendarClock, point: CircleHelp, measured: Gauge, hand: Play, flow: Boxes, failed: CircleAlert };
 const STEPS = {
@@ -66,12 +68,24 @@ export interface FlowListProps {
   onAdd?: (id: string) => void;
   // The flow as the code last could be read, which takes no change.
   grey?: boolean;
+  run?: ListedRun;
+}
+
+// A run on the flow (R.C52), to read: each row with what the run came to there
+// and the exits it took. A step the run came to is pressed to open what stands
+// of it under its row; one it didn't come to is grey.
+export interface ListedRun {
+  came: (entry: Entry) => Came;
+  open: string | null;
+  onOpen: (id: string | null) => void;
+  under: ReactNode;
 }
 
 // The view list (R.C46): each start and step with its number, its kind, its
 // title, what it calls, its problems and where each exit leads.
-export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, onAdd, grey }: FlowListProps) {
+export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, onAdd, grey, run }: FlowListProps) {
   const entriesById = new Map(allOf(list).map((e) => [e.id, { number: e.number, title: e.title ?? e.id }]));
+  const under = useId();
 
   const keys = (id: string) => (event: KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -84,7 +98,7 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
     }
   };
 
-  const inside = (e: Entry): ReactNode => (
+  const inside = (e: Entry, came?: Came): ReactNode => (
     <>
       <span className="flow-list__number">{e.number}</span>
       <span className="flow-list__body">
@@ -100,6 +114,19 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
         <span className="flow-list__title">
           <Data text={e.title ?? e.id} />
         </span>
+        {came && (
+          <span className="flow-list__seen">
+            {came.state === 'unreached' ? (
+              <Status state="neutral" appearance="text">
+                {words.problem['not-reached']}
+              </Status>
+            ) : (
+              <RunStatus state={came.state} appearance="text" />
+            )}
+            {came.value !== undefined && <bdi dir="ltr">{came.value}</bdi>}
+            {came.times !== undefined && <span className="flow-list__field">{`${words.fieldOf.times} ${came.times}`}</span>}
+          </span>
+        )}
         {e.calls.map((line, i) => (
           <span key={i} className="flow-list__calls">
             <Data text={line} />
@@ -113,7 +140,7 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
               <Status state={m.hint ? 'warning' : 'error'}>{m.word}</Status>
             </span>
           ))}
-        {e.exits.map((x) => {
+        {(came ? came.exits : e.exits).map((x) => {
           const to = x.to === undefined ? undefined : entriesById.get(x.to);
           return (
             <span key={x.id} className="flow-list__exit">
@@ -132,11 +159,46 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
     </>
   );
 
+  // A row of a run: a button where the run came to the step, its reading under
+  // it while it is open.
+  const ofRun = (e: Entry, of: ListedRun): ReactNode => {
+    const came = of.came(e);
+    const open = of.open === e.id;
+    if (e.start || came.state === 'unreached') {
+      return (
+        <div className={came.state === 'unreached' ? 'flow-list__row flow-list__row--unreached' : 'flow-list__row'} data-flow-id={e.id}>
+          {inside(e, came)}
+        </div>
+      );
+    }
+    return (
+      <>
+        <button
+          type="button"
+          className="flow-list__row"
+          data-flow-id={e.id}
+          aria-expanded={open}
+          aria-controls={open ? under : undefined}
+          onClick={() => of.onOpen(open ? null : e.id)}
+        >
+          {inside(e, came)}
+        </button>
+        {open && (
+          <div id={under} className="flow-list__under" role="region" aria-label={e.title ?? e.id}>
+            {of.under}
+          </div>
+        )}
+      </>
+    );
+  };
+
   const level = (entries: Entry[], label?: string) => (
     <ol className="flow-list__level" aria-label={label}>
       {entries.map((e) => (
         <li key={e.id} className="flow-list__item">
-          {onSelect ? (
+          {run ? (
+            ofRun(e, run)
+          ) : onSelect ? (
             <button
               type="button"
               className="flow-list__row"

@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { keyed, visitsOf, type RunMark, type StepRow } from './automationRuns.ts';
 import { drawing } from './flow/drawing.ts';
 import type { Definition } from './flow/form.ts';
-import { openingStep, ownWords, readAs, redExit, sightOf } from './runDrawing.ts';
+import { allOf, listOf } from './flowList.ts';
+import { cameOf, openingStep, ownWords, readAs, redExit, sightOf } from './runDrawing.ts';
 
 const answer = (name: string) => JSON.parse(readFileSync(new URL(`../../server/internal/api/testdata/automations/${name}.json`, import.meta.url), 'utf8')).body;
 
@@ -68,6 +69,24 @@ test('R.C52 a mark of no step and an exit no step has draw nothing', () => {
   assert.equal(cards.has('gone'), false);
   assert.deepEqual([...taken], ['by-hand:next']);
   assert.deepEqual([redExit('failed'), redExit('late'), redExit('next')], [true, true, false]);
+});
+
+test('R.C52 a row of the flow’s list: its card’s mark, how often past once, and the exits the run took', () => {
+  const entries = allOf(listOf(flow));
+  const marks = [mark('a', { exits: ['late'] }), mark('b', { times: 3, state: 'failed', exits: [] })];
+  const sight = sightOf(drawing(flow), marks, run, AT);
+  const of = (id: string) => {
+    const { exits, ...rest } = cameOf(entries.find((e) => e.id === id)!, sight, marks, run);
+    return { ...rest, exits: exits.map((x) => x.name) };
+  };
+  assert.deepEqual(of('a'), { state: 'done', value: '2 s', exits: ['late'] });
+  assert.deepEqual(of('b'), { state: 'failed', value: '2 s', times: 3, exits: [] });
+  assert.deepEqual(of('c'), { state: 'unreached', exits: [] });
+  assert.equal(of('by-hand').state, 'done');
+  assert.deepEqual(of('by-hand').exits, ['next']);
+  assert.deepEqual(of('nightly'), { state: 'unreached', exits: [] });
+  // Before the first step the start's exit isn't taken.
+  assert.deepEqual(cameOf(entries[0], sightOf(drawing(flow), [], run, AT), [], run).exits, []);
 });
 
 test('R.C52 the step selected at the opening: the one that failed, else the one the run is at, else the last', () => {

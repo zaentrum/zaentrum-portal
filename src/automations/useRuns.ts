@@ -97,21 +97,17 @@ export interface Run {
   // The offset of the first time a step began that isn't read; null once the
   // log's last page is.
   next: number | null;
-  // What its drawing is made from, once it was asked for: the flow, null where
-  // it can't be read, and the newest marks.
+  // What its drawing and its flow's list are made from: the flow, null where it
+  // can't be read, and the newest marks.
   definition?: Definition | null;
   marks?: RunMark[];
-  // The marks are of before the window was narrow.
-  old?: boolean;
 }
 
 // useRun is one run with its steps. While the page is seen and the run goes on
 // it is read again five seconds after each answer, and at its end once more.
-// With draws the reads ask what the drawing is made from: the first the flow
-// and the marks, every later one the marks.
-export function useRun(id: string, draws: boolean) {
-  const drawing = useRef(draws);
-  drawing.current = draws;
+// The reads ask for the flow with the run's marks: the first for both, every
+// later one for the marks.
+export function useRun(id: string) {
   const [data, setData] = useState<Run | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [gone, setGone] = useState(false);
@@ -153,7 +149,7 @@ export function useRun(id: string, draws: boolean) {
     // As far as was read before, as one read can.
     const size = Math.min(MOST_STEPS, Math.max(PAGE, before ? (before.next ?? before.total) : 0));
     // A flow that can't be read has no marks to ask for.
-    const drawn = !drawing.current || before?.definition === null ? undefined : before?.definition ? 'marks' : '1';
+    const drawn = before?.definition === null ? undefined : before?.definition ? 'marks' : '1';
     const first = await page(size, 0, drawn);
     const flow = drawn === '1' ? (first.definition ?? null) : before?.definition;
     const marks = first.marks ?? before?.marks;
@@ -173,8 +169,7 @@ export function useRun(id: string, draws: boolean) {
     // the steps begun since have moved.
     let cursor: number | null = next ?? null;
     if (before && top) cursor = before.next === null || next === undefined ? null : Math.max(before.next + first.total - before.total, next);
-    const old = !drawing.current || (drawn === undefined && !!held.current?.old);
-    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks, old });
+    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks });
   }, [page, commit, alive]);
 
   const read = useCallback(() => {
@@ -198,18 +193,6 @@ export function useRun(id: string, draws: boolean) {
     void read();
     return watch(read);
   }, [read, watch]);
-
-  // A window made wider asks once; what was read for the drawing before it was
-  // narrow is not shown again until then.
-  const was = useRef(draws);
-  useEffect(() => {
-    if (draws && !was.current) void read();
-    else if (!draws && held.current) {
-      held.current = { ...held.current, old: true };
-      setData(held.current);
-    }
-    was.current = draws;
-  }, [draws, read]);
 
   return { data, problem, gone, reading, read, more };
 }

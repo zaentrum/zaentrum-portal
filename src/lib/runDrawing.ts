@@ -2,7 +2,7 @@
 // drawing shows of the run's marks, and which step is selected when the page
 // opens. Pure, so npm test runs it under node.
 import { failedRows, stateWord, stepTime, tookText, type Keyed, type RunMark } from './automationRuns.ts';
-import type { Drawing } from './flow/drawing.ts';
+import type { Drawing, Exit } from './flow/drawing.ts';
 
 export interface Seen {
   // A step's state, or unreached.
@@ -68,6 +68,20 @@ export function sightOf(drawn: Drawing, marks: RunMark[], run: Began, now: numbe
     if (went) taken.add(c.id);
   }
   return { cards, taken };
+}
+
+// What a row of the flow's list shows of a run: what its card shows, how often
+// the step began where more than once, and of its exits those the run took.
+export interface Came extends Seen {
+  times?: number;
+  exits: Exit[];
+}
+
+export function cameOf(entry: { id: string; start: boolean; exits: Exit[] }, sight: Sight, marks: RunMark[], run: Began): Came {
+  const mark = entry.start ? undefined : marks.find((m) => m.step === entry.id);
+  // The start that began the run takes its exit once a step began.
+  const exits = entry.start ? (entry.id === run.start && marks.length > 0 ? entry.exits : []) : entry.exits.filter((x) => mark?.exits.includes(x.name));
+  return { ...(sight.cards.get(entry.id) ?? UNREACHED), ...(mark && mark.times > 1 ? { times: mark.times } : null), exits };
 }
 
 // A connection taken by one of these is red.

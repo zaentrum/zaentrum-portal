@@ -32,11 +32,14 @@ import {
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
 import { drawing } from '../lib/flow/drawing';
+import { listOf } from '../lib/flowList';
+import { namer } from '../lib/from';
 import { loadedAnew } from '../lib/loadedAnew';
 import type { Palette, PaletteCommand } from '../lib/palette';
-import { openingStep, sightOf } from '../lib/runDrawing';
+import { cameOf, openingStep, sightOf } from '../lib/runDrawing';
 import { LoadBoundary } from '../shell/LoadBoundary';
 import { Dialog } from './Dialogs';
+import { FlowList } from './FlowList';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
 import { KeptPlace } from './useKeptPlace';
@@ -48,7 +51,8 @@ const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
 
 // The rows with more of their texts, as far as they were read.
 type WholeOf = ReturnType<typeof useWhole>['wholeOf'];
-type View = 'drawing' | 'steps';
+// The run on its flow, drawn or listed, or its steps as they came.
+type View = 'flow' | 'steps';
 
 export function RunPage() {
   const { id = '' } = useParams();
@@ -60,9 +64,10 @@ export function RunPage() {
 function Run({ id }: { id: string }) {
   const send = useSend();
   const box = useRef<HTMLDivElement>(null);
-  // Below 768 pixels there is steps alone, and nothing asks for a drawing.
+  // Below 768 pixels the flow is listed, not drawn, and nothing loads the
+  // canvas.
   const narrow = useNarrow();
-  const { data, problem, gone, reading, read, more } = useRun(id, !narrow);
+  const { data, problem, gone, reading, read, more } = useRun(id);
   // For the paths each command names of its answer, and their labels.
   const palette = useLoad<Palette>('/automation-steps');
   const [stopping, setStopping] = useState(false);
@@ -78,22 +83,34 @@ function Run({ id }: { id: string }) {
   const rows = useMemo(() => keyed(data?.visits ?? []), [data]);
   const { wholeOf, retry } = useWhole(id, rows, open);
 
-  // The drawing, where the flow can be read and the window is wide enough.
+  // The flow with the run's marks, where it can be read.
   const definition = data?.definition ?? null;
-  // After a window was narrow, only once the marks are read anew.
-  const drawn = !narrow && definition !== null && !data?.old;
-  const [view, setView] = useState<View>('drawing');
+  const drawn = !narrow && definition !== null;
+  const listed = narrow && definition !== null;
+  const [view, setView] = useState<View>('flow');
   const shape = useMemo(() => (definition ? drawing(definition) : null), [definition]);
   // An elapsed time counts from when the step began to the newest read.
   const sight = useMemo(
     () => (shape && data ? sightOf(shape, data.marks ?? [], { start: data.facts.start, began: data.facts.began }, Date.now()) : null),
     [shape, data],
   );
+  const entries = useMemo(() => (listed ? listOf(definition!, namer(definition!, palette.data ?? null)) : []), [listed, definition, palette.data]);
   const opening = useRef<string | null>(null);
   if (drawn && shape && data && opening.current === null) opening.current = openingStep(data.facts.state, rows, shape, data.marks);
   const [chosen, setChosen] = useState<string | null>(null);
   const selected = chosen ?? opening.current;
-  const mark = drawn ? data?.marks?.find((m) => m.step === selected) : undefined;
+  // In the list one step is open under its row, at first the one that failed
+  // where the run had by then; undefined until a press.
+  const failedThen = useRef<string | null | undefined>(undefined);
+  if (shape && data && failedThen.current === undefined) {
+    const at = data.facts.state === 'failed' ? openingStep('failed', rows, shape, data.marks) : null;
+    failedThen.current = data.marks?.some((m) => m.step === at && m.state === 'failed') ? at : null;
+  }
+  const [pressed, setPressed] = useState<string | null>();
+  const opened = pressed === undefined ? (failedThen.current ?? null) : pressed;
+  // The step whose texts are read: below the drawing, or under its row.
+  const shownStep = drawn ? selected : listed ? opened : null;
+  const mark = data?.marks?.find((m) => m.step === shownStep);
   const step = useStep(id, mark);
 
   // The step that failed is open when the page opens.
@@ -148,7 +165,7 @@ function Run({ id }: { id: string }) {
   }
 
   return (
-    <div className={drawn && view === 'drawing' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
+    <div className={drawn && view === 'flow' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
       <KeptPlace box={box} />
       <header className="automations__head">
         <div className="automations__heading">
@@ -178,11 +195,11 @@ function Run({ id }: { id: string }) {
         </Banner>
       )}
 
-      {drawn && view === 'drawing' && <Strip run={run} />}
-      {drawn && (
+      {definition !== null && view === 'flow' && <Strip run={run} />}
+      {definition !== null && (
         <Tabs
           items={[
-            { value: 'drawing', label: words.edit.drawing },
+            { value: 'flow', label: narrow ? words.edit.list : words.edit.drawing },
             { value: 'steps', label: words.run.steps },
           ]}
           value={view}
@@ -190,7 +207,19 @@ function Run({ id }: { id: string }) {
         />
       )}
 
-      {drawn && view === 'drawing' && (
+      {listed && view === 'flow' && (
+        <FlowList
+          list={entries}
+          run={{
+            came: (entry) => cameOf(entry, sight!, data.marks ?? [], { start: run.start, began: run.began }),
+            open: opened,
+            onOpen: setPressed,
+            under: mark && <StepTexts listed={data.visits.filter((v) => v.path === mark.path)} read={step.rows} problem={step.problem} began={run.began} onRetry={step.retry} />,
+          }}
+        />
+      )}
+
+      {drawn && view === 'flow' && (
         <>
           {/* Without its code the steps, the step selected and stop stay. */}
           <LoadBoundary
@@ -226,7 +255,7 @@ function Run({ id }: { id: string }) {
         </>
       )}
 
-      {(!drawn || view === 'steps') && (
+      {(definition === null || view === 'steps') && (
         <>
           <div className={run.progress ? 'automations__columns' : 'automations__column'}>
             <RunCard run={run} />
@@ -339,54 +368,42 @@ function Strip({ run }: { run: Answer }) {
   );
 }
 
-// The step selected below the drawing: what an opened row of steps holds, a
-// plan before its call. One that wasn't come to has its title alone. As in
-// steps, a row is the list's, which is read anew while the run goes on, and its
-// own read has the whole of its texts; a step older than what the list holds is
-// its own read's alone.
-function Step({
-  card,
-  id,
-  mark,
-  listed,
-  read,
-  problem,
-  began,
-  onRetry,
-}: {
-  card: { title?: string } | undefined;
-  id: string;
-  mark: RunMark | undefined;
+interface StepTextsProps {
+  // The rows of the step's last time as the run's page holds them.
   listed: Visit[];
   read: StepRow[] | undefined;
   problem: ReturnType<typeof useStep>['problem'];
   began: string;
   onRetry: () => void;
-}) {
+}
+
+// The step selected below the drawing: what an opened row of steps holds, a
+// plan before its call. One that wasn't come to has its title alone.
+function Step({ card, id, mark, ...texts }: StepTextsProps & { card: { title?: string } | undefined; id: string; mark: RunMark | undefined }) {
+  return (
+    <Card name="step" heading={shown(card?.title ?? id)} action={mark && <RunStatus state={mark.state} />}>
+      {mark && <StepTexts {...texts} />}
+    </Card>
+  );
+}
+
+// What a step was given and what it answered, below the drawing and under its
+// row of the flow's list. As in steps, a row is the list's, which is read anew
+// while the run goes on, and its own read has the whole of its texts; a step
+// older than what the list holds is its own read's alone.
+function StepTexts({ listed, read, problem, began, onRetry }: StepTextsProps) {
   const own = keyed(visitsOf(read ?? []));
   const held = keyed(visitsOf(listed.flatMap((v) => v.rows)));
   const whole = new Map(own.map((k) => [k.key, k.row]));
   // The list's page may end inside a step: its own read then holds more of it.
   const inTurn = [...(held.length && held.length >= own.length ? held : own)].reverse();
-  return (
-    <Card name="step" heading={shown(card?.title ?? id)} action={mark && <RunStatus state={mark.state} />}>
-      {mark &&
-        (inTurn.length === 0 ? (
-          problem ? (
-            <Trouble problem={problem} onRetry={onRetry} />
-          ) : (
-            <Loading blocks={[3]} />
-          )
-        ) : (
-          inTurn.map(({ key, row }, i) => (
-            <div key={key} className="automations__box">
-              {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
-              <Opened below row={row} began={began} whole={{ row: whole.get(key), problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
-            </div>
-          ))
-        ))}
-    </Card>
-  );
+  if (inTurn.length === 0) return problem ? <Trouble problem={problem} onRetry={onRetry} /> : <Loading blocks={[3]} />;
+  return inTurn.map(({ key, row }, i) => (
+    <div key={key} className="automations__box">
+      {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
+      <Opened below row={row} began={began} whole={{ row: whole.get(key), problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
+    </div>
+  ));
 }
 
 function Trouble({ problem, onRetry }: { problem: NonNullable<ReturnType<WholeOf>['problem']>; onRetry: () => void }) {

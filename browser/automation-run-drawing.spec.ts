@@ -2,6 +2,7 @@
 // server's own (mock-automations.mjs, ?automations=drawing); a flow or a mark
 // no file holds is made on its way to the page, and says so where it is done.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { expect, outlasting, test, type Page, type Route } from './test';
 
 test.use({ timezoneId: 'UTC' });
@@ -348,24 +349,136 @@ test('R.C52 a flow that can’t be read: the steps alone, without the switch, an
   expect(pages(all).slice(1).some((q) => q.includes('drawing'))).toBe(false);
 });
 
-test('R.C52 on a phone the steps alone, the canvas not loaded; a window made wider asks once', async ({ page }) => {
+// The flow's list, a row of it, and what stands under an open one.
+const list = (page: Page) => main(page).locator('.flow-list');
+const listRow = (page: Page, of: string) => list(page).locator(`[data-flow-id="${of}"]`);
+const under = (page: Page, of: string) => list(page).getByRole('region', { name: of, exact: true });
+const open = (page: Page) => list(page).locator('[aria-expanded="true"]');
+const seen = (page: Page, of: string) => listRow(page, of).locator('.flow-list__seen');
+const taken = (page: Page, of: string) => listRow(page, of).locator('.flow-list__exit');
+
+test('R.C52 on a phone a run that failed: the flow as a list with its marks, the step that failed open, no canvas', async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 900 });
   const all = reads(page);
   const code: string[] = [];
   page.on('request', (req) => code.push(req.url()));
   await openRun(page, FAILED);
+  await expect(main(page).getByRole('tab')).toHaveText(['list', 'steps']);
+  await expect(tab(page, 'list')).toHaveAttribute('aria-selected', 'true');
+  await expect(strip(page).locator('dt')).toHaveText(['automation', 'reason', 'version', 'started', 'started by', 'took']);
+
+  await expect(open(page)).toHaveAttribute('data-flow-id', 's3');
+  await expect(under(page, 's3')).toContainText('this title has no original');
+  await expect(under(page, 's3').locator('pre').filter({ hasText: 'id: refused' })).toHaveCount(1);
+  // Each step's state by its word, how long, how often past once, and the
+  // exits the run took.
+  await expect(seen(page, 'by-hand')).toHaveText(/^done\s*09:00$/);
+  await expect(seen(page, 's0')).toHaveText(/^done\s*2 s\s*times 3$/);
+  // The design system's sign says the kind of state before the word.
+  await expect(seen(page, 's3')).toHaveText(/^error:\s*failed\s*2 s$/);
+  await expect(seen(page, 's3').locator('.nc-status--error')).toHaveCount(1);
+  await expect(taken(page, 's1')).toHaveCount(2);
+  await expect(taken(page, 's1').filter({ hasText: 'failed' })).toHaveCount(1);
+  await expect(taken(page, 's2')).toHaveText([/again/, /otherwise/]);
+  await expect(taken(page, 's3')).toHaveText([/^failed/]);
+  // A screen reader is given the row's state with its name.
+  await expect(list(page).getByRole('button', { name: /s3 error: failed 2 s/ })).toHaveAttribute('aria-expanded', 'true');
+
+  // A press opens another step in its place; the keys do the same.
+  await listRow(page, 's0').click();
+  await expect(under(page, 's0')).toContainText('search: new');
+  await expect(under(page, 's3')).toHaveCount(0);
+  await listRow(page, 's1').focus();
+  await page.keyboard.press('Enter');
+  await expect(under(page, 's1')).toContainText('id: once');
+  await page.keyboard.press('Space');
+  await expect(open(page)).toHaveCount(0);
+  await expect(listRow(page, 's1')).toBeFocused();
+
+  await tab(page, 'steps').click();
+  await expect(main(page).locator('.automations__steps tbody tr[data-key]')).toHaveCount(10);
+  await expect(list(page)).toHaveCount(0);
+  // What was let go stays let go.
+  await tab(page, 'list').click();
+  await expect(open(page)).toHaveCount(0);
+
+  expect(pages(all)[0]).toBe('?limit=50&offset=0&drawing=1');
+  expect(pages(all).slice(1).every((q) => q.endsWith('drawing=marks'))).toBe(true);
+  expect(code.filter((u) => /RunDrawing|xyflow|canvas\.css/.test(u))).toEqual([]);
+});
+
+test('R.C52 on a phone a run that goes on: read every 5 seconds, a step not come to grey; widened, the drawing has it', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const marks: any[] = [marked('a', 'done', ['next']), marked('b', 'running', [], running)];
+  await made(page, chain(['a', 'b', 'c']), marks, { state: 'running' });
+  const all = reads(page);
+  await openRun(page, DONE, 'own.short');
+  await expect(seen(page, 'c')).toHaveText('not reached');
+  await expect(list(page).getByRole('button', { name: /not reached/ })).toHaveCount(0);
+  await expect(taken(page, 'c')).toHaveCount(0);
+  const grey = await listRow(page, 'c').locator('.flow-list__title').evaluate((el) => getComputedStyle(el).color);
+  expect(grey).not.toBe(await listRow(page, 'a').locator('.flow-list__title').evaluate((el) => getComputedStyle(el).color));
+  // A run that didn't fail opens with no step open.
+  await expect(open(page)).toHaveCount(0);
+  await listRow(page, 'a').click();
+  await expect(under(page, 'a')).toBeVisible();
+
+  marks.splice(1, 1, marked('b', 'done', ['next']), marked('c', 'running', [], running));
+  await page.clock.fastForward(5_000);
+  await expect(seen(page, 'b')).toContainText('done');
+  await expect(list(page).getByRole('button', { name: /c running/ })).toHaveCount(1);
+  await expect(listRow(page, 'a')).toHaveAttribute('aria-expanded', 'true');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(card(page, 'c')).toHaveAttribute('aria-label', /, running/);
+  await expect(tab(page, 'drawing')).toHaveAttribute('aria-selected', 'true');
+  await page.setViewportSize({ width: 767, height: 800 });
+  await expect(listRow(page, 'a')).toHaveAttribute('aria-expanded', 'true');
+  // The flow was read once.
+  expect(all.filter((q) => q.includes('drawing=1'))).toHaveLength(1);
+});
+
+test('R.C52 on a phone a flow that can’t be read: the steps alone, no list and no tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await served(page, (body, at) => {
+    if (at.searchParams.get('drawing') === '1') body.definition = null;
+  });
+  await openRun(page, FAILED);
   await expect(main(page).locator('.automations__steps tbody tr[data-key]')).toHaveCount(10);
   await expect(main(page).getByRole('tab')).toHaveCount(0);
-  await page.waitForTimeout(500);
-  expect(all.some((q) => q.includes('drawing'))).toBe(false);
-  expect(code.filter((u) => /RunDrawing|xyflow|canvas\.css/.test(u))).toEqual([]);
-
-  const before = all.length;
-  await page.setViewportSize({ width: 768, height: 900 });
-  await expect(card(page, 's3')).toBeVisible();
-  await page.waitForTimeout(500);
-  expect(pages(all.slice(before))).toEqual(['?limit=50&offset=0&drawing=1']);
+  await expect(list(page)).toHaveCount(0);
 });
+
+const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+for (const [width, rtl] of [[320, false], [390, true]] as const) {
+  test(`R.C52 the run’s list at ${width} pixels, text 200 %${rtl ? ', right to left' : ''}: nothing beside the page, the accessibility check finds nothing`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openRun(page, FAILED);
+    if (rtl) await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    await expect(under(page, 's3')).toContainText('this title has no original');
+    // The page itself; the shell's bar above it has its own tests.
+    const over = await main(page).evaluate((el) =>
+      Array.from(el.querySelectorAll('*'))
+        .filter((e) => {
+          const box = e.getBoundingClientRect();
+          return box.width > 1 && (box.left < -1 || box.right > document.documentElement.clientWidth + 1);
+        })
+        .map((e) => `${e.tagName}.${String(e.getAttribute('class'))} ${Math.round(e.getBoundingClientRect().right)}`),
+    );
+    expect(over).toEqual([]);
+    await page.addScriptTag({ path: axe });
+    const found = await page.evaluate(async () => {
+      type Run = (of: unknown) => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }>;
+      const { run } = (window as unknown as { axe: { run: Run } }).axe;
+      // The shell's own user menu is the design system's, and is checked there.
+      const of = await run({ exclude: ['.nc-usermenu__trigger'] });
+      return of.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 80)).join(' | ')}`);
+    });
+    expect(found).toEqual([]);
+  });
+}
 
 test('R.C52 200 steps open within 2 seconds, with the selected step in the middle', async ({ page }) => {
   const many = Array.from({ length: 200 }, (_, i) => ({ id: `s${i}`, kind: 'tell', ...(i < 199 ? { next: `s${i + 1}` } : null) }));
@@ -483,34 +596,6 @@ test('R.C52 the next step’s text starts at its beginning', async ({ page }) =>
   await card(page, 'b').click();
   await expect(pre).toContainText('b 499');
   expect(await pre.evaluate((el) => el.scrollTop)).toBe(0);
-});
-
-test('R.C52 widened again: the drawing waits for the marks of now', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-03-01T09:00:12Z') });
-  const marks: any[] = [marked('a', 'running', [], running)];
-  await made(page, chain(['a', 'b']), marks, { state: 'running' });
-  let gate: Promise<void> | undefined;
-  await page.route(
-    (url) => url.searchParams.has('drawing'),
-    outlasting(async (route) => {
-      await gate;
-      await route.fallback();
-    }),
-  );
-  await openRun(page, DONE, 'own.short');
-  await expect(card(page, 'a')).toHaveAttribute('aria-label', /, running/);
-  await page.setViewportSize({ width: 700, height: 800 });
-  await expect(canvas(page)).toHaveCount(0);
-  marks.splice(0, 1, marked('a', 'done', ['next']), marked('b', 'running', [], running));
-  await page.clock.fastForward(5_000);
-  await expect(main(page).locator('.automations__steps tbody tr[data-key]')).toHaveCount(2);
-  let answer = () => {};
-  gate = new Promise<void>((done) => (answer = done));
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(500);
-  await expect(canvas(page)).toHaveCount(0);
-  answer();
-  await expect(card(page, 'b')).toHaveAttribute('aria-label', /, running/);
 });
 
 test('R.C52 the run goes on: the ways it took are drawn, the step selected at the opening stays', async ({ page }) => {
