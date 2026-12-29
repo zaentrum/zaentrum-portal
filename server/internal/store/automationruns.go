@@ -263,13 +263,21 @@ func (s *Store) TakeUp(ctx context.Context, by string) (run HeldRun, ok bool, er
 	return run, err == nil, err
 }
 
+// heldRuns are the runs that still are the holder's, as mine. A statement that
+// takes several runs locks them by id first: two that take the same ones in
+// two orders would wait for each other.
+const heldRuns = `mine AS (
+		SELECT r.id FROM automation_runs r JOIN unnest($1::text[], $2::bigint[]) AS h (id, hold) ON r.id = h.id AND r.hold = h.hold
+		WHERE r.ended_at IS NULL ORDER BY r.id FOR NO KEY UPDATE OF r
+	)`
+
 // KeepRuns tells the holds again, in one statement, and answers the ids of those
 // that still hold. A run that is not among them is another's, or has ended.
 func (s *Store) KeepRuns(ctx context.Context, held []HeldRun) (map[string]bool, error) {
 	ids, holds := heldLists(held)
 	rows, err := s.pool.Query(ctx, `
-		UPDATE automation_runs r SET held_at = clock_timestamp() FROM unnest($1::text[], $2::bigint[]) AS h (id, hold)
-		WHERE r.id = h.id AND r.hold = h.hold AND r.ended_at IS NULL RETURNING r.id`, ids, holds)
+		WITH `+heldRuns+`
+		UPDATE automation_runs r SET held_at = clock_timestamp() FROM mine WHERE r.id = mine.id RETURNING r.id`, ids, holds)
 	if err != nil {
 		return nil, err
 	}
@@ -286,9 +294,9 @@ func (s *Store) KeepRuns(ctx context.Context, held []HeldRun) (map[string]bool, 
 func (s *Store) LetRunsGo(ctx context.Context, held []HeldRun, fault bool) error {
 	ids, holds := heldLists(held)
 	_, err := s.pool.Exec(ctx, `
+		WITH `+heldRuns+`
 		UPDATE automation_runs r SET held_at = NULL, held_by = '', faults = faults + CASE WHEN $3 THEN 1 ELSE 0 END
-		FROM unnest($1::text[], $2::bigint[]) AS h (id, hold)
-		WHERE r.id = h.id AND r.hold = h.hold AND r.ended_at IS NULL`, ids, holds, fault)
+		FROM mine WHERE r.id = mine.id`, ids, holds, fault)
 	return err
 }
 
@@ -339,10 +347,12 @@ func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
 // JSON of the end each log gets. Whoever holds one writes nothing any more.
 func (s *Store) EndRuns(ctx context.Context, reason, entry string) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
-		WITH ending AS (
-			UPDATE automation_runs SET hold = hold + 1, last_entry = last_entry + 1, state = 'stopped', reason = $1, waits_for = '',
+		WITH open AS (
+			SELECT id FROM automation_runs WHERE ended_at IS NULL ORDER BY id FOR NO KEY UPDATE
+		), ending AS (
+			UPDATE automation_runs r SET hold = hold + 1, last_entry = last_entry + 1, state = 'stopped', reason = $1, waits_for = '',
 				until = NULL, place = false, asked_at = NULL, ended_at = clock_timestamp()
-			WHERE ended_at IS NULL RETURNING id, last_entry, ended_at, hold
+			FROM open WHERE r.id = open.id RETURNING r.id, last_entry, ended_at, hold
 		)
 		INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
 		SELECT id, last_entry, ended_at, 'end', hold, $2 FROM ending`, reason, entry)

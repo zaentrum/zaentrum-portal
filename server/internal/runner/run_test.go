@@ -322,6 +322,9 @@ func TestHolds(t *testing.T) {
 	if err := run.Write(ctx, st, second, []Entry{Paused()}); !errors.Is(err, store.ErrHoldLost) {
 		t.Errorf("a write after the end: %v", err)
 	}
+	if kept, err := st.KeepRuns(ctx, []store.HeldRun{second}); len(kept) != 0 || err != nil {
+		t.Errorf("a run that ended is kept: %v %v", kept, err)
+	}
 	held(t, st, id)
 }
 
@@ -427,6 +430,143 @@ func TestPlaces(t *testing.T) {
 	}
 	if !slices.Equal(ones(taken), ones(order)) {
 		t.Error("another order than they came in")
+	}
+}
+
+// becomes returns once the database says q.
+func becomes(t *testing.T, st *store.Store, what, q string) {
+	t.Helper()
+	for began := time.Now(); ; time.Sleep(time.Millisecond) {
+		var ok bool
+		if scan(t, st, &ok, q); ok {
+			return
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatalf("not so after 10 seconds: %s", what)
+		}
+	}
+}
+
+// What takes several runs locks them by id: it waits for the first one and has
+// none of the others yet, whatever order it was given and they were written in.
+func TestRunsAreLockedInOneOrder(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	a := approved(t, st, "own.a", flowText(oneAction, "runs:\n  at-once: 1000\n"))
+	ids := []string{}
+	for len(ids) < 4 || slices.Min(ids) == ids[0] {
+		ids = append(ids, begin(t, st, a))
+	}
+	first := slices.Min(ids)
+	mine := []store.HeldRun{{ID: first}}
+	for _, id := range ids {
+		if id != first {
+			mine = append([]store.HeldRun{{ID: id}}, mine...)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		do   func() error
+	}{
+		{"EndRuns", func() error { _, err := EndAll(ctx, st, "switched-off"); return err }},
+		{"KeepRuns", func() error { _, err := st.KeepRuns(ctx, mine); return err }},
+		{"LetRunsGo", func() error { return st.LetRunsGo(ctx, mine, false) }},
+	} {
+		row, err := st.Pool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := row.Exec(ctx, `SELECT 1 FROM automation_runs WHERE id = $1 FOR UPDATE`, first); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.do() }()
+		becomes(t, st, c.name+" waits for the first", `SELECT count(*) = 1 FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'`)
+		var free int
+		scan(t, st, &free, `SELECT count(*) FROM (SELECT 1 FROM automation_runs WHERE ended_at IS NULL FOR UPDATE SKIP LOCKED) x`)
+		if err := errors.Join(row.Rollback(ctx), <-done); err != nil {
+			t.Error(c.name, err)
+		}
+		if free != len(ids)-1 {
+			t.Errorf("%s waits for the first of %d and has %d of the others", c.name, len(ids), len(ids)-1-free)
+		}
+		exec(t, st, `UPDATE automation_runs SET ended_at = NULL, hold = 0`) // for the next
+	}
+}
+
+// A run that began counts for its automation also while it waits and has given
+// its place back.
+func TestAtOnceCountsThoseThatWait(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	a := approved(t, st, "own.a", flowText("  - id: a\n    kind: wait\n    for: 1h\n"))
+	begin(t, st, a)
+	second := begin(t, st, a)
+	hold, _ := place(t, st, "one")
+	run := held(t, st, hold.ID)
+	x, err := run.Next(time.Now(), run.Texts(ctx, st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Write(ctx, st, hold, x.Entries); err != nil || run.State.Place || run.State.For != forClock {
+		t.Fatalf("%+v %v", run.State, err)
+	}
+	if got, ok := place(t, st, "one"); ok {
+		t.Errorf("%+v has a place beside the one that waits", got)
+	}
+	if err := run.Write(ctx, st, hold, []Entry{End("done", "", "")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := place(t, st, "one"); !ok || got.ID != second {
+		t.Errorf("%+v %v, want %s", got, ok, second)
+	}
+}
+
+// Two that count at the same moment, the first held between its count and what
+// it writes: one place is left, and one of them has it. Without the lock both do:
+// the first has counted the places before the second took the last one.
+func TestTwoCountAtTheSameMoment(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	a := approved(t, st, "own.a", flowText(oneAction, "runs:\n  at-once: 20\n"))
+	for range store.Places - 1 {
+		begin(t, st, a)
+		place(t, st, "one")
+	}
+	first := begin(t, st, a)
+	begin(t, st, a)
+	// The row of the run that is next is held: whoever chose it stands there.
+	row, err := st.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = row.Rollback(ctx) }()
+	if _, err := row.Exec(ctx, `SELECT 1 FROM automation_runs WHERE id = $1 FOR NO KEY UPDATE`, first); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	take := func(by string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, _, _, err := st.TakePlace(ctx, by, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	take("one")
+	becomes(t, st, "the first stands at the row", `SELECT count(*) = 1 FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'`)
+	// That run is stopped meanwhile, so the second chooses the one after it.
+	if _, err := st.StopRun(ctx, first, "x"); err != nil {
+		t.Fatal(err)
+	}
+	take("two")
+	becomes(t, st, "the second stands at the lock or is through", `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'advisory')
+		OR (SELECT count(*) FROM automation_runs WHERE place) = 10`)
+	if err := row.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	var n int
+	if scan(t, st, &n, `SELECT count(*) FROM automation_runs WHERE place`); n != store.Places {
+		t.Errorf("%d places", n)
 	}
 }
 
@@ -638,6 +778,17 @@ func TestTenThousandWait(t *testing.T) {
 		t.Errorf("no place: %+v", run)
 	}
 	t.Logf("a place among 10,001 in %s", time.Since(began))
+
+	// Beside 100,000 that ended, what nobody holds is looked for among the others.
+	exec(t, st, `INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state, begun, ended_at)
+		SELECT 'e' || n, automation, version, approval, flow, at_once, start, began_at, 1, 'done', true, began_at
+		FROM automation_runs, generate_series(1, 100000) n WHERE id = 'x1'`)
+	exec(t, st, `ANALYZE automation_runs`)
+	began = time.Now()
+	if run, ok, err := st.TakeUp(context.Background(), "one"); ok || err != nil {
+		t.Errorf("%+v is taken up, %v", run, err)
+	}
+	t.Logf("nothing to take up, beside 100,000 that ended, in %s", time.Since(began))
 }
 
 // A schedule's time makes one run, whoever comes first.

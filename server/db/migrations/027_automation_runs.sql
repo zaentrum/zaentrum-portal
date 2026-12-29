@@ -112,6 +112,9 @@ BEGIN
     IF to_regclass('automation_runs_going') IS NULL THEN
         CREATE INDEX automation_runs_going ON automation_runs (automation, asked_at) WHERE ended_at IS NULL;
     END IF;
+    IF to_regclass('automation_runs_open') IS NULL THEN
+        CREATE INDEX automation_runs_open ON automation_runs (number) WHERE ended_at IS NULL;
+    END IF;
     IF to_regclass('automation_runs_flow') IS NULL THEN
         CREATE INDEX automation_runs_flow ON automation_runs (flow);
     END IF;
