@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.done/start",
+  "sent": {
+    "input": {
+      "count": 1,
+      "other": true
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "not-declared",
+    "values": {
+      "input": "other"
+    }
+  }
+}

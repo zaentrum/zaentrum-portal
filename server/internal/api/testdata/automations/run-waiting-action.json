@@ -1,0 +1,63 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000005",
+  "status": 200,
+  "body": {
+    "automation": "own.acting",
+    "title": "acts",
+    "id": "00000000000000000000000000000005",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "waiting",
+    "waitsFor": "action",
+    "until": "2026-03-01T09:05:00Z",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog again",
+        "command": "catalog again",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "until": "2026-03-01T09:05:00Z",
+        "number": 1,
+        "key": "00000000000000000000000000000005/s0:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"t1\"}",
+          "size": 11,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog again\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Again($id: ID!) { done: again(id: $id) { job } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"t1\\\"}}\",\"key\":\"00000000000000000000000000000005/s0:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\",\"secrets\":[\"token\"]}",
+          "size": 306,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"job\":\"j1\"}",
+          "size": 12,
+          "cut": false
+        },
+        "answerLine": "{\"job\":\"j1\"}"
+      }
+    ],
+    "total": 1
+  }
+}

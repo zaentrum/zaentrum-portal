@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.done/runs",
+  "status": 200,
+  "body": {
+    "runs": [],
+    "total": 0
+  }
+}

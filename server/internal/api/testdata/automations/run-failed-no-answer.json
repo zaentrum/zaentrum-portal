@@ -1,0 +1,64 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000008",
+  "status": 200,
+  "body": {
+    "automation": "own.silent",
+    "title": "hears nothing",
+    "id": "00000000000000000000000000000008",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "failed",
+    "reason": "no-answer",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "failed",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "failed",
+        "reason": "no-answer",
+        "number": 1,
+        "key": "00000000000000000000000000000008/s0:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "no-answer"
+          },
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "no-answer"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"silent\"}",
+          "size": 15,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"silent\\\"}}\",\"key\":\"00000000000000000000000000000008/s0:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 308,
+          "cut": false
+        }
+      }
+    ],
+    "total": 1
+  }
+}

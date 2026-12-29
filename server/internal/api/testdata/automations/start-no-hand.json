@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.clock/start",
+  "status": 409,
+  "body": {
+    "error": "no-hand-start"
+  }
+}

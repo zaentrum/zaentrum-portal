@@ -25,6 +25,8 @@ const autoPages = "testdata/automations"
 type pages struct {
 	e     *autoEnv
 	taken []string
+	// normal, where it is set, makes of a file what is the same each time.
+	normal func([]byte) []byte
 }
 
 func (p *pages) take(file string, status int, method, target string, body any) jsonMap {
@@ -59,6 +61,11 @@ func (p *pages) take(file string, status int, method, target string, body any) j
 	got.Reset()
 	if err := enc.Encode(page); err != nil {
 		t.Fatal(err)
+	}
+	if p.normal != nil {
+		made := p.normal(got.Bytes())
+		got.Reset()
+		got.Write(made)
 	}
 	p.taken = append(p.taken, file+".json")
 	path := filepath.Join(autoPages, file+".json")
@@ -227,6 +234,9 @@ func TestAutomationsPages(t *testing.T) {
 	// The palette, on a portal of its own.
 	p.e = newAutoEnv(t)
 	stepsPages(p)
+
+	// The runs, each carried out by the runner against the test services.
+	runPages(p, newCallEnv(t))
 
 	// Every file there is of this test's.
 	files, err := os.ReadDir(autoPages)

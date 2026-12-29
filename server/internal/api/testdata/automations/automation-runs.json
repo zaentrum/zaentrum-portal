@@ -1,0 +1,138 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.done",
+  "status": 200,
+  "body": {
+    "name": "own.done",
+    "title": "finishes",
+    "from": "own",
+    "version": 1,
+    "newer": null,
+    "draft": false,
+    "state": "on",
+    "fills": false,
+    "pausedBy": [],
+    "approvedBy": "first",
+    "approvedOn": "2026-03-01T09:05:00Z",
+    "lastRun": {
+      "id": "00000000000000000000000000000010",
+      "state": "done",
+      "began": "2026-03-01T09:00:00Z",
+      "ended": "2026-03-01T09:00:02Z"
+    },
+    "nextRun": "2026-04-01T03:00:00Z",
+    "release": "",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "cron": "0 3 1 * *",
+          "id": "monthly",
+          "kind": "schedule",
+          "next": "s0"
+        },
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0",
+          "takes": [
+            {
+              "label": "how many",
+              "least": 1,
+              "most": 10,
+              "name": "count",
+              "type": "int"
+            },
+            {
+              "default": "",
+              "label": "note",
+              "name": "note",
+              "type": "text"
+            }
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "kind": "movie",
+            "search": "new"
+          }
+        },
+        {
+          "command": "catalog queue",
+          "id": "s1",
+          "kind": "action",
+          "next": "s2",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "cases": [
+            {
+              "least": 1,
+              "name": "some",
+              "next": "s3"
+            }
+          ],
+          "id": "s2",
+          "kind": "choose",
+          "otherwise": "s3",
+          "value": "{s0.total}"
+        },
+        {
+          "id": "s3",
+          "kind": "end",
+          "outcome": "done"
+        }
+      ],
+      "title": "finishes"
+    },
+    "hash": "82831f24105b253de5a0327c6461d4ac92e6ef6d6466c841b274d94baf6de701",
+    "mayDo": {
+      "commands": [
+        {
+          "name": "catalog find",
+          "service": "catalog",
+          "offered": true,
+          "changes": false,
+          "letsGo": false
+        },
+        {
+          "name": "catalog queue",
+          "service": "catalog",
+          "offered": true,
+          "changes": true,
+          "letsGo": false
+        }
+      ],
+      "points": [],
+      "facts": [],
+      "automations": [],
+      "models": [],
+      "sends": [],
+      "fills": false
+    },
+    "parameters": [],
+    "backToDefault": [],
+    "versions": [
+      {
+        "number": 1,
+        "by": "first",
+        "at": "2026-03-01T09:05:00Z",
+        "note": "",
+        "release": "",
+        "hash": "82831f24105b253de5a0327c6461d4ac92e6ef6d6466c841b274d94baf6de701"
+      }
+    ],
+    "versionsTotal": 1,
+    "revision": 10,
+    "commandsChanged": [],
+    "copiedFrom": null
+  }
+}

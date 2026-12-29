@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/zaentrum.gone/start",
+  "status": 409,
+  "body": {
+    "error": "removed"
+  }
+}

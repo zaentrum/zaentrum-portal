@@ -1,0 +1,20 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.two/start",
+  "status": 400,
+  "body": {
+    "error": "start-needed",
+    "values": {
+      "starts": [
+        {
+          "id": "all",
+          "title": "everything"
+        },
+        {
+          "id": "one",
+          "title": "one title"
+        }
+      ]
+    }
+  }
+}

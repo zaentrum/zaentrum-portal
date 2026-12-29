@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000006/stop",
+  "status": 409,
+  "body": {
+    "error": "run-ended",
+    "values": {
+      "reason": "by-admin",
+      "state": "stopped"
+    }
+  }
+}

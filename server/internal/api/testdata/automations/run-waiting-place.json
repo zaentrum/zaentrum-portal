@@ -1,0 +1,25 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000003",
+  "status": 200,
+  "body": {
+    "automation": "own.going",
+    "title": "going",
+    "id": "00000000000000000000000000000003",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "waiting",
+    "waitsFor": "place",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [],
+    "total": 0
+  }
+}

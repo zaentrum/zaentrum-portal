@@ -1,0 +1,32 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.done/runs",
+  "status": 200,
+  "body": {
+    "runs": [
+      {
+        "id": "00000000000000000000000000000010",
+        "version": 1,
+        "start": "by-hand",
+        "startKind": "hand",
+        "startedBy": "first",
+        "startedByLine": "first",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "state": "done"
+      },
+      {
+        "id": "00000000000000000000000000000001",
+        "version": 1,
+        "start": "by-hand",
+        "startKind": "hand",
+        "startedBy": "first",
+        "startedByLine": "first",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "state": "done"
+      }
+    ],
+    "total": 2
+  }
+}

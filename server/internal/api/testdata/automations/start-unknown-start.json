@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.two/start",
+  "sent": {
+    "start": "none"
+  },
+  "status": 400,
+  "body": {
+    "error": "no-start",
+    "values": {
+      "start": "none"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000006",
+  "status": 200,
+  "body": {
+    "automation": "own.pausing",
+    "title": "pauses",
+    "id": "00000000000000000000000000000006",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "paused",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "wait",
+        "name": "s0",
+        "state": "paused",
+        "began": "2026-03-01T09:00:00Z",
+        "until": "2026-03-01T09:05:00Z",
+        "given": {
+          "text": "{\"for\":\"1h\"}",
+          "size": 12,
+          "cut": false
+        }
+      }
+    ],
+    "total": 1
+  }
+}

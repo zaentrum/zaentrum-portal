@@ -1,0 +1,30 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.done/start",
+  "sent": {
+    "input": {
+      "count": 3
+    }
+  },
+  "status": 201,
+  "body": {
+    "automation": "own.done",
+    "title": "finishes",
+    "id": "00000000000000000000000000000001",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "waiting",
+    "waitsFor": "place",
+    "input": {
+      "text": "{\"count\":3,\"note\":\"\"}",
+      "size": 21,
+      "cut": false
+    },
+    "steps": [],
+    "total": 0
+  }
+}

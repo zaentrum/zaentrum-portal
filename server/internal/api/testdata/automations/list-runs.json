@@ -1,0 +1,178 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations",
+  "status": 200,
+  "body": {
+    "enabled": true,
+    "automations": [
+      {
+        "name": "own.pausing",
+        "title": "pauses",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "paused",
+        "fills": false,
+        "pausedBy": [
+          {
+            "by": "admin",
+            "name": "first",
+            "at": "2026-03-01T09:08:00Z"
+          }
+        ],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:04:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000006",
+          "state": "stopped",
+          "reason": "by-admin",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.acting",
+        "title": "acts",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:03:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000005",
+          "state": "waiting",
+          "began": "2026-03-01T09:00:00Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.failing",
+        "title": "fails",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:06:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000007",
+          "state": "failed",
+          "reason": "refused",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.done",
+        "title": "finishes",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:05:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000010",
+          "state": "done",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": "2026-04-01T03:00:00Z"
+      },
+      {
+        "name": "own.going",
+        "title": "going",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:01:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000003",
+          "state": "waiting",
+          "began": "2026-03-01T09:00:00Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.silent",
+        "title": "hears nothing",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:07:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000008",
+          "state": "failed",
+          "reason": "no-answer",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.long",
+        "title": "long answer",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:08:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000009",
+          "state": "done",
+          "began": "2026-03-01T09:00:00Z",
+          "ended": "2026-03-01T09:00:02Z"
+        },
+        "nextRun": null
+      },
+      {
+        "name": "own.timed",
+        "title": "waits",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "on",
+        "fills": false,
+        "pausedBy": [],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:02:00Z",
+        "lastRun": {
+          "id": "00000000000000000000000000000004",
+          "state": "waiting",
+          "began": "2026-03-01T09:00:00Z"
+        },
+        "nextRun": null
+      }
+    ],
+    "pausedByRestore": 0,
+    "leftOut": []
+  }
+}
