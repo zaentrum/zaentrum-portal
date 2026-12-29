@@ -140,10 +140,12 @@ test('R.C46 next runs: “—” where the save fails and where the schedule has
   await expect(next(page)).toHaveText('—');
 });
 
-test('R.C46 read alone, a schedule has “next runs” too, with “—”: no draft was counted', async ({ page }) => {
+test('R.C46 read alone, a schedule has no row “next runs”: no draft is counted there', async ({ page }) => {
   await open(page, 'zaentrum.nightly-retry');
   await row(page, 'nightly').click();
-  await expect(next(page)).toHaveText('—');
+  // The form stands, with what the schedule says, and nothing of the next runs.
+  await expect(form(page).getByRole('term').filter({ hasText: /^written form$/ })).toBeVisible();
+  await expect(form(page).getByRole('term').filter({ hasText: /^next runs$/ })).toHaveCount(0);
 });
 
 test('R.C46 next runs at 768 pixels with text at 200 %, right to left: each time whole, nothing beside the page', async ({ page }) => {

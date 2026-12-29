@@ -397,7 +397,6 @@ export function ScheduleFields(form: Form) {
             <Data text={cron} />
           </Said>
         )}
-        <NextRuns times={form.next?.[form.id]} />
       </>
     );
   }
@@ -452,7 +451,8 @@ export function ScheduleFields(form: Form) {
 }
 
 // The next three of a schedule, as the server counted them; “—” where it has
-// none for what stands here.
+// none for what stands here. A flow that is read alone has no draft to count,
+// and no row: its own page says its next run.
 function NextRuns({ times }: { times?: string[] }) {
   return (
     <Said label={words.schedule.next}>
