@@ -280,10 +280,17 @@ export function setFirst(d: Definition, frame: string, step: string, branch?: st
 }
 
 export function move(d: Definition, id: string, to: Point): Definition {
+  return moveAll(d, [{ id, position: to }]);
+}
+
+/** Several places at once, as one change. */
+export function moveAll(d: Definition, moves: { id: string; position: Point }[]): Definition {
   const out = clone(d);
-  find(out, id);
-  const had = (own(own(out, 'layout'), id) as number[] | undefined) ?? [];
-  place(out, id, [whole(to.x), whole(to.y), ...had.slice(2)]);
+  for (const { id, position } of moves) {
+    find(out, id);
+    const had = (own(own(out, 'layout'), id) as number[] | undefined) ?? [];
+    place(out, id, [whole(position.x), whole(position.y), ...had.slice(2)]);
+  }
   return finish(out);
 }
 

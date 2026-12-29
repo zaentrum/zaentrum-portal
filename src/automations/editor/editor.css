@@ -54,15 +54,31 @@
   outline: 2px solid var(--cloud-blue);
   outline-offset: -2px;
 }
+/* The starts of a flow that has none, in a card marked as a start is. */
 .flow__starts {
   display: flex;
   flex-direction: column;
   gap: var(--s-2, 8px);
+  box-sizing: border-box;
+  width: min(20rem, 100%);
+  padding: var(--s-3, 12px);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--cloud-blue);
+  background: var(--surface);
+  text-align: start;
 }
 .flow__kinds {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+}
+.flow__kinds > button {
+  justify-content: flex-start;
   gap: var(--s-2, 8px);
+  height: auto;
+  min-height: 2.5rem;
+  border-top: 1px solid var(--border);
+  white-space: normal;
 }
 .flow__title {
   padding: 0;

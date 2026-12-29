@@ -138,6 +138,7 @@ test('R.C46 a new automation: a title, a name made from it, then the editor with
   const starts = main(page).getByRole('region', { name: 'start', exact: true });
   await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
   await starts.getByRole('button', { name: 'by hand' }).press('Enter');
+  await expect(main(page).locator('[data-nc-card="by-hand"]')).toBeFocused();
   await view(page, 'list');
   await expect(rows(page)).toHaveCount(1);
   await expect(starts).toHaveCount(0);
@@ -548,6 +549,7 @@ test('R.C46 left while saving fails: the draft goes on being saved from every pa
   const server = await failing(page);
   await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep&automations-on=1');
   await button(page, 'edit').click();
+  await view(page, 'list');
   await takeOut(page, 'again');
   await go(page, -1);
   await expect(main(page).locator('code.automations__name')).toHaveText('own.sweep');
@@ -560,6 +562,7 @@ test('R.C46 left while saving fails: the draft goes on being saved from every pa
   await expect.poll(() => server.tokens.at(-1)).toBe(`${first}+`);
 
   await button(page, 'edit').click();
+  await view(page, 'list');
   await expect(rows(page)).toHaveCount(2);
   await expect(state(page)).toHaveText('not saved');
   await button(page, 'undo').click();
@@ -582,6 +585,8 @@ test('R.C46 another signs in meanwhile: what the one before had not saved is gon
   await page.clock.runFor(1100);
   await expect.poll(() => server.tokens.length).toBe(1);
   await page.evaluate(() => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs('other'));
+  // Another's editor starts on its drawing.
+  await view(page, 'list');
   await expect(rows(page)).toHaveCount(3);
   await expect.poll(() => wouldAsk(page)).toBe(false);
   server.down = false;
@@ -635,7 +640,8 @@ test('R.C46 narrower than 768 pixels the same draft is read as it stands, and wi
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(2);
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, 'undo')).toHaveCount(0);
-  await expect(main(page).locator('aside.flow__form, .flow-palette, .flow__title')).toHaveCount(0);
+  await expect(main(page).locator('aside.flow__form, .flow-palette, .flow__title, .flow__drawing')).toHaveCount(0);
+  await expect(main(page).getByRole('tab')).toHaveCount(0);
   await expect(state(page)).toHaveText('not saved');
   const late = banner(page, 'draft: not saved');
   await expect(late).toBeVisible();
@@ -746,7 +752,7 @@ for (const width of [768, 1024, 1280, 1920]) {
 test('R.C46 at 320 px and 200% text the list to read has nothing wider than the window', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await holds(page, LONG);
-  await open(page);
+  await visit(page);
   await page.addStyleTag({ content: 'html { font-size: 200% }' });
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
   await main(page).getByRole('button', { name: /problems \d+$/ }).click();
@@ -787,7 +793,7 @@ test('R.C46 the accessibility check finds nothing: the editor, its problems, its
   expect(await violations(page)).toEqual([]);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, 'zaentrum.nightly-retry');
+  await visit(page, 'zaentrum.nightly-retry');
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(7);
   expect(await violations(page)).toEqual([]);
 });

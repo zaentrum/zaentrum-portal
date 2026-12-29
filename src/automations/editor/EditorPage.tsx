@@ -20,7 +20,7 @@ import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { added, entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
-import { beside, dropped } from '../../lib/drawn';
+import { dropped } from '../../lib/drawn';
 import { loadedAnew } from '../../lib/loadedAnew';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
@@ -273,7 +273,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   function add(item: Item) {
     const after = pending ?? (selected !== null && !flowOpen ? { id: selected } : null);
-    put((d) => added(d, item, after && { ...after, at: after.at ?? beside(d, after.id) }));
+    put((d) => added(d, item, after));
   }
 
   // What was dragged from the palette, where it was let go.
@@ -398,15 +398,15 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const entry = forms && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
   const kind = entry ? str(own(entry.entry, 'kind')) : '';
   const starts =
-    !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
+    !narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
       <section className="flow__starts" aria-labelledby="flow-starts">
         <Heading level={2} id="flow-starts">
           {words.edit.start}
         </Heading>
         <div className="flow__kinds">
           {palette.data.starts.map((of) => (
-            <Button key={of} onClick={() => add({ of: 'start', kind: of })}>
-              <KindIcon kind={of} start /> {kindWord(of, true)}
+            <Button key={of} variant="ghost" leading={<KindIcon kind={of} start />} onClick={() => add({ of: 'start', kind: of })}>
+              {kindWord(of, true)}
             </Button>
           ))}
         </div>
@@ -546,8 +546,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                 list={list}
                 marks={marks}
                 remarks={definition ? remarksOf(definition) : undefined}
-                selected={flowOpen ? null : selected}
-                onSelect={fault ? undefined : select}
+                selected={narrow || flowOpen ? null : selected}
+                onSelect={narrow || fault ? undefined : select}
                 onRemove={remove}
                 onAdd={(id) => ask({ id })}
                 grey={!!fault}

@@ -17,8 +17,8 @@ import '@nalet/design-system/canvas.css';
 import { CircleAlert, StickyNote, TriangleAlert } from 'lucide-react';
 import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
-import { mayConnect, moved, removed } from '../../lib/drawn';
-import { CARD_WIDTH, drawing, type Card, type Point } from '../../lib/flow/drawing';
+import { drawn, mayConnect, moved, removed } from '../../lib/drawn';
+import { CARD_WIDTH, type Card, type Point } from '../../lib/flow/drawing';
 import type { Definition } from '../../lib/flow/form';
 import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, type Mark } from '../../lib/flowList';
@@ -43,7 +43,7 @@ export interface DrawingProps {
 }
 
 export default function Drawing({ definition, marks, remarks, selected, readOnly, onChange, onSelect, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
-  const drawn = useMemo(() => drawing(definition), [definition]);
+  const shownAt = useMemo(() => drawn(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
   const [dragged, setDragged] = useState<Record<string, Point>>({});
   const [connection, setConnection] = useState<string | null>(null);
@@ -77,11 +77,13 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
     };
   }
 
-  const cards: CanvasCard[] = drawn.cards.map((card) => {
+  const cards: CanvasCard[] = shownAt.cards.map((card) => {
     const detail = calls.get(card.id)?.[0];
     return {
       ...item(card),
       width: CARD_WIDTH,
+      // Where the flow begins.
+      accent: card.start,
       content: (
         <CanvasText
           icon={<KindIcon kind={card.kind} start={card.start} />}
@@ -93,7 +95,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
     };
   });
 
-  const frames: CanvasFrame[] = drawn.frames.map((frame) => ({
+  const frames: CanvasFrame[] = shownAt.frames.map((frame) => ({
     ...item(frame),
     size: frame.size,
     head: (
@@ -106,7 +108,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
     ),
     // Each branch is named above the first of its steps.
     captions: (frame.branches ?? []).flatMap((branch) => {
-      const its = drawn.cards.filter((c) => c.frame === frame.id && c.branch === branch);
+      const its = shownAt.cards.filter((c) => c.frame === frame.id && c.branch === branch);
       if (!its.length) return [];
       return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
     }),
@@ -144,7 +146,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
       label={words.part.flow}
       cards={cards}
       frames={frames}
-      connections={drawn.connections.map((c) => ({ ...c, tone: c.exit === 'failed' ? ('failed' as const) : ('plain' as const), selected: c.id === connection }))}
+      connections={shownAt.connections.map((c) => ({ ...c, tone: c.exit === 'failed' ? ('failed' as const) : ('plain' as const), selected: c.id === connection }))}
       readOnly={readOnly}
       onChange={change}
       onOpen={onSelect}
