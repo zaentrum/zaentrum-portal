@@ -94,6 +94,7 @@ function callsOf(s: M, start: boolean): string[] {
       return lines(d ? `${d.n} ${words.unit[d.unit]}` : shown(own(s, 'for')));
     }
     case 'end': {
+      // Why a run ends is the runner's own word; an answer's is any text.
       const reason = shown(own(s, 'reason'));
       return lines(shown(own(s, 'outcome')), Object.hasOwn(words.reason, reason) ? words.reason[reason] : reason);
     }

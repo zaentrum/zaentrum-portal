@@ -735,6 +735,21 @@ export function check(d: Definition, inst: Installation | null = null): Problem[
   return c.out;
 }
 
+/**
+ * What the check says of one field of a step, the step given with another value
+ * in it: for the values a field may take. d is what the step stands in, and at
+ * the field's path below the step.
+ */
+export function trial(d: Definition, inst: Installation | null): (id: string, step: M, at: string) => Problem[] {
+  const g = new Graph(d);
+  const c = new Checker(g, d, inst);
+  return (id, step, at) => {
+    c.out = [];
+    c.object('step', step, '', g.places(id), g.at.get(id)!.level);
+    return c.out.filter((p) => p.path === at);
+  };
+}
+
 /** A problem at its line of the code, 0 where no entry stands there, and the step it is in. */
 export interface Found extends Problem { line: number; step?: string }
 

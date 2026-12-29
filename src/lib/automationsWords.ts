@@ -194,6 +194,13 @@ export const words = {
     weekly: (weekday: string, time: string) => `${weekday}, ${time}`,
     monthly: (day: number, time: string) => `day ${day} of the month, ${time}`,
     weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    every: 'every',
+    day: 'day',
+    week: 'week',
+    month: 'month',
+    other: 'other',
+    on: 'on',
+    at: 'at',
   },
   // Why one that ships was left out, where the reason is no fault of its code
   // and no problem of its flow.
@@ -297,6 +304,24 @@ export const words = {
     exits: 'exits',
     // The heading of the starts, as figures 7 and 9 have it.
     start: 'start',
+    steps: 'steps',
+    search: 'search steps',
+    newStep: 'new step',
+    value: 'value',
+    required: 'required',
+    // The select of a wait, as section The editor names it.
+    until: 'until',
+    close: 'close',
+    case: { is: 'is', not: 'is not', least: 'at least', most: 'at most', set: 'is there', unset: 'is missing' },
+    type: {
+      int: 'number',
+      percent: 'per cent',
+      duration: 'duration',
+      time: 'time of day',
+      bool: 'yes or no',
+      choice: 'choice',
+      text: 'text',
+    } as Record<string, string>,
   },
   // automations.flow.kind.*
   kindOf: {
