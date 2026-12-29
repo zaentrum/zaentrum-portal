@@ -221,6 +221,7 @@ export const words = {
     other: 'other',
     on: 'on',
     at: 'at',
+    next: 'next runs',
   },
   // Why one that ships was left out, where the reason is no fault of its code
   // and no problem of its flow.

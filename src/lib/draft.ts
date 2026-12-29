@@ -15,6 +15,9 @@ export interface DraftDoc {
   problems: { line: number; step?: string; path: string; code: string }[];
   noAnswer: string[];
   same: boolean;
+  // The next three times of each start by a schedule, by the start's id, each
+  // as the clock of the platform's time zone says it.
+  next?: Record<string, string[]>;
 }
 
 // What the tab keeps of a change that was not saved, for a page that is loaded

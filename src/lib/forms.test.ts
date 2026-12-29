@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { entries, fieldsOf, type Definition, type M } from './flow/form.ts';
 import { parse } from './flow/read.ts';
-import { codeOf, controlsOf, cronOf, everyOf, FLOW_CONTROLS, leftOver, levelOf, lineControls, pathOf, readScalar, renamed, runsNow, showScalar } from './forms.ts';
+import { codeOf, controlsOf, cronOf, everyOf, FLOW_CONTROLS, leftOver, levelOf, lineControls, pathOf, readScalar, renamed, runsNow, showScalar, zonedText } from './forms.ts';
 
 const nested: Definition = {
   flow: 1,
@@ -14,6 +14,14 @@ const nested: Definition = {
     { id: 'both', kind: 'parallel', branches: [{ name: 'left', steps: [{ id: 'one', kind: 'tell' }] }] },
   ],
 };
+
+test('a time of the server’s is said by the clock it was written in', () => {
+  // Not the browser’s zone, and the hour a browser’s own clocks skip too.
+  assert.equal(zonedText('2026-03-02T03:00:00+01:00'), '2 March 2026, 03:00');
+  assert.equal(zonedText('2026-03-29T02:30:00+05:30'), '29 March 2026, 02:30');
+  assert.equal(zonedText('2026-12-31T23:05:00Z'), '31 December 2026, 23:05');
+  assert.equal(zonedText('soon'), 'soon');
+});
 
 test('a start and a step have the path their problems and remarks use', () => {
   assert.equal(pathOf(nested, 'by-hand'), 'starts/by-hand');

@@ -210,8 +210,13 @@ func TestTheSchedulesZoneAndNextTimes(t *testing.T) {
 	if z, refused := zone(); z != "Europe/Zurich" || refused != nil {
 		t.Errorf("a zone: %s %v", z, refused)
 	}
-	if got := next("a"); got != `{"first":["2026-03-02T02:00:00Z","2026-03-03T02:00:00Z","2026-03-04T02:00:00Z"]}` {
+	// Each is written by the zone's clock, which the pages show as it is.
+	if got := next("a"); got != `{"first":["2026-03-02T03:00:00+01:00","2026-03-03T03:00:00+01:00","2026-03-04T03:00:00+01:00"]}` {
 		t.Errorf("in the zone: %s", got)
+	}
+	// Winter and summer time, each with its offset.
+	if got := next("a", "0 3 28 * *"); got != `{"first":["2026-03-28T03:00:00+01:00","2026-04-28T03:00:00+02:00","2026-05-28T03:00:00+02:00"]}` {
+		t.Errorf("across the change of the clocks: %s", got)
 	}
 	// One with a problem has none, one that never comes has none.
 	got := next("a", "0 3 * * *", "61 3 * * *")

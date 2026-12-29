@@ -33,6 +33,9 @@ export interface Editor {
   asking: boolean;
   askAgain: () => void;
   problems: { path: string; code: string }[];
+  // The next times of the schedules as the server counted them for the draft
+  // that is saved; none while a change is not.
+  next?: Record<string, string[]>;
   // How often another's draft has taken the place of what stood here.
   taken: number;
   change: Change;

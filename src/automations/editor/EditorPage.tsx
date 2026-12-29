@@ -607,6 +607,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
           asking: palette.reading,
           askAgain: () => void palette.load(),
           problems,
+          next: unsaved || untaken > 0 ? undefined : answer?.next,
           taken: draft.theirs,
           change: (change, group) => {
             try {

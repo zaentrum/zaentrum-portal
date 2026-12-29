@@ -26,6 +26,7 @@
 // leftout picks what the palette says.
 import { readFileSync } from 'node:fs';
 import { parse } from '../src/lib/flow/read.ts';
+import { everyOf } from '../src/lib/forms.ts';
 import { write } from '../src/lib/flow/write.ts';
 import { problemsOf } from '../src/lib/palette.ts';
 
@@ -37,21 +38,46 @@ const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|
 const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
 const paletteOf = (req) => answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
 
+// The next three times of each start by a schedule that has no problem, as the
+// server writes them: by the clock of its zone, which here is an hour ahead all
+// year. Counted from a fixed day, of a day, a week and a month alone.
+function nextOf(definition, problems) {
+  const out = {};
+  for (const start of definition?.starts ?? []) {
+    const at = `starts/${start.id}`;
+    if (start.kind !== 'schedule' || problems.some((p) => p.path === at || p.path.startsWith(`${at}/`))) continue;
+    const read = everyOf(String(start.cron));
+    if (read.every === 'other') continue;
+    const times = [];
+    for (let n = 1; times.length < 3 && n < 400; n++) {
+      const day = new Date(Date.UTC(2026, 2, 1 + n));
+      if (read.every === 'week' && day.getUTCDay() !== read.on) continue;
+      if (read.every === 'month' && day.getUTCDate() !== read.on) continue;
+      times.push(`${day.toISOString().slice(0, 10)}T${read.time}:00+01:00`);
+    }
+    out[start.id] = times;
+  }
+  return out;
+}
+
 // The draft as the server answers it.
 function draftDoc(req, name, held) {
   const { code, revision, savedBy, savedAt } = held;
   const read = code === null ? null : parse(code);
   const palette = paletteOf(req);
+  const definition = read && !read.fault ? read.definition : null;
+  const problems = definition ? problemsOf(definition, read.lines, palette) : [];
   return {
     name,
     revision,
     ...(code === null ? null : { savedBy, savedAt }),
     code,
-    definition: read && !read.fault ? read.definition : null,
+    definition,
     fault: read?.fault ?? null,
-    problems: read && !read.fault ? problemsOf(read.definition, read.lines, palette) : [],
+    problems,
     noAnswer: code === null ? [] : palette.noAnswer,
     same: false,
+    next: nextOf(definition, problems),
   };
 }
 

@@ -643,7 +643,8 @@ func (a *API) nextTimes(d draftDoc) map[string][]time.Time {
 			if !ok {
 				break
 			}
-			out[id], t = append(out[id], next.UTC()), next
+			// Written as the zone's clock says it: the pages show it so.
+			out[id], t = append(out[id], next.In(zone)), next
 		}
 	}
 	return out

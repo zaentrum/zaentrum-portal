@@ -9,7 +9,7 @@ import { words } from '../../lib/automationsWords';
 import { entries, own, str, type M } from '../../lib/flow/form';
 import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
 import { fieldAt, valuesFor } from '../../lib/from';
-import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, type Every } from '../../lib/forms';
+import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, zonedText, type Every } from '../../lib/forms';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
 import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useUntaken, written } from './fields';
@@ -397,6 +397,7 @@ export function ScheduleFields(form: Form) {
             <Data text={cron} />
           </Said>
         )}
+        <NextRuns times={form.next?.[form.id]} />
       </>
     );
   }
@@ -445,7 +446,24 @@ export function ScheduleFields(form: Form) {
         )
       )}
       {every !== 'other' && form.error('cron') && <span className="flow-form__problem">{form.error('cron')}</span>}
+      <NextRuns times={form.next?.[form.id]} />
     </>
+  );
+}
+
+// The next three of a schedule, as the server counted them; “—” where it has
+// none for what stands here.
+function NextRuns({ times }: { times?: string[] }) {
+  return (
+    <Said label={words.schedule.next}>
+      {times?.length
+        ? times.map((at) => (
+            <time key={at} className="flow-form__line" dateTime={at}>
+              <bdi dir="ltr">{zonedText(at)}</bdi>
+            </time>
+          ))
+        : '—'}
+    </Said>
   );
 }
 

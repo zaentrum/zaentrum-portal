@@ -67,6 +67,18 @@ export function cronOf({ every, time, on }: { every: 'day' | 'week' | 'month'; t
   return `${minute} ${hour} ${every === 'month' ? on : '*'} * ${every === 'week' ? on : '*'}`;
 }
 
+const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' });
+
+// A time as portal-api wrote it, by the clock of the zone it wrote it in and
+// not by the browser's: “30 December 2026, 03:00”. What is no time stays as it
+// is.
+export function zonedText(iso: string): string {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/.exec(iso);
+  if (!m) return iso;
+  const [, year, month, day, time] = m;
+  return `${Number(day)} ${MONTH.format(Date.UTC(2000, Number(month) - 1, 1))} ${year}, ${time}`;
+}
+
 // The entries of a map with one under another name, where it stood.
 export const renamed = (map: M, from: string, to: string): M => Object.fromEntries(Object.entries(map).map(([k, v]) => [k === from ? to : k, v]));
 
