@@ -26,8 +26,8 @@ export interface Switching {
   was: Asked | null;
   // The press has no answer yet.
   sending: boolean;
-  // The limit passed: its banner stands until the next press or until the page
-  // is left, and what was pressed is let go with the next list.
+  // The limit passed: its banner stands until a list agrees after all, the next
+  // press, or the page is left. What was pressed is let go with the next list.
   late: boolean;
   refused: Said | null;
   // The list as it was last read.
@@ -62,9 +62,11 @@ export function switched(state: Switching, happened: Happened): Switching {
     case 'read': {
       const { list } = happened;
       const { asked } = state;
-      const done = !!asked && !state.sending && happened.order > asked.order && (state.late || list.enabled === asked.to);
+      const agrees = !!asked && list.enabled === asked.to;
+      const done = !!asked && !state.sending && happened.order > asked.order && (state.late || agrees);
       if (!done && list === state.list) return state;
-      return { ...state, list, asked: done ? null : asked };
+      // One that agrees after the limit only came late: its banner goes.
+      return { ...state, list, asked: done ? null : asked, late: state.late && !(done && agrees) };
     }
     case 'limit':
       return state.asked && !state.late ? { ...state, late: true } : state;

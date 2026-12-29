@@ -71,6 +71,14 @@ test('the limit: what was pressed stands until the next list, which then is show
   assert.equal(switched(answer, left).late, false);
 });
 
+test('a list that agrees after the limit takes the banner with it', () => {
+  const over = after(press(true, 2), answered, limit);
+  assert.equal(switched(over, read(true, 1)).late, true);
+  const answer = switched(over, read(true, 3));
+  assert.equal(asked(answer), null);
+  assert.equal(answer.late, false);
+});
+
 test('left after the limit, what was pressed is let go; left before it, it is not', () => {
   assert.equal(after(press(true, 2), answered, limit, left).asked, null);
   assert.equal(asked(after(press(true, 2), answered, left)), true);
