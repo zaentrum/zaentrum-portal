@@ -505,6 +505,12 @@ configuration: `PORTAL_MAIL_HOST`, `PORTAL_MAIL_PORT`, `PORTAL_MAIL_ENCRYPTION`,
 `PORTAL_MAIL_USERNAME`, `PORTAL_MAIL_PASSWORD`, `PORTAL_MAIL_SECRET` (the name of the
 password's Secret) and `PORTAL_PUBLIC_URL`. the operator sets them from `spec.mail`.
 
+## what is kept of automations
+
+- a run goes with its log 90 days after it ended, or as many as `PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS` says (7 to 365; the operator sets it from `spec.automations.runsKeptDays`); one that ran to its end stays while an older failed one does.
+- a long text of a log, as what a step was given, a request or an answer, is whole until the run ended, 7 days more where it failed, and is then cut to 64 KiB.
+- a notice of what an automation told is kept 90 days after it was last told, which nothing sets otherwise.
+
 ## alerts
 
 portal-api reads the status of the platform's resource every 60 seconds, as itself, and

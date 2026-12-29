@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,163 @@ func TestAnswersAreCutAtASign(t *testing.T) {
 		if body != text[:most] {
 			t.Errorf("%d: %d bytes of %d are kept, want %d", i, len(body), len(text), most)
 		}
+	}
+}
+
+// endedRun writes a run that ended done now, with one entry.
+func endedRun(t *testing.T, st *store.Store, id string) {
+	t.Helper()
+	exec(t, st, `INSERT INTO automation_run_flows (sum, code, declared) VALUES ('s', '', '{}') ON CONFLICT DO NOTHING`)
+	exec(t, st, `INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state, ended_at)
+		VALUES ($1, 'own.a', 1, 1, 's', 1, 'by-hand', now(), 1, 'done', now())`, id)
+	exec(t, st, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry) VALUES ($1, 1, now(), 'step', 1, '{}')`, id)
+}
+
+// A run that ended done stays while a failed run of its automation is kept
+// that began before it and ended after it, and goes with that one.
+func TestADoneRunStaysBesideAFailedOne(t *testing.T) {
+	st := runnerStore(t)
+	// run is kept, began and ended so many days ago.
+	run := func(id, state string, began, ended int) {
+		t.Helper()
+		endedRun(t, st, id)
+		exec(t, st, `UPDATE automation_runs SET state = $2, began_at = now() - make_interval(days => $3),
+			ended_at = now() - make_interval(days => $4) WHERE id = $1`, id, state, began, ended)
+	}
+	there := func() (is string) {
+		t.Helper()
+		if _, err := st.Pool().Exec(context.Background(), `UPDATE automation_keeping SET at = '-infinity'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, ran, err := st.KeepRunLog(context.Background(), 30); err != nil || !ran {
+			t.Fatal(ran, err)
+		}
+		scan(t, st, &is, `SELECT coalesce(string_agg(id, ' ' ORDER BY id), '') FROM automation_runs`)
+		return is
+	}
+	run("failed", "failed", 50, 20)
+	run("done", "done", 45, 40)
+	// One that began before the failed one, and one that didn't end as done,
+	// stay no longer than others.
+	run("before", "done", 60, 40)
+	run("stopped", "stopped", 45, 40)
+	if got := there(); got != "done failed" {
+		t.Errorf("kept: %s", got)
+	}
+	exec(t, st, `UPDATE automation_runs SET ended_at = now() - interval '31 days' WHERE id = 'failed'`)
+	if got := there(); got != "done" && got != "" {
+		t.Errorf("once the failed one went: %s", got)
+	}
+	if got := there(); got != "" {
+		t.Errorf("at the pass after: %s", got)
+	}
+}
+
+// Every long text is cut, whatever it is of; none of a run that goes on.
+func TestEveryLongTextIsCut(t *testing.T) {
+	st := runnerStore(t)
+	endedRun(t, st, "ended")
+	endedRun(t, st, "going")
+	exec(t, st, `UPDATE automation_runs SET ended_at = NULL, state = 'running' WHERE id = 'going'`)
+	long := strings.Repeat("x", 70000)
+	exec(t, st, `INSERT INTO automation_run_texts (run, number, part, size, body)
+		SELECT r.id, 1, p, $1, $2 FROM automation_runs r, unnest(ARRAY['given', 'plan', 'request', 'answer', 'input', 'settings']) p`, len(long), long)
+	if _, ran, err := st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	var is string
+	scan(t, st, &is, `SELECT string_agg(run || ' ' || part || ' ' || octet_length(body), ', ' ORDER BY run, part) FROM automation_run_texts`)
+	want := "ended answer 65536, ended given 65536, ended input 65536, ended plan 65536, ended request 65536, ended settings 65536, " +
+		"going answer 70000, going given 70000, going input 70000, going plan 70000, going request 70000, going settings 70000"
+	if is != want {
+		t.Errorf("kept\n%s\nwant\n%s", is, want)
+	}
+}
+
+// A notice goes 90 days after it was last told, and the time of a telling once
+// it counts no more; and a pass gives its lock back.
+func TestOldNoticesAndCountsGo(t *testing.T) {
+	st := runnerStore(t)
+	exec(t, st, `INSERT INTO automation_notices (automation, title, step, shows, path, since, at)
+		SELECT 'own.a', t, 's', '[]', t, now() - ago, now() - ago FROM (VALUES
+			('young', interval '89 days'), ('old', interval '91 days')) x (t, ago)`)
+	exec(t, st, `INSERT INTO automation_told (automation, at)
+		VALUES ('counted', now() - interval '59 minutes'), ('past', now() - interval '61 minutes')`)
+	if _, ran, err := st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	var is string
+	scan(t, st, &is, `SELECT format('%s, %s', (SELECT string_agg(title, ' ') FROM automation_notices),
+		(SELECT string_agg(automation, ' ') FROM automation_told))`)
+	if is != "young, counted" {
+		t.Errorf("left: %s", is)
+	}
+	var held int
+	scan(t, st, &held, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
+	if held != 0 {
+		t.Errorf("%d locks are held after the pass", held)
+	}
+}
+
+// A step of a pass that fails leaves the others to do theirs.
+func TestKeepingGoesOnPastAStepThatFails(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	endedRun(t, st, "ended")
+	long := strings.Repeat("x", 70000)
+	exec(t, st, `INSERT INTO automation_run_texts (run, number, part, size, body) VALUES ('ended', 1, 'answer', $1, $2)`, len(long), long)
+	oldNotice := `INSERT INTO automation_notices (automation, title, step, shows, path, since, at)
+		VALUES ('own.a', 'old', 's', '[]', 't', now() - interval '91 days', now() - interval '91 days')`
+	exec(t, st, oldNotice)
+	exec(t, st, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	left := func() (is string) {
+		t.Helper()
+		scan(t, st, &is, `SELECT format('%s notices, %s bytes', (SELECT count(*) FROM automation_notices),
+			(SELECT octet_length(body) FROM automation_run_texts))`)
+		return is
+	}
+	// The texts can't be cut: the notices go all the same.
+	exec(t, st, `CREATE TRIGGER refuse BEFORE UPDATE ON automation_run_texts FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	if _, ran, err := st.KeepRunLog(ctx, 90); err == nil || !ran {
+		t.Error("the pass said nothing of it", ran, err)
+	}
+	if is := left(); is != "0 notices, 70000 bytes" {
+		t.Errorf("with texts that can't be cut: %s", is)
+	}
+	// And the other way round.
+	exec(t, st, `DROP TRIGGER refuse ON automation_run_texts`)
+	exec(t, st, oldNotice)
+	exec(t, st, `CREATE TRIGGER refuse BEFORE DELETE ON automation_notices FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	if _, ran, err := st.KeepRunLog(ctx, 90); err == nil || !ran {
+		t.Error("the pass said nothing of it", ran, err)
+	}
+	if is := left(); is != "1 notices, 65536 bytes" {
+		t.Errorf("with notices that can't go: %s", is)
+	}
+}
+
+// Migration 027 applied again, as by a portal-api that has no more than that
+// one, leaves the log as it was: what keeping marks still goes. Without the
+// column of 028 a run still takes its entries with it, and a kept one's stay.
+func TestMigration027PutsNoOlderBodyBack(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	older, err := os.ReadFile("../../db/migrations/027_automation_runs.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, st, string(older))
+	endedRun(t, st, "old")
+	exec(t, st, `UPDATE automation_runs SET ended_at = now() - interval '100 days'`)
+	done, ran, err := st.KeepRunLog(ctx, 90)
+	if err != nil || !ran || done.Entries != 1 || done.Runs != 1 {
+		t.Fatal(ran, err, done)
+	}
+	exec(t, st, `ALTER TABLE automation_runs DROP COLUMN swept CASCADE`)
+	endedRun(t, st, "kept")
+	endedRun(t, st, "gone")
+	exec(t, st, `DELETE FROM automation_runs WHERE id = 'gone'`)
+	if _, err := st.Pool().Exec(ctx, `DELETE FROM automation_run_log WHERE run = 'kept'`); err == nil {
+		t.Error("an entry of a kept run went")
 	}
 }
 

@@ -49,6 +49,31 @@ func TestTheLogIsKeptWhileTheRunnerIsOff(t *testing.T) {
 	}
 }
 
+// A run that keeping has marked is on its way out: no page shows what is left
+// of it.
+func TestARunOnItsWayOutIsShownNoMore(t *testing.T) {
+	e := newCallEnv(t)
+	e.publishedCode("mine", "flow: 1\ntitle: mine\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: stop\n\nsteps:\n  - id: stop\n    kind: end\n    outcome: done\n")
+	e.running()
+	id := e.beginRun("own.mine")
+	if got := e.ended(id); got != "done" {
+		t.Fatal(got)
+	}
+	shown := func() (one int, listed float64, last any) {
+		return e.do(adminOne, "GET", "/automation-runs/"+id, nil).Code,
+			e.must(200, "GET", "/automations/own.mine/runs", nil)["total"].(float64), e.row("own.mine")["lastRun"]
+	}
+	if one, listed, last := shown(); one != 200 || listed != 1 || last == nil {
+		t.Fatalf("an ended run: %d, %v listed, the last %v", one, listed, last)
+	}
+	if _, err := e.st.Pool().Exec(context.Background(), `UPDATE automation_runs SET swept = true`); err != nil {
+		t.Fatal(err)
+	}
+	if one, listed, last := shown(); one != 404 || listed != 0 || last != nil {
+		t.Errorf("a marked run: %d, %v listed, the last %v", one, listed, last)
+	}
+}
+
 // Without a number of days nothing goes early: they are kept the longest there
 // is.
 func TestTheLogWithoutDaysIsKeptLongest(t *testing.T) {

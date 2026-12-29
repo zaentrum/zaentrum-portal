@@ -7,6 +7,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zaentrum/zaentrum-portal/server/db"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
@@ -40,6 +42,70 @@ func tablesAsTheyAre(t *testing.T, st *store.Store) map[string]string {
 		out[name] = digest
 	}
 	return out
+}
+
+// A migration that changes the runs' table while a run is written waits for
+// the writer, and neither of the two is given up for a deadlock.
+func TestAMigrationWhileARunIsWritten(t *testing.T) {
+	ctx := context.Background()
+	st := autoStore(t)
+	before := fstest.MapFS{}
+	entries, err := fs.ReadDir(db.Migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() < "028" {
+			b, err := fs.ReadFile(db.Migrations, "migrations/"+e.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before["migrations/"+e.Name()] = &fstest.MapFile{Data: b}
+		}
+	}
+	if _, err := st.Pool().Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx, before, "zaentrum-admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool().Exec(ctx, `INSERT INTO automation_run_flows (sum, code, declared) VALUES ('f', '', '{}');
+		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state)
+			VALUES ('r', 'own.a', 1, 1, 'f', 1, 'by-hand', now(), 1, 'running')`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pgx.ConnectConfig(ctx, st.Pool().Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close(context.Background()) }()
+	tx, err := writer.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM automation_runs WHERE id = 'r' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- st.Migrate(ctx, db.Migrations, "zaentrum-admin") }()
+	for began, waiting := time.Now(), 0; waiting == 0; time.Sleep(5 * time.Millisecond) {
+		if err := st.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the migration never waited for the writer")
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE automation_runs SET held_at = now() WHERE id = 'r'`); err != nil {
+		t.Errorf("the run is not written: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Errorf("the run is not written: %v", err)
+	}
+	if err := <-migrated; err != nil {
+		t.Errorf("the migration: %v", err)
+	}
 }
 
 // The migration goes onto a portal's database with what it holds, and again at

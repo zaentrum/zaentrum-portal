@@ -13,6 +13,24 @@
 --
 -- Idempotent: applied on every boot.
 
+-- The columns come before the tables: the key of a notice holds the runs
+-- against a change, and a column added after it could deadlock with a run that
+-- is written. Each is added only where it is missing, as in migration 025: a
+-- start takes no lock on a table that is written.
+DO $$
+BEGIN
+    PERFORM set_config('lock_timeout', '10s', true);
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_runs'::regclass AND attname = 'swept') THEN
+        ALTER TABLE automation_runs ADD COLUMN swept boolean NOT NULL DEFAULT false;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'automation_runs'::regclass AND conname = 'automation_runs_swept_ended') THEN
+        ALTER TABLE automation_runs ADD CONSTRAINT automation_runs_swept_ended CHECK (NOT swept OR ended_at IS NOT NULL);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_run_texts'::regclass AND attname = 'cut') THEN
+        ALTER TABLE automation_run_texts ADD COLUMN cut boolean NOT NULL DEFAULT false;
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS automation_notices (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     automation text NOT NULL,
@@ -48,9 +66,19 @@ CREATE TABLE IF NOT EXISTS automation_keeping (
 INSERT INTO automation_keeping (at) VALUES ('-infinity') ON CONFLICT DO NOTHING;
 
 -- Entries never change; those of a run that is marked, and has ended, may go.
+-- Migration 027 has the same body, so that a portal-api with no more than that
+-- one does not put an older one back.
 CREATE OR REPLACE FUNCTION automation_run_log_stays() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
+        -- Its run is gone, and it goes with it.
+        IF NOT EXISTS (SELECT 1 FROM automation_runs WHERE id = OLD.run) THEN
+            RETURN OLD;
+        END IF;
+        -- Keeping takes a marked run apart. Asked second: where the column is
+        -- not there yet, the line above has answered for a run that is gone.
+        -- Asked as what may not go, so that the run is found by its id and not
+        -- through the index of the marked ones, which a pass makes long.
         IF NOT EXISTS (SELECT 1 FROM automation_runs WHERE id = OLD.run AND (NOT swept OR ended_at IS NULL)) THEN
             RETURN OLD;
         END IF;
@@ -58,29 +86,21 @@ BEGIN
     RAISE EXCEPTION 'an entry of a run''s log never changes' USING ERRCODE = 'restrict_violation';
 END $$;
 
--- Columns, checks and indexes are made only where they are missing, as in
--- migration 025: a start takes no lock on a table that is written.
 DO $$
 BEGIN
     PERFORM set_config('lock_timeout', '10s', true);
-    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_runs'::regclass AND attname = 'swept') THEN
-        ALTER TABLE automation_runs ADD COLUMN swept boolean NOT NULL DEFAULT false;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_run_texts'::regclass AND attname = 'cut') THEN
-        ALTER TABLE automation_run_texts ADD COLUMN cut boolean NOT NULL DEFAULT false;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'automation_runs'::regclass AND conname = 'automation_runs_swept_ended') THEN
-        ALTER TABLE automation_runs ADD CONSTRAINT automation_runs_swept_ended CHECK (NOT swept OR ended_at IS NOT NULL);
-    END IF;
     IF to_regclass('automation_runs_ended') IS NULL THEN
         CREATE INDEX automation_runs_ended ON automation_runs (ended_at) WHERE ended_at IS NOT NULL AND NOT swept;
     END IF;
     IF to_regclass('automation_runs_swept') IS NULL THEN
         CREATE INDEX automation_runs_swept ON automation_runs (number) WHERE swept;
     END IF;
+    -- The failed runs that keep a later done one.
+    IF to_regclass('automation_runs_trouble') IS NULL THEN
+        CREATE INDEX automation_runs_trouble ON automation_runs (automation, began_at) WHERE state = 'failed' AND NOT swept;
+    END IF;
     IF to_regclass('automation_run_texts_long') IS NULL THEN
-        CREATE INDEX automation_run_texts_long ON automation_run_texts (run)
-            WHERE size > 65536 AND NOT cut AND part IN ('plan', 'answer');
+        CREATE INDEX automation_run_texts_long ON automation_run_texts (run) WHERE size > 65536 AND NOT cut;
     END IF;
     IF to_regclass('automation_times_old') IS NULL THEN
         CREATE INDEX automation_times_old ON automation_times (at);

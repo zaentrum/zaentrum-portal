@@ -35,9 +35,11 @@ func scanShown(row pgx.Row) (ShownRun, error) {
 	return s, err
 }
 
-// ShownRun is one run, ErrNotFound where there is none.
+// ShownRun is one run, ErrNotFound where there is none, or where it is on its
+// way out: one that keeping has marked (swept) loses its entries piece by
+// piece, and no page shows what is left of it.
 func (t *AutomationTx) ShownRun(id string) (ShownRun, error) {
-	return scanShown(t.tx.QueryRow(t.ctx, `SELECT `+shownRunCols+shownRuns+` WHERE r.id = $1`, id))
+	return scanShown(t.tx.QueryRow(t.ctx, `SELECT `+shownRunCols+shownRuns+` WHERE r.id = $1 AND NOT r.swept`, id))
 }
 
 // ofThisOne holds a run r to the automation that stands under its name now: one
@@ -49,7 +51,7 @@ const ofThisOne = `EXISTS (SELECT 1 FROM automation_approvals p WHERE p.id = r.a
 // many there are. standing holds them to the automation that is there under the
 // name; without it, one that was removed, they are all that are kept.
 func (t *AutomationTx) ShownRuns(name string, standing bool, limit, offset int) (runs []ShownRun, total int, err error) {
-	where := ` WHERE r.automation = $1 AND (NOT $2 OR ` + ofThisOne + `)`
+	where := ` WHERE r.automation = $1 AND NOT r.swept AND (NOT $2 OR ` + ofThisOne + `)`
 	if err := t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_runs r`+where, name, standing).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -68,7 +70,7 @@ func (t *AutomationTx) LastRuns(name string) (map[string]AutomationRun, error) {
 	rows, err := t.tx.Query(t.ctx, `
 		SELECT a.name, l.id, l.state, l.reason, l.began_at, l.ended_at FROM automations a
 		CROSS JOIN LATERAL (SELECT r.id, r.state, r.reason, r.began_at, r.ended_at FROM automation_runs r
-			WHERE r.automation = a.name AND `+ofThisOne+` ORDER BY r.number DESC LIMIT 1) l
+			WHERE r.automation = a.name AND NOT r.swept AND `+ofThisOne+` ORDER BY r.number DESC LIMIT 1) l
 		WHERE $1 = '' OR a.name = $1`, name)
 	if err != nil {
 		return nil, err

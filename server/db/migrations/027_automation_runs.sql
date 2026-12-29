@@ -90,11 +90,21 @@ CREATE TABLE IF NOT EXISTS automation_times (
     PRIMARY KEY (automation, start, at)
 );
 
+-- Entries never change; those of a run that is gone, or that is marked and has
+-- ended, may go. Migration 028 has the same body and the column swept: applied
+-- alone, this one must not put an older body back.
 CREATE OR REPLACE FUNCTION automation_run_log_stays() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        -- The entries of a run past its keeping go with it.
+        -- Its run is gone, and it goes with it.
         IF NOT EXISTS (SELECT 1 FROM automation_runs WHERE id = OLD.run) THEN
+            RETURN OLD;
+        END IF;
+        -- Keeping takes a marked run apart. Asked second: where the column is
+        -- not there yet, the line above has answered for a run that is gone.
+        -- Asked as what may not go, so that the run is found by its id and not
+        -- through the index of the marked ones, which a pass makes long.
+        IF NOT EXISTS (SELECT 1 FROM automation_runs WHERE id = OLD.run AND (NOT swept OR ended_at IS NULL)) THEN
             RETURN OLD;
         END IF;
     END IF;

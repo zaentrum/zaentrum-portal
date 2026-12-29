@@ -15,28 +15,33 @@ import (
 // its own, on the one connection that holds the pass's lock: nothing is locked
 // for longer than a piece takes, and no page waits for it.
 //
-//   - An answer is whole until its run ended, and 7 days more where it failed;
-//     then keptOfAnswer of it stay, with its size.
+//   - A long text, what a step was given, a request, a plan's answer or an
+//     answer, is whole until its run ended, and 7 days more where it failed;
+//     then keptOfText of it stay, with its size.
 //   - A run goes so many days after its end, with all that is its own: it is
 //     marked, then its entries go, then it. One that goes on never does: the
 //     database refuses to mark it, and to lose an entry of a run not marked.
+//     One that ran to its end stays while a failed one is kept that began
+//     before it and ended after it: it is what says that the trouble is over.
 //   - What tells of a run or of an hour goes past its own time.
+//
+// A step that fails leaves the others to do theirs: the next pass tries again.
 
 // keepingLock is the advisory lock of a pass: one at a time.
 const keepingLock int64 = 0x6b656570696e67 // "keeping"
 
 const (
 	keepRows = 1000
-	// keepBytes is how much of answers, by their sizes, one piece cuts: a
-	// piece of rows of 8 MiB each would take minutes. One row is cut whatever
-	// its size.
-	keepBytes    = 64 << 20
-	keptOfAnswer = 64 << 10
+	// keepBytes is how much of texts, by their sizes, one piece cuts: a piece
+	// of rows of 8 MiB each would take minutes. One row is cut whatever its
+	// size.
+	keepBytes  = 64 << 20
+	keptOfText = 64 << 10
 )
 
 // KeptLog is what a pass did.
 type KeptLog struct {
-	Cut      int // answers cut to what stays of them
+	Cut      int // long texts cut to what stays of them
 	Runs     int // runs that went
 	Entries  int // of their logs
 	Notices  int
@@ -45,12 +50,12 @@ type KeptLog struct {
 	Duration time.Duration
 }
 
-// cutText is the statement that cuts the answers of the runs that ended: at
+// cutText is the statement that cuts the long texts of the runs that ended: at
 // most keepRows rows and about keepBytes of them. The cut is at a sign's end.
 const cutText = `
 	WITH piece AS (
 		SELECT t.run, t.number, t.part, t.size FROM automation_run_texts t JOIN automation_runs r ON r.id = t.run
-		WHERE t.size > 65536 AND NOT t.cut AND t.part IN ('plan', 'answer') AND r.ended_at IS NOT NULL
+		WHERE t.size > 65536 AND NOT t.cut AND r.ended_at IS NOT NULL
 			AND (r.state <> 'failed' OR r.ended_at < clock_timestamp() - interval '7 days')
 		LIMIT $1
 	), bounded AS (
@@ -108,11 +113,13 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran
 		return ctx.Err()
 	}
 	for _, step := range []func() error{
-		func() error { return pieces(&done.Cut, cutText, keepRows, keepBytes, keptOfAnswer) },
+		func() error { return pieces(&done.Cut, cutText, keepRows, keepBytes, keptOfText) },
 		func() error {
-			return pieces(nil, `UPDATE automation_runs SET swept = true WHERE id IN (SELECT id FROM automation_runs
-				WHERE ended_at < clock_timestamp() - make_interval(days => $1) AND NOT swept
-				ORDER BY ended_at LIMIT $2 FOR UPDATE SKIP LOCKED)`, keptDays, keepRows)
+			return pieces(nil, `UPDATE automation_runs SET swept = true WHERE id IN (SELECT id FROM automation_runs r
+				WHERE r.ended_at < clock_timestamp() - make_interval(days => $1) AND NOT r.swept
+					AND NOT (r.state = 'done' AND EXISTS (SELECT 1 FROM automation_runs f WHERE f.automation = r.automation
+						AND f.state = 'failed' AND NOT f.swept AND f.began_at < r.began_at AND f.ended_at > r.ended_at))
+				ORDER BY r.ended_at LIMIT $2 FOR UPDATE SKIP LOCKED)`, keptDays, keepRows)
 		},
 		func() error {
 			return pieces(&done.Entries, `DELETE FROM automation_run_log WHERE (run, number) IN (
@@ -141,8 +148,11 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran
 				WHERE at <= clock_timestamp() - `+toldIn+` LIMIT $1)`, keepRows)
 		},
 	} {
-		if err = step(); err != nil {
+		if ctx.Err() != nil {
 			break
+		}
+		if failed := step(); failed != nil && err == nil {
+			err = failed
 		}
 	}
 	done.Duration = time.Since(began)
