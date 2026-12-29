@@ -27,8 +27,10 @@ export function StepForm(form: Form) {
       <p className="flow-form__kind">
         <KindIcon kind={kind} start={start} /> {kindWord(kind, start)}
       </p>
-      <IdField {...form} />
-      <TextValue {...form.field('title')} label={words.fieldOf.title} />
+      <div className="flow-form__row">
+        <IdField {...form} />
+        <TextValue {...form.field('title')} label={words.fieldOf.title} />
+      </div>
       {!run && <CodeRest entry={entry} />}
       {run && kind === 'action' && <ActionFields {...form} />}
       {run && kind === 'choose' && <CaseFields {...form} />}
@@ -178,9 +180,11 @@ function Retry(form: Form) {
   return (
     <fieldset className="flow-form__group">
       <legend>{words.fieldOf.retry}</legend>
-      <NumberValue {...field('times')} label={words.fieldOf.times} />
-      <DurationValue {...field('wait')} label={words.fieldOf.wait} />
-      <DurationValue {...field('longest')} label={words.fieldOf.longest} />
+      <div className="flow-form__row">
+        <NumberValue {...field('times')} label={words.fieldOf.times} />
+        <DurationValue {...field('wait')} label={words.fieldOf.wait} />
+        <DurationValue {...field('longest')} label={words.fieldOf.longest} />
+      </div>
     </fieldset>
   );
 }
@@ -191,6 +195,7 @@ function Exits({ definition, id, entry, start, change, onNewStep, error }: Form)
   return (
     <fieldset className="flow-form__group">
       <legend>{words.edit.exits}</legend>
+      <div className="flow-form__row">
       {exitsOf(entry, start).map((exit) => {
         const label = words.exit[exit.name] ?? exit.name;
         const at = exit.id.startsWith('case:') ? `cases/${exit.name}/next` : exit.id;
@@ -219,6 +224,7 @@ function Exits({ definition, id, entry, start, change, onNewStep, error }: Form)
           </Field>
         );
       })}
+      </div>
     </fieldset>
   );
 }

@@ -200,6 +200,16 @@
   padding-inline-end: 2.5rem;
   color: var(--fg-muted);
 }
+/* Side by side where there is room for two. */
+.flow-form__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  align-items: start;
+  gap: var(--s-2, 8px);
+}
+.flow-form__row > * {
+  min-width: 0;
+}
 .flow-form__group {
   display: flex;
   flex-direction: column;
