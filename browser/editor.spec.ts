@@ -19,7 +19,13 @@ const DRAFT = '**/api/portal/automations/*/draft*';
 const SAVED = /^saved \d\d:\d\d$/;
 
 const address = (name: string, query = '') => `/?view=shell&at=%2Fautomations%2F${name}%2Fedit&automations-on=1${query ? `&${query}` : ''}`;
-const open = (page: Page, name = 'own.sweep', query = '') => page.goto(address(name, query));
+const visit = (page: Page, name = 'own.sweep', query = '') => page.goto(address(name, query));
+const view = (page: Page, name: 'drawing' | 'list') => page.getByRole('tab', { name, exact: true }).click();
+// The editor on its view list, whose rows these tests read.
+async function open(page: Page, name = 'own.sweep', query = '') {
+  await visit(page, name, query);
+  await view(page, 'list');
+}
 
 const FLOW = `flow: 1
 title: my sweep
@@ -94,7 +100,8 @@ test('R.C46 the editor opens the draft: its title, when it was saved, and the li
   await row(page, 'again').click();
   await expect(row(page, 'again')).toHaveAttribute('aria-current', 'true');
   // What comes with another change has no place here yet.
-  for (const later of ['drawing', 'list', 'code', 'both', 'test', 'publish', 'compare']) {
+  await expect(page.getByRole('tab')).toHaveText(['drawing', 'list']);
+  for (const later of ['code', 'both', 'test', 'publish', 'compare']) {
     await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
     await expect(main(page).getByRole('tab', { name: later, exact: true })).toHaveCount(0);
   }
@@ -124,15 +131,15 @@ test('R.C46 a new automation: a title, a name made from it, then the editor with
   await make.click();
 
   await expect(h1(page)).toHaveAccessibleName('Night sweep');
-  await expect(rows(page)).toHaveCount(0);
   // With neither a start nor a step it is new, not wrong.
   await expect(state(page)).toHaveText(SAVED);
   await expect(main(page).getByRole('button', { name: /problems/ })).toHaveCount(0);
+  // The empty drawing has the starts, as figure 9.
   const starts = main(page).getByRole('region', { name: 'start', exact: true });
   await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
   await starts.getByRole('button', { name: 'by hand' }).press('Enter');
+  await view(page, 'list');
   await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page)).toBeFocused();
   await expect(starts).toHaveCount(0);
   await expect(state(page)).toHaveText(/not saved$/);
   await expect(state(page)).toHaveText(problems('\\d'));
@@ -317,6 +324,7 @@ test('R.C46 a session ended meanwhile: the page asks before it is loaded anew, a
   ended = false;
   await page.reload();
   expect(asked).toBe('beforeunload');
+  await view(page, 'list');
   await expect.poll(() => ids(page)).toEqual(['by-hand', 'look']);
   await page.clock.runFor(1100);
   await expect(state(page)).toHaveText(SAVED);
@@ -332,6 +340,7 @@ test('R.C46 leaving for another page of the portal sends what is open at once, a
   await page.clock.install();
   await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep&automations-on=1');
   await button(page, 'edit').click();
+  await view(page, 'list');
   const puts = sent(page);
   await takeOut(page, 'again');
   let asked = false;
@@ -430,17 +439,18 @@ test('R.C46 loading is grey blocks, and a draft that can’t be read offers try 
     DRAFT,
     outlasting((route: Route) => (answers ? route.fallback() : route.fulfill({ status: 502, body: 'bad gateway' }))),
   );
-  await open(page);
+  await visit(page);
   await expect(main(page).getByRole('heading', { name: "couldn't load the automation" })).toBeVisible();
   answers = true;
   await button(page, 'try again').click();
+  await view(page, 'list');
   await expect(rows(page)).toHaveCount(2);
 
   await page.route(
     DRAFT,
     outlasting(() => {}),
   );
-  await open(page);
+  await visit(page);
   await expect(main(page).locator('.automations__block')).toHaveCount(0);
   await page.clock.runFor(500);
   await expect(main(page).locator('.automations__block')).toHaveCount(2);
@@ -480,7 +490,7 @@ test('R.C46 one never published has no version to go back to, and so no drop dra
 
 test('R.C46 the platform’s own is read, not edited', async ({ page }) => {
   const puts = sent(page);
-  await open(page, 'zaentrum.nightly-retry');
+  await visit(page, 'zaentrum.nightly-retry');
   await expect(h1(page)).toHaveAccessibleName('nightly retry');
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(7);
   await expect(rows(page)).toHaveCount(0);
@@ -491,7 +501,7 @@ test('R.C46 the platform’s own is read, not edited', async ({ page }) => {
 test('R.C46 below 768 pixels the list is to read: in the editor’s address and under flow', async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 800 });
   await holds(page, FLOW.replace('title: my sweep', 'title: my sweep, drafted'));
-  await open(page);
+  await visit(page);
   // The draft's title, as the editor shows it.
   await expect(main(page).getByRole('heading', { level: 1 })).toHaveAccessibleName('my sweep, drafted');
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
@@ -695,7 +705,8 @@ const overflow = (page: Page) =>
       .filter((el) => {
         const box = el.getBoundingClientRect();
         // The title in the editor's row is one line, cut: whole under the pointer.
-        if (box.width <= 1 || el.closest('.flow--fill .flow__title')) return false;
+        // Inside the drawing is what may scroll sideways.
+        if (box.width <= 1 || el.closest('.flow--fill .flow__title') || el.parentElement?.closest('.flow__drawing')) return false;
         const clips = getComputedStyle(el).overflowX;
         return box.right > wide + 0.5 || box.left < -0.5 || (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && clips === 'hidden');
       })
@@ -723,6 +734,9 @@ for (const width of [768, 1024, 1280, 1920]) {
         await page.keyboard.press('Escape');
       }
       await h1(page).getByRole('button').click();
+      await expect.poll(() => overflow(page)).toEqual([]);
+      await view(page, 'drawing');
+      await expect(main(page).locator('.flow__drawing')).toBeVisible();
       await expect.poll(() => overflow(page)).toEqual([]);
       expect(await page.evaluate(() => (window as unknown as { broke?: number }).broke)).toBeUndefined();
     });

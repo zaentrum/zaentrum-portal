@@ -213,6 +213,17 @@ button.flow__title:focus-visible {
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
 }
+.flow__drawing {
+  flex: 1;
+  height: max(32rem, 70vh);
+  border: 1px solid var(--border);
+}
+.flow__drawing--grey {
+  opacity: 0.6;
+}
+.flow__views {
+  margin-inline-end: var(--s-3, 12px);
+}
 .flow__close {
   position: absolute;
   top: var(--s-2, 8px);

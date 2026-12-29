@@ -2,9 +2,10 @@
 // installation's own automations, changed and saved as it goes. Any other
 // automation is shown as it runs. Narrower than 768 pixels the same draft, as it
 // stands here, is a list to read.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status } from '@nalet/design-system';
+import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Tabs } from '@nalet/design-system';
+import type { CanvasDrop, CanvasHandle } from '@nalet/design-system/canvas';
 import { useParams } from 'react-router-dom';
 import { Plus, Redo2, Undo2, X } from 'lucide-react';
 import { shown, type Doc, type Said } from '../../lib/automations';
@@ -18,7 +19,9 @@ import { parse } from '../../lib/flow/read';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
-import { added, entryOfID, type After, type Item } from '../../lib/steps';
+import { added, entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
+import { beside, dropped } from '../../lib/drawn';
+import { loadedAnew } from '../../lib/loadedAnew';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
@@ -33,6 +36,10 @@ import './editor.css';
 
 // A second admin's save shows within this long.
 const POLL_MS = 5000;
+
+// The canvas and its stylesheet are loaded where a flow is drawn alone.
+const Drawing = lazy(() => loadedAnew(import('./Drawing')));
+type View = 'drawing' | 'list';
 
 export default function EditorPage() {
   const { name = '' } = useParams();
@@ -163,6 +170,9 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   // The palette says what did not answer; without one, the save's answer does.
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];
 
+  const [view, setView] = useState<View>('drawing');
+  const canvas = useRef<CanvasHandle>(null);
+  // What is selected stays selected from view to view.
   const [selected, setSelected] = useState<string | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
   // One more for each entry opened: a form starts with nothing half typed.
@@ -189,10 +199,24 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       seek.current = false;
       search.current.focus();
     }
-    if (landing.current === null) return;
-    (rowOf(landing.current) ?? pageRef.current?.querySelector<HTMLElement>('h1'))?.focus();
+    const to = landing.current;
+    if (to === null) return;
     landing.current = null;
+    focusOn(to);
   });
+
+  // The entry's card or row; the title where there is none.
+  function focusOn(id: string) {
+    const h1 = () => pageRef.current?.querySelector<HTMLElement>('h1')?.focus();
+    if (id === '') h1();
+    // The canvas gives a card its focus once it is drawn.
+    else if (view === 'drawing' && !narrow) canvas.current?.focus(id);
+    else {
+      const row = rowOf(id);
+      if (row) row.focus();
+      else h1();
+    }
+  }
 
   // What was asked for is forgotten once another entry is selected, the flow's
   // own form opens or the form is closed.
@@ -225,13 +249,14 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     seek.current = true;
   }
 
-  function add(item: Item) {
-    const after = pending ?? (selected !== null && !flowOpen ? { id: selected } : null);
+  // What was added is selected, has the focus and has its form open.
+  function put(make: (d: Definition) => { definition: Definition; id: string } | null) {
     let id = '';
     setSaid(null);
     try {
       session.change((d) => {
-        const made = added(d, item, after);
+        const made = make(d);
+        if (!made) return d;
         id = made.id;
         return made.definition;
       });
@@ -239,10 +264,22 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       if (!(e instanceof NotTaken)) throw e;
       return setSaid({ message: words.fault[e.code] ?? `${words.part.steps}: ${words.runFailed}`, detail: e.code });
     }
+    if (!id) return;
     setPending(null);
     setUnfolded(false);
     select(id);
     landing.current = id;
+  }
+
+  function add(item: Item) {
+    const after = pending ?? (selected !== null && !flowOpen ? { id: selected } : null);
+    put((d) => added(d, item, after && { ...after, at: after.at ?? beside(d, after.id) }));
+  }
+
+  // What was dragged from the palette, where it was let go.
+  function drop(it: CanvasDrop) {
+    const item = palette.data && groupsOf(palette.data).flatMap((g) => g.items).find((l) => l.key === it.data)?.item;
+    if (item) put((d) => dropped(d, item, it));
   }
 
   // Escape closes the form; in a dialog and where something else took it, not.
@@ -306,7 +343,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     // A problem of the flow itself stands in no row.
     if (id === '') return openFlow();
     select(id);
-    rowOf(id)?.focus();
+    focusOn(id);
   }
 
   const settle = (action: string, run: () => Promise<void>) => {
@@ -360,6 +397,21 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         };
   const entry = forms && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
   const kind = entry ? str(own(entry.entry, 'kind')) : '';
+  const starts =
+    !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
+      <section className="flow__starts" aria-labelledby="flow-starts">
+        <Heading level={2} id="flow-starts">
+          {words.edit.start}
+        </Heading>
+        <div className="flow__kinds">
+          {palette.data.starts.map((of) => (
+            <Button key={of} onClick={() => add({ of: 'start', kind: of })}>
+              <KindIcon kind={of} start /> {kindWord(of, true)}
+            </Button>
+          ))}
+        </div>
+      </section>
+    ) : undefined;
 
   return (
     // The editor fills the window; the list to read is a page like the others.
@@ -370,7 +422,14 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         </Title>
         {!narrow && (
           <div className="automations__actions flow__do">
+            <Tabs
+              className="flow__views"
+              items={(['drawing', 'list'] as const).map((value) => ({ value, label: words.edit[value] }))}
+              value={view}
+              onChange={(value) => setView(value as View)}
+            />
             <IconButton variant="ghost" label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
+
               <Undo2 aria-hidden size={18} />
             </IconButton>
             <IconButton variant="ghost" label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
@@ -467,47 +526,56 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   setUnfolded(false);
                   // Back to where the step was asked from. It stands on the page
                   // already: nothing may be drawn anew to take the focus there.
-                  const back = pending?.id ?? selected;
-                  (back ? rowOf(back) : pageRef.current?.querySelector<HTMLElement>('h1'))?.focus();
+                  focusOn(pending?.id ?? selected ?? '');
                 }}
                 searchRef={search}
               />
             </div>
           )}
 
-          {/* A press beside a step closes the form. */}
-          <div
-            className="flow__list"
-            onClick={(event) => {
-              if (openForm && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) close();
-            }}
-          >
-            {!narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data && (
-              <section className="flow__starts" aria-labelledby="flow-starts">
-                <Heading level={2} id="flow-starts">
-                  {words.edit.start}
-                </Heading>
-                <div className="flow__kinds">
-                  {palette.data.starts.map((of) => (
-                    <Button key={of} leading={<KindIcon kind={of} start />} onClick={() => add({ of: 'start', kind: of })}>
-                      {kindWord(of, true)}
-                    </Button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            <FlowList
-              list={list}
-              marks={marks}
-              remarks={definition ? remarksOf(definition) : undefined}
-              selected={narrow || flowOpen ? null : selected}
-              onSelect={narrow || fault ? undefined : select}
-              onRemove={remove}
-              onAdd={(id) => ask({ id })}
-              grey={!!fault}
-            />
-          </div>
+          {view === 'list' || narrow ? (
+            // A press beside a step closes the form.
+            <div
+              className="flow__list"
+              onClick={(event) => {
+                if (openForm && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) close();
+              }}
+            >
+              {starts}
+              <FlowList
+                list={list}
+                marks={marks}
+                remarks={definition ? remarksOf(definition) : undefined}
+                selected={flowOpen ? null : selected}
+                onSelect={fault ? undefined : select}
+                onRemove={remove}
+                onAdd={(id) => ask({ id })}
+                grey={!!fault}
+              />
+            </div>
+          ) : (
+            <div className="flow__list">
+              {definition && (
+                <Suspense fallback={<Loading blocks={[4]} />}>
+                  <Drawing
+                    handle={canvas}
+                    definition={definition}
+                    marks={marks}
+                    remarks={remarksOf(definition)}
+                    selected={flowOpen ? null : selected}
+                    readOnly={!!fault}
+                    onChange={(change) => session.change(change)}
+                    // On the empty drawing a press beside closes the form.
+                    onSelect={(id) => (id === null ? setSelected(null) : select(id))}
+                    onAdd={(id) => ask({ id })}
+                    onDrop={drop}
+                    onOpenEnd={(end) => ask({ id: end.from, exit: end.exit, at: end.position })}
+                    empty={starts}
+                  />
+                </Suspense>
+              )}
+            </div>
+          )}
 
           {forms && (flowOpen || entry) && (
             <aside className="flow__form" aria-label={entry ? kindWord(kind, entry.start) : words.part.flow}>

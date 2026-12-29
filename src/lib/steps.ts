@@ -4,7 +4,7 @@
 // runs it under node.
 import { actionName } from './automations.ts';
 import { words } from './automationsWords.ts';
-import { exitsOf } from './flow/drawing.ts';
+import { exitsOf, type Point } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
 import { addAfter, addStart, addStep, freeID } from './flow/model.ts';
 import type { Palette, PaletteCommand, PaletteService } from './palette.ts';
@@ -92,6 +92,8 @@ export function entryFor(d: Definition, item: Item): M {
 export interface After {
   id: string;
   exit?: string;
+  // Where it stands on the drawing.
+  at?: Point;
 }
 
 // The start or the step of an id, wherever it stands.
@@ -118,6 +120,6 @@ export function added(d: Definition, item: Item, after: After | null): { definit
   const id = str(entry.id);
   if (item.of === 'start') return { definition: addStart(d, entry), id };
   const from = after ? entryOfID(d, after.id) : null;
-  if (!after || !from || exitsOf(from.entry, from.start).length === 0) return { definition: addStep(d, entry), id };
-  return { definition: addAfter(d, after.id, entry, after.exit === undefined ? {} : { exit: after.exit }), id };
+  if (!after || !from || exitsOf(from.entry, from.start).length === 0) return { definition: addStep(d, entry, { at: after?.at }), id };
+  return { definition: addAfter(d, after.id, entry, { exit: after.exit, at: after.at }), id };
 }

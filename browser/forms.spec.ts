@@ -16,7 +16,12 @@ const choice = (page: Page, name: string) => form(page).getByRole('combobox', { 
 const exit = (page: Page, name: string) => form(page).getByRole('group', { name: 'exits' }).getByRole('combobox', { name, exact: true });
 const button = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
 
-const open = (page: Page, name = 'own.sweep') => page.goto(`/?view=shell&at=%2Fautomations%2F${name}%2Fedit&automations-on=1`);
+const view = (page: Page, name: 'drawing' | 'list') => page.getByRole('tab', { name, exact: true }).click();
+// The editor on its view list, whose rows these tests read.
+async function open(page: Page, name = 'own.sweep') {
+  await page.goto(`/?view=shell&at=%2Fautomations%2F${name}%2Fedit&automations-on=1`);
+  await view(page, 'list');
+}
 
 const FLOW = `flow: 1
 title: my sweep
@@ -60,6 +65,7 @@ test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboa
   await dialog.getByRole('button', { name: 'new', exact: true }).click();
   await expect(h1(page)).toHaveAccessibleName('nightly retry');
 
+  await view(page, 'list');
   await main(page).getByRole('region', { name: 'start', exact: true }).getByRole('button', { name: 'schedule' }).click();
   await rename(page, 'nightly');
   await form(page).getByLabel('at', { exact: true }).fill('03:00');

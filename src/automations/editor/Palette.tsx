@@ -3,6 +3,7 @@
 // press or by Enter; a command's summary shows over its name.
 import { useState, type RefObject } from 'react';
 import { Button, Input } from '@nalet/design-system';
+import { CANVAS_DRAG_TYPE } from '@nalet/design-system/canvas';
 import { Search } from 'lucide-react';
 import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
@@ -72,6 +73,9 @@ export function Palette({
               size="sm"
               title={listed.summary && shown(listed.summary)}
               onClick={() => add(listed.item)}
+              // Or dragged onto the drawing.
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData(CANVAS_DRAG_TYPE, listed.key)}
               leading={
                 <KindIcon
                   kind={listed.item.of === 'command' ? 'action' : listed.item.kind}

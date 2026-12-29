@@ -306,6 +306,9 @@ export const words = {
     theirs: 'take theirs',
     mine: 'keep mine',
     list: 'list',
+    drawing: 'drawing',
+    tidy: 'tidy',
+    all: 'all in view',
     exits: 'exits',
     // The heading of the starts, as figures 7 and 9 have it.
     start: 'start',
