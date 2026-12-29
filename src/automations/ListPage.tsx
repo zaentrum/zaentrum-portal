@@ -1,14 +1,16 @@
-import { useState } from 'react';
-import { Banner, Button, DataTable, EmptyState, Heading, Status } from '@nalet/design-system';
+import { useRef, useState } from 'react';
+import { Banner, Button, DataTable, EmptyState, Facts, Heading, Status, Switch } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
-import { faultText, fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
+import type { AlertsDoc } from '../lib/alerts';
+import { faultText, fromText, leftOutWhy, shown, type LeftOut, type List, type Row } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { relativeText } from '../lib/automationRuns';
 import { New } from './Dialogs';
-import { FullName, Loading, Paused, StateStatus, useHeadingFocus, useLoad } from './parts';
+import { FullName, Loading, Paused, Seen, StateStatus, useHeadingFocus, useLoad } from './parts';
 import { RunStatus } from './runParts';
 import { useNarrow } from './useNarrow';
+import { useSwitch } from './useSwitch';
 
 type Line = { key: string; row: Row } | { key: string; left: LeftOut };
 
@@ -26,7 +28,21 @@ function LastRunOf({ run }: { run: Row['lastRun'] }) {
 // ListPage is /portal/automations (R.C38): every automation in the order the
 // server answers them, those that wait first, and behind them those left out.
 export function ListPage() {
-  const { data, problem, reading, load } = useLoad<List>('/automations');
+  const read = useLoad<List>('/automations');
+  const { problem, reading, load } = read;
+  const sw = useSwitch(read.data, load);
+  const data = sw.list;
+  // Without the operator nothing writes the switch. The alerts say whether
+  // there is one.
+  const unrun = useLoad<AlertsDoc>('/alerts').data?.available === false;
+  // Not from a portal-api before the switch.
+  const switches = data?.pausedByRestore !== undefined;
+  const theSwitch = useRef<HTMLInputElement>(null);
+  const switchOn = () => {
+    // The banner goes with the press, and the focus with it.
+    theSwitch.current?.focus();
+    void sw.put(true);
+  };
   const navigate = useNavigate();
   const page = useHeadingFocus(true);
   const narrow = useNarrow();
@@ -109,16 +125,31 @@ export function ListPage() {
 
   return (
     <div className="automations" ref={page}>
+      {sw.refused && (
+        <Seen of={sw.refused}>
+          <Banner state="error" details={sw.refused.detail}>
+            {sw.refused.message}
+          </Banner>
+        </Seen>
+      )}
+      {sw.late && (
+        <Banner state="error" details={problem ? [problem.message, problem.detail].filter(Boolean).join('\n') : undefined}>
+          {problem ? words.failed : `${words.switch}: ${words.runFailed}`}
+        </Banner>
+      )}
       <header className="automations__head">
         <Heading level={1} chevron>
           {words.title}
         </Heading>
-        {/* The editor doesn't open on a phone, so nothing new is made there. */}
-        {data && !narrow && (
-          <Button variant="primary" onClick={() => setMaking(true)}>
-            {words.action.new}
-          </Button>
-        )}
+        <div className="automations__actions">
+          {switches && <Switch ref={theSwitch} label={words.switch} checked={sw.on} disabled={unrun} onChange={(e) => void sw.put(e.target.checked)} />}
+          {/* The editor doesn't open on a phone, so nothing new is made there. */}
+          {data && !narrow && (
+            <Button variant="primary" onClick={() => setMaking(true)}>
+              {words.action.new}
+            </Button>
+          )}
+        </div>
       </header>
       {making && <New onClose={() => setMaking(false)} onMade={(name) => navigate(`${encodeURIComponent(name)}/edit`, { state: { heading: true } })} />}
       {!data ? (
@@ -138,8 +169,23 @@ export function ListPage() {
         )
       ) : (
         <>
-          {problem && <Banner state="error" details={problem.detail}>{problem.message}</Banner>}
-          {!data.enabled && <Banner state="information">{words.off}</Banner>}
+          {/* While portal-api is started again for the switch, a read that
+              fails is no error. */}
+          {problem && !sw.pending && <Banner state="error" details={problem.detail}>{problem.message}</Banner>}
+          {!(switches ? sw.on : data.enabled) && (
+            <Banner
+              state="information"
+              actions={
+                switches ? (
+                  <Button size="sm" variant="ghost" disabled={unrun} onClick={switchOn}>
+                    {words.switchOn}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {words.off}
+            </Banner>
+          )}
           {rows.length === 0 ? (
             <EmptyState illustration="empty" title={words.none} />
           ) : (
@@ -151,6 +197,27 @@ export function ListPage() {
               rowKey={(l) => l.key}
               growing={50}
               onRowPress={(l) => 'row' in l && navigate(encodeURIComponent(l.row.name))}
+            />
+          )}
+          {data.timeZone && (
+            <Facts
+              items={[
+                {
+                  id: 'time-zone',
+                  name: words.timeZone,
+                  value: (
+                    <span className="automations__titled">
+                      <span className="automations__data">{data.timeZone}</span>
+                      {data.timeZoneRefused && (
+                        <span>
+                          <bdi className="automations__data automations__exact">{shown(data.timeZoneRefused)}</bdi>{' '}
+                          <span className="automations__label">{words.refused}</span>
+                        </span>
+                      )}
+                    </span>
+                  ),
+                },
+              ]}
             />
           )}
         </>

@@ -45,6 +45,16 @@ export interface List {
   enabled: boolean;
   automations: Row[];
   leftOut: LeftOut[];
+  // Not there from a portal-api before the switch.
+  pausedByRestore?: number;
+  timeZone?: string;
+  timeZoneRefused?: string;
+}
+// What POST …/automations/resume-restored answers: those that go on, and those
+// that stay paused, each with who else paused it.
+export interface Resumed {
+  resumed: Named[];
+  paused: (Named & { pausedBy: PausedBy[] })[];
 }
 export interface Found {
   line: number;

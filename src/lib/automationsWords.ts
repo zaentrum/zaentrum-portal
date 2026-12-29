@@ -413,4 +413,15 @@ export const words = {
     // automations.edit.start, the word for the start that is chosen.
     start: 'start',
   },
+  // automations.switch, .switch-on and .field.time-zone and .refused: the
+  // switch and the zone schedules are read in.
+  switch: 'automations',
+  switchOn: 'switch on',
+  timeZone: 'time zone',
+  refused: 'refused',
+  // automations.told.*, what an automation told in the bell.
+  told: { more: 'further notices', from: 'automation' },
+  // What a restore paused, on the backups page: “Words of backups and
+  // restoring”, with R.C38.
+  restored: { paused: 'automations paused', resume: 'resume automations' },
 };
