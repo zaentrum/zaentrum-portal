@@ -175,6 +175,24 @@ test('R.C52 a run that is stopped, a wait without a time, a step not come to has
   expect(wide).toBeLessThanOrEqual(0);
 });
 
+test('R.C52 a run that failed and went on: the step that failed selected, not the last', async ({ page }) => {
+  await made(
+    page,
+    [
+      { id: 'a', kind: 'tell', next: 'c', failed: 'b' },
+      { id: 'b', kind: 'tell', next: 'c' },
+      { id: 'c', kind: 'end' },
+    ],
+    [marked('a', 'failed', ['failed']), marked('b', 'done', ['next']), marked('c', 'done', [])],
+    { state: 'failed', reason: 'refused' },
+  );
+  await openRun(page, DONE, 'own.short');
+  await expect(step(page).getByRole('heading', { level: 2 })).toHaveText('a');
+  await expect(wire(page, 'a:failed')).toHaveClass(/wire--failed.*is-taken/);
+  await expect(wire(page, 'b:next')).toHaveClass(/is-taken/);
+  await expect(wire(page, 'a:next')).not.toHaveClass(/is-taken/);
+});
+
 test('R.C52 it can only be read: no key and no drag changes it; the keys select', async ({ page }) => {
   await openRun(page, FAILED);
   await expect(card(page, 's0')).toBeVisible();
