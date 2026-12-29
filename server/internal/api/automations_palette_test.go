@@ -35,6 +35,54 @@ func TestRC47AnOutputIsAPathOfTheAnswer(t *testing.T) {
 	}
 }
 
+// The total a command's page declares is a path of its answer (R.C46): offered
+// after what the output shows, once, not where it is a secret or lies under
+// one; a command without pages has none.
+func TestRC47TheTotalOfAPageIsAPathOfTheAnswer(t *testing.T) {
+	e := newCallEnv(t)
+	paged := func(name, total string, output jsonMap, secrets ...string) jsonMap {
+		c := gql(name, "query", "Paged { done: paged { total } }", jsonMap{},
+			merged(openRead("title"), jsonMap{"secrets": append([]string{}, secrets...)}),
+			jsonMap{"page": jsonMap{"size": "limit", "offset": "offset", "total": total},
+				"params": []jsonMap{input("limit", "int", nil), input("offset", "int", nil)}})
+		if output != nil {
+			c["output"] = output
+		}
+		return c
+	}
+	rows := jsonMap{"items": "rows", "columns": []jsonMap{{"heading": "id", "path": "id"}}}
+	counted := jsonMap{"fields": []jsonMap{{"label": "in all", "path": "total"}, {"label": "new", "path": "fresh"}}}
+	e.catalog.serve(callCatalog(
+		paged("behind", "total", jsonMap{"sections": []jsonMap{rows}}),
+		paged("shown", "total", counted),
+		paged("secret", "total", jsonMap{"sections": []jsonMap{rows}}, "total"),
+		paged("under a secret", "count.total", jsonMap{"sections": []jsonMap{rows}}, "count"),
+		paged("without output", "total", nil),
+		gql("unpaged", "query", "Unpaged { done: unpaged { total } }", jsonMap{}, openRead("title"), jsonMap{"output": jsonMap{"sections": []jsonMap{rows}}})))
+	invalidateDiscovery()
+	got := map[string]string{}
+	for _, s := range e.must(200, "GET", "/automation-steps", nil)["services"].([]any) {
+		for _, c := range s.(jsonMap)["commands"].([]any) {
+			command := c.(jsonMap)
+			b, _ := json.Marshal(command["outputs"])
+			got[command["name"].(string)] = string(b)
+		}
+	}
+	const list = `{"columns":[{"label":"id","path":"id"}],"path":"rows"}`
+	for name, want := range map[string]string{
+		"catalog behind":         `[` + list + `,{"path":"total"}]`,
+		"catalog shown":          `[{"label":"in all","path":"total"},{"label":"new","path":"fresh"}]`,
+		"catalog secret":         `[` + list + `]`,
+		"catalog under a secret": `[` + list + `]`,
+		"catalog without output": `[{"path":"total"}]`,
+		"catalog unpaged":        `[` + list + `]`,
+	} {
+		if got[name] != want {
+			t.Errorf("%s: %s, want %s", name, got[name], want)
+		}
+	}
+}
+
 // The palette names what a plan's answer holds: by the plan's own output, else
 // by the one it borrows with as, nothing where it declares neither, and no
 // secret of the command or of the one borrowed from.

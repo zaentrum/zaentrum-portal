@@ -57,6 +57,9 @@
                     "label": "step"
                   }
                 ]
+              },
+              {
+                "path": "failedTotal"
               }
             ]
           },
@@ -476,6 +479,9 @@
                     "label": "PROGRESS"
                   }
                 ]
+              },
+              {
+                "path": "total"
               }
             ]
           },

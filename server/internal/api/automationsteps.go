@@ -142,11 +142,12 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 // paletteOf is an open command of the installation w as the palette says it.
 func paletteOf(c automationCommand, w automationWorld) paletteCommand {
 	auto := c.Command.Auto
+	secrets := slices.Concat(auto.Secrets, c.Withheld)
 	out := paletteCommand{
 		Name: c.Name, Summary: c.Command.Summary,
 		Changes: !reads(c.Command.Method, c.Command.Body), Key: auto.Key, LetsGo: auto.LetsGo, Data: auto.Data,
 		Wait: given(c.Command.Wait), Inputs: []paletteInput{},
-		Outputs: outputPaths(c.Command.Output, slices.Concat(auto.Secrets, c.Withheld)),
+		Outputs: withTotal(outputPaths(c.Command.Output, secrets), pageTotal(c.Command), secrets),
 	}
 	var confirm struct {
 		Plan *declaredCall `json:"plan"`
@@ -244,6 +245,35 @@ func (o answerShape) saysSomething() bool {
 // written ("{size|bytes}").
 var linePlaceholder = regexp.MustCompile(`\{([^{}|]+)(?:\|[^{}]*)?\}`)
 
+// pageTotal is the path of the answer at which a command's page says how many
+// there are in all, "" where it names none.
+func pageTotal(c Command) string {
+	var page struct {
+		Total string `json:"total"`
+	}
+	if !given(c.Page) || json.Unmarshal(c.Page, &page) != nil {
+		return ""
+	}
+	return page.Total
+}
+
+// withTotal adds the total of a command's pages to the paths its output names:
+// behind them, unless it is one of them already, and not where it is left out.
+func withTotal(outputs []paletteOutput, total string, secrets []string) []paletteOutput {
+	if total == "" || isSecret(secrets, total) || slices.ContainsFunc(outputs, func(o paletteOutput) bool { return o.Path == total }) {
+		return outputs
+	}
+	return append(outputs, paletteOutput{Path: total})
+}
+
+// isSecret is whether a path of an answer is one of the secrets, or lies under
+// one; "" is all of the answer.
+func isSecret(secrets []string, path string) bool {
+	return slices.ContainsFunc(secrets, func(s string) bool {
+		return s == "" || path == s || strings.HasPrefix(path, s+".")
+	})
+}
+
 // outputPaths are the paths of the answer a command's output names, each with
 // its label, once each, but those left out and what lies under them: its
 // secrets, and what the answer to an automation does not have.
@@ -253,11 +283,7 @@ func outputPaths(declared json.RawMessage, secrets []string) []paletteOutput {
 	if !given(declared) || json.Unmarshal(declared, &o) != nil {
 		return out
 	}
-	secret := func(path string) bool {
-		return slices.ContainsFunc(secrets, func(s string) bool {
-			return s == "" || path == s || strings.HasPrefix(path, s+".")
-		})
-	}
+	secret := func(path string) bool { return isSecret(secrets, path) }
 	at := map[string]int{}
 	add := func(entry paletteOutput) {
 		if secret(entry.Path) {
