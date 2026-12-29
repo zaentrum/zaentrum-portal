@@ -72,6 +72,59 @@ test('what may not stand there is not listed', () => {
   assert.ok(!values('hold', fieldAt.input('name')).includes('{look.reason}'));
 });
 
+// A list walked: what its command answers, with the columns it declares.
+const walked: Definition = {
+  flow: 1,
+  title: 'x',
+  starts: [{ id: 'by-hand', kind: 'hand', next: 'look' }],
+  steps: [
+    { id: 'look', kind: 'action', command: 'catalog failed', next: 'all' },
+    {
+      id: 'all', kind: 'each', in: '{look.failed}', first: 'one', next: 'after', steps: [
+        { id: 'one', kind: 'tell', show: { what: 'x' } },
+      ],
+    },
+    { id: 'after', kind: 'tell', show: { what: 'x' } },
+  ],
+};
+
+test('inside an each its item and the item’s columns are listed, after it what it leaves', () => {
+  const command = palette.services.flatMap((s) => s.commands).find((c) => c.name === 'catalog failed')!;
+  const columns = command.outputs.find((o) => o.path === 'failed')!.columns!;
+  assert.ok(columns.length > 0);
+  const inside = valuesFor(walked, 'one', fieldAt.shown('what'), palette);
+  for (const c of columns) assert.ok(inside.some((v) => v.value === `{item.${c.path}}` && v.label === (c.label || c.path)), c.path);
+  assert.ok(!inside.some((v) => /\{all\.(results|done)\}/.test(v.value)));
+  const outside = valuesFor(walked, 'after', fieldAt.shown('what'), palette).map((v) => v.value);
+  for (const value of ['{all.results}', '{all.done}', '{all.failed}', '{all.left}']) assert.ok(outside.includes(value), value);
+  assert.ok(!outside.some((v) => v.startsWith('{item') || v === '{index}'), outside.join(' '));
+});
+
+test('the run’s id and when it began are listed, in a group of the run', () => {
+  const listed = valuesFor(flow, 'said', fieldAt.shown('what'), palette);
+  assert.deepEqual(listed.slice(-2).map((v) => [v.group, v.value]), [['run', '{run.id}'], ['run', '{run.began}']]);
+});
+
+test('a step’s progress may name what the step itself answers, its inputs may not', () => {
+  assert.ok(values('again', fieldAt.progress('done')).some((v) => v.startsWith('{again.')));
+  assert.ok(!values('again', fieldAt.input('limit')).some((v) => v.startsWith('{again.')));
+});
+
+test('what a case is held against is tried as one in a list', () => {
+  const choice: Definition = {
+    flow: 1,
+    title: 'x',
+    starts: [{ id: 'by-hand', kind: 'hand', next: 'pick' }],
+    steps: [
+      { id: 'pick', kind: 'choose', value: 'x', cases: [{ name: 'a', is: ['y'], next: 'look' }] },
+      { id: 'look', kind: 'action', command: 'catalog failed' },
+    ],
+  };
+  const listed = valuesFor(choice, 'pick', fieldAt.held(0, 'a', 'is'), palette).map((v) => v.value);
+  assert.ok(listed.includes('{run.id}'));
+  assert.ok(!listed.some((v) => v.startsWith('{look.')), listed.join(' '));
+});
+
 test('a step that is not there has nothing to name', () => {
   assert.deepEqual(valuesFor(flow, 'nowhere', fieldAt.input('limit'), palette), []);
 });

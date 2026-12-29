@@ -188,6 +188,9 @@ export const words = {
     values: 'values',
     cron: 'written form',
     remark: 'remark',
+    // Fields the forms have no control for, shown as written.
+    titles: 'titles',
+    labels: 'labels',
   } as Record<string, string>,
   unit: { s: 'seconds', m: 'minutes', h: 'hours', d: 'days' } as Record<string, string>,
   schedule: {
@@ -312,6 +315,11 @@ export const words = {
     value: 'value',
     required: 'required',
     close: 'close',
+    // The values from before: of the run itself (automations.run.run), its id
+    // and when it began, and what an each leaves besides its results.
+    run: 'run',
+    began: 'began',
+    left: 'left',
     case: { is: 'is', not: 'is not', least: 'at least', most: 'at most', set: 'is there', unset: 'is missing' },
     type: {
       int: 'number',

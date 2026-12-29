@@ -1,18 +1,18 @@
 // A value from before (R.C46): what the button in a field lists, of the start,
-// the parameters and the steps before, by the paths their declarations name.
-// What may stand there is found by the check itself: each one is tried in the
-// field, and one the check says anything of is not listed. Pure, so npm test
+// the parameters, the steps before and the run, by the paths their declarations
+// name. What may stand there is found by the check itself: each one is tried in
+// the field, and one the check says anything of is not listed. Pure, so npm test
 // runs it under node.
 import { words } from './automationsWords.ts';
 import { trial, type Installation } from './flow/check.ts';
 import { exitsOf } from './flow/drawing.ts';
 import { clone, entries, own, seg, str, type Definition, type M } from './flow/form.ts';
-import { Graph, reached } from './flow/graph.ts';
-import { installationOf, type Palette, type PaletteCommand } from './palette.ts';
+import { Graph, reached, type Place } from './flow/graph.ts';
+import { installationOf, type Palette, type PaletteCommand, type PaletteOutput } from './palette.ts';
 
 export interface Given {
-  group: 'start' | 'parameters' | 'steps';
-  // of: the step's title or id, "" for the start's and a parameter's.
+  group: 'start' | 'parameters' | 'steps' | 'run';
+  // of: the step's title or id, "" for the start's, a parameter's and the run's.
   of: string;
   // label: the path's label, or the parameter's.
   label: string;
@@ -23,8 +23,35 @@ export interface Given {
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const path = (p: string) => p.split('.').every((s) => SEGMENT.test(s));
 
-// Every value there is to name, whether or not it may stand somewhere.
-function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>): Given[] {
+// The each the step stands in, the nearest one; "" outside of any.
+function eachOf(g: Graph, here: Place[]): string {
+  return here.map((p) => p.level.frame).find((f) => f !== '' && own(g.at.get(f)!.step, 'kind') === 'each') ?? '';
+}
+
+// The columns of the list an each walks, where the list's declaration names
+// them: of a command's output, or of a column of the list around it.
+function columnsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string, seen = new Set<string>()): PaletteOutput[] {
+  if (seen.has(each)) return [];
+  seen.add(each);
+  const list = /^\{([a-z0-9][a-z0-9-]*)((?:\.[A-Za-z0-9_-]+)*)\}$/.exec(str(own(g.at.get(each)!.step, 'in')));
+  if (!list) return [];
+  const [, head, tail] = list;
+  const rest = tail.slice(1);
+  const column = (columns: PaletteOutput[], name: string) => columns.find((c) => c.path === name)?.columns ?? [];
+  if (head === 'item') {
+    const outer = eachOf(g, g.places(each));
+    return outer === '' || rest === '' ? [] : column(columnsOf(g, commands, outer, seen), rest);
+  }
+  const step = g.at.get(head)?.step;
+  if (!step) return [];
+  if (own(step, 'kind') === 'action') return column(commands.get(str(own(step, 'command')))?.outputs ?? [], rest);
+  if (own(step, 'kind') === 'each' && rest.startsWith('item.')) return column(columnsOf(g, commands, head, seen), rest.slice('item.'.length));
+  return [];
+}
+
+// Every value there is to name, whether or not it may stand somewhere. self: the
+// field may name what the step itself answers, as its progress does.
+function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean): Given[] {
   const out: Given[] = [];
   const given = (group: Given['group'], of: string, label: string, value: string) => out.push({ group, of, label, value: `{${value}}` });
 
@@ -45,30 +72,40 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
 
   const here = g.places(id);
   const title = (step: string) => str(own(g.at.get(step)!.step, 'title')) || step;
-  // Inside a for each, its item and the item's number.
-  for (const p of here) {
-    const frame = p.level.frame;
-    if (frame === '' || own(g.at.get(frame)!.step, 'kind') !== 'each') continue;
+  // Inside a for each, its item, the item's number and the item's columns. The
+  // item of a frame further out has no name.
+  const frame = eachOf(g, here);
+  if (frame !== '') {
     given('steps', title(frame), 'item', 'item');
+    for (const c of columnsOf(g, commands, frame)) {
+      if (path(c.path)) given('steps', title(frame), c.label || c.path, `item.${c.path}`);
+    }
     given('steps', title(frame), 'index', 'index');
-    break;
   }
   for (const y of g.ids) {
-    if (y === id || g.unread(y, here) !== '') continue;
+    const mine = y === id;
+    if (mine ? !self : g.unread(y, here) !== '') continue;
     const { step, level } = g.at.get(y)!;
     const kind = own(step, 'kind');
     if (kind === 'action') {
       for (const o of commands.get(str(own(step, 'command')))?.outputs ?? []) {
         if (path(o.path)) given('steps', title(y), o.label || o.path, `${y}.${o.path}`);
       }
-    } else if (kind === 'each') {
+    } else if (kind === 'each' && !mine) {
+      // Out of an each a value comes through these alone.
       given('steps', title(y), 'results', `${y}.results`);
+      given('steps', title(y), words.fieldOf.done, `${y}.done`);
+      given('steps', title(y), words.exit.failed, `${y}.failed`);
+      given('steps', title(y), words.edit.left, `${y}.left`);
     }
+    if (mine) continue;
     // Why it failed or came late, where this step is after that way out.
     const ways = exitsOf(step, false).flatMap((e) => ((e.id === 'failed' || e.id === 'late') && e.to !== undefined ? [e.to] : []));
     const after = reached(level, ways);
     if (here.some((p) => p.level === level && after.has(p.at))) given('steps', title(y), 'reason', `${y}.reason`);
   }
+  given('run', '', words.fieldOf.id, 'run.id');
+  given('run', '', words.edit.began, 'run.began');
   return out;
 }
 
@@ -79,7 +116,7 @@ export interface Field {
   put: (step: M, value: string) => void;
 }
 
-const inMap = (field: 'with' | 'show' | 'where') => (name: string): Field => ({
+const inMap = (field: 'with' | 'show' | 'where' | 'progress') => (name: string): Field => ({
   at: `${field}/${seg(name)}`,
   put: (step, value) => {
     step[field] = { ...(step[field] as M | undefined), [name]: value };
@@ -89,11 +126,12 @@ const inMap = (field: 'with' | 'show' | 'where') => (name: string): Field => ({
 export const fieldAt = {
   input: inMap('with'),
   shown: inMap('show'),
+  progress: inMap('progress'),
   own: (name: string): Field => ({ at: name, put: (step, value) => void (step[name] = value) }),
-  // What a case is held against: is, or is not.
+  // What a case is held against: is, or is not. Both are lists.
   held: (index: number, name: string, how: 'is' | 'not'): Field => ({
     at: `cases/${seg(name)}/${how}`,
-    put: (step, value) => void ((entries(step.cases)[index] as M)[how] = value),
+    put: (step, value) => void ((entries(step.cases)[index] as M)[how] = [value]),
   }),
 };
 
@@ -106,7 +144,7 @@ export function valuesFor(d: Definition, id: string, field: Field, palette: Pale
   const commands = new Map((palette?.services ?? []).flatMap((s) => s.commands).map((c) => [c.name, c]));
   const inst: Installation | null = palette ? installationOf(palette) : null;
   const says = trial(d, inst);
-  return candidates(d, id, g, commands).filter(({ value }) => {
+  return candidates(d, id, g, commands, field.at.startsWith('progress/')).filter(({ value }) => {
     const step = clone(spot.step);
     field.put(step, value);
     return says(id, step, field.at).length === 0;
@@ -120,4 +158,5 @@ export const GROUPS: { key: Given['group']; title: string }[] = [
   { key: 'start', title: words.edit.start },
   { key: 'parameters', title: words.part.parameters },
   { key: 'steps', title: words.part.steps },
+  { key: 'run', title: words.edit.run },
 ];
