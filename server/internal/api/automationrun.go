@@ -90,6 +90,8 @@ func (a *API) resumeAutomation(w http.ResponseWriter, r *http.Request) {
 			return err
 		case row.RemovedAt != nil:
 			return refusing(http.StatusConflict, "removed")
+		case !a.cfg.AutomationsEnabled:
+			return refusing(http.StatusConflict, "automations-off")
 		case from != "" && row.ResumedAt != nil && body.PauseOriginal != nil:
 			// Another admin answered the question.
 			return changedMeanwhile(row.ResumedBy, row.ResumedAt)

@@ -689,6 +689,8 @@ func TestAutomationsCopy(t *testing.T) {
 func (e *autoEnv) copied(key string) (original, copy string) {
 	e.t.Helper()
 	original, copy = "zaentrum."+key, "own."+key
+	// A copy is made to be resumed, which needs the switch on.
+	e.on, e.api.cfg.AutomationsEnabled = true, true
 	e.ship(key, flowOf(key, "catalog failed"))
 	e.approve(original, 1)
 	e.must(201, "POST", "/automations/"+original+"/copy", jsonMap{"title": key + " copy", "key": key})

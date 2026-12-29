@@ -574,10 +574,16 @@ func TestRC33TwoPortalApis(t *testing.T) {
 	t.Logf("a stop in the other portal-api ended the run after %s", time.Since(began))
 }
 
-// Switched off, all but start answers as with the runner on.
+// Switched off, the runs are read and stopped and an automation is paused as
+// with the runner on. A start and a resume are refused and do nothing: not the
+// pause of a copy's original either, which its first resume would set.
 func TestRC33SwitchedOffTheRunsAreReadAndStopped(t *testing.T) {
 	e := newCallEnv(t)
 	e.publishedCode("mine", handFlow("mine", held))
+	e.publishedCode("other", handFlow("other", held))
+	e.must(201, "POST", "/automations/own.mine/copy", jsonMap{"title": "twin", "key": "twin"})
+	e.publish("own.twin")
+	e.must(200, "POST", "/automations/own.other/pause", nil)
 	id := e.pressed("own.mine", nil)
 	answers := func() (out []string) {
 		for _, target := range []string{"/automations/own.mine/runs", "/automation-runs/" + id} {
@@ -591,7 +597,21 @@ func TestRC33SwitchedOffTheRunsAreReadAndStopped(t *testing.T) {
 	if off := answers(); !slices.Equal(on, off) {
 		t.Errorf("on %v\noff %v", on, off)
 	}
+	runs := e.runs()
 	e.refused(409, "automations-off", "POST", "/automations/own.mine/start", nil)
+	if n := e.runs(); n != runs {
+		t.Errorf("a start switched off: %d runs became %d", runs, n)
+	}
+	e.refused(409, "automations-off", "POST", "/automations/own.other/resume", nil)
+	e.refused(409, "automations-off", "POST", "/automations/own.twin/resume", jsonMap{"pauseOriginal": true})
+	for name, want := range map[string]int{"own.other": 1, "own.mine": 0} {
+		if got := e.must(200, "GET", "/automations/"+name, nil)["pausedBy"].([]any); len(got) != want {
+			t.Errorf("%s is paused by %v after a resume that was refused", name, got)
+		}
+	}
+	if got := e.must(200, "POST", "/automations/own.mine/pause", nil)["state"]; got != "paused" {
+		t.Errorf("a pause switched off: %v", got)
+	}
 	e.must(200, "POST", "/automation-runs/"+id+"/stop", nil)
 }
 
@@ -688,7 +708,7 @@ func TestRC33AnAutomationReadsRunsByItsCommand(t *testing.T) {
 
 // ─── what a command says ─────────────────────────────────────────────────────
 
-// The commands are declared as the others are, not while the switch is off, and
+// The commands are declared as the others are, whatever the switch says, and
 // what their output names is in what the routes answer.
 func TestRC33TheCommandsOfRuns(t *testing.T) {
 	e := newCallEnv(t)
@@ -779,7 +799,7 @@ func TestRC33TheCommandsOfRuns(t *testing.T) {
 		t.Errorf("declared: %v", got)
 	}
 	e.api.cfg.AutomationsEnabled = false
-	if got := names(); len(got) != 0 {
+	if got := names(); !slices.Equal(got, want) {
 		t.Errorf("declared while off: %v", got)
 	}
 }

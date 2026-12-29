@@ -143,7 +143,10 @@ func approvalPages(p *pages) {
 	e.pause(store.AutomationPause{Name: "own.mine", Kind: "automation", ByName: "zaentrum.set", At: e.clock()})
 	e.pause(store.AutomationPause{Name: "own.mine", Kind: "restore", At: e.clock()})
 	p.take("list-paused-and-waiting", 200, "GET", "/automations", nil)
+	// A resume needs the switch on.
+	e.api.cfg.AutomationsEnabled = true
 	p.take("resumed", 200, "POST", own+"/resume", nil)
+	e.api.cfg.AutomationsEnabled = false
 
 	// A command declared otherwise than it was approved.
 	e.catalog.serve(catalogDescriptor(autoCommand("failed", "query", openRead("title", "log")),
@@ -162,9 +165,11 @@ func approvalPages(p *pages) {
 	p.take("copy-name-taken", 409, "POST", platform+"/copy", jsonMap{"title": "my set", "key": "set"})
 	e.publish("own.set")
 	e.pause(store.AutomationPause{Name: "own.mine", Kind: "automation", ByName: "zaentrum.set", At: e.clock()})
+	e.api.cfg.AutomationsEnabled = true
 	p.take("copy-asks", 409, "POST", "/automations/own.set/resume", nil)
 	p.take("copy-resumed", 200, "POST", "/automations/own.set/resume", jsonMap{"pauseOriginal": true})
 	p.take("copy-answered-meanwhile", 409, "POST", "/automations/own.set/resume", jsonMap{"pauseOriginal": true})
+	e.api.cfg.AutomationsEnabled = false
 	p.take("list-copied", 200, "GET", "/automations", nil)
 }
 

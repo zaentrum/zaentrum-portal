@@ -419,9 +419,9 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 	}
 }
 
-// With the switch off discovery names no command of the automations, in
-// either version: an installation without them answers as before.
-func TestWithTheSwitchOffDiscoveryNamesNoCommandOfAutomations(t *testing.T) {
+// With the switch off discovery names the commands of the automations as with
+// it on, in either version: version 1 names no platform service, and so none.
+func TestWithTheSwitchOffDiscoveryNamesTheCommandsOfAutomations(t *testing.T) {
 	e := newCallEnv(t)
 	named := func(query string) (out []string) {
 		t.Helper()
@@ -455,19 +455,15 @@ func TestWithTheSwitchOffDiscoveryNamesNoCommandOfAutomations(t *testing.T) {
 	}
 	all := []string{"automations pause", "automations resume", "automations run", "automations runs", "automations start",
 		"automations stop"}
-	if got := named("?capabilityVersion=2"); !slices.Equal(got, all) {
-		t.Errorf("switched on: %v", got)
-	}
-	e.api.cfg.AutomationsEnabled = false
-	invalidateDiscovery()
-	for _, query := range []string{"?capabilityVersion=2", ""} {
-		if got := named(query); len(got) != 0 {
-			t.Errorf("switched off, %q: %v", query, got)
+	for _, on := range []bool{true, false} {
+		e.api.cfg.AutomationsEnabled = on
+		invalidateDiscovery()
+		if got := named("?capabilityVersion=2"); !slices.Equal(got, all) {
+			t.Errorf("switched on %v: %v", on, got)
 		}
-	}
-	// The pages still know them: a flow that names one stays as it was.
-	if _, there := e.api.automationInstallation(context.Background()).commands["portal automations pause"]; !there {
-		t.Error("the pages no longer have the command")
+		if got := named(""); got != nil {
+			t.Errorf("switched on %v, version 1: %v", on, got)
+		}
 	}
 }
 

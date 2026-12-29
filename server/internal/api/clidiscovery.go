@@ -380,19 +380,13 @@ func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *d
 		}
 	}
 	found.gaveNone = appsWithout(sources, read)
-	// The documents are what is answered; found.services stays whole, for the
-	// pages of the automations.
-	answeredAs := v2
-	if !a.cfg.AutomationsEnabled {
-		v1, answeredAs = withoutAutomationCommands(v1), withoutAutomationCommands(v2)
-	}
 	doc1 := map[string]any{"capabilityVersion": 1, "services": v1}
 	// newer lists the commands a document leaves out because they need a
 	// newer version than the one it is of. This portal-api knows no version
 	// newer than 2, so the list is empty; version 1 has no such list. readAt
 	// is when this reading was made, which says how old it is where it is
 	// answered while a newer reading fails (R.C29).
-	doc2 := map[string]any{"capabilityVersion": capabilityVersion, "services": platformNamed(answeredAs, read, sources, unread), "newer": []string{},
+	doc2 := map[string]any{"capabilityVersion": capabilityVersion, "services": platformNamed(v2, read, sources, unread), "newer": []string{},
 		"readAt": time.Now().UTC().Format(time.RFC3339)}
 	// An added field, not a new schema: nothing a v1 client already reads
 	// changed shape. A CLI that predates `auth` ignores it and keeps asking

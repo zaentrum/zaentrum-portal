@@ -260,6 +260,8 @@ type autoEnv struct {
 	asleep bool
 	// release is the platform's version, "" where none is known.
 	release string
+	// on: the switch of each portal-api made from here on.
+	on bool
 }
 
 func shippedFile(code string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(code)} }
@@ -312,6 +314,7 @@ func (e *autoEnv) start() {
 	e.t.Helper()
 	cfg := config.Config{AdminRole: "zaentrum-admin", AddonRole: "zaentrum-addon", AdminClients: []string{"zaentrum-web", "zae"},
 		KatalogManagerURL: e.catalog.srv.URL}
+	cfg.AutomationsEnabled = e.on
 	a := New(e.st, cfg, nil, nil, nil)
 	a.now = e.clock
 	a.loads.shipped = e.shipped

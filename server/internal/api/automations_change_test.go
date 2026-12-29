@@ -279,6 +279,7 @@ func TestAutomationsCopyTakesWhatAnOffOriginalPaused(t *testing.T) {
 func TestAutomationsCopyLeavesANamesakesPauses(t *testing.T) {
 	for _, lifts := range []bool{true, false} {
 		e := newAutoEnv(t)
+		e.on, e.api.cfg.AutomationsEnabled = true, true
 		e.draft("first", flowOf("first", "catalog failed"))
 		e.publish("own.first")
 		e.must(201, "POST", "/automations/own.first/copy", jsonMap{"title": "second", "key": "second"})
