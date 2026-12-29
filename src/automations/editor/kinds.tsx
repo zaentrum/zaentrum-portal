@@ -8,7 +8,7 @@ import { X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
 import { entries, own, str, type M } from '../../lib/flow/form';
 import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
-import { fieldAt, valuesFor } from '../../lib/from';
+import { fieldAt } from '../../lib/from';
 import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, zonedText, type Every } from '../../lib/forms';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
@@ -113,7 +113,7 @@ function wayOf(c: M, chosen?: How): How | '' {
 const heldBy = (way: How | ''): string[] => (way === '' ? [] : family(way) === 'list' ? [way] : family(way) === 'bounds' ? ['least', 'most'] : ['set']);
 
 export function CaseFields(form: Form) {
-  const { definition, id, entry, palette } = form;
+  const { entry } = form;
   const cases = entries(own(entry, 'cases'));
   const names = cases.map((c) => str(c.name));
   const lines = useLines();
@@ -200,7 +200,7 @@ export function CaseFields(form: Form) {
                     const next = typeof value === 'string' ? [...(Array.isArray(held) ? held.filter((x) => x !== '') : []), value] : value;
                     return put(withField(c, way, next), typed ? way : undefined);
                   }}
-                  values={() => valuesFor(definition, id, fieldAt.held(i, name, way), palette)}
+                  values={() => form.values(fieldAt.held(i, name, way))}
                 />
               )}
               {(way === 'least' || way === 'most') &&
@@ -296,7 +296,7 @@ export function WaitFields(form: Form) {
 
 // A notice's lines: a name and its value each.
 export function TellFields(form: Form) {
-  const { definition, id, entry, palette } = form;
+  const { entry } = form;
   const shown = (own(entry, 'show') ?? {}) as M;
   const names = Object.keys(shown);
   const lines = useLines();
@@ -316,7 +316,7 @@ export function TellFields(form: Form) {
             error={form.error(`show/${name}`)}
             onLeave={form.leftField}
             onSet={(value, typed) => write({ ...shown, [name]: value ?? '' }, typed ? `show/${i}` : undefined)}
-            values={() => valuesFor(definition, id, fieldAt.shown(name), palette)}
+            values={() => form.values(fieldAt.shown(name))}
           />
           <Remove
             of={name}

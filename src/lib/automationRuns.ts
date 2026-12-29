@@ -80,6 +80,9 @@ export interface StepRow {
   answer?: ShownText;
   // What a wait brought.
   followed?: ShownText;
+  // How many came and how many there are, of a command with pages, as the
+  // answer was taken; a run from before has none.
+  page?: { entries: number; total?: number };
 }
 
 export interface RunPage extends RunFacts {

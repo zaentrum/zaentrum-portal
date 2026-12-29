@@ -1,9 +1,10 @@
 // What a form is given: the flow, the entry it is of, and how it is changed.
 import { hasHidden, own, type Definition, type M } from '../../lib/flow/form';
 import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
-import { fieldAt, valuesFor, type Given } from '../../lib/from';
+import { fieldAt, valuesFor, type Field, type Given } from '../../lib/from';
 import { pathOf } from '../../lib/forms';
 import type { Palette } from '../../lib/palette';
+import type { Answers } from '../../lib/runValues';
 import { problemWord, words } from '../../lib/automationsWords';
 
 // A change of the definition. group names the field it is typed in, and what is
@@ -36,6 +37,8 @@ export interface Editor {
   // The next times of the schedules as the server counted them for the draft
   // that is saved; none while a change is not.
   next?: Record<string, string[]>;
+  // What the last run answered, once a list of values or a page asked for it.
+  answers?: Answers;
   // How often another's draft has taken the place of what stood here.
   taken: number;
   change: Change;
@@ -61,6 +64,8 @@ export interface Form extends Editor {
   // field is a field of the entry as a control takes it; from: where it may
   // name a value from before.
   field: (name: string, from?: boolean) => Bound;
+  // values are those from before that may stand in a field of the entry.
+  values: (field: Field) => Given[];
   // error is the word of the first problem at a path below the entry.
   error: (at: string) => string | undefined;
 }
@@ -75,19 +80,21 @@ export function formOf(editor: Editor, id: string, entry: M, start: boolean): Fo
   const path = pathOf(editor.definition, id);
   const error = (at: string) => wordAt(editor.problems, at === '' ? path : `${path}/${at}`);
   const set = (name: string, value: unknown, typed?: string) => editor.change((d) => setField(d, id, name, value), typed === undefined ? undefined : `${id}:${typed}`);
+  const values = (field: Field) => valuesFor(editor.definition, id, field, editor.palette, editor.answers);
   return {
     ...editor,
     id,
     entry,
     start,
     set,
+    values,
     error,
     field: (name, from = false) => ({
       value: own(entry, name),
       onSet: (value, typed) => set(name, value, typed ? name : undefined),
       onLeave: editor.leftField,
       error: error(name),
-      ...(from ? { values: () => valuesFor(editor.definition, id, fieldAt.own(name), editor.palette) } : null),
+      ...(from ? { values: () => values(fieldAt.own(name)) } : null),
     }),
   };
 }

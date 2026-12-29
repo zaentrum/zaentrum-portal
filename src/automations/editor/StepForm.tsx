@@ -3,19 +3,21 @@
 // the form has no control for, its exits and its remark. A kind the platform
 // doesn't run yet is read: its id, title, exits and remark are its own, what it
 // uses besides is shown as the code has it.
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Button, Facts, Field, Input, Select, Textarea, Tooltip } from '@nalet/design-system';
 import { shown } from '../../lib/automations';
+import { countText } from '../../lib/automationRuns';
 import { words } from '../../lib/automationsWords';
 import { exitsOf } from '../../lib/flow/drawing';
 import { own, str, type M, type Note } from '../../lib/flow/form';
 import { connect, disconnect, Refused as NotTaken, rename, scriptsNaming, setRemark } from '../../lib/flow/model';
-import { fieldAt, valuesFor } from '../../lib/from';
+import { fieldAt } from '../../lib/from';
 import { codeOf, controlsOf, leftOver, levelOf, pathOf, runsNow } from '../../lib/forms';
+import { answerKey, countedOf, type Paged } from '../../lib/runValues';
 import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
 import { refusal, type Editor, type Form } from './form';
-import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken } from './fields';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken, WantsRun } from './fields';
 import { CaseFields, EndFields, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 
 export function StepForm(form: Form) {
@@ -134,10 +136,24 @@ function within(map: M, name: string, value: unknown): M | undefined {
   return Object.keys(next).length ? next : undefined;
 }
 
+// How many came of how many there are, or how many came where the command says
+// no total; “—” where the last run doesn't say.
+const pageText = (counted: Paged | null): string => {
+  if (!counted) return '—';
+  return counted.total === undefined ? countText(counted.entries) : words.edit.paged(countText(counted.entries), countText(counted.total));
+};
+
 // The command an action calls, its service and whether it changes anything, by
-// the call; then its inputs, each by its declared type.
+// the call; then its inputs, each by its declared type, and of a command with
+// pages what the step's last run of it came to.
 function ActionFields(form: Form & ReturnType<typeof useCommand>) {
-  const { definition, id, entry, palette, name, service, command, unanswered } = form;
+  const { id, entry, name, service, command, unanswered } = form;
+  const paged = command?.page;
+  const wantsRun = useContext(WantsRun);
+  useEffect(() => {
+    if (paged) wantsRun();
+  }, [paged, wantsRun]);
+  const last = paged ? form.answers?.get(answerKey(id, name)) : undefined;
   const given = (own(entry, 'with') ?? {}) as M;
   const declared = command?.inputs ?? [];
   const other = Object.keys(given).filter((k) => !declared.some((i) => i.name === k));
@@ -148,13 +164,13 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
     onSet: setInput(input),
     onLeave: form.leftField,
     error: form.error(`with/${input}`),
-    values: () => valuesFor(definition, id, fieldAt.input(input), palette),
+    values: () => form.values(fieldAt.input(input)),
   });
   // Said of the service: it didn't answer. While the palette is being read
   // first, nothing is said yet.
   const noAnswer = unanswered && (form.silent.includes(name.split(' ', 1)[0]) || form.unread);
   // Read alone, the inputs that stand there and no others.
-  const inputs = (useAlone() ? 0 : declared.length) > 0 || Object.keys(given).length > 0;
+  const inputs = (useAlone() ? 0 : declared.length) > 0 || Object.keys(given).length > 0 || !!paged;
   return (
     <>
       <Facts
@@ -210,6 +226,7 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
                 : other.map((k) => ({ name: k, label: k, value: given[k], error: form.error(`with/${k}`), onRemove: () => void setInput(k)(undefined) }))
             }
           />
+          {paged && <Said label={words.fieldOf.page}>{pageText(last ? countedOf(last, paged) : null)}</Said>}
         </fieldset>
       )}
       {command?.wait && <SwitchValue {...form.field('until-done')} label={words.fieldOf['until-done']} />}
@@ -219,14 +236,14 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
 
 // How far the command is: how many are done, of how many.
 function Progress(form: Form) {
-  const { definition, id, entry, palette } = form;
+  const { entry } = form;
   const progress = (own(entry, 'progress') ?? {}) as M;
   const field = (name: 'done' | 'of') => ({
     value: own(progress, name),
     onLeave: form.leftField,
     error: form.error(`progress/${name}`),
     onSet: (value: unknown, typed?: boolean) => form.set('progress', within(progress, name, value), typed ? `progress/${name}` : undefined),
-    values: () => valuesFor(definition, id, fieldAt.progress(name), palette),
+    values: () => form.values(fieldAt.progress(name)),
   });
   if (useAlone() && !own(entry, 'progress')) return null;
   return (

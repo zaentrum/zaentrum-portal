@@ -19,7 +19,15 @@ export interface PaletteOutput {
   label?: string;
   columns?: PaletteOutput[];
 }
+// What a command's pages are counted by: the list its output shows, "" where
+// the answer is that list, and where it says how many there are in all.
+export interface PalettePage {
+  list: string;
+  total?: string;
+}
 export interface PaletteCommand {
+  // There for a command with pages.
+  page?: PalettePage;
   name: string;
   summary: string;
   changes: boolean;

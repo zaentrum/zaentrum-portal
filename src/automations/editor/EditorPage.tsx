@@ -36,6 +36,7 @@ import { formOf, type Editor as Forms } from './form';
 import { ReadAlone, Untaken } from './fields';
 import { aloneDraft, draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
 import { FormBody } from './landing';
+import { neededBy, WithLastRun } from './lastRun';
 import { Palette } from './Palette';
 import { Publish } from './Publish';
 import type { Sight } from './reach';
@@ -882,7 +883,9 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
                 <Untaken.Provider value={countUntaken}>
                   <FormBody key={opening}>
                     {entry && selected !== null ? (
-                      <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
+                      <WithLastRun name={doc.name} needs={neededBy(forms.definition, selected, forms.palette)}>
+                        {(answers) => <StepForm {...formOf({ ...forms, answers }, selected, entry.entry, entry.start)} />}
+                      </WithLastRun>
                     ) : (
                       <>
                         <p className="flow-form__kind">{words.part.flow}</p>

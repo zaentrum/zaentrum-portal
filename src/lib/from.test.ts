@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { check } from './flow/check.ts';
 import { clone, type Definition, type M } from './flow/form.ts';
-import { fieldAt, namedBy, namer, valuesFor, type Field } from './from.ts';
+import { fieldAt, namedBy, namer, stepsBefore, valuesFor, type Field } from './from.ts';
 import { installationOf, type Palette } from './palette.ts';
+import { lastAnswers } from './runValues.ts';
 
 const palette = (JSON.parse(readFileSync(new URL('../../server/internal/api/testdata/automations/steps.json', import.meta.url), 'utf8')) as { body: Palette }).body;
 
@@ -157,4 +158,33 @@ test('a step that is not there has nothing to name', () => {
 
 test('without a palette the start’s and the parameters’ are listed all the same', () => {
   assert.ok(valuesFor(flow, 'hold', fieldAt.input('name'), null).some((v) => v.value === '{start.term}'));
+});
+
+// What the last run of the flow answered, by step and command.
+const answered = (command: string, body: unknown, cut = false) => {
+  const text = JSON.stringify(body);
+  return lastAnswers([{ path: 'look:1', step: 'look', visit: 1, kind: 'action', name: command, command, state: 'done', began: '2026-03-01T02:00:00Z', answer: { text, size: text.length, cut } }]);
+};
+const fromLook = (answers?: ReturnType<typeof lastAnswers>) =>
+  valuesFor(flow, 'hold', fieldAt.input('name'), palette, answers)
+    .filter((v) => v.group === 'steps')
+    .map((v) => [v.label, v.value]);
+
+test('the last run’s paths come after the declared ones, each once, by its path', () => {
+  const declared = fromLook();
+  const [first] = palette.services.flatMap((s) => s.commands).find((c) => c.name === 'catalog failed')!.outputs;
+  const listed = fromLook(answered('catalog failed', { [first.path]: 1, extra: { count: 2 }, 'no name': 3 }));
+  assert.deepEqual(listed, [...declared, ['extra.count', '{look.extra.count}']]);
+});
+
+test('a step takes what its id and command answered, and nothing of an answer that is cut', () => {
+  const declared = fromLook();
+  assert.deepEqual(fromLook(answered('catalog retry', { extra: 1 })), declared);
+  assert.deepEqual(fromLook(answered('catalog failed', { extra: 1 }, true)), declared);
+});
+
+test('a value may be named of the steps before, never of itself or a later one', () => {
+  assert.deepEqual([...stepsBefore(flow, 'again')], ['look', 'hold']);
+  assert.deepEqual([...stepsBefore(flow, 'look')], []);
+  assert.deepEqual([...stepsBefore(flow, 'nowhere')], []);
 });

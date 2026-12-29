@@ -57,7 +57,23 @@ async function rename(page: Page, to: string) {
   await expect(row(page, to)).toHaveAttribute('aria-current', 'true');
 }
 
+// The flow's last run, as portal-api answers one: what `again` answered names
+// more than its command declares.
+async function ranBefore(page: Page) {
+  const run = { id: 'r1', version: 1, start: 'by-hand', startKind: 'hand', startedByLine: 'harness', began: '2026-03-01T02:00:00Z', state: 'done' };
+  const answered = JSON.stringify({ message: 'ok', retried: 3 });
+  const again = { path: 'again:1', step: 'again', visit: 1, kind: 'action', name: 'catalog retry all', command: 'catalog retry all', state: 'done', began: run.began, answer: { text: answered, size: answered.length, cut: false } };
+  await page.route(/\/api\/portal\/automations\/own\.nightly-retry\/runs\?/, (route) => route.fulfill({ json: { runs: [run], total: 1 } }));
+  await page.route(/\/api\/portal\/automation-runs\/r1/, (route) => route.fulfill({ json: { ...run, automation: 'own.nightly-retry', title: 'nightly retry', steps: [again], total: 1 } }));
+}
+// A value taken from the list of its field, by its step and path.
+async function chosen(page: Page, field: string, value: string) {
+  await form(page).getByRole('button', { name: `${field}: value` }).click();
+  await form(page).locator('.flow-field__values').getByRole('button', { name: value, exact: true }).click();
+}
+
 test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboard alone, is that code but for its places', async ({ page }) => {
+  await ranBefore(page);
   await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');
   await button(page, 'new').click();
   const dialog = page.getByRole('dialog');
@@ -81,7 +97,7 @@ test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboa
   await row(page, 'failed-steps').click();
   await press(page, 'choice');
   await rename(page, 'some');
-  await text(page, 'value').fill('{failed-steps.failedTotal}');
+  await chosen(page, 'value', 'failed-steps failedTotal');
   await form(page).getByRole('button', { name: 'cases: new' }).click();
   await text(page, 'name').fill('some');
   await text(page, 'name').press('Enter');
@@ -97,14 +113,14 @@ test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboa
   await rename(page, 'told');
   await text(page, 'title').fill('tried again');
   for (const [name, value] of [
-    ['failed steps', '{failed-steps.failedTotal}'],
-    ['tried again', '{again.retried}'],
+    ['failed steps', 'failed-steps failedTotal'],
+    ['tried again', 'again retried'],
   ]) {
     await form(page).getByRole('button', { name: 'shows: new' }).click();
     const line = form(page).getByRole('group', { name: 'shows' }).getByRole('textbox', { name: 'name' }).last();
     await line.fill(name);
     await line.press('Enter');
-    await text(page, name).fill(value);
+    await chosen(page, name, value);
   }
 
   await row(page, 'some').click();

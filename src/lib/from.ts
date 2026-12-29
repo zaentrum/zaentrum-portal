@@ -9,6 +9,7 @@ import { exitsOf } from './flow/drawing.ts';
 import { clone, entries, own, seg, str, type Definition, type M } from './flow/form.ts';
 import { Graph, reached, type Place } from './flow/graph.ts';
 import { installationOf, type Palette, type PaletteCommand, type PaletteOutput } from './palette.ts';
+import { answerKey, MOST_PATHS, pathsOf, type Answers } from './runValues.ts';
 
 export interface Given {
   group: 'start' | 'parameters' | 'steps' | 'run';
@@ -51,8 +52,9 @@ function columnsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string
 }
 
 // Every value there is to name, whether or not it may stand somewhere. self: the
-// field may name what the step itself answers, as its progress does.
-function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean): Given[] {
+// field may name what the step itself answers, as its progress does. answers:
+// what the last run answered, whose paths come after those a command declares.
+function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean, answers?: Answers): Given[] {
   const out: Given[] = [];
   const given = (group: Given['group'], of: string, label: string, value: string) => out.push({ group, of, label, value: `{${value}}` });
 
@@ -90,8 +92,18 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
     const { step, level } = g.at.get(y)!;
     const kind = own(step, 'kind');
     if (kind === 'action') {
-      for (const o of commands.get(str(own(step, 'command')))?.outputs ?? []) {
+      const command = str(own(step, 'command'));
+      const declared = new Set<string>();
+      for (const o of commands.get(command)?.outputs ?? []) {
+        declared.add(o.path);
         if (path(o.path)) given('steps', title(y), o.label || o.path, `${y}.${o.path}`);
+      }
+      // An answer that is cut can't be read, so it names nothing.
+      const answer = answers?.get(answerKey(y, command))?.answer;
+      if (answer && !answer.cut) {
+        for (const p of pathsOf(answer.text, MOST_PATHS)) {
+          if (!declared.has(p)) given('steps', title(y), p, `${y}.${p}`);
+        }
       }
     } else if (kind === 'each' && !mine) {
       // Out of an each a value comes through these alone.
@@ -139,18 +151,26 @@ export const fieldAt = {
 
 // valuesFor are those that may stand in the field of the step, in the order of
 // their groups.
-export function valuesFor(d: Definition, id: string, field: Field, palette: Palette | null): Given[] {
+export function valuesFor(d: Definition, id: string, field: Field, palette: Palette | null, answers?: Answers): Given[] {
   const g = new Graph(d);
   const spot = g.at.get(id);
   if (!spot) return [];
   const commands = new Map((palette?.services ?? []).flatMap((s) => s.commands).map((c) => [c.name, c]));
   const inst: Installation | null = palette ? installationOf(palette) : null;
   const says = trial(d, inst);
-  return candidates(d, id, g, commands, field.at.startsWith('progress/')).filter(({ value }) => {
+  return candidates(d, id, g, commands, field.at.startsWith('progress/'), answers).filter(({ value }) => {
     const step = clone(spot.step);
     field.put(step, value);
     return says(id, step, field.at).length === 0;
   });
+}
+
+// The steps a value may be named of in the fields of a step: those before it.
+export function stepsBefore(d: Definition, id: string): Set<string> {
+  const g = new Graph(d);
+  if (!g.at.has(id)) return new Set();
+  const here = g.places(id);
+  return new Set(g.ids.filter((y) => y !== id && g.unread(y, here) === ''));
 }
 
 // What a value alone in braces names among those listed.

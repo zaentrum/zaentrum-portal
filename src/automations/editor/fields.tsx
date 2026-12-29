@@ -89,6 +89,10 @@ function Row({ control, button, under, ...field }: { control: ReactElement; butt
   );
 }
 
+// The form asks for the last run: at the opening of a list of values, whose
+// paths it adds to, and for the counts of a command's pages.
+export const WantsRun = createContext<() => void>(() => {});
+
 // The forms of a flow that is read alone (R.C46): every value stands as text,
 // and nothing can be changed. A field with nothing in it is left out.
 export const ReadAlone = createContext(false);
@@ -131,6 +135,7 @@ function Framed({ label, value, error, required, values, onSet, under, asRead, c
   const [open, setOpen] = useState(false);
   const { key, land } = useLines();
   const alone = useAlone();
+  const wantsRun = useContext(WantsRun);
   if (alone) {
     return value === undefined ? null : (
       <Said label={label} error={error}>
@@ -161,7 +166,15 @@ function Framed({ label, value, error, required, values, onSet, under, asRead, c
           control={children(id, () => write(undefined)) as ReactElement}
           button={
             values && (
-              <IconButton label={`${label}: ${words.edit.value}`} size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <IconButton
+                label={`${label}: ${words.edit.value}`}
+                size="sm"
+                aria-expanded={open}
+                onClick={() => {
+                  setOpen(!open);
+                  wantsRun();
+                }}
+              >
                 <Braces aria-hidden size={16} />
               </IconButton>
             )

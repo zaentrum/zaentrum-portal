@@ -191,6 +191,7 @@ export const words = {
     flow: 'automation',
     point: 'decision point',
     takes: 'takes',
+    page: 'page',
     campaign: 'campaign',
     fills: 'fills the library',
     runs: 'runs at once',
@@ -344,6 +345,8 @@ export const words = {
     run: 'run',
     began: 'began',
     left: 'left',
+    // A page of a command beside its inputs: the entries of it, of all there are.
+    paged: (entries: string, total: string) => `${entries} of ${total}`,
     case: { is: 'is', not: 'is not', least: 'at least', most: 'at most', set: 'is there', unset: 'is missing' },
     type: {
       int: 'number',
