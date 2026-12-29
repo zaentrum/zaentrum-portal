@@ -179,6 +179,26 @@ func plansAndWaitsRead(c Command) bool {
 // whatever its descriptor says.
 var portalOpen = []string{"storage", "automations pause", "automations resume"}
 
+// passLacks is what a command of portal-api's does not give an automation's
+// pass: inputs it takes of a person alone, and members its answer does not have
+// then. ownDescriptor, which zae reads, says the command as a person gets it.
+var passLacks = map[string]struct{ inputs, outputs []string }{
+	// Everything of the library is asked of the catalog with a person's
+	// sign-in, and a pass is none.
+	"storage": {inputs: []string{"limit", "offset"}, outputs: []string{"library", "libraryError", "otherBytes", "largest"}},
+}
+
+// forPass is a command of portal-api's as an automation gets it, and the
+// members its answer does not have then.
+func forPass(c Command) (Command, []string) {
+	lack := passLacks[c.Name]
+	c.Params = slices.DeleteFunc(slices.Clone(c.Params), func(p Param) bool { return slices.Contains(lack.inputs, p.Name) })
+	if len(lack.inputs) > 0 {
+		c.Page = nil // its pages go with the inputs
+	}
+	return c, lack.outputs
+}
+
 // Why a command that says automation is closed to automations all the same, as
 // the palette names it (leftOut).
 const (
@@ -317,6 +337,8 @@ type automationCommand struct {
 	// read.
 	Address string
 	Command Command
+	// Withheld are members of its answer an automation does not get (forPass).
+	Withheld []string
 	// Said says that it says automation; Closed why it is closed all the same,
 	// "" where it is open (closedTo).
 	Said   bool
@@ -354,6 +376,10 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 		}
 		answered[key] = true
 		for _, c := range d.Commands {
+			var withheld []string
+			if d.Service == portalServiceName && !addon {
+				c, withheld = forPass(c)
+			}
 			name := d.Service + " " + c.Name
 			auto := c.Auto
 			if auto == nil {
@@ -377,7 +403,7 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 				w.order = append(w.order, name)
 			}
 			w.commands[name] = automationCommand{Name: name, Service: key, Addon: addon,
-				Address: found.addons[key].address, Command: c, Said: said, Closed: closed}
+				Address: found.addons[key].address, Command: c, Withheld: withheld, Said: said, Closed: closed}
 			kept := keptCommand{Service: key, Changes: held.Changes, Data: held.Data, LetsGo: held.LetsGo}
 			if addon {
 				kept.Method, kept.Path = strings.ToUpper(c.Method), c.Path

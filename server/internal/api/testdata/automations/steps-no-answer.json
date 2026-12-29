@@ -282,21 +282,7 @@
             ],
             "plan": false,
             "wait": false,
-            "inputs": [
-              {
-                "name": "limit",
-                "type": "int",
-                "required": false,
-                "default": 10,
-                "summary": "how many titles"
-              },
-              {
-                "name": "offset",
-                "type": "int",
-                "required": false,
-                "summary": "how many titles to pass over"
-              }
-            ],
+            "inputs": [],
             "outputs": [
               {
                 "path": "measuringError"
@@ -323,21 +309,6 @@
                 ]
               },
               {
-                "path": "library.packagesBytes"
-              },
-              {
-                "path": "library.originalsBytes"
-              },
-              {
-                "path": "library.extrasBytes"
-              },
-              {
-                "path": "otherBytes"
-              },
-              {
-                "path": "library.unsized"
-              },
-              {
                 "path": "databases",
                 "columns": [
                   {
@@ -347,23 +318,6 @@
                   {
                     "path": "bytes",
                     "label": "size"
-                  }
-                ]
-              },
-              {
-                "path": "largest",
-                "columns": [
-                  {
-                    "path": "title",
-                    "label": "title"
-                  },
-                  {
-                    "path": "type",
-                    "label": "kind"
-                  },
-                  {
-                    "path": "totalBytes",
-                    "label": "total"
                   }
                 ]
               }

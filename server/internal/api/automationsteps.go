@@ -134,7 +134,8 @@ func paletteOf(c automationCommand) paletteCommand {
 	out := paletteCommand{
 		Name: c.Name, Summary: c.Command.Summary,
 		Changes: !reads(c.Command.Method, c.Command.Body), Key: auto.Key, LetsGo: auto.LetsGo, Data: auto.Data,
-		Wait: given(c.Command.Wait), Inputs: []paletteInput{}, Outputs: outputPaths(c.Command.Output, auto.Secrets),
+		Wait: given(c.Command.Wait), Inputs: []paletteInput{},
+		Outputs: outputPaths(c.Command.Output, slices.Concat(auto.Secrets, c.Withheld)),
 	}
 	var confirm struct {
 		Plan *declaredCall `json:"plan"`
@@ -202,8 +203,9 @@ type answerShape struct {
 // written ("{size|bytes}").
 var linePlaceholder = regexp.MustCompile(`\{([^{}|]+)(?:\|[^{}]*)?\}`)
 
-// outputPaths are the paths a command's output names, each with its label,
-// once each, but its secrets.
+// outputPaths are the paths of the answer a command's output names, each with
+// its label, once each, but those left out and what lies under them: its
+// secrets, and what the answer to an automation does not have.
 func outputPaths(declared json.RawMessage, secrets []string) []paletteOutput {
 	out := []paletteOutput{}
 	var o answerShape
@@ -224,8 +226,11 @@ func outputPaths(declared json.RawMessage, secrets []string) []paletteOutput {
 			if out[i].Label == "" {
 				out[i].Label = entry.Label
 			}
-			if out[i].Columns == nil {
-				out[i].Columns = entry.Columns
+			// Two parts over one list have the columns of both.
+			for _, c := range entry.Columns {
+				if !slices.ContainsFunc(out[i].Columns, func(x paletteOutput) bool { return x.Path == c.Path }) {
+					out[i].Columns = append(out[i].Columns, c)
+				}
 			}
 			return
 		}
@@ -251,7 +256,10 @@ func outputPaths(declared json.RawMessage, secrets []string) []paletteOutput {
 		}
 		for _, l := range o.Lines {
 			for _, m := range linePlaceholder.FindAllStringSubmatch(l.Text, -1) {
-				add(paletteOutput{Path: m[1]})
+				// {input.<name>} stands for what the command was given.
+				if !inputInSentence.MatchString(m[0]) {
+					add(paletteOutput{Path: m[1]})
+				}
 			}
 		}
 		for _, s := range o.Sections {
