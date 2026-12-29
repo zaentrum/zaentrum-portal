@@ -19,11 +19,11 @@ import (
 )
 
 // passRequest is a request a pass may be for: the command it is, whether it
-// changes something, and what answers it for the automation of the name by.
+// changes something, and what answers it for the pass's claims.
 type passRequest struct {
 	command string
 	changes bool
-	answer  func(w http.ResponseWriter, r *http.Request, by string)
+	answer  func(w http.ResponseWriter, r *http.Request, claims pass.AutomationClaims)
 }
 
 // pausingPath is the route of a pause and of a resume.
@@ -45,7 +45,9 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 	}
 	name, verb := m[1], m[2]
 	return passRequest{command: "portal automations " + verb, changes: true,
-		answer: func(w http.ResponseWriter, r *http.Request, by string) { a.pausingByAutomation(w, r, name, verb, by) }}, true
+		answer: func(w http.ResponseWriter, r *http.Request, claims pass.AutomationClaims) {
+			a.pausingByAutomation(w, r, name, verb, claims)
+		}}, true
 }
 
 // automationGate takes every request that carries an automation's pass, before
@@ -122,15 +124,15 @@ func (a *API) takePass(w http.ResponseWriter, r *http.Request, token string, hea
 		no(http.StatusForbidden, "the key is not the call's")
 	case asked.changes:
 		a.once(w, r, "automation:"+claims.Sub, key, asked.command,
-			func(w http.ResponseWriter, r *http.Request) { asked.answer(w, r, claims.Sub) })
+			func(w http.ResponseWriter, r *http.Request) { asked.answer(w, r, claims) })
 	default:
-		asked.answer(w, r, claims.Sub)
+		asked.answer(w, r, claims)
 	}
 }
 
 // storageForAutomation is the storage without what the catalog says, which is
 // asked with an admin's own sign-in: an automation has none.
-func (a *API) storageForAutomation(w http.ResponseWriter, r *http.Request, _ string) {
+func (a *API) storageForAutomation(w http.ResponseWriter, r *http.Request, _ pass.AutomationClaims) {
 	q := r.URL.Query()
 	q.Set("library", "no")
 	without := r.Clone(r.Context())
@@ -146,18 +148,21 @@ type pausedAs struct {
 	State string `json:"state"`
 }
 
-// pausingByAutomation pauses the automation of name for the automation by, or
-// lifts the pause by set. Its own pause stands beside the others, and it lifts
-// no other. Neither itself nor the free-space floor is its to change. Where
-// there is nothing to do, it answers and changes nothing: one that is a draft,
-// waits for its first approval or an admin paused is not paused.
-func (a *API) pausingByAutomation(w http.ResponseWriter, r *http.Request, name, verb, by string) {
+// pausingByAutomation pauses the automation of name for the automation of the
+// claims, or lifts the pause that one set. Its own pause stands beside the
+// others, and it lifts no other. Neither itself nor the free-space floor is its
+// to change. Where there is nothing to do, it answers and changes nothing: one
+// that is a draft, waits for its first approval or an admin paused is not
+// paused. What it changed is written to the log with its run.
+func (a *API) pausingByAutomation(w http.ResponseWriter, r *http.Request, name, verb string, claims pass.AutomationClaims) {
+	by := claims.Sub
 	if name == by || name == store.FreeSpaceFloor {
 		writeJSON(w, http.StatusForbidden, refusing(http.StatusForbidden, codeRefused))
 		return
 	}
 	world := a.automationInstallation(r.Context())
 	out := pausedAs{Name: name}
+	changed := false
 	err := a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := tx.Get(name)
 		switch {
@@ -167,9 +172,9 @@ func (a *API) pausingByAutomation(w http.ResponseWriter, r *http.Request, name, 
 			return refusing(http.StatusConflict, "removed")
 		}
 		if verb == "resume" {
-			err = tx.ResumeOwn(name, by)
+			changed, err = tx.ResumeOwn(name, by)
 		} else {
-			err = a.pauseFor(tx, row, by)
+			changed, err = a.pauseFor(tx, row, by, claims.Run)
 		}
 		if err != nil {
 			return err
@@ -186,26 +191,37 @@ func (a *API) pausingByAutomation(w http.ResponseWriter, r *http.Request, name, 
 		automationFailed(w, err)
 		return
 	}
+	if changed {
+		did, again := "paused", ""
+		if verb == "resume" {
+			did = "resumed"
+		}
+		if claims.Again != "" {
+			again = ", again in " + strconv.Quote(claims.Again)
+		}
+		log.Printf("automations: %s %s %s in its run %q%s", by, did, name, claims.Run, again)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// pauseFor sets the pause of the automation by, where there is one to set.
-func (a *API) pauseFor(tx *store.AutomationTx, row store.Automation, by string) error {
+// pauseFor sets the pause of the automation by, where there is one to set, and
+// says whether it set one. The pause keeps the run that set it.
+func (a *API) pauseFor(tx *store.AutomationTx, row store.Automation, by, run string) (bool, error) {
 	if row.LastNumber == 0 {
-		return nil
+		return false, nil
 	}
 	approved, err := tx.ApprovedTo(row.Name)
 	if err != nil || approved == 0 {
-		return err
+		return false, err
 	}
 	pauses, err := tx.Pauses(row.Name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, p := range pauses {
-		if p.Kind == "admin" {
-			return nil
+		if p.Kind == "admin" || p.Kind == "automation" && p.ByName == by {
+			return false, nil
 		}
 	}
-	return tx.Pause(store.AutomationPause{Name: row.Name, Kind: "automation", ByName: by, At: a.clock()})
+	return true, tx.Pause(store.AutomationPause{Name: row.Name, Kind: "automation", ByName: by, Who: run, At: a.clock()})
 }

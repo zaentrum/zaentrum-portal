@@ -385,11 +385,11 @@ func (t *AutomationTx) Resume(name string) error {
 }
 
 // ResumeOwn lifts the pause the automation by set on the automation name, and
-// no other.
-func (t *AutomationTx) ResumeOwn(name, by string) error {
-	_, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1 AND by_kind = 'automation' AND by_name = $2`,
+// no other, and says whether there was one.
+func (t *AutomationTx) ResumeOwn(name, by string) (bool, error) {
+	tag, err := t.tx.Exec(t.ctx, `DELETE FROM automation_pauses WHERE name = $1 AND by_kind = 'automation' AND by_name = $2`,
 		name, by)
-	return err
+	return tag.RowsAffected() > 0, err
 }
 
 // HandPauses gives the pauses the automation from set to the automation to,

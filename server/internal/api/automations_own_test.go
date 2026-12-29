@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -140,6 +142,54 @@ func TestAnAutomationPausesAndResumesByItsOwnCommand(t *testing.T) {
 	if after := e.pausedBy("own.other"); !slices.Equal(after, got) {
 		t.Errorf("paused by %v", after)
 	}
+}
+
+// Each change by an automation is written down: a line of the log with the
+// automation and its run, and the run beside the name in the pause. Where
+// there was nothing to do, no line.
+func TestWhatAnAutomationChangedIsWrittenDown(t *testing.T) {
+	e := newCallEnv(t)
+	e.published("other", "catalog hold")
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	call := 0
+	does := func(verb, again string, want ...string) {
+		t.Helper()
+		call++
+		logged.Reset()
+		if rec := e.passed(e.h, verb, func(c *pass.AutomationClaims) { c.Call, c.Again = call, again }); rec.Code != 200 {
+			t.Fatalf("%s: %d %s", verb, rec.Code, rec.Body)
+		}
+		var lines []string
+		for _, line := range strings.Split(logged.String(), "\n") {
+			if strings.Contains(line, "own.other") {
+				lines = append(lines, line[strings.Index(line, "automations: "):])
+			}
+		}
+		if !slices.Equal(lines, want) {
+			t.Errorf("call %d, %s: written %q, want %q", call, verb, lines, want)
+		}
+	}
+	who := func() (run string) {
+		t.Helper()
+		err := e.st.Pool().QueryRow(context.Background(),
+			`SELECT who FROM automation_pauses WHERE name = 'own.other' AND by_kind = 'automation'`).Scan(&run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+
+	does("pause", "", `automations: own.mine paused own.other in its run "6f0c2a"`)
+	if run := who(); run != "6f0c2a" {
+		t.Errorf("the pause names the run %q", run)
+	}
+	does("pause", "")
+	does("resume", "7b1d", `automations: own.mine resumed own.other in its run "6f0c2a", again in "7b1d"`)
+	does("resume", "")
+	e.must(200, "POST", "/automations/own.other/pause", nil)
+	does("pause", "")
 }
 
 // Where there is nothing to pause, the command answers and changes nothing.
