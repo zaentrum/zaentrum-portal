@@ -237,10 +237,31 @@ type runPage struct {
 	Steps []stepRow `json:"steps"`
 	Total int       `json:"total"`
 	Next  int       `json:"next,omitempty"`
+	// Definition and Marks are there where the drawing is asked for: the flow
+	// this run runs, nil in it where its code can't be read any more, and a
+	// mark for each step of it the run came to.
+	Definition *flow.Definition `json:"definition,omitempty"`
+	Marks      *[]markView      `json:"marks,omitempty"`
 }
 
+// getRun answers a run's page, and with drawing what its drawing is made from.
+// An automation's pass is not taken with it.
 func (a *API) getRun(w http.ResponseWriter, r *http.Request) {
-	a.answerRun(w, r, chi.URLParam(r, "id"), http.StatusOK, true)
+	q, drawing := r.URL.Query(), ""
+	if q.Has("drawing") {
+		drawing = q.Get("drawing")
+		// One step alone has no drawing beside it.
+		if (drawing != drawingWhole && drawing != drawingMarks) || q.Get("step") != "" {
+			automationFailed(w, refusing(http.StatusBadRequest, "body"))
+			return
+		}
+	}
+	out, err := a.runOf(r, chi.URLParam(r, "id"), drawing, true)
+	if err != nil {
+		automationFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // cutText is a text as it is answered: no more than mostShown bytes, and whole
@@ -309,8 +330,9 @@ func oneLineOf(s string) string {
 // runOf reads the page of a run: its row, and the part of its log the rows of
 // the page are in. With step, a row's path, the rows are those of that one time
 // the step began, with their texts as far as one is shown; without it, a page of
-// them, with the beginnings of their texts.
-func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
+// them, with the beginnings of their texts. drawing is "" for the page alone,
+// else one of its values, and the marks are of the same moment as the rows.
+func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, error) {
 	q := r.URL.Query()
 	limit := pageNumber(q.Get("limit"), 1, mostStepsShown, stepsShown)
 	offset := pageNumber(q.Get("offset"), 0, math.MaxInt32, 0)
@@ -324,6 +346,8 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 	var entries []store.RunEntry
 	var total int
 	var texts []store.ShownText
+	var marks []store.RunMark
+	var lasts []store.RunEntry
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
 		if run, err = tx.ShownRun(id); err != nil {
 			return noRun(err)
@@ -343,7 +367,10 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 		for _, e := range entries {
 			numbers = append(numbers, e.Number)
 		}
-		texts, err = tx.RunTexts(id, numbers, most, mostShown)
+		if texts, err = tx.RunTexts(id, numbers, most, mostShown); err != nil || drawing == "" {
+			return err
+		}
+		marks, lasts, err = tx.RunMarks(id)
 		return err
 	})
 	if err != nil {
@@ -395,12 +422,22 @@ func (a *API) runOf(r *http.Request, id string, person bool) (runPage, error) {
 		}
 		out.Steps = append(out.Steps, row)
 	}
+	if drawing != "" {
+		of, err := marksOf(marks, lasts, run.RunRow)
+		if err != nil {
+			return runPage{}, fmt.Errorf("run %s: %w", id, err)
+		}
+		out.Marks = &of
+	}
+	if drawing == drawingWhole {
+		out.Definition = &d
+	}
 	return out, nil
 }
 
 // answerRun answers the page of a run.
 func (a *API) answerRun(w http.ResponseWriter, r *http.Request, id string, status int, person bool) {
-	out, err := a.runOf(r, id, person)
+	out, err := a.runOf(r, id, "", person)
 	if err != nil {
 		automationFailed(w, err)
 		return

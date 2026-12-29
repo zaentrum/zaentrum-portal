@@ -151,10 +151,13 @@ func (t *AutomationTx) runPart(id string, from, until int) ([]RunEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (e RunEntry, err error) {
-		err = row.Scan(&e.Number, &e.At, &e.Kind, &e.Entry)
-		return e, err
-	})
+	return pgx.CollectRows(rows, scanEntry)
+}
+
+// scanEntry reads an entry of a log as it is shown: without its texts.
+func scanEntry(row pgx.CollectableRow) (e RunEntry, err error) {
+	err = row.Scan(&e.Number, &e.At, &e.Kind, &e.Entry)
+	return e, err
 }
 
 // ShownText is one long text of a run's log as far as it is shown: Size is how

@@ -50,9 +50,10 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 			a.answerRuns(w, r, m[1], false)
 		})}, true
 	}
-	if m := runPath.FindStringSubmatch(path); r.Method == http.MethodGet && m != nil {
+	// drawing is the page's: the command a pass names doesn't have it.
+	if m := runPath.FindStringSubmatch(path); r.Method == http.MethodGet && m != nil && !r.URL.Query().Has("drawing") {
 		return passRequest{command: "portal automations run", answer: a.whileItRuns(func(w http.ResponseWriter, r *http.Request) {
-			out, err := a.runOf(r, m[1], false)
+			out, err := a.runOf(r, m[1], "", false)
 			if err != nil {
 				automationFailed(w, err)
 				return
