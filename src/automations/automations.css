@@ -594,3 +594,26 @@ button.flow-list__row {
     min-inline-size: 0;
   }
 }
+
+/* what a restore paused, on the backups page and in its question */
+.automations__after,
+.automations__restoredlist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+}
+/* a long label stands on two lines where the text is large */
+.automations__after .nc-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-h, 2.25rem);
+  white-space: normal;
+}
+.automations__restored {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2, 8px);
+  padding-block-end: var(--s-3, 12px);
+  border-block-end: 1px solid var(--border);
+}

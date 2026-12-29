@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
+import { automationsCode } from '../lib/automationsLoad';
 import { useAuth } from 'react-oidc-context';
 import { Banner, Button, Checkbox, EmptyState, Field, Heading, Input, Modal, Select, Spinner, Switch, Table, Text, Toaster, Worklist, toast } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
@@ -41,6 +42,9 @@ import {
 } from '../lib/backups';
 import { follow, following, noteFollowed, onFollowing, restoreEnded, stopFollowing, type Following } from '../lib/restoring';
 import './backups.css';
+
+// What a restore paused (R.C38), loaded with what it shows.
+const AutomationsPaused = lazy(() => automationsCode().then((m) => ({ default: m.AutomationsPaused })));
 
 // How often the page asks while a restore is followed, while a backup runs or
 // is asked for, and while the claim is read, which it waits 2 minutes for.
@@ -414,6 +418,9 @@ function Backups() {
           <Sets sets={sets} onRestore={setRestore} />
         )}
         <LastRestoreSection doc={d} />
+        <Suspense fallback={null}>
+          <AutomationsPaused />
+        </Suspense>
       </Worklist>
 
       {restore && (

@@ -21,7 +21,7 @@ import { AlertsPage } from './alerts/AlertsPage';
 import { forgetOthersThresholds } from './alerts/kept';
 import { InvitePage } from './invite/InvitePage';
 import { useMe } from './lib/api';
-import { loadedAnew } from './lib/loadedAnew';
+import { automationsCode } from './lib/automationsLoad';
 import { isInvitePath } from './lib/people';
 import { following, keptWhileRestoring, onFollowing, stopFollowing } from './lib/restoring';
 import { backupsWords } from './lib/backups';
@@ -29,7 +29,7 @@ import { FROM_APP, saidByThePage } from './lib/signIn';
 import { Splash } from './Splash';
 
 // The automations' pages (R.C38), loaded when one is opened.
-const AutomationsPages = lazy(() => loadedAnew(import('./automations/AutomationsPages')));
+const AutomationsPages = lazy(automationsCode);
 // You sign into zaentrum (the portal) once; products + apps ride the same SSO
 // session. Unauthenticated hits bounce to Keycloak — all but an invite link,
 // whose person has no password to sign in with yet.

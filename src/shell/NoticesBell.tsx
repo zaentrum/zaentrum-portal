@@ -1,9 +1,11 @@
 import { Button, IconButton, Spinner } from '@nalet/design-system';
 import { CheckCheck, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { alertsWords, bellTitle, changedAt, type Alert } from '../lib/alerts';
 import { ApiError, usePortalApi } from '../lib/api';
+import { byTime, type Told } from '../lib/automationNotices';
+import { automationsCode } from '../lib/automationsLoad';
 import {
   READ_LIMIT_MS,
   ageText,
@@ -18,7 +20,11 @@ import {
   type NoticeList,
 } from '../lib/notices';
 import { useBellAlerts, usePolled } from './useBellAlerts';
+import { useBellTold } from './useBellTold';
 import './notices.css';
+
+// What an automation told, loaded when there is one.
+const ToldEntry = lazy(() => automationsCode().then((m) => ({ default: m.ToldEntry })));
 
 // What the shell needs for the bell: the top bar draws the bell and its count
 // and reports a press, and the shell draws the panel under the bar.
@@ -42,7 +48,8 @@ export interface NoticesBell {
 // addon's plain text and is shown as text; its link is followed only while
 // it stays on this instance. An admin's bell shows the platform's alerts above
 // the notices (R.C9), and counts those they have not seen since they last
-// changed.
+// changed. What automations told stands among an admin's own notices by its
+// time (R.C38).
 //
 // Best effort: a portal-api without notices (404) shows no bell at all, one
 // that does not answer keeps the last list and says so in the panel.
@@ -72,6 +79,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
 
   usePolled(load);
   const alerts = useBellAlerts(isAdmin);
+  const told = useBellTold(isAdmin);
 
   // The panel closes on a click outside it and on Escape. The avatar stands
   // between the bell and the panel, so the focus goes into the panel as it
@@ -101,7 +109,8 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
     };
   }, [open]);
 
-  const unread = (list?.unread ?? 0) + alerts.unseen;
+  const unread = (list?.unread ?? 0) + alerts.unseen + told.unseen;
+  const rows = byTime(list?.notices ?? [], told.list);
   const stamp = () => new Date().toISOString();
 
   // Each change shows at once and is sent; one portal-api refuses reloads
@@ -119,6 +128,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
       void send('/me/notices/read-all', { method: 'POST' });
     }
     if (alerts.unseen) alerts.seeAll();
+    if (told.unseen) told.seeAll();
   };
   const remove = (n: Notice) => {
     setList((l) => (l ? removeNotice(l, n.id) : l));
@@ -134,6 +144,11 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
     alerts.see(a);
     go(a.link);
   };
+  const followTold = (n: Told, route: string) => {
+    told.see(n);
+    setOpen(false);
+    navigate(route);
+  };
   const go = (link: string) => {
     const href = noticeHref(link, window.location.href);
     if (!href) return;
@@ -147,6 +162,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
     if (!open) {
       void load();
       void alerts.load();
+      void told.load();
       const at = document.activeElement;
       opener.current = at instanceof HTMLElement && at !== document.body ? at : null;
     }
@@ -189,23 +205,30 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
               ))}
             </ul>
           )}
-          {alerts.list.length > 0 && !!list?.notices.length && (
+          {alerts.list.length > 0 && rows.length > 0 && (
             <div className="nb__head nb__head--second">
               <span className="nb__title">{alertsWords.bell.notices}</span>
             </div>
           )}
           {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
-          {list === null ? (
-            !failed && (
-              <div className="nb__note">
-                <Spinner />
-              </div>
-            )
-          ) : list.notices.length === 0 ? (
-            alerts.list.length === 0 && <p className="nb__note">No notices. An addon you use can tell you something here.</p>
+          {list === null && !failed && (
+            <div className="nb__note">
+              <Spinner />
+            </div>
+          )}
+          {rows.length === 0 ? (
+            list !== null && alerts.list.length === 0 && <p className="nb__note">No notices. An addon you use can tell you something here.</p>
           ) : (
             <ul className="nb__list" aria-label={alertsWords.bell.notices}>
-              {list.notices.map((n) => {
+              {rows.map((row) => {
+                if ('told' in row) {
+                  return (
+                    <Suspense key={`told ${row.told.id}`} fallback={null}>
+                      <ToldEntry told={row.told} age={ageText(row.told.at, now)} onOpen={followTold} />
+                    </Suspense>
+                  );
+                }
+                const n = row.own;
                 const href = noticeHref(n.link, window.location.href);
                 return (
                   <li key={n.id} className={n.readAt === null ? 'nb__row nb__row--unread' : 'nb__row'}>

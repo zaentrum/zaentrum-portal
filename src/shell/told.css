@@ -1,0 +1,31 @@
+/* an entry of the bell for what an automation told: four lines at most,
+   however long its titles and values are. */
+.nb__told {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.nb__told > * {
+  display: block;
+}
+.nb__told .nb__ntitle {
+  overflow-wrap: break-word;
+}
+.nb__tname,
+.nb__value {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--fg-2, #c9d1d9);
+}
+.nb__value bdi {
+  white-space: pre-wrap;
+}
+.nb__full,
+.nb__key {
+  font-family: var(--ff-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--fg-muted, #8b949e);
+}
