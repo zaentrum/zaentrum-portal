@@ -9,21 +9,12 @@ import { Control } from './Parameters';
 import { useSend } from './parts';
 import { wait } from './runParts';
 
-interface Props {
-  doc: Doc;
-  onSaid: (said: Said | null) => void;
-  // A refusal can mean the automation is not as the page shows it.
-  onRefused: () => void;
-}
+type Body = { start?: string; input?: Record<string, unknown> };
 
-// run now (R.C33): asks only where something is to be asked, which start and
-// what it takes, and then opens the run's page.
-export function RunNow({ doc, onSaid, onRefused }: Props) {
+// A start of the automation, which then opens the run's page.
+function useStart(name: string) {
   const send = useSend();
   const navigate = useNavigate();
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const starts = handStarts(doc.definition);
   // An answer that comes after the page was left leads nowhere.
   const here = useRef(true);
   useEffect(() => {
@@ -34,24 +25,42 @@ export function RunNow({ doc, onSaid, onRefused }: Props) {
   }, []);
 
   const start = useCallback(
-    async (body?: { start?: string; input?: Record<string, unknown> }) => {
+    async (body?: Body) => {
       const run = await press(
         (key) =>
-          send<RunPage>(`/automations/${encodeURIComponent(doc.name)}/start`, {
+          send<RunPage>(`/automations/${encodeURIComponent(name)}/start`, {
             method: 'POST',
             headers: { 'Idempotency-Key': key },
             ...(body ? { body: JSON.stringify(body) } : {}),
           }),
         wait,
       );
-      if (here.current) navigate(`/automations/${encodeURIComponent(doc.name)}/runs/${encodeURIComponent(run.id)}`, { state: { heading: true } });
+      if (here.current) navigate(`/automations/${encodeURIComponent(name)}/runs/${encodeURIComponent(run.id)}`, { state: { heading: true } });
     },
-    [send, navigate, doc.name],
+    [send, navigate, name],
   );
+  return { start, here };
+}
+
+interface Props {
+  doc: Doc;
+  onSaid: (said: Said | null) => void;
+  // A refusal can mean the automation is not as the page shows it.
+  onRefused: () => void;
+  // Something is to be asked: the question is the page's.
+  onAsk: (starts: HandStart[]) => void;
+}
+
+// run now (R.C33): asks only where something is to be asked, which start and
+// what it takes.
+export function RunNow({ doc, onSaid, onRefused, onAsk }: Props) {
+  const { start, here } = useStart(doc.name);
+  const [busy, setBusy] = useState(false);
+  const starts = handStarts(doc.definition);
 
   async function pressed() {
     onSaid(null);
-    if (starts.length > 1 || starts[0].takes.length > 0) return setAsking(true);
+    if (starts.length > 1 || starts[0].takes.length > 0) return onAsk(starts);
     if (busy) return;
     setBusy(true);
     try {
@@ -66,12 +75,9 @@ export function RunNow({ doc, onSaid, onRefused }: Props) {
   }
 
   return (
-    <>
-      <Button variant="default" loading={busy} onClick={() => void pressed()}>
-        {words.run.now}
-      </Button>
-      {asking && <Ask doc={doc} starts={starts} onStart={start} onClose={() => setAsking(false)} onRefused={onRefused} />}
-    </>
+    <Button variant="default" loading={busy} onClick={() => void pressed()}>
+      {words.run.now}
+    </Button>
   );
 }
 
@@ -80,19 +86,12 @@ export function RunNow({ doc, onSaid, onRefused }: Props) {
 const first = (t: Take) => (t.default !== undefined ? String(t.default) : t.type === 'bool' ? 'false' : '');
 const read = (t: Take, typed: string): unknown => (t.type === 'bool' ? typed === 'true' : typedValue(t as Parameter, typed));
 
-function Ask({
-  doc,
-  starts,
-  onStart,
-  onClose,
-  onRefused,
-}: {
-  doc: Doc;
-  starts: HandStart[];
-  onStart: (body: { start?: string; input?: Record<string, unknown> }) => Promise<void>;
-  onClose: () => void;
-  onRefused: () => void;
-}) {
+// The question of run now. It stands as long as the page leaves it open, also
+// where what was read anew has no start by hand any more.
+export function RunQuestion({ doc, starts: asked, onClose, onRefused }: { doc: Doc; starts: HandStart[]; onClose: () => void; onRefused: () => void }) {
+  const { start: send } = useStart(doc.name);
+  const now = handStarts(doc.definition);
+  const starts = now.length > 0 ? now : asked;
   const [chosen, setChosen] = useState(starts[0].id);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const start = starts.find((s) => s.id === chosen) ?? starts[0];
@@ -113,7 +112,7 @@ function Ask({
       onDo={async () => {
         // A default that was left alone is the server's to fill in.
         const input = Object.fromEntries(start.takes.filter((t) => t.default === undefined || value(t) !== String(t.default)).map((t) => [t.name, read(t, value(t))]));
-        await onStart({ ...(starts.length > 1 ? { start: start.id } : {}), input });
+        await send({ ...(starts.length > 1 ? { start: start.id } : {}), input });
       }}
     >
       {starts.length > 1 && (

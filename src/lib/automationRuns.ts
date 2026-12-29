@@ -256,6 +256,15 @@ export function labelled(answer: ShownText | undefined, outputs: PaletteOutput[]
   return out;
 }
 
+// A text of a row as far as it is at hand: the list's where that is the whole,
+// else the one read of its step's time, once there is one.
+export const fuller = (listed: ShownText | undefined, read: ShownText | undefined): ShownText | undefined => (listed?.cut ? (read ?? listed) : listed);
+
+// A name or a value on its line: each sign that can't be seen written out, and
+// what would break the line written as JSON, so that it can't pass for the line
+// of another name.
+const onALine = (s: string) => shown(s.includes('\n') ? JSON.stringify(s) : s);
+
 // What a step was given or answered, as text: an object a line for each name,
 // what lies deeper written out. A text that is cut, or holds a number past what
 // is exact, stands as it came.
@@ -264,7 +273,7 @@ export function asText(t: ShownText): string {
   if (!read || typeof read.v !== 'object' || read.v === null) return shown(t.text);
   if (Array.isArray(read.v)) return shown(JSON.stringify(read.v, null, 2));
   return Object.entries(read.v)
-    .map(([name, v]) => `${shown(name)}: ${typeof v === 'string' ? shown(v) : JSON.stringify(v)}`)
+    .map(([name, v]) => `${onALine(name)}: ${typeof v === 'string' ? onALine(v) : shown(JSON.stringify(v))}`)
     .join('\n');
 }
 

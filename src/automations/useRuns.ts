@@ -57,6 +57,36 @@ function useReads(onFailure: (e: unknown) => void, after: () => void) {
   return { get, inTurn, alive };
 }
 
+// useAgain reads by itself while the page is seen and there is something that
+// goes on: five seconds after each read, and at once when the page is seen
+// again. schedule is called when a read has ended.
+function useAgain(goesOn: () => boolean) {
+  const timer = useRef<number | undefined>(undefined);
+  const again = useRef<() => unknown>(() => {});
+  const asks = useRef(goesOn);
+  useEffect(() => {
+    asks.current = goesOn;
+  });
+  const schedule = useCallback(() => {
+    window.clearTimeout(timer.current);
+    if (!asks.current() || document.visibilityState !== 'visible') return;
+    timer.current = window.setTimeout(() => void again.current(), AGAIN_MS);
+  }, []);
+  const watch = useCallback((read: () => unknown) => {
+    again.current = read;
+    const seen = () => {
+      if (document.visibilityState !== 'visible') window.clearTimeout(timer.current);
+      else if (asks.current()) void read();
+    };
+    document.addEventListener('visibilitychange', seen);
+    return () => {
+      document.removeEventListener('visibilitychange', seen);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+  return { schedule, watch };
+}
+
 export interface Run {
   facts: RunPage;
   visits: Visit[];
@@ -68,8 +98,7 @@ export interface Run {
 
 // useRun is one run with its steps. While the page is seen and the run goes on
 // it is read again five seconds after each answer, and at its end once more.
-// remember is asked before what was read is set.
-export function useRun(id: string, remember: () => void) {
+export function useRun(id: string) {
   const [data, setData] = useState<Run | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [gone, setGone] = useState(false);
@@ -77,36 +106,30 @@ export function useRun(id: string, remember: () => void) {
   const held = useRef<Run | null>(null);
   // over: nothing is read by itself; last: one read more.
   const phase = useRef<'going' | 'last' | 'over'>('going');
-  const timer = useRef<number | undefined>(undefined);
-  const again = useRef(() => {});
+  const { schedule, watch } = useAgain(() => !!held.current && phase.current !== 'over');
 
-  const schedule = useCallback(() => {
-    window.clearTimeout(timer.current);
-    setReading(false);
-    if (!held.current || phase.current === 'over' || document.visibilityState !== 'visible') return;
-    timer.current = window.setTimeout(() => again.current(), AGAIN_MS);
-  }, []);
-
-  const { get, inTurn, alive } = useReads((e) => {
-    if (refusalOf(e)?.code === 'no-run') {
-      phase.current = 'over';
-      held.current = null;
-      setData(null);
-      setGone(true);
-    } else setProblem(problemOf(e));
-  }, schedule);
+  const { get, inTurn, alive } = useReads(
+    (e) => {
+      if (refusalOf(e)?.code === 'no-run') {
+        phase.current = 'over';
+        held.current = null;
+        setData(null);
+        setGone(true);
+      } else setProblem(problemOf(e));
+    },
+    () => {
+      setReading(false);
+      schedule();
+    },
+  );
 
   const page = useCallback((limit: number, offset: number) => get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}`), [get, id]);
 
-  const commit = useCallback(
-    (run: Run) => {
-      held.current = run;
-      remember();
-      setData(run);
-      setProblem(null);
-    },
-    [remember],
-  );
+  const commit = useCallback((run: Run) => {
+    held.current = run;
+    setData(run);
+    setProblem(null);
+  }, []);
 
   const newest = useCallback(async () => {
     const before = held.current;
@@ -150,67 +173,55 @@ export function useRun(id: string, remember: () => void) {
   );
 
   useEffect(() => {
-    again.current = () => void read();
-  }, [read]);
-
-  useEffect(() => {
     void read();
-    const seen = () => {
-      if (document.visibilityState !== 'visible') window.clearTimeout(timer.current);
-      else if (held.current && phase.current !== 'over') void read();
-    };
-    document.addEventListener('visibilitychange', seen);
-    return () => {
-      document.removeEventListener('visibilitychange', seen);
-      window.clearTimeout(timer.current);
-    };
-  }, [read]);
+    return watch(read);
+  }, [read, watch]);
 
   return { data, problem, gone, reading, read, more };
 }
 
 interface Asked {
-  // The rows as they stood when more of their texts was asked for.
-  of: string;
+  // The rows as they were last read with more of their texts.
   rows?: Map<string, StepRow>;
+  // Why they couldn't be read anew.
   problem?: Problem;
 }
 
 // useWhole asks, once for each opened row that has a text only begun, for the
 // rows of that time with more of their texts, and keeps them while the page is
-// open and the rows don't change.
+// open. Where the rows change it asks again, and what was read stays until the
+// new is there.
 export function useWhole(id: string, rows: Keyed[], open: Set<string>) {
   const send = useSend();
   const [held, setHeld] = useState<Record<string, Asked>>({});
+  // For each time asked for, the rows as they stood.
   const asked = useRef(new Map<string, string>());
   const [again, setAgain] = useState(0);
-  const of = useCallback((path: string) => JSON.stringify(rows.filter((r) => r.row.path === path).map((r) => r.row)), [rows]);
 
   useEffect(() => {
     for (const r of rows) {
       const { path } = r.row;
       if (!open.has(r.key) || !hasCut(r.row)) continue;
-      const as = of(path);
+      const as = JSON.stringify(rows.filter((o) => o.row.path === path).map((o) => o.row));
       if (asked.current.get(path) === as) continue;
       asked.current.set(path, as);
-      const put = (answer: Omit<Asked, 'of'>) => {
-        if (asked.current.get(path) === as) setHeld((now) => ({ ...now, [path]: { of: as, ...answer } }));
+      const put = (answer: Asked) => {
+        if (asked.current.get(path) === as) setHeld((now) => ({ ...now, [path]: { rows: now[path]?.rows, ...answer } }));
       };
-      setHeld((now) => ({ ...now, [path]: { of: as } }));
+      setHeld((now) => ({ ...now, [path]: { rows: now[path]?.rows } }));
       send<RunPage>(`/automation-runs/${encodeURIComponent(id)}?step=${encodeURIComponent(path)}`).then(
         (page) => put({ rows: new Map(keyed(visitsOf(page.steps)).map((k) => [k.key, k.row])) }),
         (e) => put({ problem: problemOf(e) }),
       );
     }
-  }, [id, rows, open, of, send, again]);
+  }, [id, rows, open, send, again]);
 
   return {
-    // The row with more of its texts, or that it couldn't be read; neither while
-    // it is on its way.
+    // The row with more of its texts, as far as it was read, and why it couldn't
+    // be read where a text of it is still only begun.
     wholeOf: (r: Keyed): { row?: StepRow; problem?: Problem } => {
       const at = held[r.row.path];
-      if (!at || at.of !== of(r.row.path)) return {};
-      return { row: at.rows?.get(r.key), problem: at.problem };
+      return { row: at?.rows?.get(r.key), problem: hasCut(r.row) ? at?.problem : undefined };
     },
     retry: (path: string) => {
       asked.current.delete(path);
@@ -224,44 +235,56 @@ export interface Runs {
   total: number;
 }
 
+const goingOf = (runs: Runs | null) => (runs?.runs ?? []).filter((r) => !isOver(r.state));
+
 // useRuns are the runs of an automation, the newest first: 50, and "show more"
-// 50 more, with those that came meanwhile above.
-export function useRuns(name: string, remember: () => void) {
+// 50 more, with those that came meanwhile above. While one of them goes on they
+// are read again like a run's page, and ended is called where one ended since.
+export function useRuns(name: string, ended: () => void) {
   const [data, setData] = useState<Runs | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
   const held = useRef<Runs | null>(null);
-  const { get, inTurn, alive } = useReads(
-    (e) => setProblem(problemOf(e)),
-    () => setBusy(false),
-  );
+  const tell = useRef(ended);
+  useEffect(() => {
+    tell.current = ended;
+  });
+  const { schedule, watch } = useAgain(() => goingOf(held.current).length > 0);
+  const { get, inTurn, alive } = useReads((e) => setProblem(problemOf(e)), schedule);
   const page = useCallback((offset: number) => get<RunList>(`/automations/${encodeURIComponent(name)}/runs?limit=${PAGE}&offset=${offset}`), [get, name]);
 
-  const commit = useCallback(
-    (runs: RunFacts[], total: number) => {
-      held.current = { runs, total };
-      remember();
-      setData(held.current);
-      setProblem(null);
-    },
-    [remember],
-  );
+  const commit = useCallback((runs: RunFacts[], total: number) => {
+    held.current = { runs, total };
+    setData(held.current);
+    setProblem(null);
+  }, []);
 
   const newest = useCallback(async () => {
     const before = held.current;
     const first = await page(0);
     let read = first.runs;
+    // Read on until the newest held is met, and each held one that goes on.
     const top = before?.runs[0]?.id;
-    for (let offset = PAGE; top && offset < first.total && !read.some((r) => r.id === top); offset += PAGE) {
+    const sought = [...(top ? [top] : []), ...goingOf(before).map((r) => r.id)];
+    const has = (id: string) => read.some((r) => r.id === id);
+    for (let offset = PAGE; offset < first.total && !sought.every(has); offset += PAGE) {
       read = appendOlder(read, (await page(offset)).runs, runKey);
     }
-    if (alive.current) commit(mergeNewest(read, before?.runs ?? [], runKey), first.total);
+    if (!alive.current) return;
+    commit(mergeNewest(read, before?.runs ?? [], runKey), first.total);
+    if (!before) return;
+    // Ended since: one that went on, or a new one that is over already.
+    const over = new Map(before.runs.map((r) => [r.id, isOver(r.state)]));
+    const fresh = top ? read.findIndex((r) => r.id === top) : read.length;
+    if (read.some((r, i) => isOver(r.state) && (over.has(r.id) ? !over.get(r.id) : i < fresh))) tell.current();
   }, [page, commit, alive]);
+
+  const read = useCallback(() => inTurn(newest), [inTurn, newest]);
 
   const load = useCallback(() => {
     setBusy(true);
-    return inTurn(newest);
-  }, [inTurn, newest]);
+    return read().then(() => setBusy(false));
+  }, [read]);
 
   const more = useCallback(() => {
     setBusy(true);
@@ -271,12 +294,13 @@ export function useRuns(name: string, remember: () => void) {
       if (!now) return;
       const older = await page(now.runs.length);
       if (alive.current) commit(appendOlder(now.runs, older.runs, runKey), older.total);
-    });
+    }).then(() => setBusy(false));
   }, [inTurn, newest, page, commit, alive]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return watch(read);
+  }, [load, read, watch]);
 
-  return { data, problem, busy, load, more };
+  return { data, problem, busy, read, load, more };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Facts, Heading, Status, Toaster, toast } from '@nalet/design-system';
-import { handStarts, relativeText } from '../lib/automationRuns';
+import { handStarts, relativeText, type HandStart } from '../lib/automationRuns';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   actionName,
@@ -27,7 +27,7 @@ import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
 import { Question } from './Question';
 import { Card, FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
-import { RunNow } from './RunNow';
+import { RunNow, RunQuestion } from './RunNow';
 import { RunsCard } from './RunsCard';
 
 export function AutomationPage() {
@@ -36,7 +36,7 @@ export function AutomationPage() {
   return <Automation key={name} name={name} />;
 }
 
-type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' } | { of: 'resume'; asks: CopyAsks } | null;
+type Open = { of: 'approve' | 'withdraw' | 'copy' | 'remove' | 'parameters' } | { of: 'resume'; asks: CopyAsks } | { of: 'run'; starts: HandStart[] } | null;
 
 function Automation({ name }: { name: string }) {
   const send = useSend();
@@ -52,6 +52,8 @@ function Automation({ name }: { name: string }) {
   const [outdated, setOutdated] = useState(false);
   // What stays paused by the original after a copy's first resume.
   const [kept, setKept] = useState<Named[]>([]);
+  // How often something was done here: the runs are read again after each.
+  const [acted, setActed] = useState(0);
   const pageRef = useHeadingFocus(!!doc && !open);
   const landing = useRef(false);
   // An answer that comes after the page was left leads nowhere.
@@ -75,8 +77,15 @@ function Automation({ name }: { name: string }) {
     setOutdated(false);
     setSaid(null);
     set(next);
+    setActed((n) => n + 1);
     void list.load();
     if (next.pausedByOriginal) setKept(next.pausedByOriginal);
+  }
+
+  // Refused: the automation may not be as the page shows it, nor its runs.
+  function refusedHere() {
+    void load();
+    setActed((n) => n + 1);
   }
 
   function ask(next: Open) {
@@ -97,7 +106,7 @@ function Automation({ name }: { name: string }) {
       if (refusal?.code === 'copy-asks') ask({ of: 'resume', asks: refusal.values as unknown as CopyAsks });
       else {
         setSaid(refused(words.action[action], e));
-        void load();
+        refusedHere();
       }
     } finally {
       setBusy(null);
@@ -152,7 +161,7 @@ function Automation({ name }: { name: string }) {
               {words.action.edit}
             </Button>
           )}
-          {runs && <RunNow doc={doc} onSaid={setSaid} onRefused={() => void load()} />}
+          {runs && <RunNow doc={doc} onSaid={setSaid} onRefused={refusedHere} onAsk={(starts) => ask({ of: 'run', starts })} />}
           {can.pause && (
             <Button variant="default" loading={busy === 'pause'} onClick={() => void act('pause')}>
               {words.action.pause}
@@ -248,7 +257,7 @@ function Automation({ name }: { name: string }) {
       )}
       </div>
       </div>
-      {doc.version !== null && <RunsCard doc={doc} />}
+      {doc.version !== null && <RunsCard doc={doc} acted={acted} onEnded={() => void load()} />}
 
       {open?.of === 'approve' && (
         <Question
@@ -261,8 +270,9 @@ function Automation({ name }: { name: string }) {
           }}
         />
       )}
-      {open?.of === 'withdraw' && <Withdraw doc={doc} onClose={close} onDoc={changed} onRefused={() => void load()} />}
-      {open?.of === 'resume' && <CopyResume doc={doc} asks={open.asks} onClose={close} onDoc={changed} onRefused={() => void load()} />}
+      {open?.of === 'run' && <RunQuestion doc={doc} starts={open.starts} onClose={close} onRefused={refusedHere} />}
+      {open?.of === 'withdraw' && <Withdraw doc={doc} onClose={close} onDoc={changed} onRefused={refusedHere} />}
+      {open?.of === 'resume' && <CopyResume doc={doc} asks={open.asks} onClose={close} onDoc={changed} onRefused={refusedHere} />}
       {open?.of === 'copy' && (
         <Copy
           doc={doc}

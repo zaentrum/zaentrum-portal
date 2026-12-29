@@ -6,6 +6,7 @@ import { refusalOf, type Doc } from '../lib/automations';
 import {
   asText,
   failedRows,
+  fuller,
   keyed,
   kindWordOf,
   labelled,
@@ -30,7 +31,7 @@ import type { Palette, PaletteCommand } from '../lib/palette';
 import { Dialog } from './Dialogs';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
-import { useKeptPlace } from './useKeptPlace';
+import { KeptPlace } from './useKeptPlace';
 import { useRun, useWhole } from './useRuns';
 
 // The rows with more of their texts, as far as they were read.
@@ -46,8 +47,7 @@ export function RunPage() {
 function Run({ id }: { id: string }) {
   const send = useSend();
   const box = useRef<HTMLDivElement>(null);
-  const remember = useKeptPlace(box);
-  const { data, problem, gone, reading, read, more } = useRun(id, remember);
+  const { data, problem, gone, reading, read, more } = useRun(id);
   // For the paths each command names of its answer, and their labels.
   const palette = useLoad<Palette>('/automation-steps');
   const [stopping, setStopping] = useState(false);
@@ -116,6 +116,7 @@ function Run({ id }: { id: string }) {
 
   return (
     <div className="automations automations__run" ref={pageRef}>
+      <KeptPlace box={box} />
       <header className="automations__head">
         <div className="automations__heading">
           <Heading level={1} chevron tabIndex={-1}>
@@ -263,7 +264,7 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
       ),
     },
     { id: 'step', header: words.run.step, importance: 'high', rowHeader: true, cell: ({ row }) => <span className="automations__data">{row.title || row.name}</span> },
-    { id: 'kind', header: words.run.kind, importance: 'low', cell: ({ row }) => kindWordOf(row.kind) },
+    { id: 'kind', header: words.run.kind, importance: 'low', cell: ({ row }) => <span className="automations__word">{kindWordOf(row.kind)}</span> },
     { id: 'state', header: words.field.state, importance: 'medium', cell: ({ row }) => <RunStatus state={row.state} /> },
     {
       id: 'answer',
@@ -273,7 +274,10 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
         const { row } = r;
         // A plan's answer has the paths of the plan.
         const command = row.command ? commands.get(row.command) : undefined;
-        const said = labelled(wholeOf(r).row?.answer ?? row.answer, (row.kind === 'plan' ? command?.planOutputs : command?.outputs) ?? []);
+        const answer = fuller(row.answer, wholeOf(r).row?.answer);
+        // An answer that is cut can't be read: its size.
+        if (answer?.cut) return <span className="automations__word">{words.run.cut(logSize(answer.size))}</span>;
+        const said = labelled(answer, (row.kind === 'plan' ? command?.planOutputs : command?.outputs) ?? []);
         if (said.length === 0) return '—';
         return (
           <span className="automations__answers">
@@ -299,9 +303,24 @@ const says = (row: StepRow) => !!(row.reason || detailsOf(row) || row.given || r
 function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void }) {
   const details = detailsOf(row);
   const tries = triesOf(row);
-  const given = whole.row?.given ?? row.given;
-  const answer = whole.row?.answer ?? row.answer;
-  const followed = whole.row?.followed ?? row.followed;
+  const given = fuller(row.given, whole.row?.given);
+  const answer = fuller(row.answer, whole.row?.answer);
+  const followed = fuller(row.followed, whole.row?.followed);
+  // The whole can't be read: said above the beginnings, and below a text that
+  // was read before and stays.
+  const trouble = whole.problem && (
+    <Banner
+      state="error"
+      details={`${whole.problem.message}\n${whole.problem.detail ?? ''}`.trim()}
+      actions={
+        <Button variant="default" size="sm" onClick={onRetry}>
+          {words.tryAgain}
+        </Button>
+      }
+    >
+      {words.run.failed}
+    </Banner>
+  );
   return (
     <div className="automations__opened">
       {row.reason && <Facts items={[{ name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> }]} />}
@@ -314,29 +333,18 @@ function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; w
             rowKey={(t) => t.at}
             columns={[
               { header: words.run.time, cell: (t) => <time dateTime={t.at}>{stepTime(t.at, began)}</time> },
-              { header: words.field.state, cell: (t) => tryWord(t) },
+              { header: words.field.state, cell: (t) => <span className="automations__word">{tryWord(t)}</span> },
               ...(tries.some((t) => t.details) ? [{ header: words.details, cell: (t: Try) => <span className="automations__data">{t.details ?? '—'}</span> }] : []),
             ]}
           />
         </div>
       )}
       {details && <Box heading={words.details} text={details} />}
-      {whole.problem && (
-        <Banner
-          state="error"
-          details={`${whole.problem.message}\n${whole.problem.detail ?? ''}`.trim()}
-          actions={
-            <Button variant="default" size="sm" onClick={onRetry}>
-              {words.tryAgain}
-            </Button>
-          }
-        >
-          {words.run.failed}
-        </Banner>
-      )}
+      {!whole.row && trouble}
       {given && <Text heading={words.run.given} of={given} />}
       {answer && <Text heading={words.run.answer} of={answer} />}
       {followed && <Text heading={words.run.untilDone} of={followed} />}
+      {whole.row && trouble}
     </div>
   );
 }

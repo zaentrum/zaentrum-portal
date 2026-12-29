@@ -439,10 +439,34 @@ button.flow-list__row {
 .automations a > .automations__name {
   color: inherit;
 }
-/* a date before a step's time breaks after its comma alone */
-.automations__run time {
+/* a word of ours is never broken inside: a state, a kind, a column's head, what
+   came of a try, a date. what is a person's or an app's keeps its own rule and
+   wraps anywhere. */
+.automations__run .automations__worklist th.nc-dt__cell,
+.automations__run .automations__worklist td.nc-dt__cell,
+.automations__runs .automations__worklist th.nc-dt__cell,
+.automations__runs .automations__worklist td.nc-dt__cell,
+.automations__run .nc-dt__details,
+.automations__run .automations__table td,
+.automations__run time,
+.automations__runs a,
+.automations .automations__word,
+.automations .nc-status {
   overflow-wrap: normal;
   word-break: normal;
+}
+/* a state keeps its room, also under a step's name, and is not cut short */
+.automations .automations__worklist .nc-status {
+  flex-shrink: 0;
+  max-width: none;
+}
+.automations .automations__worklist .nc-status__text {
+  overflow: visible;
+}
+/* what is then wider than its card scrolls sideways in the table's own box */
+.automations__run .automations__worklist,
+.automations__runs .automations__worklist {
+  overflow-x: auto;
 }
 .automations__shown {
   display: flex;

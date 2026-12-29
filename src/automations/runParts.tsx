@@ -13,12 +13,12 @@ export function RunStatus({ state, appearance }: { state: string; appearance?: '
   );
 }
 
-// A value with what goes with it under it: the person under “by hand”.
+// A word of ours with what goes with it under it: the person under “by hand”.
 export function Under({ value, under }: { value: string; under?: string }) {
-  if (!under) return <span className="automations__data">{value}</span>;
+  if (!under) return <span className="automations__data automations__word">{value}</span>;
   return (
     <span className="automations__titled">
-      <span className="automations__data">{value}</span>
+      <span className="automations__data automations__word">{value}</span>
       <bdi className="automations__data automations__label">{under}</bdi>
     </span>
   );

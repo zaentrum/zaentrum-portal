@@ -5,6 +5,7 @@ import {
   asText,
   clockText,
   failedRows,
+  fuller,
   handStarts,
   hasCut,
   keyed,
@@ -156,6 +157,28 @@ test('a step’s time: with its date where it isn’t the day the run began', ()
   assert.equal(stepTime(at(22, 23, 59), at(22, 0, 1)), '23:59');
   assert.equal(stepTime(at(23, 13, 1), at(22, 13, 0)), '23\u00a0December, 13:01');
   assert.equal(stepTime('', at(22, 0, 1)), clockText(''));
+  // The same number of the month before.
+  assert.equal(stepTime(at(23, 13, 1), new Date(2026, 10, 23, 13, 0).toISOString()), '23\u00a0December, 13:01');
+});
+
+test('no value can pass for the line of another name', () => {
+  const of = (body: unknown) => asText({ text: JSON.stringify(body), size: 1, cut: false });
+  assert.equal(of({ title: 'x\nqueued: 999' }), 'title: "x\\nqueued: 999"');
+  assert.equal(of({ 'a\nqueued': 999 }), '"a\\nqueued": 999');
+  assert.equal(of({ top: '\u202Eevil', deep: { b: '\u202Eevil\u200B', c: 'one\ntwo' } }), 'top: \\u202eevil\ndeep: {"b":"\\u202eevil\\u200b","c":"one\\ntwo"}');
+  // A text that is no object stays as it came.
+  assert.equal(asText({ text: '"one\\ntwo"', size: 1, cut: false }), '"one\\ntwo"');
+});
+
+test('the list’s text where it is the whole, else the one that was read', () => {
+  const begun = { text: 'a', size: 9, cut: true };
+  const whole = { text: 'abc', size: 9, cut: false };
+  const short = { text: 'new', size: 3, cut: false };
+  assert.equal(fuller(begun, undefined), begun);
+  assert.equal(fuller(begun, whole), whole);
+  // What has become short is the newer one.
+  assert.equal(fuller(short, whole), short);
+  assert.equal(fuller(undefined, whole), undefined);
 });
 
 test('the starts by hand with what each takes', () => {

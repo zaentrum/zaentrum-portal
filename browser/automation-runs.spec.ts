@@ -3,6 +3,7 @@
 // (mock-automations.mjs, ?automations=runs); what no file holds is made of one
 // on its way to the page, and says so where it is done.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { expect, outlasting, test, type Locator, type Page, type Route } from './test';
 
 // Times are written in the browser's zone.
@@ -222,7 +223,10 @@ test('R.C38 long texts: the beginnings until the whole is read, once for a row',
   );
   await openRun(page, 'own.wordy', 10);
   await expect(steps(page)).toHaveCount(1);
-  // Nothing is asked for a row that stays shut.
+  // Nothing is asked for a row that stays shut, and its answer's column says
+  // the size of what it can't read.
+  const column = steps(page).first().locator('.nc-dt__cell').last();
+  await expect(column).toHaveText('cut · 4 KiB');
   await page.waitForTimeout(300);
   expect(whole()).toEqual([]);
   await toggle(page, steps(page).first()).click();
@@ -236,6 +240,8 @@ test('R.C38 long texts: the beginnings until the whole is read, once for a row',
   const full = await lengths();
   expect(full.every((n, i) => n > begun[i])).toBe(true);
   expect(whole()).toEqual(['?step=s0%3A1']);
+  // Read whole, and the command names no path of it.
+  await expect(column).toHaveText('—');
 
   // Kept while the page is open: shut and opened again, nothing is asked.
   await toggle(page, steps(page).first()).click();
@@ -261,6 +267,332 @@ test('R.C38 a whole text that can’t be read: the beginning stays, with try aga
   await opened(page).getByRole('button', { name: 'try again' }).click();
   await expect(opened(page).getByText(/^cut · /)).toHaveCount(0);
   await expect(opened(page).locator('.nc-strip')).toHaveCount(0);
+});
+
+test('R.C38 a text that was read whole stays while it is read anew, and where it can’t be', async ({ page }) => {
+  await evening(page);
+  const { reads } = calls(page);
+  const whole = () => reads.filter((q) => q.includes('step=')).length;
+  // The run goes on and its wait brings more: what no file holds.
+  let brought = 1;
+  let fail = false;
+  let gate = Promise.resolve();
+  const lines = () => Array.from({ length: 200 }, (_, i) => `line ${i} of ${brought}`).join('\n');
+  await changed(page, RUN, (body, at) => {
+    body.state = 'running';
+    body.steps[0].followed = at.searchParams.has('step') ? { text: lines(), size: 3000, cut: false } : { text: `progress ${brought}`, size: 3000 + brought, cut: true };
+  });
+  await page.route(
+    (url) => url.searchParams.has('step'),
+    outlasting(async (route) => {
+      await gate;
+      await (fail ? route.fulfill({ status: 500, body: 'x' }) : route.fallback());
+    }),
+  );
+  await openRun(page, 'own.wordy', 10);
+  await toggle(page, steps(page).first()).click();
+  const pre = opened(page).locator('pre').last();
+  await expect(pre).toContainText('line 199 of 1');
+  await pre.evaluate((el) => {
+    el.scrollTop = 600;
+    el.focus();
+    (el as { mark?: number }).mark = 1;
+  });
+  // The reader's place: how far down, the same element, with the focus.
+  const place = () => pre.evaluate((el) => [el.scrollTop, (el as { mark?: number }).mark, el === document.activeElement]);
+
+  let release = () => {};
+  gate = new Promise<void>((done) => (release = done));
+  brought = 2;
+  let asked = whole();
+  await page.clock.fastForward(5_000);
+  await expect.poll(whole).toBe(asked + 1);
+  await page.waitForTimeout(300);
+  await expect(pre).toContainText('line 199 of 1');
+  expect(await place()).toEqual([600, 1, true]);
+  release();
+  await expect(pre).toContainText('line 199 of 2');
+  expect(await place()).toEqual([600, 1, true]);
+  await expect(opened(page).getByText(/^cut · /)).toHaveCount(0);
+
+  fail = true;
+  brought = 3;
+  asked = whole();
+  await page.clock.fastForward(5_000);
+  await expect.poll(whole).toBe(asked + 1);
+  const trouble = opened(page).locator('.nc-strip');
+  await expect(trouble).toContainText('couldn\'t load the run');
+  await expect(pre).toContainText('line 199 of 2');
+  expect(await place()).toEqual([600, 1, true]);
+  expect((await trouble.boundingBox())!.y).toBeGreaterThan((await pre.boundingBox())!.y);
+  fail = false;
+  await opened(page).getByRole('button', { name: 'try again' }).click();
+  await expect(pre).toContainText('line 199 of 3');
+  await expect(trouble).toHaveCount(0);
+});
+
+test('R.C38 a tab hidden while a read is on its way starts no further one', async ({ page }) => {
+  await evening(page);
+  const { reads } = calls(page);
+  let gate = Promise.resolve();
+  await page.route(
+    RUN,
+    outlasting(async (route) => {
+      await gate;
+      await route.fallback();
+    }),
+  );
+  await openRun(page, 'own.done', 2);
+  await expect(state(page)).toHaveText(/running/);
+  const base = await settled(page, reads);
+  let release = () => {};
+  gate = new Promise<void>((done) => (release = done));
+  await page.clock.fastForward(5_000);
+  await expect.poll(() => reads.length).toBe(base + 1);
+  await hidden(page, true);
+  release();
+  await page.waitForTimeout(500);
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(500);
+  expect(reads.length).toBe(base + 1);
+});
+
+test('R.C38 more steps than a read holds since the last: read on until those held are met', async ({ page }) => {
+  await evening(page);
+  const grown = await manySteps(page, 300);
+  const { reads } = calls(page);
+  await openRun(page, 'own.done', 2);
+  await expect(steps(page)).toHaveCount(50);
+  await settled(page, reads);
+  grown.by = 150;
+  await page.clock.fastForward(5_000);
+  await expect(steps(page)).toHaveCount(250);
+  await expect(shown(page)).toContainText('250 of 450');
+});
+
+test('R.C38 a problem that comes or goes above the table moves nothing under the reader', async ({ page }) => {
+  await evening(page);
+  const { reads } = calls(page);
+  let down = false;
+  await page.route(
+    RUN,
+    outlasting((route) => (down ? route.fulfill({ status: 503, body: 'no' }) : route.fallback())),
+  );
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openRun(page, 'own.done', 5);
+  const row = steps(page).first();
+  await expect(row).toBeVisible();
+  await settled(page, reads);
+  await row.hover();
+  const y = async () => (await row.boundingBox())!.y;
+  const before = await y();
+  down = true;
+  await page.clock.fastForward(5_000);
+  await expect(main(page).locator('.nc-strip')).toHaveCount(1);
+  expect(Math.abs((await y()) - before)).toBeLessThan(2);
+  // It goes with the next good read.
+  down = false;
+  await page.clock.fastForward(5_000);
+  await expect(main(page).locator('.nc-strip')).toHaveCount(0);
+  expect(Math.abs((await y()) - before)).toBeLessThan(2);
+});
+
+test('R.C38 what an opened row holds counts as that row: a step that begins moves nothing under the pointer', async ({ page }) => {
+  await evening(page);
+  const { reads } = calls(page);
+  let more = false;
+  await changed(page, RUN, (body) => {
+    if (!more) return;
+    body.steps.unshift({ ...body.steps[0], path: 'new:1', title: 'newer' });
+    body.total++;
+  });
+  await openRun(page, 'own.done', 2);
+  await toggle(page, steps(page).first()).click();
+  const box = opened(page).locator('pre').first();
+  await settled(page, reads);
+  // The focus stands on the page's title, outside the table, and the table's
+  // head stays in view: the pointer alone holds the place, in what the row
+  // holds. The page ends soon below.
+  await h1(page).focus();
+  const at = (await box.boundingBox())!;
+  await page.setViewportSize({ width: 1280, height: Math.ceil(at.y) + 40 });
+  await page.mouse.move(at.x + 10, at.y + 10);
+  expect((await main(page).locator('.automations__steps').boundingBox())!.y).toBeGreaterThan(100);
+  const before = (await box.boundingBox())!.y;
+  expect(Math.abs(before - at.y)).toBeLessThan(2);
+  more = true;
+  await page.clock.fastForward(5_000);
+  await expect(steps(page).first()).toContainText('newer');
+  expect(Math.abs((await box.boundingBox())!.y - before)).toBeLessThan(2);
+});
+
+// The reads of an automation's own facts and of its runs.
+function factsAndRuns(page: Page, name: string) {
+  const read = { facts: 0, runs: 0 };
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (req.method() !== 'GET') return;
+    if (path === `/api/portal/automations/${name}`) read.facts++;
+    if (path === `/api/portal/automations/${name}/runs`) read.runs++;
+  });
+  return read;
+}
+
+test('R.C38 the runs on an automation’s page are read again while one goes on, and after what is done there', async ({ page }) => {
+  await evening(page);
+  const read = factsAndRuns(page, 'own.done');
+  let going = true;
+  await changed(page, '**/api/portal/automations/own.done/runs*', (body) => {
+    if (going) Object.assign(body.runs[0], { state: 'running', ended: undefined });
+  });
+  await open(page, 'own.done');
+  await expect(runs(page).first()).toContainText('running');
+  await page.waitForTimeout(500);
+  const { facts, runs: lists } = read;
+  await page.clock.fastForward(5_000);
+  await expect.poll(() => read.runs).toBe(lists + 1);
+  await page.waitForTimeout(300);
+  await hidden(page, true);
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(300);
+  expect(read.runs).toBe(lists + 1);
+  await hidden(page, false);
+  await expect.poll(() => read.runs).toBe(lists + 2);
+  expect(read.facts).toBe(facts);
+
+  // It ends: the automation's facts are read once more, and then nothing.
+  await page.waitForTimeout(300);
+  going = false;
+  await page.clock.fastForward(5_000);
+  await expect(runs(page).first()).toContainText('done');
+  await expect.poll(() => read.facts).toBe(facts + 1);
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(500);
+  expect([read.runs, read.facts]).toEqual([lists + 3, facts + 1]);
+
+  await button(page, 'pause').click();
+  await expect(button(page, 'resume')).toBeVisible();
+  await expect.poll(() => read.runs).toBe(lists + 4);
+  await button(page, 'resume').click();
+  await expect.poll(() => read.runs).toBe(lists + 5);
+});
+
+test('R.C33 after a refused start the automation and its runs are read again', async ({ page }) => {
+  const read = factsAndRuns(page, 'own.long');
+  await open(page, 'own.long', '');
+  await expect(runs(page)).toHaveCount(1);
+  await page.waitForTimeout(500);
+  const { facts, runs: lists } = read;
+  await button(page, 'run now').click();
+  await expect(refusal(page)).toContainText('automations off');
+  await expect.poll(() => [read.facts, read.runs]).toEqual([facts + 1, lists + 1]);
+});
+
+test('R.C33 the question of run now stays with its refusal where no start by hand is left', async ({ page }) => {
+  let gone = false;
+  await page.route(
+    '**/api/portal/automations/own.done/start',
+    outlasting((route) => {
+      gone = true;
+      return route.fulfill({ status: 409, json: answer('start-no-hand').body });
+    }),
+  );
+  await changed(page, '**/api/portal/automations/own.done', (body) => {
+    if (gone) body.definition.starts = body.definition.starts.filter((s: { kind: string }) => s.kind !== 'hand');
+  });
+  await open(page, 'own.done');
+  await button(page, 'run now').click();
+  await dialog(page).getByLabel('how many').fill('3');
+  await inDialog(page, 'run now').click();
+  const header = page.locator('.automations__actions button', { hasText: /^run now$/ });
+  await expect(header).toHaveCount(0);
+  await expect(dialog(page).locator('.nc-strip')).toContainText('start by hand: none');
+  await inDialog(page, 'cancel').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(h1(page)).toBeFocused();
+  await expect(header).toHaveCount(0);
+});
+
+test('R.C33 a stop that is refused says why, and the run goes on', async ({ page }) => {
+  await page.route(
+    RUN,
+    outlasting((route) => (route.request().method() === 'POST' ? route.fulfill({ status: 409, json: answer('start-off').body }) : route.fallback())),
+  );
+  await openRun(page, 'own.done', 2);
+  await button(page, 'stop').click();
+  await inDialog(page, 'stop').click();
+  await expect(dialog(page).locator('.nc-strip')).toContainText('automations off');
+  await inDialog(page, 'cancel').click();
+  await expect(state(page)).toHaveText(/running/);
+});
+
+const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+async function violations(page: Page) {
+  await page.addScriptTag({ path: axe });
+  return page.evaluate(async () => {
+    type Run = (of: unknown) => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }>;
+    const { run } = (window as unknown as { axe: { run: Run } }).axe;
+    // The shell's own user menu is the design system's, and is checked there.
+    const found = await run({ exclude: ['.nc-usermenu__trigger'] });
+    return found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 80)).join(' | ')}`);
+  });
+}
+
+test('R.C38 the accessibility check finds nothing: a run that goes on with a row open, its tries, an automation with its runs', async ({ page }) => {
+  await openRun(page, 'own.done', 2);
+  await toggle(page, steps(page).first()).click();
+  await expect(opened(page)).toHaveCount(1);
+  expect(await violations(page)).toEqual([]);
+  await openRun(page, 'own.done', 8);
+  await expect(opened(page).locator('.automations__table')).toBeVisible();
+  expect(await violations(page)).toEqual([]);
+  await open(page, 'own.done');
+  await expect(runs(page)).toHaveCount(3);
+  expect(await violations(page)).toEqual([]);
+});
+
+// The words of ours that are broken inside or cut short, and what sticks out of
+// the page but for what scrolls in its own box.
+const broken = (within: Locator) =>
+  within.evaluate((root) => {
+    const found: string[] = [];
+    for (const el of root.querySelectorAll('.nc-status, .nc-dt__th, .nc-dt__popin-label, .nc-table th, .automations__word, .automations__run time, .automations__runs a')) {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let at = texts.nextNode(); at; at = texts.nextNode()) {
+        for (const word of at.textContent!.matchAll(/[^ ]+/g)) {
+          const range = document.createRange();
+          range.setStart(at, word.index);
+          range.setEnd(at, word.index + word[0].length);
+          if (new Set(Array.from(range.getClientRects(), (r) => Math.round(r.top))).size > 1) found.push(word[0]);
+        }
+      }
+    }
+    for (const el of root.querySelectorAll('.nc-status__text')) if (el.scrollWidth > el.clientWidth + 1) found.push(`short: ${el.textContent}`);
+    const wide = window.innerWidth;
+    for (const el of root.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 1 && (r.right > wide + 1 || r.left < -1) && !el.closest('pre') && !el.parentElement!.closest('.automations__worklist')) found.push(`sticks out: ${el.tagName}.${el.className}`);
+    }
+    return found;
+  });
+
+test('R.C38 at 320 px with text twice as large, either way of reading: no word of ours is broken inside', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const rtl of [false, true]) {
+    const large = () =>
+      page.evaluate((r) => {
+        document.documentElement.style.fontSize = '200%';
+        document.documentElement.dir = r ? 'rtl' : 'ltr';
+      }, rtl);
+    await openRun(page, 'own.done', 8);
+    await expect(opened(page).locator('.automations__table')).toBeVisible();
+    await large();
+    await expect.poll(() => broken(main(page))).toEqual([]);
+    await open(page, 'own.done');
+    await expect(runs(page)).toHaveCount(3);
+    await large();
+    await expect.poll(() => broken(card(page, 'runs'))).toEqual([]);
+  }
 });
 
 test('R.C38 what a wait brought stands under “until done”, below the answer', async ({ page }) => {
@@ -702,7 +1034,8 @@ test('R.C38 at a phone’s width: an automation’s runs, a run and stop', async
   expect(await wide()).toBe(0);
   await runs(page).first().getByRole('link').click();
   await expect(steps(page)).toHaveCount(5);
-  expect(await wide()).toBe(0);
+  // The table folds its columns once it has measured its room.
+  await expect.poll(wide).toBe(0);
   await openRun(page, 'own.done', 2);
   await button(page, 'stop').click();
   await inDialog(page, 'stop').click();
