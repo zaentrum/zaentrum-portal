@@ -15,7 +15,11 @@ const button = (page: Page, name: string) => main(page).getByRole('button', { na
 const written = (page: Page, name: string) => form(page).getByRole('group', { name, exact: true });
 const left = (page: Page) => form(page).locator('.flow-form__gone');
 
-const open = (page: Page, query = '') => page.goto(`/?view=shell&at=%2Fautomations%2Fown.sweep%2Fedit&automations-on=1${query}`);
+// The forms, from the rows of the view list.
+async function open(page: Page, query = '') {
+  await page.goto(`/?view=shell&at=%2Fautomations%2Fown.sweep%2Fedit&automations-on=1${query}`);
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+}
 
 const code = async (page: Page): Promise<string> => (await (await page.request.get('/api/portal/automations/own.sweep/draft')).json()).code;
 async function holds(page: Page, body: string) {

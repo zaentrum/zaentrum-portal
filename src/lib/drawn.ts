@@ -1,60 +1,25 @@
 // What a person does on the drawing (R.C46), as changes to the definition: a
-// card moved, taken out or connected, and what is let go on the drawing; and the
-// drawing as the editor shows it. Pure, so npm test runs it under node.
-import { CARD_HEIGHT, CARD_WIDTH, EXIT_LINE, drawing, type Card, type Drawing, type Frame, type Point } from './flow/drawing.ts';
+// card moved, taken out or connected, what is let go on the drawing, and where
+// each card stays once a place is written by hand. Pure, so npm test runs it
+// under node.
+import { drawing, type Point } from './flow/drawing.ts';
 import { own, str, type Definition, type M } from './flow/form.ts';
-import { addAfter, addStart, addStep, connect, disconnect, moveAll, removeStep } from './flow/model.ts';
-import { entryFor, entryOfID, type Item } from './steps.ts';
+import { Refused, addAfter, addStart, addStep, connect, disconnect, moveAll, removeStep } from './flow/model.ts';
+import { added, entryFor, entryOfID, type After, type Item } from './steps.ts';
 
-// The room between a card and one put beside it, as tidy leaves it.
-const GAP_X = 72;
-const GAP_Y = 24;
-
-const widthOf = (c: Card | Frame) => ('size' in c ? c.size.width : CARD_WIDTH);
-const heightOf = (c: Card | Frame) => ('size' in c ? c.size.height : CARD_HEIGHT + c.exits.filter((e) => !e.head).length * EXIT_LINE);
-
-// Down from a point until nothing that has its place stands in the way.
-function room(placed: (Card | Frame)[], of: Card | Frame, from: Point): Point {
-  let { y } = from;
-  const inTheWay = () =>
-    placed.find(
-      (p) =>
-        from.x < p.position.x + widthOf(p) && p.position.x < from.x + widthOf(of) &&
-        y < p.position.y + heightOf(p) + GAP_Y && p.position.y < y + heightOf(of) + GAP_Y,
-    );
-  for (let p = inTheWay(); p; p = inTheWay()) y = p.position.y + heightOf(p) + GAP_Y;
-  return { x: from.x, y };
+// What has no place in the code yet, but the ones named: each at the one it is
+// shown at.
+function unplaced(d: Definition, but: string[] = []): { id: string; position: Point }[] {
+  const layout = own(d, 'layout') as M | undefined;
+  const { cards, frames } = drawing(d);
+  return [...cards, ...frames].filter((c) => own(layout, c.id) === undefined && !but.includes(c.id)).map((c) => ({ id: c.id, position: c.position }));
 }
 
-// The drawing as the editor shows it. In one laid by hand, a start or step the
-// layout doesn't place stands right of the one that leads to it.
-export function drawn(d: Definition): Drawing {
-  const out = drawing(d);
-  const layout = own(d, 'layout') as M | undefined;
-  if (!layout) return out;
-  const top = [...out.cards, ...out.frames].filter((c) => c.frame === undefined);
-  const placed = top.filter((c) => own(layout, c.id) !== undefined);
-  const waiting = new Map(top.filter((c) => own(layout, c.id) === undefined).map((c) => [c.id, c]));
-  const queue = [...placed];
-  const put = (c: Card | Frame, from: Point) => {
-    c.position = room(placed, c, from);
-    placed.push(c);
-    queue.push(c);
-    waiting.delete(c.id);
-  };
-  for (let i = 0; i < queue.length || waiting.size; i++) {
-    // What nothing placed leads to stands where tidy would put it.
-    if (i === queue.length) {
-      const [first] = waiting.values();
-      put(first, first.position);
-    }
-    const from = queue[i];
-    for (const e of from.exits) {
-      const next = e.to === undefined ? undefined : waiting.get(e.to);
-      if (next) put(next, { x: from.position.x + widthOf(from) + GAP_X, y: from.position.y });
-    }
-  }
-  return out;
+// The flow with every card's place written as it is shown. A place written by
+// hand moves no other card: whatever writes one takes this first.
+export function pinned(d: Definition): Definition {
+  const rest = unplaced(d);
+  return rest.length ? moveAll(d, rest) : d;
 }
 
 // A connection's id is its start and exit; an id of the flow has no colon.
@@ -63,14 +28,15 @@ export function ofConnection(id: string): { from: string; exit: string } {
   return { from: id.slice(0, at), exit: id.slice(at + 1) };
 }
 
-// Where connect would take it, and nowhere else.
+// Where connect would take it, and nowhere else. A flow past its size is offered
+// all the same: what refuses it then says so.
 export function mayConnect(d: Definition, from: string, exit: string, to: string): boolean {
   if (from === to) return false;
   try {
     connect(d, from, exit, to);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return e instanceof Refused && e.code === 'too-large';
   }
 }
 
@@ -86,13 +52,15 @@ export function removed(d: Definition, cards: string[], connections: string[]): 
   return out;
 }
 
-// The first move by hand leaves the others where they stand: what has no place
-// yet is given the one it is shown at.
+// Cards moved by hand, as one change; the others stay where they are shown.
 export function moved(d: Definition, moves: { id: string; position: Point }[]): Definition {
-  const layout = own(d, 'layout') as M | undefined;
-  const { cards, frames } = drawn(d);
-  const rest = [...cards, ...frames].filter((c) => own(layout, c.id) === undefined && !moves.some((m) => m.id === c.id));
-  return moveAll(d, [...rest.map((c) => ({ id: c.id, position: c.position })), ...moves]);
+  return moveAll(d, [...unplaced(d, moves.map((m) => m.id)), ...moves]);
+}
+
+// One added from the palette. Asked for with a place, by a connection drawn to
+// where nothing is, it stands there.
+export function addedAt(d: Definition, item: Item, after: After | null): { definition: Definition; id: string } {
+  return added(after?.at ? pinned(d) : d, item, after);
 }
 
 export interface Let {
@@ -105,11 +73,12 @@ export interface Let {
 // What is let go on the drawing stands there; on a connection, between its two
 // ends. In a frame nothing is put yet: null.
 export function dropped(d: Definition, item: Item, at: Let): { definition: Definition; id: string } | null {
-  const entry = entryFor(d, item);
+  if (at.frame !== undefined && (item.of === 'start' || at.connection === undefined)) return null;
+  const from = pinned(d);
+  const entry = entryFor(from, item);
   const id = str(entry.id);
   const way = at.connection === undefined ? null : ofConnection(at.connection);
-  if (item.of === 'start') return at.frame === undefined ? { definition: addStart(d, entry, at.position), id } : null;
-  if (way) return { definition: addAfter(d, way.from, entry, { exit: way.exit, at: at.position }), id };
-  if (at.frame !== undefined) return null;
-  return { definition: addStep(d, entry, { at: at.position }), id };
+  if (item.of === 'start') return { definition: addStart(from, entry, at.position), id };
+  if (way) return { definition: addAfter(from, way.from, entry, { exit: way.exit, at: at.position }), id };
+  return { definition: addStep(from, entry, { at: at.position }), id };
 }

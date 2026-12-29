@@ -1,7 +1,7 @@
 // The view drawing (R.C46): the flow's cards on the design system's canvas.
 // The canvas keeps nothing: what a person does on it is a change to the
 // definition (lib/drawn), and only a drag under way is held here.
-import { useMemo, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { Button } from '@nalet/design-system';
 import {
   Canvas,
@@ -17,25 +17,33 @@ import '@nalet/design-system/canvas.css';
 import { CircleAlert, StickyNote, TriangleAlert } from 'lucide-react';
 import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
-import { drawn, mayConnect, moved, removed } from '../../lib/drawn';
-import { CARD_WIDTH, type Card, type Point } from '../../lib/flow/drawing';
+import { mayConnect, moved, removed } from '../../lib/drawn';
+import { CARD_WIDTH, drawing, type Card, type Point } from '../../lib/flow/drawing';
 import type { Definition } from '../../lib/flow/form';
 import { connect, tidy } from '../../lib/flow/model';
 import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { KindIcon, kindWord } from '../FlowList';
-import { Data } from '../parts';
 
 // One object for good: the canvas draws every card anew for other words.
 const CANVAS_WORDS = { allInView: words.edit.all };
 
+// Another one's words on one line, cut where the card ends; whole under the
+// pointer.
+const line = (text: string, whole = text) => <bdi title={shown(whole)}>{shown(text)}</bdi>;
+
 export interface DrawingProps {
   definition: Definition;
   marks: Mark[];
+  // One thing at most is selected: an entry or a connection.
   selected: string | null;
+  connection: string | null;
   // The flow as the code last could be read takes no change.
   readOnly: boolean;
   onChange: (change: (d: Definition) => Definition) => void;
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string) => void;
+  onLetGo: (id: string) => void;
+  onSelectConnection: (id: string) => void;
+  onLetGoConnection: (id: string) => void;
   // A card opened by Enter or a double press.
   onOpen: (id: string) => void;
   onAdd: (after: string) => void;
@@ -46,12 +54,21 @@ export interface DrawingProps {
   empty?: ReactNode;
 }
 
-export default function Drawing({ definition, marks, selected, readOnly, onChange, onSelect, onOpen, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
-  const shownAt = useMemo(() => drawn(definition), [definition]);
+export default function Drawing(props: DrawingProps) {
+  const { definition, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
+  const { onOpen, onAdd, onDrop, onOpenEnd, handle, empty } = props;
+  const shownAt = useMemo(() => drawing(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
   const remarks = useMemo(() => remarksOf(definition), [definition]);
   const [dragged, setDragged] = useState<Record<string, Point>>({});
-  const [connection, setConnection] = useState<string | null>(null);
+
+  // What is gone from the flow is forgotten: a card that comes back stands where
+  // the code says, and a connection unselected.
+  useEffect(() => {
+    const there = new Set([...shownAt.cards, ...shownAt.frames].map((c) => c.id));
+    setDragged((now) => (Object.keys(now).every((id) => there.has(id)) ? now : Object.fromEntries(Object.entries(now).filter(([id]) => there.has(id)))));
+    if (connection !== null && !shownAt.connections.some((c) => c.id === connection)) onLetGoConnection(connection);
+  }, [shownAt, connection]);
 
   // A card's kind, then its title or id, then what it calls, and its marks.
   function item(card: Card) {
@@ -82,11 +99,27 @@ export default function Drawing({ definition, marks, selected, readOnly, onChang
     };
   }
 
+  // Under a card's title: what it calls or asks; of an answer and an end the
+  // outcome and the reason.
+  function under(card: Card): string | undefined {
+    const lines = calls.get(card.id) ?? [];
+    if (!card.start && (card.kind === 'answer' || card.kind === 'end')) return lines.join(' · ') || undefined;
+    return lines[0];
+  }
+
+  // At a frame's head: its list, by the step that leaves it.
+  function over(id: string) {
+    const list = calls.get(id)?.[0];
+    if (list === undefined) return undefined;
+    const from = list.split('.')[0];
+    return line(calls.has(from) ? from : list, list);
+  }
+
   // The canvas draws anew what is another object than before, so a card stays
   // the same one until something of it changes: a drag redraws what is dragged.
   const still = useMemo(() => {
     const cards: CanvasCard[] = shownAt.cards.map((card) => {
-      const detail = calls.get(card.id)?.[0];
+      const detail = under(card);
       return {
         ...item(card),
         width: CARD_WIDTH,
@@ -96,8 +129,8 @@ export default function Drawing({ definition, marks, selected, readOnly, onChang
           <CanvasText
             icon={<KindIcon kind={card.kind} start={card.start} />}
             kind={kindWord(card.kind, card.start)}
-            title={<Data text={card.title ?? card.id} />}
-            detail={detail === undefined ? undefined : <Data text={detail} />}
+            title={line(card.title ?? card.id)}
+            detail={detail === undefined ? undefined : line(detail)}
           />
         ),
       };
@@ -110,12 +143,13 @@ export default function Drawing({ definition, marks, selected, readOnly, onChang
           inline
           icon={<KindIcon kind={frame.kind} start={false} />}
           kind={kindWord(frame.kind, false)}
-          title={<Data text={frame.title ?? frame.id} />}
+          title={line(frame.title ?? frame.id)}
+          detail={over(frame.id)}
         />
       ),
-      // Each branch is named above the first of its steps.
+      // Each branch is named above the first of what stands in it.
       captions: (frame.branches ?? []).flatMap((branch) => {
-        const its = shownAt.cards.filter((c) => c.frame === frame.id && c.branch === branch);
+        const its = [...shownAt.cards, ...shownAt.frames].filter((c) => c.frame === frame.id && c.branch === branch);
         if (!its.length) return [];
         return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
       }),
@@ -137,13 +171,17 @@ export default function Drawing({ definition, marks, selected, readOnly, onChang
         if (c.dragging) dragging[c.id] = c.position;
         else moves.push({ id: c.id, position: c.position });
       } else if (c.type === 'select') {
-        if (c.of === 'connection') setConnection((now) => (c.selected ? c.id : now === c.id ? null : now));
-        else if (c.selected) onSelect(c.id);
-        else if (selected === c.id) onSelect(null);
-      } else if (c.type === 'remove') {
-        setConnection(null);
-        onChange((d) => removed(d, c.cards, c.connections));
-      } else if (c.type === 'connect') onChange((d) => connect(d, c.from, c.exit, c.to));
+        if (c.of === 'card') (c.selected ? onSelect : onLetGo)(c.id);
+        else if (!c.selected) onLetGoConnection(c.id);
+        else {
+          onSelectConnection(c.id);
+          // A card with the focus hands it to the drawing: Delete is the
+          // connection's.
+          const on = document.activeElement as HTMLElement | null;
+          if (on?.dataset.ncCard !== undefined) on.closest<HTMLElement>('.nc-canvas')?.focus({ preventScroll: true });
+        }
+      } else if (c.type === 'remove') onChange((d) => removed(d, c.cards, c.connections));
+      else if (c.type === 'connect') onChange((d) => connect(d, c.from, c.exit, c.to));
     }
     if (Object.keys(dragging).length) setDragged((now) => ({ ...now, ...dragging }));
     // A whole drag is one step back.

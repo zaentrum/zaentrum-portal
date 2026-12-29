@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawn, dropped, mayConnect, moved, ofConnection, removed } from './drawn.ts';
-import { drawing } from './flow/drawing.ts';
+import { addedAt, dropped, mayConnect, moved, ofConnection, pinned, removed } from './drawn.ts';
+import { CARD_HEIGHT, CARD_WIDTH, EXIT_LINE, drawing } from './flow/drawing.ts';
 import { parse } from './flow/read.ts';
 import { write } from './flow/write.ts';
 import type { Definition } from './flow/form.ts';
@@ -47,6 +47,12 @@ test('R.C46 a connection is taken only where connect would take it', () => {
   assert.equal(mayConnect(d, 'again', 'next', 'again'), false);
   assert.equal(mayConnect(d, 'again', 'next', 'by-hand'), false);
   assert.equal(mayConnect(d, 'again', 'next', 'one'), false);
+  // Past its size it is offered: what takes it then says why not.
+  const room = 256 * 1024 - 4 - FLOW.length;
+  const lines = `  # ${'x'.repeat(195)}\n`.repeat(Math.floor(room / 200) - 1);
+  const rest = room - lines.length;
+  const full = read(`${FLOW}${lines}  # ${'x'.repeat(rest - 5)}\n`);
+  assert.equal(mayConnect(full, 'again', 'next', 'look'), true);
 });
 
 test('R.C46 a delete takes cards with their connections, and a connection alone', () => {
@@ -58,7 +64,8 @@ test('R.C46 a delete takes cards with their connections, and a connection alone'
   assert.doesNotThrow(() => removed(flow(), ['every', 'one'], []));
 });
 
-const at = (d: Definition, id: string) => [...drawn(d).cards, ...drawn(d).frames].find((c) => c.id === id)!.position;
+const at = (d: Definition, id: string) => [...drawing(d).cards, ...drawing(d).frames].find((c) => c.id === id)!.position;
+const places = (d: Definition) => Object.fromEntries([...drawing(d).cards, ...drawing(d).frames].map((c) => [c.id, c.position]));
 
 test('R.C46 cards moved stand where they are let go; the others are left where they stand', () => {
   const before = flow();
@@ -120,7 +127,7 @@ layout:
   look: [0, 0]
   every: [240, 0]
 `);
-  const { cards, frames } = drawn(laid);
+  const { cards, frames } = drawing(laid);
   const top = [...cards, ...frames].filter((c) => c.frame === undefined);
   const box = (c: (typeof top)[number]) => ({ ...c.position, w: 'size' in c ? (c.size as { width: number }).width : 168, h: 'size' in c ? (c.size as { height: number }).height : 62 });
   for (const a of top) {
@@ -141,4 +148,71 @@ test('R.C46 what is let go on the drawing stands there; on a connection, between
   assert.equal(dropped(flow(), { of: 'step', kind: 'tell' }, { position: { x: 1, y: 2 }, frame: 'every' }), null);
   const start = dropped(flow(), { of: 'start', kind: 'hand' }, { position: { x: 1, y: 2 } })!;
   assert.equal(start.id, 'hand');
+  assert.equal(dropped(flow(), { of: 'start', kind: 'hand' }, { position: { x: 1, y: 2 }, frame: 'every' }), null);
+});
+
+test('R.C46 the first place written by hand leaves every other card where it is seen', () => {
+  const before = places(flow());
+  const where = { x: 7, y: 9 };
+  const tell = { of: 'step', kind: 'tell' } as const;
+  for (const [how, made] of [
+    ['let go on nothing', dropped(flow(), tell, { position: where })!],
+    ['let go on a connection', dropped(flow(), tell, { position: where, connection: 'look:next' })!],
+    ['a start', dropped(flow(), { of: 'start', kind: 'hand' }, { position: where })!],
+    ['asked for by a connection drawn to nothing', addedAt(flow(), tell, { id: 'again', exit: 'next', at: where })],
+  ] as const) {
+    const after = places(read(write(made.definition)));
+    for (const [id, place] of Object.entries(before)) assert.deepEqual(after[id], place, `${how}: ${id}`);
+    assert.deepEqual(after[made.id], where, how);
+  }
+  // Where it covers another, it stands there all the same.
+  const onto = dropped(flow(), tell, { position: before.look })!;
+  assert.deepEqual(places(onto.definition).tell, before.look);
+  // Added without a place, it writes none.
+  assert.equal(addedAt(flow(), tell, { id: 'again' }).definition.layout, undefined);
+  // With every card placed there is nothing to write.
+  const whole = pinned(flow());
+  assert.deepEqual(Object.keys(whole.layout as object).sort(), ['again', 'by-hand', 'every', 'look', 'one']);
+  assert.equal(pinned(whole), whole);
+});
+
+const framed = (layout: string) =>
+  read(`flow: 1
+title: framed
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: every
+
+steps:
+  - id: every
+    kind: each
+    in: "{by-hand.items}"
+    first: one
+    steps:
+      - id: one
+        kind: action
+        command: catalog retry all
+        next: two
+      - id: two
+        kind: end
+        outcome: done
+
+layout:
+${layout}`);
+
+test('R.C46 a step without a place stands free in a frame too, and the frame holds it', () => {
+  // Nothing in the frame is placed: its steps stand as tidy puts them.
+  const bare = framed('  every: [240, 0]\n');
+  assert.deepEqual([at(bare, 'one'), at(bare, 'two')], [{ x: 24, y: 56 }, { x: 24 + CARD_WIDTH + 72, y: 56 }]);
+  // One is placed: the other stands right of the one that leads to it.
+  const laid = framed('  every: [240, 0, 216, 118]\n  one: [40, 200]\n');
+  assert.deepEqual(at(laid, 'two'), { x: 40 + CARD_WIDTH + 72, y: 200 });
+  const [frame] = drawing(laid).frames;
+  // The size the layout names is too small for it, and is the least only.
+  assert.equal(frame.size.width, 40 + CARD_WIDTH + 72 + CARD_WIDTH + 24);
+  assert.ok(frame.size.height >= 200 + CARD_HEIGHT + 2 * EXIT_LINE + 24, String(frame.size.height));
+  // A larger one is kept.
+  assert.deepEqual(drawing(framed('  every: [240, 0, 900, 700]\n')).frames[0].size, { width: 900, height: 700 });
 });

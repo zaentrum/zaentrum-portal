@@ -53,7 +53,8 @@ test('the drawing has each start and step once, its exits, and the connections o
   const d = drawing(base);
   assert.deepStrictEqual([...d.cards, ...d.frames].map((c) => c.id).sort(), stepIDs(base).sort());
   assert.deepStrictEqual(d.frames.map((f) => [f.id, f.kind, f.position, f.size, f.branches]), [
-    ['look', 'parallel', { x: 260, y: 0 }, { width: 380, height: 300 }, ['disk', 'titles']],
+    // The layout names 300: what it holds and its own exit's row need 316.
+    ['look', 'parallel', { x: 260, y: 0 }, { width: 380, height: 316 }, ['disk', 'titles']],
     ['batch', 'each', { x: 980, y: 0 }, { width: 660, height: 240 }, undefined],
   ]);
   const choose = d.cards.find((c) => c.id === 'enough-room')!;

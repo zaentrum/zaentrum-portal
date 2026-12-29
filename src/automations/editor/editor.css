@@ -237,6 +237,15 @@ button.flow__title:focus-visible {
 .flow__drawing--grey {
   opacity: 0.6;
 }
+/* a frame's head is one line: the title gives way, and the list behind it */
+.flow__drawing .nc-canvas-text--inline .nc-canvas-text__kind {
+  flex: none;
+}
+.flow__drawing .nc-canvas-text--inline .nc-canvas-text__title,
+.flow__drawing .nc-canvas-text--inline .nc-canvas-text__detail {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .flow__views {
   margin-inline-end: var(--s-3, 12px);
 }

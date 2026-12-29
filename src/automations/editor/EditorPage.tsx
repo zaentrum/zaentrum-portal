@@ -3,7 +3,7 @@
 // automation is shown as it runs. Narrower than 768 pixels the same draft, as it
 // stands here, is a list to read.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Tabs } from '@nalet/design-system';
 import type { CanvasDrop, CanvasHandle } from '@nalet/design-system/canvas';
 import { useParams } from 'react-router-dom';
@@ -19,8 +19,8 @@ import { parse } from '../../lib/flow/read';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
-import { added, entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
-import { dropped } from '../../lib/drawn';
+import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
+import { addedAt, dropped } from '../../lib/drawn';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
@@ -36,6 +36,10 @@ import './editor.css';
 
 // A second admin's save shows within this long.
 const POLL_MS = 5000;
+
+// What a press means something on: a press anywhere else is one beside.
+const PRESSABLE =
+  'button, a, input, select, textarea, label, summary, [role="tab"], [role="menu"], [role="dialog"], [data-nc-card], [data-nc-connection], .flow__steps, .flow__form, .nc-canvas__bar, .react-flow__minimap';
 
 type View = 'drawing' | 'list';
 
@@ -170,8 +174,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   const [view, setView] = useState<View>('drawing');
   const canvas = useRef<CanvasHandle>(null);
-  // What is selected stays selected from view to view.
+  // What is selected stays selected from view to view. One thing is: an entry,
+  // or in the drawing a connection.
   const [selected, setSelected] = useState<string | null>(null);
+  const [connection, setConnection] = useState<string | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
   // One more for each entry opened: a form starts with nothing half typed.
   const [opening, setOpening] = useState(0);
@@ -222,18 +228,28 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     }
   }
 
-  // What was asked for is forgotten once another entry is selected, the flow's
-  // own form opens or the form is closed.
+  // What was asked for is forgotten once something else is done: something is
+  // selected, a form opens or closes, the view is another one, the flow is
+  // another one, the palette is folded, Escape, or a press beside.
   function select(id: string) {
     if (id !== selected || flowOpen) setOpening((n) => n + 1);
-    if (id !== pending?.id) setPending(null);
+    setPending(null);
+    setConnection(null);
     setSelected(id);
     setFlowOpen(false);
+  }
+
+  function selectConnection(id: string) {
+    setPending(null);
+    setSelected(null);
+    setFlowOpen(false);
+    setConnection(id);
   }
 
   function openFlow() {
     setOpening((n) => n + 1);
     setPending(null);
+    setConnection(null);
     setFlowOpen(true);
   }
 
@@ -253,22 +269,30 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     seek.current = true;
   }
 
+  // Every change made outside a form goes through here: one the flow can't take
+  // is said, and the flow stays as it was.
+  function attempt(change: (d: Definition) => Definition): boolean {
+    setSaid(null);
+    try {
+      session.change(change);
+      return true;
+    } catch (e) {
+      if (!(e instanceof NotTaken)) throw e;
+      setSaid({ message: words.fault[e.code] ?? `${words.part.steps}: ${words.runFailed}`, detail: e.code });
+      return false;
+    }
+  }
+
   // What was added is selected, has the focus and has its form open.
   function put(make: (d: Definition) => { definition: Definition; id: string } | null) {
     let id = '';
-    setSaid(null);
-    try {
-      session.change((d) => {
-        const made = make(d);
-        if (!made) return d;
-        id = made.id;
-        return made.definition;
-      });
-    } catch (e) {
-      if (!(e instanceof NotTaken)) throw e;
-      return setSaid({ message: words.fault[e.code] ?? `${words.part.steps}: ${words.runFailed}`, detail: e.code });
-    }
-    if (!id) return;
+    const taken = attempt((d) => {
+      const made = make(d);
+      if (!made) return d;
+      id = made.id;
+      return made.definition;
+    });
+    if (!taken || !id) return;
     setPending(null);
     setUnfolded(false);
     select(id);
@@ -277,7 +301,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   function add(item: Item) {
     const after = pending ?? (selected !== null && !flowOpen ? { id: selected } : null);
-    put((d) => added(d, item, after));
+    put((d) => addedAt(d, item, after));
   }
 
   // What was dragged from the palette, where it was let go.
@@ -330,11 +354,38 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     return () => document.removeEventListener('keydown', keys);
   }, [session, narrow]);
 
+  // What was asked for ends with any change to the flow: one made here, a step
+  // back or forward, another admin's draft taken.
+  useEffect(() => setPending(null), [code]);
+  // And with Escape; in the palette the key is the search's first.
+  useEffect(() => {
+    if (!pending) return;
+    const keys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPending(null);
+    };
+    document.addEventListener('keydown', keys);
+    return () => document.removeEventListener('keydown', keys);
+  }, [pending]);
+
+  // A press beside: on no card, connection or control, and not a drag. It ends
+  // what was asked for, and in the drawing it closes the flow's own form as it
+  // closes a step's.
+  const press = useRef<{ x: number; y: number; on: Element } | null>(null);
+  function pressed(event: PointerEvent<HTMLDivElement>) {
+    const from = press.current;
+    press.current = null;
+    if (!from || Math.abs(event.clientX - from.x) > 3 || Math.abs(event.clientY - from.y) > 3 || from.on.closest(PRESSABLE)) return;
+    setPending(null);
+    if (flowOpen && view === 'drawing' && !narrow && from.on.closest('.flow__list')) {
+      setFlowOpen(false);
+      setSelected(null);
+    }
+  }
+
   function remove(id: string) {
     const order = allOf(list).map((e) => e.id);
     const at = order.indexOf(id);
-    if (pending?.id === id) setPending(null);
-    session.change((d) => removeStep(d, id));
+    if (!attempt((d) => removeStep(d, id))) return;
     // To the next that is still there, else the one before, else the title.
     const now = parse(session.get().editing.history.now);
     const after = new Set(now.fault ? [] : allOf(listOf(now.definition)).map((e) => e.id));
@@ -419,7 +470,14 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   return (
     // The editor fills the window; the list to read is a page like the others.
-    <div className={narrow ? 'automations flow' : 'automations flow flow--fill'} ref={pageRef}>
+    <div
+      className={narrow ? 'automations flow' : 'automations flow flow--fill'}
+      ref={pageRef}
+      onPointerDownCapture={(event) => {
+        press.current = event.button === 0 ? { x: event.clientX, y: event.clientY, on: event.target as Element } : null;
+      }}
+      onPointerUpCapture={pressed}
+    >
       <header className="flow__head">
         <Title text={title} open={flowOpen} onOpen={narrow || fault ? undefined : openFlow} row={!narrow}>
           {state}
@@ -430,7 +488,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               className="flow__views"
               items={(['drawing', 'list'] as const).map((value) => ({ value, label: words.edit[value] }))}
               value={view}
-              onChange={(value) => setView(value as View)}
+              onChange={(value) => {
+                setPending(null);
+                setView(value as View);
+              }}
             />
             <IconButton variant="ghost" label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
 
@@ -580,10 +641,15 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                   definition={definition}
                   marks={marks}
                   selected={flowOpen ? null : selected}
+                  connection={connection}
                   readOnly={!!fault}
-                  onChange={(change) => session.change(change)}
-                  // On the empty drawing a press beside closes the form.
-                  onSelect={(id) => (id === null ? setSelected(null) : select(id))}
+                  onChange={attempt}
+                  onSelect={select}
+                  // What the drawing lets go of, unless something else is
+                  // selected by now.
+                  onLetGo={(id) => setSelected((now) => (now === id ? null : now))}
+                  onSelectConnection={selectConnection}
+                  onLetGoConnection={(id) => setConnection((now) => (now === id ? null : now))}
                   onOpen={(id) => {
                     select(id);
                     show(id);

@@ -26,6 +26,9 @@ const ALLOWED: [file: string, line: string][] = [
   // A value from before, its step and its path: written so in the figures of
   // the editor (portal/operations.md).
   ['automations/editor/fields.tsx', '<span aria-hidden="true">·</span>'],
+  // The outcome and the reason under an answer's and an end's title, as figure
+  // 6 of portal/operations.md draws them.
+  ['automations/editor/Drawing.tsx', "lines.join(' · ')"],
   // A dash within a sentence of the setup steps and of the dialogs.
   ['invite/InvitePage.tsx', 'here, and on the TV and phone apps'],
   ['lib/setup.ts', 'Copy your files into'],

@@ -129,10 +129,54 @@ function layered(nodes: Node[]): Map<string, Point> {
   return out;
 }
 
+interface Stands { card: Card; size: Size; placed: boolean }
+
+/** Down from a point until nothing that stands there is in the way. */
+function room(standing: Stands[], size: Size, from: Point): Point {
+  let { y } = from;
+  const inTheWay = () =>
+    standing.find(
+      ({ card: { position: p }, size: s }) =>
+        from.x < p.x + s.width && p.x < from.x + size.width && y < p.y + s.height + GAP_Y && p.y < y + size.height + GAP_Y,
+    );
+  for (let s = inTheWay(); s; s = inTheWay()) y = s.card.position.y + s.size.height + GAP_Y;
+  return { x: from.x, y };
+}
+
 /**
- * The drawing. A start or step stands where the layout says; one the layout
- * does not name stands where tidy would put it. With anew the layout is not
- * read at all.
+ * On a level laid by hand, what has no place stands free: right of the one
+ * that leads to it, in the first room downwards. What nothing leads to starts
+ * from where tidy would put it.
+ */
+function standFree(made: Stands[]): void {
+  const standing = made.filter((m) => m.placed);
+  if (!standing.length) return;
+  const waiting = new Map(made.filter((m) => !m.placed).map((m) => [m.card.id, m]));
+  const queue = [...standing];
+  const put = (m: Stands, from: Point) => {
+    m.card.position = room(standing, m.size, from);
+    standing.push(m);
+    queue.push(m);
+    waiting.delete(m.card.id);
+  };
+  for (let i = 0; i < queue.length || waiting.size; i++) {
+    if (i === queue.length) {
+      const [first] = waiting.values();
+      put(first, first.card.position);
+    }
+    const { card, size } = queue[i];
+    for (const e of card.exits) {
+      const next = e.to === undefined ? undefined : waiting.get(e.to);
+      if (next) put(next, { x: card.position.x + size.width + GAP_X, y: card.position.y });
+    }
+  }
+}
+
+/**
+ * The drawing. A start or step stands where the layout says. On a level where
+ * it says nothing all stand as tidy would put them; where it places some, the
+ * others stand free beside them. A frame is as large as what it holds, or as
+ * the layout says where that is larger. With anew the layout is not read.
  */
 export function drawing(d: Definition, anew = false): Drawing {
   const layout = anew ? undefined : (own(d, 'layout') as M | undefined);
@@ -158,34 +202,39 @@ export function drawing(d: Definition, anew = false): Drawing {
       out.frames.push(framed);
       let held: Size = { width: 0, height: 0 };
       const inside = (steps: unknown, b: string | undefined, top: number) => {
-        const room = level(entries(steps).map((s) => ({ entry: s, start: false })), id, b, { x: FRAME_PAD, y: top });
-        held = { width: Math.max(held.width, room.width), height: Math.max(held.height, room.height) };
+        const inner = level(entries(steps).map((s) => ({ entry: s, start: false })), id, b, { x: FRAME_PAD, y: top });
+        held = { width: Math.max(held.width, inner.width), height: Math.max(held.height, inner.height) };
       };
       if (Object.hasOwn(entry, 'branches')) {
         const branches = entries(own(entry, 'branches'));
         framed.branches = branches.map((b) => str(b.name));
         for (const b of branches) inside(own(b, 'steps'), str(b.name), Math.max(FRAME_HEAD, held.height));
       } else inside(own(entry, 'steps'), undefined, FRAME_HEAD);
-      framed.size = at?.length === 4 ? { width: at[2], height: at[3] } : {
-        width: Math.max(EMPTY_FRAME.width, held.width),
-        height: Math.max(EMPTY_FRAME.height, held.height + rows * EXIT_LINE),
+      // A size the layout names is the least the frame is drawn in.
+      const least = at?.length === 4 ? { width: at[2], height: at[3] } : EMPTY_FRAME;
+      framed.size = {
+        width: Math.max(least.width, held.width),
+        height: Math.max(least.height, held.height + rows * EXIT_LINE),
       };
       return { card, at, size: framed.size };
     });
     const auto = layered(made.map(({ card, size }) => ({ id: card.id, size, to: card.exits.flatMap((e) => e.to ?? []) })));
-    const room = { width: 0, height: 0 };
-    const here = new Set(made.filter((m) => !m.card.start).map((m) => m.card.id));
-    for (const { card, at, size } of made) {
+    for (const { card, at } of made) {
       const p = auto.get(card.id)!;
       card.position = at ? { x: at[0], y: at[1] } : { x: p.x + origin.x, y: p.y + origin.y };
-      room.width = Math.max(room.width, card.position.x + size.width + FRAME_PAD);
-      room.height = Math.max(room.height, card.position.y + size.height + FRAME_PAD);
+    }
+    standFree(made.map(({ card, at, size }) => ({ card, size, placed: !!at })));
+    const taken = { width: 0, height: 0 };
+    const here = new Set(made.filter((m) => !m.card.start).map((m) => m.card.id));
+    for (const { card, size } of made) {
+      taken.width = Math.max(taken.width, card.position.x + size.width + FRAME_PAD);
+      taken.height = Math.max(taken.height, card.position.y + size.height + FRAME_PAD);
       // No connection leads into a frame or out of it, nor between branches.
       for (const e of card.exits) {
         if (e.to !== undefined && here.has(e.to)) out.connections.push({ id: `${card.id}:${e.id}`, from: card.id, exit: e.id, to: e.to });
       }
     }
-    return room;
+    return taken;
   };
 
   level([
