@@ -441,8 +441,10 @@ export function ListValue({ choices, scalar = false, ...props }: FieldProps & { 
 }
 
 // What an entry holds that its form has no control for: as written, with its
-// problem, to be taken out. One whose remove isn't offered stays as it is.
-export function Left({ rows }: { rows: { name: string; label: string; value: unknown; error?: string; onRemove?: () => void }[] }) {
+// problem, to be taken out. One whose remove isn't offered stays as it is. of:
+// the line it stands in, which a remove is named by first, so that no two
+// removes of a form are named alike.
+export function Left({ of, rows }: { of?: string; rows: { name: string; label: string; value: unknown; error?: string; onRemove?: () => void }[] }) {
   const { key, land } = useLines();
   return (
     <div className="flow-form__left" data-lines={key}>
@@ -455,7 +457,7 @@ export function Left({ rows }: { rows: { name: string; label: string; value: unk
           {row.error && <span className="flow-form__problem">{row.error}</span>}
           {row.onRemove && (
             <Out
-              of={row.label}
+              of={of === undefined ? row.label : `${of}: ${row.label}`}
               onClick={() => {
                 row.onRemove!();
                 land(i);

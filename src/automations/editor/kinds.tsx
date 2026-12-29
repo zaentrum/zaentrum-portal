@@ -207,6 +207,7 @@ export function CaseFields(form: Form) {
                 }}
               />
               <Left
+                of={name}
                 rows={over.map((field) => ({
                   name: field,
                   label: words.fieldOf[field] ?? words.edit.case[field] ?? field,
@@ -471,6 +472,7 @@ export function ParameterLines({ editor, list, of, path, onList }: { editor: Edi
               }}
             />
             <Left
+              of={name}
               rows={leftOver(list === 'takes' ? 'take' : 'parameter', p, controls).map((field) => ({
                 name: field,
                 label: words.fieldOf[field] ?? field,

@@ -269,6 +269,49 @@ test('R.C46 another’s draft taken forgets what the form kept of the cases and 
   await expect(text(page, 'after')).toHaveValue('');
 });
 
+test('R.C46 each “remove” of what a form has no control for is named by its line first', async ({ page }) => {
+  await holds(page, `flow: 1
+title: my sweep
+
+parameters:
+  - name: low
+    label: low
+    type: int
+    values: [a]
+  - name: high
+    label: high
+    type: int
+    values: [b]
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: look
+
+steps:
+  - id: look
+    kind: choose
+    value: "{start.n}"
+    cases:
+      - name: one
+        is: [a]
+        set: true
+      - name: two
+        is: [b]
+        set: true
+`);
+  await open(page);
+  await row(page, 'look').click();
+  // What a case is held against stands beside the way it is held.
+  await expect(button(page, 'one: is there: remove')).toHaveCount(1);
+  await expect(button(page, 'two: is there: remove')).toHaveCount(1);
+  await button(page, 'two: is there: remove').click();
+  await saved(page).not.toMatch(/name: two\n.*\n +set: true/);
+  await saved(page).toMatch(/name: one\n.*\n +set: true/);
+  await h1(page).getByRole('button').click();
+  await expect(button(page, 'low: values: remove')).toHaveCount(1);
+  await expect(button(page, 'high: values: remove')).toHaveCount(1);
+});
 
 test('R.C46 an action’s form is in the order of figure 7', async ({ page }) => {
   await holds(page, step(`  # said of it

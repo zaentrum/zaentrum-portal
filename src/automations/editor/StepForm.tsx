@@ -193,6 +193,7 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
           {/* What the command no longer declares can only be taken out; what a
               service that didn't answer declares isn't known, and stays. */}
           <Left
+            of={words.fieldOf.with}
             rows={
               unanswered
                 ? Object.keys(given).map((k) => ({ name: k, label: k, value: given[k] }))
