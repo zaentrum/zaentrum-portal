@@ -67,12 +67,13 @@ const misfits = (page: Page, within: string) =>
   page.evaluate((selector) => {
     const found: string[] = [];
     const width = document.documentElement.clientWidth;
-    if (document.documentElement.scrollWidth > width) {
-      found.push(`page ${document.documentElement.scrollWidth} of ${width}`);
-      for (const el of document.querySelectorAll('body *')) {
-        const box = el.getBoundingClientRect();
-        if (box.width > 1 && (box.right > width + 1 || box.left < -1)) found.push(`wide: ${el.tagName}.${el.getAttribute('class')} ${Math.round(box.left)}..${Math.round(box.right)}`);
-      }
+    // All of the page but the design system's top bar, which is a little wider
+    // than the smallest phone with some typefaces (people.spec.ts leaves it out
+    // too).
+    for (const el of document.querySelectorAll('body *')) {
+      if (el.closest('.nc-topbar')) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width > 1 && (box.right > width + 0.5 || box.left < -0.5)) found.push(`wide: ${el.tagName}.${el.getAttribute('class')} ${box.left.toFixed(1)}..${box.right.toFixed(1)}`);
     }
     for (const root of document.querySelectorAll(selector)) {
       for (const el of [root, ...root.querySelectorAll('*')]) {
