@@ -36,8 +36,13 @@ export interface Drawing { cards: Card[]; frames: Frame[]; connections: Connecti
 export const CARD_WIDTH = 168;
 export const CARD_HEIGHT = 62;
 export const EXIT_LINE = 18;
-const FRAME_PAD = 24;
-const FRAME_HEAD = 56;
+// Inside a frame: so much at the sides, so far down the first card, so much
+// below the lowest one before the rows of the frame's own exits, and between
+// two branches.
+const FRAME_SIDE = 16;
+const FRAME_HEAD = 48;
+const FRAME_FOOT = 8;
+const BRANCH_GAP = 24;
 const EMPTY_FRAME: Size = { width: 216, height: 118 };
 const GAP_X = 72;
 const GAP_Y = 24;
@@ -202,13 +207,13 @@ export function drawing(d: Definition, anew = false): Drawing {
       out.frames.push(framed);
       let held: Size = { width: 0, height: 0 };
       const inside = (steps: unknown, b: string | undefined, top: number) => {
-        const inner = level(entries(steps).map((s) => ({ entry: s, start: false })), id, b, { x: FRAME_PAD, y: top });
+        const inner = level(entries(steps).map((s) => ({ entry: s, start: false })), id, b, { x: FRAME_SIDE, y: top });
         held = { width: Math.max(held.width, inner.width), height: Math.max(held.height, inner.height) };
       };
       if (Object.hasOwn(entry, 'branches')) {
         const branches = entries(own(entry, 'branches'));
         framed.branches = branches.map((b) => str(b.name));
-        for (const b of branches) inside(own(b, 'steps'), str(b.name), Math.max(FRAME_HEAD, held.height));
+        for (const b of branches) inside(own(b, 'steps'), str(b.name), held.height ? held.height - FRAME_FOOT + BRANCH_GAP : FRAME_HEAD);
       } else inside(own(entry, 'steps'), undefined, FRAME_HEAD);
       // A size the layout names is the least the frame is drawn in.
       const least = at?.length === 4 ? { width: at[2], height: at[3] } : EMPTY_FRAME;
@@ -227,8 +232,8 @@ export function drawing(d: Definition, anew = false): Drawing {
     const taken = { width: 0, height: 0 };
     const here = new Set(made.filter((m) => !m.card.start).map((m) => m.card.id));
     for (const { card, size } of made) {
-      taken.width = Math.max(taken.width, card.position.x + size.width + FRAME_PAD);
-      taken.height = Math.max(taken.height, card.position.y + size.height + FRAME_PAD);
+      taken.width = Math.max(taken.width, card.position.x + size.width + FRAME_SIDE);
+      taken.height = Math.max(taken.height, card.position.y + size.height + FRAME_FOOT);
       // No connection leads into a frame or out of it, nor between branches.
       for (const e of card.exits) {
         if (e.to !== undefined && here.has(e.to)) out.connections.push({ id: `${card.id}:${e.id}`, from: card.id, exit: e.id, to: e.to });

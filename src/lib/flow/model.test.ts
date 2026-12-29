@@ -53,8 +53,8 @@ test('the drawing has each start and step once, its exits, and the connections o
   const d = drawing(base);
   assert.deepStrictEqual([...d.cards, ...d.frames].map((c) => c.id).sort(), stepIDs(base).sort());
   assert.deepStrictEqual(d.frames.map((f) => [f.id, f.kind, f.position, f.size, f.branches]), [
-    // The layout names 300: what it holds and its own exit's row need 316.
-    ['look', 'parallel', { x: 260, y: 0 }, { width: 380, height: 316 }, ['disk', 'titles']],
+    // The layout names 300, which holds what is in it and its own exit's row.
+    ['look', 'parallel', { x: 260, y: 0 }, { width: 380, height: 300 }, ['disk', 'titles']],
     ['batch', 'each', { x: 980, y: 0 }, { width: 660, height: 240 }, undefined],
   ]);
   const choose = d.cards.find((c) => c.id === 'enough-room')!;
@@ -303,7 +303,7 @@ test('ways back take no column, and exit rows take room', () => {
   assert.deepStrictEqual([card('go').x, card('a').x, card('b').x, card('c').x], [0, 240, 480, 480]);
   assert.equal(card('c').y, card('b').y + 62 + 3 * 18 + 24, 'two cases and otherwise');
   const tall = read('steps:\n  - id: f\n    kind: each\n    steps:\n      - id: x\n        kind: tell\n      - id: y\n        kind: tell\n      - id: z\n        kind: tell\n');
-  assert.equal(drawing(tall).frames[0].size.height, 56 + 3 * (62 + 18) + 2 * 24 + 24 + 18, 'the frame’s own row');
+  assert.equal(drawing(tall).frames[0].size.height, 48 + 3 * (62 + 18) + 2 * 24 + 8 + 18, 'the frame’s own row');
 });
 
 test('the scripts that quote an id', () => {

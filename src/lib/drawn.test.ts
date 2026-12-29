@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { addedAt, dropped, mayConnect, moved, ofConnection, pinned, removed } from './drawn.ts';
 import { CARD_HEIGHT, CARD_WIDTH, EXIT_LINE, drawing } from './flow/drawing.ts';
@@ -205,14 +206,34 @@ ${layout}`);
 test('R.C46 a step without a place stands free in a frame too, and the frame holds it', () => {
   // Nothing in the frame is placed: its steps stand as tidy puts them.
   const bare = framed('  every: [240, 0]\n');
-  assert.deepEqual([at(bare, 'one'), at(bare, 'two')], [{ x: 24, y: 56 }, { x: 24 + CARD_WIDTH + 72, y: 56 }]);
+  assert.deepEqual([at(bare, 'one'), at(bare, 'two')], [{ x: 16, y: 48 }, { x: 16 + CARD_WIDTH + 72, y: 48 }]);
   // One is placed: the other stands right of the one that leads to it.
   const laid = framed('  every: [240, 0, 216, 118]\n  one: [40, 200]\n');
   assert.deepEqual(at(laid, 'two'), { x: 40 + CARD_WIDTH + 72, y: 200 });
   const [frame] = drawing(laid).frames;
   // The size the layout names is too small for it, and is the least only.
-  assert.equal(frame.size.width, 40 + CARD_WIDTH + 72 + CARD_WIDTH + 24);
-  assert.ok(frame.size.height >= 200 + CARD_HEIGHT + 2 * EXIT_LINE + 24, String(frame.size.height));
+  assert.equal(frame.size.width, 40 + CARD_WIDTH + 72 + CARD_WIDTH + 16);
+  assert.ok(frame.size.height >= 200 + CARD_HEIGHT + 2 * EXIT_LINE + 8, String(frame.size.height));
   // A larger one is kept.
   assert.deepEqual(drawing(framed('  every: [240, 0, 900, 700]\n')).frames[0].size, { width: 900, height: 700 });
+});
+
+test('R.C46 no two cards or frames of the specification’s flow overlap', () => {
+  const floor = parse(readFileSync(new URL('../../server/internal/flow/testdata/shared/examples/floor.yaml', import.meta.url), 'utf8'));
+  assert.ok(!floor.fault);
+  const { cards, frames } = drawing(floor.definition);
+  assert.deepEqual(frames.map((f) => [f.id, f.size]), [['hold-back', { width: 400, height: 172 }], ['let-go', { width: 400, height: 172 }]]);
+  const all = [
+    ...cards.map((c) => ({ ...c, size: { width: CARD_WIDTH, height: CARD_HEIGHT + c.exits.filter((e) => !e.head).length * EXIT_LINE } })),
+    ...frames,
+  ];
+  assert.equal(all.length, 16);
+  for (const a of all) {
+    for (const b of all) {
+      if (a.id >= b.id || a.frame !== b.frame) continue;
+      const apart = a.position.x + a.size.width <= b.position.x || b.position.x + b.size.width <= a.position.x
+        || a.position.y + a.size.height <= b.position.y || b.position.y + b.size.height <= a.position.y;
+      assert.ok(apart, `${a.id} on ${b.id}`);
+    }
+  }
 });
