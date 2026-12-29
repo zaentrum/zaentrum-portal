@@ -284,6 +284,15 @@ button.flow__title:focus-visible {
     width: min(21.5rem, 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
+  /* The drawing's zoom stays left of it, in two lines where it must, and the
+     overview stands left of it, above the zoom. */
+  .flow__work:has(> .flow__form) .nc-canvas__bar {
+    max-width: calc(100% - min(21.5rem, 100%) - 2 * var(--s-3, 12px));
+  }
+  .flow__work:has(> .flow__form) .nc-canvas .nc-canvas__overview {
+    right: min(21.5rem, 100%);
+    bottom: 3.5rem;
+  }
 }
 /* Large text: the three have no room side by side in a wider window either. */
 @container flow (width < 56rem) {
@@ -295,6 +304,13 @@ button.flow__title:focus-visible {
     inset-inline-end: 0;
     width: min(21.5rem, 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
+  }
+  .flow__work:has(> .flow__form) .nc-canvas__bar {
+    max-width: calc(100% - min(21.5rem, 100%) - 2 * var(--s-3, 12px));
+  }
+  .flow__work:has(> .flow__form) .nc-canvas .nc-canvas__overview {
+    right: min(21.5rem, 100%);
+    bottom: 3.5rem;
   }
 }
 /* Folded, the palette is its button over the flow's corner; unfolded, it lies

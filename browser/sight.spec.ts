@@ -252,6 +252,23 @@ for (const width of [768, 1280, 1920]) {
   });
 }
 
+for (const width of [768, 1024]) {
+  test(`R.C46 at ${width} px the form over the drawing covers neither its zoom nor its overview`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await holds(page, FLOOR);
+    await open(page);
+    await expect.poll(() => allInside(page)).toBe(16);
+    await card(page, 'pause').click();
+    await expect(form(page)).toBeVisible();
+    const [over, zooms] = [await boxOf(page, 'aside.flow__form'), await boxOf(page, '.nc-canvas__bar')];
+    expect(apart(zooms, over), 'the zoom').toBe(true);
+    // The design system shows no overview on a drawing narrower than 37.5 rem.
+    const overview = await main(page).locator('.nc-canvas__overview').boundingBox();
+    expect(overview === null).toBe(width === 768);
+    if (overview) expect([apart(overview, over), apart(overview, zooms)], 'the overview').toEqual([true, true]);
+  });
+}
+
 test('R.C46 a card says a value from before as the form does, and a decision point by its title', async ({ page }) => {
   await holds(page, FLOOR);
   // The palette as it declares what the flow's two reading commands answer.
