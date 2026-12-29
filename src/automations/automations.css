@@ -424,6 +424,73 @@ button.flow-list__row {
   white-space: nowrap;
 }
 
+/* runs: an automation's list of them, and a run's page (R.C38) */
+/* the page keeps the reader's place itself while rows come to stand above */
+.automations__run,
+.automations__runs {
+  overflow-anchor: none;
+  min-width: 0;
+}
+/* the whole row opens the run: its time reads as the rest of the row */
+.automations .automations__runs a {
+  color: inherit;
+}
+.automations__shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2, 8px) var(--s-3, 12px);
+  padding-top: var(--s-3, 12px);
+}
+.automations__steps {
+  min-width: 0;
+}
+.automations__last,
+.automations__answers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.automations__answers {
+  column-gap: 16px;
+}
+.automations__answers > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* the bar alone: how far stands under it in the run's own numbers */
+.automations__card .nc-progress__foot {
+  display: none;
+}
+.automations__opened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+  white-space: normal;
+}
+.automations__box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.automations__box > pre {
+  margin: 0;
+  padding: var(--s-2, 8px) var(--s-3, 12px);
+  max-height: 20rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-family: var(--ff-mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* loading: the shape of what comes, holding still */
 .automations__loading {
   display: flex;

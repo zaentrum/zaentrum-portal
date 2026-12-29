@@ -4,12 +4,13 @@ import { useAuth } from 'react-oidc-context';
 import { loadedAnew } from '../lib/loadedAnew';
 import { AutomationPage } from './AutomationPage';
 import { ListPage } from './ListPage';
+import { RunPage } from './RunPage';
 import './automations.css';
 
 // The editor is loaded with its page alone.
 const EditorPage = lazy(() => loadedAnew(import('./editor/EditorPage')));
 
-// The automations' pages (R.C38), for admins: the list, and one automation.
+// The automations' pages (R.C38), for admins: the list, one automation, one run.
 export default function AutomationsPages() {
   // Another user starts from empty pages: no answer of the one before is shown.
   const who = useAuth().user?.profile.sub ?? '';
@@ -17,6 +18,7 @@ export default function AutomationsPages() {
     <Routes key={who}>
       <Route index element={<ListPage />} />
       <Route path=":name" element={<AutomationPage />} />
+      <Route path=":name/runs/:id" element={<RunPage />} />
       <Route
         path=":name/edit"
         element={

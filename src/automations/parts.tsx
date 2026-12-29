@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Status, Table } from '@nalet/design-system';
+import { Heading, Status, Table } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
 import { useLocation } from 'react-router-dom';
 import { QUIET_MS } from '../home/Loading';
@@ -186,6 +186,21 @@ export function Value({ text }: { text: string }) {
         <bdi>{text}</bdi>
       </pre>
     </details>
+  );
+}
+
+// A part of a page: its heading, an action beside it, and what it holds.
+export function Card({ name, heading, action, children }: { name: string; heading: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="automations__card" aria-labelledby={`automations-${name}`}>
+      <div className="automations__cardhead">
+        <Heading level={2} id={`automations-${name}`}>
+          {heading}
+        </Heading>
+        {action}
+      </div>
+      {children}
+    </section>
   );
 }
 
