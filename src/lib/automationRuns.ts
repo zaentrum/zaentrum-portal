@@ -91,6 +91,26 @@ export interface RunPage extends RunFacts {
   steps: StepRow[];
   total: number;
   next?: number;
+  // Asked for with drawing=1: the flow this run runs, null where it can't be
+  // read any more; and a mark for each step the run came to, also asked for
+  // alone with drawing=marks.
+  definition?: Definition | null;
+  marks?: RunMark[];
+}
+
+// One step of a run on its drawing. path, state, began, ended, until and reason
+// are those of the last time it began, times and exits of every time.
+export interface RunMark {
+  step: string;
+  times: number;
+  // What step= takes.
+  path: string;
+  state: string;
+  began: string;
+  ended?: string;
+  until?: string;
+  reason?: string;
+  exits: string[];
 }
 
 // ─── states and words ────────────────────────────────────────────────────────
