@@ -39,7 +39,7 @@ steps:
 layout:
   by-hand: [0, 0]
   look: [240, 0]
-  again: [480, 0]
+  again: [480, 40]
 `;
 
 const code = async (page: Page, name = 'own.sweep'): Promise<string> => (await (await page.request.get(`/api/portal/automations/${name}/draft`)).json()).code;
@@ -136,7 +136,7 @@ test('R.C46 a card moved is one step of undo, and tidy places every step anew', 
   await expect(cards(page)).toHaveCount(3);
   const from = await middle(page, card(page, 'again'));
   await drag(page, from, { x: from.x, y: from.y + 120 });
-  await saved(page).not.toContain('again: [480, 0]');
+  await saved(page).not.toContain('again: [480, 40]');
   await button(page, 'undo').click();
   await saved(page).toBe(FLOW);
   await expect(button(page, 'undo')).toBeDisabled();
