@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar } from '@nalet/design-system';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Tabs } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useParams } from 'react-router-dom';
 import { refusalOf, type Doc } from '../lib/automations';
@@ -17,9 +17,11 @@ import {
   reasonOf,
   reasonWord,
   stepTime,
+  tookText,
   tryWord,
   waitsWord,
   type Keyed,
+  type RunMark,
   type RunPage as Answer,
   type ShownText,
   type StepRow,
@@ -27,15 +29,23 @@ import {
 } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
+import { drawing } from '../lib/flow/drawing';
+import { loadedAnew } from '../lib/loadedAnew';
 import type { Palette, PaletteCommand } from '../lib/palette';
+import { openingStep, sightOf } from '../lib/runDrawing';
 import { Dialog } from './Dialogs';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
 import { KeptPlace } from './useKeptPlace';
-import { useRun, useWhole } from './useRuns';
+import { useNarrow } from './useNarrow';
+import { useRun, useStep, useWhole } from './useRuns';
+
+// The canvas is loaded with the view drawing alone.
+const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
 
 // The rows with more of their texts, as far as they were read.
 type WholeOf = ReturnType<typeof useWhole>['wholeOf'];
+type View = 'drawing' | 'steps';
 
 export function RunPage() {
   const { id = '' } = useParams();
@@ -47,7 +57,9 @@ export function RunPage() {
 function Run({ id }: { id: string }) {
   const send = useSend();
   const box = useRef<HTMLDivElement>(null);
-  const { data, problem, gone, reading, read, more } = useRun(id);
+  // Below 768 pixels there is steps alone, and nothing asks for a drawing.
+  const narrow = useNarrow();
+  const { data, problem, gone, reading, read, more } = useRun(id, !narrow);
   // For the paths each command names of its answer, and their labels.
   const palette = useLoad<Palette>('/automation-steps');
   const [stopping, setStopping] = useState(false);
@@ -62,6 +74,23 @@ function Run({ id }: { id: string }) {
   );
   const rows = useMemo(() => keyed(data?.visits ?? []), [data]);
   const { wholeOf, retry } = useWhole(id, rows, open);
+
+  // The drawing, where the flow can be read and the window is wide enough.
+  const definition = data?.definition ?? null;
+  const drawn = !narrow && definition !== null;
+  const [view, setView] = useState<View>('drawing');
+  const shape = useMemo(() => (definition ? drawing(definition) : null), [definition]);
+  // An elapsed time counts from when the step began to the newest read.
+  const sight = useMemo(
+    () => (shape && data ? sightOf(shape, data.marks ?? [], { start: data.facts.start, began: data.facts.began }, Date.now()) : null),
+    [shape, data],
+  );
+  const opening = useRef<string | null>(null);
+  if (drawn && shape && data && opening.current === null) opening.current = openingStep(data.facts.state, rows, shape);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const selected = chosen ?? opening.current;
+  const mark = drawn ? data?.marks?.find((m) => m.step === selected) : undefined;
+  const step = useStep(id, mark);
 
   // The step that failed is open when the page opens.
   const first = useRef(true);
@@ -145,39 +174,75 @@ function Run({ id }: { id: string }) {
         </Banner>
       )}
 
-      <div className={run.progress ? 'automations__columns' : 'automations__column'}>
-        <RunCard run={run} />
-        {run.progress && <Progress progress={run.progress} state={run.state} />}
-      </div>
+      {drawn && view === 'drawing' && <Strip run={run} />}
+      {drawn && (
+        <Tabs
+          items={[
+            { value: 'drawing', label: words.edit.drawing },
+            { value: 'steps', label: words.run.steps },
+          ]}
+          value={view}
+          onChange={(value) => setView(value as View)}
+        />
+      )}
 
-      <Card name="steps" heading={words.run.steps}>
-        {rows.length === 0 ? (
-          <EmptyState size="sm" headingLevel={3} illustration="empty" title={words.run.noSteps} />
-        ) : (
-          <div ref={box} className="automations__steps">
-            <DataTable
-              className="automations__worklist"
-              aria-label={words.run.steps}
-              columns={columnsOf(commands, run.began, wholeOf)}
-              rows={rows}
-              rowKey={(r) => r.key}
-              rowLabel={(r) => r.row.title || r.row.name}
-              stickyHeader={false}
-              rowDetails={(r) => <Opened row={r.row} began={run.began} whole={wholeOf(r)} onRetry={() => retry(r.row.path)} />}
-              hasRowDetails={(r) => says(r.row)}
-              openRows={open}
-              onOpenRowsChange={setOpen}
-              onRowPress={(r) => {
-                if (!says(r.row)) return;
-                const next = new Set(open);
-                if (!next.delete(r.key)) next.add(r.key);
-                setOpen(next);
-              }}
+      {drawn && view === 'drawing' && (
+        <>
+          <Suspense fallback={<Loading blocks={[6]} />}>
+            <RunDrawing definition={definition!} palette={palette.data ?? null} run={sight!} selected={selected} middle={opening.current} onSelect={setChosen} />
+          </Suspense>
+          {selected !== null && (
+            <Step
+              card={[...shape!.cards, ...shape!.frames].find((c) => c.id === selected)}
+              id={selected}
+              mark={mark}
+              rows={step.rows ?? data.visits.find((v) => v.path === mark?.path)?.rows}
+              read={step.rows}
+              problem={step.problem}
+              began={run.began}
+              onRetry={step.retry}
             />
-            <Shown shown={all ? rows.length : data.next!} total={all ? rows.length : data.total} busy={asked} onMore={() => void loadMore()} />
+          )}
+        </>
+      )}
+
+      {(!drawn || view === 'steps') && (
+        <>
+          <div className={run.progress ? 'automations__columns' : 'automations__column'}>
+            <RunCard run={run} />
+            {run.progress && <Progress progress={run.progress} state={run.state} />}
           </div>
-        )}
-      </Card>
+
+          <Card name="steps" heading={words.run.steps}>
+            {rows.length === 0 ? (
+              <EmptyState size="sm" headingLevel={3} illustration="empty" title={words.run.noSteps} />
+            ) : (
+              <div ref={box} className="automations__steps">
+                <DataTable
+                  className="automations__worklist"
+                  aria-label={words.run.steps}
+                  columns={columnsOf(commands, run.began, wholeOf)}
+                  rows={rows}
+                  rowKey={(r) => r.key}
+                  rowLabel={(r) => r.row.title || r.row.name}
+                  stickyHeader={false}
+                  rowDetails={(r) => <Opened row={r.row} began={run.began} whole={wholeOf(r)} onRetry={() => retry(r.row.path)} />}
+                  hasRowDetails={(r) => says(r.row)}
+                  openRows={open}
+                  onOpenRowsChange={setOpen}
+                  onRowPress={(r) => {
+                    if (!says(r.row)) return;
+                    const next = new Set(open);
+                    if (!next.delete(r.key)) next.add(r.key);
+                    setOpen(next);
+                  }}
+                />
+                <Shown shown={all ? rows.length : data.next!} total={all ? rows.length : data.total} busy={asked} onMore={() => void loadMore()} />
+              </div>
+            )}
+          </Card>
+        </>
+      )}
 
       {stopping && (
         <Dialog
@@ -228,6 +293,89 @@ function RunCard({ run }: { run: Answer }) {
         ]}
       />
     </Card>
+  );
+}
+
+// Above the drawing, what the run is, side by side (figure 12).
+function Strip({ run }: { run: Answer }) {
+  const why = reasonOf(run);
+  const took = tookText(run.began, run.ended);
+  return (
+    <Facts
+      className="automations__strip"
+      layout="above"
+      items={[
+        { name: words.field.automation, value: <AutomationName name={run.automation} /> },
+        ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
+        { name: words.field.version, value: run.version },
+        { name: words.run.started, value: dateText(run.began) },
+        { name: words.run.startedBy, value: <StartedBy run={run} /> },
+        ...(took ? [{ name: words.run.took, value: took }] : []),
+        ...(run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: waitsWord(run.waitsFor) }] : []),
+        ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
+        ...(run.progress ? [{ name: words.run.progress, value: progressOf(run.progress).text }] : []),
+      ]}
+    />
+  );
+}
+
+// The step selected below the drawing: what an opened row of steps holds, a
+// plan before its call. One that wasn't come to has its title alone. listed
+// are its rows as far as they are at hand, read those of its own read.
+function Step({
+  card,
+  id,
+  mark,
+  rows,
+  read,
+  problem,
+  began,
+  onRetry,
+}: {
+  card: { title?: string } | undefined;
+  id: string;
+  mark: RunMark | undefined;
+  rows: StepRow[] | undefined;
+  read: StepRow[] | undefined;
+  problem: ReturnType<typeof useStep>['problem'];
+  began: string;
+  onRetry: () => void;
+}) {
+  const inTurn = [...(rows ?? [])].reverse();
+  return (
+    <Card name="step" heading={card?.title ?? id} action={mark && <RunStatus state={mark.state} />}>
+      {mark &&
+        (inTurn.length === 0 ? (
+          problem ? (
+            <Trouble problem={problem} onRetry={onRetry} />
+          ) : (
+            <Loading blocks={[3]} />
+          )
+        ) : (
+          inTurn.map((row, i) => (
+            <div key={i} className="automations__box">
+              {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
+              <Opened row={row} began={began} whole={{ row: read && row, problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
+            </div>
+          ))
+        ))}
+    </Card>
+  );
+}
+
+function Trouble({ problem, onRetry }: { problem: NonNullable<ReturnType<WholeOf>['problem']>; onRetry: () => void }) {
+  return (
+    <Banner
+      state="error"
+      details={`${problem.message}\n${problem.detail ?? ''}`.trim()}
+      actions={
+        <Button variant="default" size="sm" onClick={onRetry}>
+          {words.tryAgain}
+        </Button>
+      }
+    >
+      {words.run.failed}
+    </Banner>
   );
 }
 
@@ -308,19 +456,7 @@ function Opened({ row, began, whole, onRetry }: { row: StepRow; began: string; w
   const followed = fuller(row.followed, whole.row?.followed);
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
-  const trouble = whole.problem && (
-    <Banner
-      state="error"
-      details={`${whole.problem.message}\n${whole.problem.detail ?? ''}`.trim()}
-      actions={
-        <Button variant="default" size="sm" onClick={onRetry}>
-          {words.tryAgain}
-        </Button>
-      }
-    >
-      {words.run.failed}
-    </Banner>
-  );
+  const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
   return (
     <div className="automations__opened">
       {row.reason && <Facts items={[{ name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> }]} />}

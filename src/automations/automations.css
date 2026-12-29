@@ -617,3 +617,20 @@ button.flow-list__row {
   padding-block-end: var(--s-3, 12px);
   border-block-end: 1px solid var(--border);
 }
+
+/* A run drawn on its flow (R.C52): what the run is side by side above it, the
+   canvas in a part of the window, so that the step below is in sight too. */
+.automations .automations__strip .nc-facts__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3, 12px) 48px;
+}
+.automations__drawing {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.automations__drawing .flow__drawing {
+  flex: none;
+  height: clamp(24rem, 55vh, 48rem);
+}

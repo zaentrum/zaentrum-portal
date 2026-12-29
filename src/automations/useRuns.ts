@@ -15,11 +15,14 @@ import {
   type Keyed,
   type RunFacts,
   type RunList,
+  type RunMark,
   type RunPage,
   type StepRow,
   type Visit,
 } from '../lib/automationRuns';
+import type { Definition } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
+import { readAs } from '../lib/runDrawing';
 import { useSend } from './parts';
 
 // Reads are made one after another, with the newest of the sign-in's tokens;
@@ -94,11 +97,19 @@ export interface Run {
   // The offset of the first time a step began that isn't read; null once the
   // log's last page is.
   next: number | null;
+  // What its drawing is made from, once it was asked for: the flow, null where
+  // it can't be read, and the newest marks.
+  definition?: Definition | null;
+  marks?: RunMark[];
 }
 
 // useRun is one run with its steps. While the page is seen and the run goes on
 // it is read again five seconds after each answer, and at its end once more.
-export function useRun(id: string) {
+// With draws the reads ask what the drawing is made from: the first the flow
+// and the marks, every later one the marks.
+export function useRun(id: string, draws: boolean) {
+  const drawing = useRef(draws);
+  drawing.current = draws;
   const [data, setData] = useState<Run | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [gone, setGone] = useState(false);
@@ -123,7 +134,11 @@ export function useRun(id: string) {
     },
   );
 
-  const page = useCallback((limit: number, offset: number) => get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}`), [get, id]);
+  const page = useCallback(
+    (limit: number, offset: number, drawn?: '1' | 'marks') =>
+      get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}${drawn ? `&drawing=${drawn}` : ''}`),
+    [get, id],
+  );
 
   const commit = useCallback((run: Run) => {
     held.current = run;
@@ -135,7 +150,11 @@ export function useRun(id: string) {
     const before = held.current;
     // As far as was read before, as one read can.
     const size = Math.min(MOST_STEPS, Math.max(PAGE, before ? (before.next ?? before.total) : 0));
-    const first = await page(size, 0);
+    // A flow that can't be read has no marks to ask for.
+    const drawn = !drawing.current || before?.definition === null ? undefined : before?.definition ? 'marks' : '1';
+    const first = await page(size, 0, drawn);
+    const flow = drawn === '1' ? (first.definition ?? null) : before?.definition;
+    const marks = first.marks ?? before?.marks;
     let read = visitsOf(first.steps);
     let next = first.next;
     // More steps began than a page holds: read on until what is held is met.
@@ -152,7 +171,7 @@ export function useRun(id: string) {
     // the steps begun since have moved.
     let cursor: number | null = next ?? null;
     if (before && top) cursor = before.next === null || next === undefined ? null : Math.max(before.next + first.total - before.total, next);
-    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor });
+    commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks });
   }, [page, commit, alive]);
 
   const read = useCallback(() => {
@@ -167,7 +186,7 @@ export function useRun(id: string) {
         const now = held.current;
         if (!now || now.next === null) return;
         const older = await page(PAGE, now.next);
-        if (alive.current) commit({ facts: now.facts, visits: appendOlder(now.visits, visitsOf(older.steps), visitKey), total: older.total, next: older.next ?? null });
+        if (alive.current) commit({ ...now, visits: appendOlder(now.visits, visitsOf(older.steps), visitKey), total: older.total, next: older.next ?? null });
       }),
     [inTurn, newest, page, commit, alive],
   );
@@ -177,7 +196,47 @@ export function useRun(id: string) {
     return watch(read);
   }, [read, watch]);
 
+  // A window made wider asks once.
+  const was = useRef(draws);
+  useEffect(() => {
+    if (draws && !was.current) void read();
+    was.current = draws;
+  }, [draws, read]);
+
   return { data, problem, gone, reading, read, more };
+}
+
+// useStep is the one step selected below the drawing, with its texts as far as
+// they are answered. It is read when another is selected, and again only where
+// its mark says it changed; what was read stays until the new is there.
+export function useStep(id: string, mark: RunMark | undefined) {
+  const send = useSend();
+  const latest = useRef(send);
+  latest.current = send;
+  const [held, setHeld] = useState<{ path: string; rows?: StepRow[]; problem?: Problem }>({ path: '' });
+  const [again, setAgain] = useState(0);
+  const path = mark?.path;
+  const as = mark && readAs(mark);
+
+  useEffect(() => {
+    if (path === undefined) return;
+    let left = false;
+    // The problem goes with the read that asks anew.
+    setHeld((now) => ({ path, rows: now.path === path ? now.rows : undefined }));
+    latest.current<RunPage>(`/automation-runs/${encodeURIComponent(id)}?step=${encodeURIComponent(path)}`).then(
+      (page) => !left && setHeld({ path, rows: page.steps }),
+      (e) => !left && setHeld((now) => ({ ...now, problem: problemOf(e) })),
+    );
+    return () => {
+      left = true;
+    };
+  }, [id, path, as, again]);
+
+  return {
+    rows: path !== undefined && held.path === path ? held.rows : undefined,
+    problem: path !== undefined && held.path === path ? held.problem : undefined,
+    retry: () => setAgain((n) => n + 1),
+  };
 }
 
 interface Asked {
