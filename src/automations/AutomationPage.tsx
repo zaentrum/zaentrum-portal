@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Facts, Heading, Status, Toaster, toast } from '@nalet/design-system';
+import { handStarts, relativeText } from '../lib/automationRuns';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   actionName,
@@ -25,7 +26,9 @@ import { FlowList } from './FlowList';
 import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
 import { Question } from './Question';
-import { FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
+import { Card, FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
+import { RunNow } from './RunNow';
+import { RunsCard } from './RunsCard';
 
 export function AutomationPage() {
   const { name = '' } = useParams();
@@ -123,6 +126,8 @@ function Automation({ name }: { name: string }) {
   }
 
   const can = actionsOf(doc);
+  // run now stands where there is an approved version with a start by hand.
+  const runs = doc.state !== 'removed' && !doc.fault && doc.version !== null && handStarts(doc.definition).length > 0;
   const editing = `/automations/${encodeURIComponent(doc.name)}/edit`;
   const menu = [
     ...(can.copy ? [{ id: 'copy', label: words.action.copy, onSelect: () => ask({ of: 'copy' }) }] : []),
@@ -147,6 +152,7 @@ function Automation({ name }: { name: string }) {
               {words.action.edit}
             </Button>
           )}
+          {runs && <RunNow doc={doc} onSaid={setSaid} onRefused={() => void load()} />}
           {can.pause && (
             <Button variant="default" loading={busy === 'pause'} onClick={() => void act('pause')}>
               {words.action.pause}
@@ -242,6 +248,7 @@ function Automation({ name }: { name: string }) {
       )}
       </div>
       </div>
+      {doc.version !== null && <RunsCard doc={doc} />}
 
       {open?.of === 'approve' && (
         <Question
@@ -283,20 +290,6 @@ function Automation({ name }: { name: string }) {
   );
 }
 
-function Card({ name, heading, action, children }: { name: string; heading: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="automations__card" aria-labelledby={`automations-${name}`}>
-      <div className="automations__cardhead">
-        <Heading level={2} id={`automations-${name}`}>
-          {heading}
-        </Heading>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 const data = (v: ReactNode) => <span className="automations__data">{v}</span>;
 
 // What the automation is.
@@ -334,6 +327,9 @@ function About({ doc, list }: { doc: Doc; list: List | null }) {
           },
         ]
       : []),
+    // Neither is there from a portal-api before runs.
+    ...(doc.lastRun !== undefined && doc.version !== null ? [{ name: words.run.lastRun, value: doc.lastRun ? dateText(doc.lastRun.began) : '—' }] : []),
+    ...(doc.nextRun ? [{ name: words.run.nextRun, value: relativeText(doc.nextRun, Date.now()) }] : []),
     ...(doc.approvedBy ? [{ name: words.field.approvedBy, value: data(doc.approvedBy) }] : []),
     ...(doc.approvedOn ? [{ name: words.field.approvedOn, value: dateText(doc.approvedOn) }] : []),
     ...(copied

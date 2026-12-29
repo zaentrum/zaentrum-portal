@@ -4,11 +4,24 @@ import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import { faultText, fromText, leftOutWhy, type LeftOut, type List, type Row } from '../lib/automations';
 import { words } from '../lib/automationsWords';
+import { relativeText } from '../lib/automationRuns';
 import { New } from './Dialogs';
 import { FullName, Loading, Paused, StateStatus, useHeadingFocus, useLoad } from './parts';
+import { RunStatus } from './runParts';
 import { useNarrow } from './useNarrow';
 
 type Line = { key: string; row: Row } | { key: string; left: LeftOut };
+
+// Its state, and how long ago it began.
+function LastRunOf({ run }: { run: Row['lastRun'] }) {
+  if (!run) return '—';
+  return (
+    <span className="automations__last">
+      <RunStatus state={run.state} appearance="text" />
+      <span className="automations__label">{relativeText(run.began, Date.now())}</span>
+    </span>
+  );
+}
 
 // ListPage is /portal/automations (R.C38): every automation in the order the
 // server answers them, those that wait first, and behind them those left out.
@@ -88,6 +101,10 @@ export function ListPage() {
           </span>
         ),
     },
+    // Not there from a portal-api before runs: then there is no column.
+    ...(data?.automations.some((a) => a.lastRun !== undefined)
+      ? [{ id: 'lastRun', header: words.run.lastRun, importance: 'low' as const, cell: (l: Line) => ('row' in l ? <LastRunOf run={l.row.lastRun} /> : null) }]
+      : []),
   ];
 
   return (

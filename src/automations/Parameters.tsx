@@ -82,8 +82,10 @@ function rangeText(p: Parameter): string {
   return words.range(parameterText(p, least), parameterText(p, most));
 }
 
-function Control({ p, typed, wrong, onTyped }: { p: Parameter; typed: string; wrong: boolean; onTyped: (v: string) => void }) {
-  const differs = typed !== String(p.default);
+// One value's field; the parameters of an automation and what a start takes.
+export function Control({ p, typed, wrong, onTyped }: { p: Parameter; typed: string; wrong: boolean; onTyped: (v: string) => void }) {
+  // A start's take may have no default.
+  const differs = p.default !== undefined && typed !== String(p.default);
   const hint = differs ? words.settings.default(parameterText(p, p.default)) : undefined;
   const error = wrong ? rangeText(p) : undefined;
 
@@ -115,7 +117,7 @@ function Control({ p, typed, wrong, onTyped }: { p: Parameter; typed: string; wr
   return (
     <Field label={p.label} hint={hint} error={error}>
       {p.type === 'choice' ? (
-        <Select value={typed} options={(p.values ?? []).map((v) => ({ value: v, label: v }))} onChange={(e) => onTyped(e.target.value)} />
+        <Select value={typed} options={(p.values ?? []).map((v) => ({ value: v, label: v || '—' }))} onChange={(e) => onTyped(e.target.value)} />
       ) : (
         <Input
           type={p.type === 'time' ? 'time' : 'text'}
