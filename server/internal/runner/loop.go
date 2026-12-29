@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -138,6 +139,7 @@ type Loop struct {
 	heed  chan struct{} // as wake, with a look at what was said about the runs
 	looks chan struct{}
 	long  chan struct{} // the turn of what is long (turn.go)
+	slots slots         // of the calls under way
 
 	mu   sync.Mutex
 	runs map[*holding]bool
@@ -164,14 +166,20 @@ type holding struct {
 	run  *Run // nil until its log was read
 	busy bool // a goroutine works on it; the loop leaves it alone
 	// due is when there is something to do though nobody says a word.
-	due  time.Time
-	turn *turn // while it is worked on
+	due time.Time
 
-	// While the end of an action is waited for: the step's inputs, where they are
-	// short, and the values of the call's answer its command's wait names. What is
-	// long isn't kept between two reads.
-	with     string
-	answered map[string]json.RawMessage
+	// The rest is the goroutine's that works on it (work.go), but for mail, where
+	// others put what came back, and asks: it asks for a place itself.
+	mail   mail
+	asks   atomic.Bool
+	lanes  map[string]*lane // by the lines' keys
+	under  int              // how many of them have something under way
+	asked  *lane            // the one that is asked
+	staged []store.RunEntry // in the state, and not written yet
+	thens  []func()         // what begins once they are
+	word   store.RunWord    // what was said about the run last
+	next   time.Time        // when a line has something to do though nothing comes back
+	ctx    context.Context  // of the work on it: ends where that fails
 }
 
 // New is a loop that doesn't run yet.
@@ -179,7 +187,8 @@ func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
-		looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{}}
+		looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{},
+		slots: slots{of: map[*holding]int{}}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l
 }
@@ -464,7 +473,7 @@ func (l *Loop) hand(h *holding) {
 func (l *Loop) take(run store.HeldRun) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	h := &holding{HeldRun: run}
+	h := &holding{HeldRun: run, mail: mail{there: make(chan struct{}, 1)}, lanes: map[string]*lane{}}
 	l.runs[h] = true
 	l.hand(h)
 }
@@ -574,6 +583,14 @@ func (l *Loop) places() error {
 			return err
 		}
 		if !ok {
+			// One that is worked on and asks for its place itself may get it now.
+			l.mu.Lock()
+			for h := range l.runs {
+				if h.busy && h.asks.Load() {
+					h.mail.poke()
+				}
+			}
+			l.mu.Unlock()
 			return nil
 		}
 		i := slices.IndexFunc(asking, func(h *holding) bool { return h.ID == got.ID && h.Hold == got.Hold })

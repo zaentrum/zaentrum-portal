@@ -72,7 +72,8 @@ const (
 // State is what a run's log comes to. Nothing in it comes from anywhere else,
 // and nothing changes it but Apply.
 type State struct {
-	Last  int // the last entry
+	Last  int       // the last entry
+	At    time.Time // and its time
 	Start string
 	Began time.Time
 
@@ -186,7 +187,7 @@ func (r *Run) Apply(e Entry) error {
 			return fmt.Errorf("run %s: entry %d ends %s, in which something goes on", r.ID, e.Number, e.Path)
 		}
 	}
-	s.Last = e.Number
+	s.Last, s.At = e.Number, e.At
 	s.Kept += e.Size
 	switch e.Kind {
 	case kindStart:

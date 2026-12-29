@@ -473,3 +473,15 @@ func (s *Store) RunTextUpTo(ctx context.Context, id string, number int, part str
 	}
 	return body, all, err
 }
+
+// RunPart gives one part of each of those entries to fn, in one statement.
+func (s *Store) RunPart(ctx context.Context, id string, numbers []int, part string, fn func(number int, body string)) error {
+	rows, err := s.pool.Query(ctx, `SELECT number, body FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part = $3`, id, numbers, part)
+	if err != nil {
+		return err
+	}
+	var number int
+	var body string
+	_, err = pgx.ForEachRow(rows, []any{&number, &body}, func() error { fn(number, body); return nil })
+	return err
+}

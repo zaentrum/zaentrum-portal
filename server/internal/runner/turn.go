@@ -8,9 +8,10 @@ import (
 )
 
 // An answer may be 8 MiB, and is there more than once while it is read, judged
-// and written. So one run at a time works with something long: a call's answer,
-// a plan's, a read's, or a text of the log. The turn is the run's, however many
-// long texts its step needs, and goes along in the context its services get.
+// and written. So one line of one run at a time works with something long: a
+// call's answer, a plan's, a read's, or a text of the log. The turn is the
+// line's, however many long texts its step needs, and goes along in the context
+// its services get.
 
 // Long is what passes this many bytes.
 const Long = 256 << 10
@@ -75,6 +76,19 @@ func TakeTurn(ctx context.Context) error {
 		return t.got()
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// try takes the turn where nobody has it, and is false where another has.
+func (t *turn) try() bool {
+	if done, err := t.has(); done || err != nil {
+		return done
+	}
+	select {
+	case t.long <- struct{}{}:
+		return t.got() == nil
+	default:
+		return false
 	}
 }
 
