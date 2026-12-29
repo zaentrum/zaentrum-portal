@@ -1,5 +1,6 @@
 // The automations' pages (R.C38): what portal-api answers, and how the pages
 // read it. Pure, so npm test runs it under node.
+import type { LastRun } from './automationRuns.ts';
 import { words } from './automationsWords.ts';
 import { entries, own, str, stepIDs, type Definition, type M } from './flow/form.ts';
 
@@ -30,6 +31,9 @@ export interface Row {
   approvedBy: string | null;
   approvedOn: string | null;
   fault?: Fault;
+  // Neither is there from a portal-api before runs.
+  lastRun?: LastRun | null;
+  nextRun?: string | null;
 }
 export interface LeftOut {
   name: string;
@@ -219,7 +223,23 @@ export function saidOf(action: string, r: Refusal): Said {
     case 'title':
       return say(words.problem.form);
     case 'value':
-      return say(v.least === undefined || v.most === undefined ? words.problem.form : words.range(String(v.least), String(v.most)));
+      // A start's refusal names a range that isn't there as null.
+      return say(v.least == null || v.most == null ? words.problem.form : words.range(String(v.least), String(v.most)));
+    // A start and a stop (automationstart.go).
+    case 'automations-off':
+      return say(words.off);
+    case 'paused':
+      return say(words.state.paused);
+    case 'removed':
+      return say(words.state.removed);
+    case 'not-approved':
+      return say(words.reason['not-approved']);
+    case 'not-declared':
+      return say(words.reason['not-declared']);
+    case 'value-missing':
+      return say(words.problem.missing);
+    case 'no-run':
+      return say(words.run.gone);
     case 'fault':
       return say(words.fault[String(v.code)]);
     case 'problems':
