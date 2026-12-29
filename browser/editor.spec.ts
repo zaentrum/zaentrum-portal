@@ -330,7 +330,8 @@ test('R.C46 leaving for another page of the portal sends what is open at once, a
   let asked = false;
   page.on('dialog', () => (asked = true));
   await page.evaluate(() => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(-1));
-  await expect(main(page).locator('.automations__heading .automations__name')).toHaveText('own.sweep');
+  // Back on the automation's page, which names it in full.
+  await expect(main(page).locator('code.automations__name')).toHaveText('own.sweep');
   await expect.poll(() => puts.length).toBe(1);
   await expect.poll(async () => (await draft(page)).code).not.toContain('again');
   expect(asked).toBe(false);
@@ -477,7 +478,7 @@ test('R.C46 below 768 pixels the list is to read: in the editor’s address and 
   await holds(page, FLOW.replace('title: my sweep', 'title: my sweep, drafted'));
   await open(page);
   // The draft's title, as the editor shows it.
-  await expect(main(page).getByRole('heading', { level: 1 })).toHaveText('my sweep, drafted');
+  await expect(main(page).getByRole('heading', { level: 1 })).toHaveAccessibleName('my sweep, drafted');
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, 'undo')).toHaveCount(0);
