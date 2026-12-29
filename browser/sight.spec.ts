@@ -58,3 +58,35 @@ test('R.C46 the drawing fills its place: the views in the row’s middle, no pag
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(860);
 });
 
+const THREE = `flow: 1
+title: my sweep
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: look
+
+steps:
+  - id: look
+    kind: wait
+    for: 1m
+    next: again
+
+  - id: again
+    kind: wait
+    for: 2m
+`;
+
+test('R.C46 a press on the card that is selected already ends a request for a step', async ({ page }) => {
+  await holds(page, THREE);
+  await open(page);
+  await card(page, 'again').click();
+  await expect(idField(page)).toHaveValue('again');
+  const starts = palette(page).getByRole('group', { name: 'start' });
+  await card(page, 'again').focus();
+  await page.keyboard.press('a');
+  await expect(starts).toHaveCount(0);
+  await card(page, 'again').click();
+  await expect(starts).toHaveCount(1);
+});
+

@@ -374,7 +374,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   function pressed(event: PointerEvent<HTMLDivElement>) {
     const from = press.current;
     press.current = null;
-    if (!from || Math.abs(event.clientX - from.x) > 3 || Math.abs(event.clientY - from.y) > 3 || from.on.closest(PRESSABLE)) return;
+    if (!from || Math.abs(event.clientX - from.x) > 3 || Math.abs(event.clientY - from.y) > 3) return;
+    // A press on a card ends it too: on the selected one nothing else changes.
+    if (from.on.closest('[data-nc-card]')) setPending(null);
+    if (from.on.closest(PRESSABLE)) return;
     setPending(null);
     if (flowOpen && view === 'drawing' && !narrow && from.on.closest('.flow__list')) {
       setFlowOpen(false);
