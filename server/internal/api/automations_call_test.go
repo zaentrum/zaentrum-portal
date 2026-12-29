@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -380,7 +381,7 @@ func TestValuesAreHeldToTheDeclarationBeforeAnythingIsSent(t *testing.T) {
 		"dots in a path":                {"catalog read", map[string]any{"id": ".."}, "not-declared"},
 		"an escape in a path":           {"catalog read", map[string]any{"id": "%2e%2e"}, "not-declared"},
 	} {
-		if end := e.call(run, c.command, c.inputs); end != (callRefused{c.want}) {
+		if end := e.call(run, c.command, c.inputs); end != (callRefused{Code: c.want}) {
 			t.Errorf("%s: ended %#v, want %s", name, end, c.want)
 		}
 	}
@@ -434,12 +435,12 @@ func TestTheRequestIsFilledFromTheDeclaration(t *testing.T) {
 	}
 	// A plan that ends the command: nothing more is sent.
 	e.saying(saidJSON(200, `{"data":{"done":{"queueable":{"titles":0,"fingerprint":"f0"}}}}`))
-	if end := e.call(run, "catalog queue", nil); end != (callRefused{"refused"}) {
+	if end := e.call(run, "catalog queue", nil); end != (callRefused{Code: "refused"}) {
 		t.Errorf("a plan that stops: %#v", end)
 	}
 	// And one that says nothing of what goes into the call.
 	e.saying(saidJSON(200, `{"data":{"done":{"queueable":{"titles":3}}}}`))
-	if end := e.call(run, "catalog queue", nil); end != (callRefused{"value-missing"}) {
+	if end := e.call(run, "catalog queue", nil); end != (callRefused{Code: "value-missing"}) {
 		t.Errorf("a plan without a value: %#v", end)
 	}
 	if n := len(e.calls()); n != 3 {
@@ -486,12 +487,12 @@ func TestHowACallEnds(t *testing.T) {
 		"two answers":           {saidJSON(200, `{"data":{"done":1}}{"data":{"done":2}}`), noAnswer},
 		"a GraphQL key-running": {saidJSON(200, `{"data":null,"errors":[{"message":"the first still runs","extensions":{"code":"key-running"}}]}`), noAnswer},
 		"a GraphQL error with a code": {saidJSON(200, `{"data":{"done":null},"errors":[{"message":"no","extensions":{"code":"selection-changed"}}]}`),
-			callRefused{"selection-changed"}},
-		"a GraphQL error without one": {saidJSON(200, `{"errors":[{"message":"no such title"}]}`), callRefused{"refused"}},
-		"409 key-used":                {saidJSON(409, `{"error":"the key was used","code":"key-used"}`), callRefused{"key-used"}},
-		"400 with a sentence":         {saidJSON(400, `{"error":"no such title"}`), callRefused{"refused"}},
-		"403":                         {saidJSON(403, `{"error":"refused"}`), callRefused{"refused"}},
-		"404 of a router":             {saidJSON(404, `404 page not found`), callRefused{"refused"}},
+			callRefused{Code: "selection-changed", Said: "no"}},
+		"a GraphQL error without one": {saidJSON(200, `{"errors":[{"message":"no such title"}]}`), callRefused{Code: "refused", Said: "no such title"}},
+		"409 key-used":                {saidJSON(409, `{"error":"the key was used","code":"key-used"}`), callRefused{Code: "key-used", Said: "the key was used"}},
+		"400 with a sentence":         {saidJSON(400, `{"error":"no such title"}`), callRefused{Code: "refused", Said: "no such title"}},
+		"403":                         {saidJSON(403, `{"error":"refused"}`), callRefused{Code: "refused", Said: "refused"}},
+		"404 of a router":             {saidJSON(404, "404 page not found\n"), callRefused{Code: "refused", Said: "404 page not found"}},
 		"an answer":                   {saidJSON(200, `{"data":{"done":{"hold":true}}}`), answered(`{"hold":true}`)},
 		"an answer of null":           {saidJSON(200, `{"data":{"done":null}}`), answered(`null`)},
 		"past what is read":           {saidJSON(200, `{"data":{"done":"`+strings.Repeat("a", mostAnswer)+`"}}`), callAnswered{TooLarge: true}},
@@ -546,13 +547,64 @@ func TestASecretIsNowhereInWhatACallGivesBack(t *testing.T) {
 	if a, ok := sent.(callAnswered); !ok || strings.Contains(string(a.Answer), secret) {
 		t.Errorf("the answer: %#v", sent)
 	}
-	// A refusal that quotes it gives its code alone.
-	e.saying(saidJSON(400, `{"error":"the token `+secret+` is old","code":"refused"}`))
-	if end := e.call(run, "catalog link", nil); end != (callRefused{"refused"}) {
+	// A refusal's sentence loses what is shaped like a credential.
+	e.saying(saidJSON(400, `{"error":"token=`+secret+` is old","code":"refused"}`))
+	if end := e.call(run, "catalog link", nil); end != (callRefused{Code: "refused", Said: "token=***REDACTED*** is old"}) {
 		t.Errorf("%#v", end)
+	}
+	// An answer with no sentence isn't quoted for a command with secrets: one
+	// may stand under a name that no pattern knows.
+	for _, body := range []string{`{"key":"` + secret + `"}`, `[{"key":"` + secret + `"}]`, `{"key":"` + secret} {
+		e.saying(saidJSON(400, body))
+		if end := e.call(run, "catalog link", nil); end != (callRefused{Code: "refused"}) {
+			t.Errorf("%s: %#v", body, end)
+		}
+	}
+	// Nor is the answer to its plan.
+	e.saying(saidJSON(400, `{"key":"`+secret+`"}`))
+	if _, end := e.api.prepareCall(context.Background(), run, "catalog rotate", nil, e.api.automationMayCall); end != (callRefused{Code: "refused"}) {
+		t.Errorf("the plan: %#v", end)
 	}
 	if strings.Contains(logged.String(), secret) {
 		t.Errorf("the log holds the secret: %s", logged.String())
+	}
+}
+
+// A refusal carries the service's own sentence for the run log: as text, with
+// no credential and no control character in it, and not past 4 KiB.
+func TestARefusalCarriesTheServicesSentence(t *testing.T) {
+	e := newCallEnv(t)
+	run := e.approved("catalog read", "catalog hold")
+	long := "a" + strings.Repeat("é", 3000)
+	const jwt = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJl"
+	for name, c := range map[string]struct {
+		command string
+		status  int
+		body    string
+		said    string
+	}{
+		"from REST":        {"catalog read", 409, `{"error":"the title is on hold"}`, "the title is on hold"},
+		"from GraphQL":     {"catalog hold", 200, `{"data":null,"errors":[{"message":"the title is on hold"},{"message":"and another"}]}`, "the title is on hold"},
+		"GraphQL with 400": {"catalog hold", 400, `{"errors":[{"message":"no such field"}]}`, "no such field"},
+		"a router's 404":   {"catalog read", 404, "404 page not found\n", "404 page not found"},
+		"a page of text":   {"catalog read", 403, "<h1>Forbidden</h1>", "<h1>Forbidden</h1>"},
+		"JSON of neither":  {"catalog read", 400, `{"message":"no"}`, `{"message":"no"}`},
+		"nothing":          {"catalog read", 403, "", ""},
+		"no text":          {"catalog read", 400, "\x1f\x8b\x08\x00\x00\x00", ""},
+		"not UTF-8":        {"catalog read", 400, "caf\xe9", ""},
+		"past 4 KiB":       {"catalog read", 400, `{"error":"` + long + `"}`, "a" + strings.Repeat("é", 2047)},
+		"a long text":      {"catalog read", 400, long + strings.Repeat("é", 40000), "a" + strings.Repeat("é", 2047)},
+		"with a token":     {"catalog read", 400, `{"error":"the pass ` + jwt + ` has expired"}`, "the pass ***REDACTED-JWT*** has expired"},
+		// The credential is found before the sentence is cut.
+		"a token at the edge": {"catalog read", 400, strings.Repeat("a", mostSaid-20) + " " + jwt, strings.Repeat("a", mostSaid-20) + " ***REDACTED-JWT***"},
+		"a control character": {"catalog read", 400, `{"error":"no\u0007 such\n\ttitle\u001b[0m\u0000"}`, "no such  title[0m"},
+	} {
+		e.saying(saidJSON(c.status, c.body))
+		inputs := map[string]any{"id": "01"}
+		end := e.call(run, c.command, inputs)
+		if want := (callRefused{Code: "refused", Said: c.said}); end != want {
+			t.Errorf("%s: ended %.200q, want %.200q", name, fmt.Sprintf("%#v", end), fmt.Sprintf("%#v", want))
+		}
 	}
 }
 

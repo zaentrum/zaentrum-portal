@@ -16,8 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
+	"github.com/zaentrum/zaentrum-portal/server/internal/redact"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -85,8 +88,11 @@ type callAnswered struct {
 }
 
 // callRefused: nothing was done. Code is the service's, or why portal-api
-// sends no such request.
-type callRefused struct{ Code string }
+// sends no such request. Said is the service's own sentence, for the run log
+// alone: no value of a flow reads it, no code is taken from it, and it stands
+// in no answer to a service. It is empty where portal-api refuses before
+// anything is sent.
+type callRefused struct{ Code, Said string }
 
 // callNoAnswer: nobody knows whether it was done. The same request may be sent
 // again with its key.
@@ -232,7 +238,7 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 	}
 	values, code := callValues(c.Command, inputs)
 	if code != "" {
-		return nil, callRefused{code}
+		return nil, callRefused{Code: code}
 	}
 	prefix, ok := a.servicePrefix(c)
 	if !ok {
@@ -247,7 +253,7 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 		} `json:"bind"`
 	}
 	if given(c.Command.Confirm) && json.Unmarshal(c.Command.Confirm, &confirm) != nil {
-		return nil, callRefused{codeRefused}
+		return nil, callRefused{Code: codeRefused}
 	}
 	secrets := c.Command.Auto.Secrets
 	prepared := &preparedCall{}
@@ -271,23 +277,23 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 		}
 	}
 	if confirm.Stop != nil && confirm.Stop.holds(plan, values) {
-		return nil, callRefused{codeRefused}
+		return nil, callRefused{Code: codeRefused}
 	}
 	own := declaredRequest{method: c.Command.Method, path: c.Command.Path, body: c.Command.Body}
 	if confirm.Bind != nil {
 		bound, ok := boundValue(atPath(plan, confirm.Bind.Plan))
 		if !ok {
-			return nil, callRefused{codeValueMissing}
+			return nil, callRefused{Code: codeValueMissing}
 		}
 		own.bind, own.bound = confirm.Bind.Query, bound
 	}
 	built, code := buildRequest(c.Command, own, values, plan)
 	if code != "" {
-		return nil, callRefused{code}
+		return nil, callRefused{Code: code}
 	}
 	request, err := c.request(prefix, built)
 	if err != nil {
-		return nil, callRefused{codeRefused}
+		return nil, callRefused{Code: codeRefused}
 	}
 	if !reads(c.Command.Method, c.Command.Body) {
 		request.Key = run.key()
@@ -364,18 +370,20 @@ func (a *API) readPlan(ctx context.Context, run automationRun, world automationW
 	}
 	built, code := buildRequest(c.Command, read, with, nil)
 	if code != "" {
-		return nil, callRefused{code}
+		return nil, callRefused{Code: code}
 	}
 	request, err := c.request(prefix, built)
 	if err != nil {
-		return nil, callRefused{codeRefused}
+		return nil, callRefused{Code: codeRefused}
 	}
 	// The plan's answer is read as its own declaration says; its secrets are
 	// the command's, taken out after what goes by it was read.
-	switch end := a.signAndSend(ctx, run, world, c, request, answerOf(read.body, nil), may).(type) {
+	shape := answerOf(read.body, nil)
+	shape.secretive = len(c.Command.Auto.Secrets) > 0
+	switch end := a.signAndSend(ctx, run, world, c, request, shape, may).(type) {
 	case callAnswered:
 		if end.TooLarge {
-			return nil, callRefused{"answer-too-large"}
+			return nil, callRefused{Code: "answer-too-large"}
 		}
 		return end.Answer, nil
 	default:
@@ -588,11 +596,13 @@ type answerForm struct {
 	graphQL bool
 	result  string
 	secrets []string
+	// secretive: the command has secrets, so no answer of it is quoted.
+	secretive bool
 }
 
 // answerOf is the form of the answer to a call with the declared body.
 func answerOf(body json.RawMessage, secrets []string) answerForm {
-	out := answerForm{secrets: secrets}
+	out := answerForm{secrets: secrets, secretive: len(secrets) > 0}
 	if operation, _ := graphQLBody(body); operation {
 		out.graphQL = true
 		var declared struct {
@@ -634,6 +644,65 @@ func saidCode(body []byte) string {
 	return codeRefused
 }
 
+// mostSaid is how much of a refusal's sentence is kept.
+const mostSaid = 4 << 10
+
+// said is the sentence of a refusal, as the run log keeps it: the answer's
+// error, or a GraphQL error's message, or else the answer itself where it is
+// text. Credentials and control characters are taken out of it.
+func (f answerForm) said(body []byte) string {
+	var answer struct {
+		Error  any `json:"error"`
+		Errors []struct {
+			Message any `json:"message"`
+		} `json:"errors"`
+	}
+	sentence := ""
+	// A member of another type leaves the others readable, so the error is
+	// not asked for.
+	_ = json.Unmarshal(body, &answer)
+	if s, ok := answer.Error.(string); ok {
+		sentence = s
+	}
+	if sentence == "" && len(answer.Errors) > 0 {
+		sentence, _ = answer.Errors[0].Message.(string)
+	}
+	if sentence == "" {
+		// The answer of a command with secrets may hold one under a name
+		// no pattern knows, so no JSON of it is quoted.
+		if t := bytes.TrimSpace(body); f.secretive && len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			return ""
+		}
+		// Far more than is kept, so that no credential is cut before it is
+		// found.
+		sentence = cutAtLetter(string(body), 16*mostSaid)
+		if !utf8.ValidString(sentence) || strings.ContainsRune(sentence, 0) {
+			return ""
+		}
+	}
+	sentence = strings.Map(func(r rune) rune {
+		switch {
+		case !unicode.IsControl(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, redact.Secrets(sentence))
+	return strings.TrimSpace(cutAtLetter(sentence, mostSaid))
+}
+
+// cutAtLetter is s in at most n bytes, with no letter cut in two.
+func cutAtLetter(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // keyRunning is what a service says while the first call with a key still
 // runs.
 const keyRunning = "key-running"
@@ -651,7 +720,7 @@ func (f answerForm) end(status int, body []byte) callEnd {
 		if code == keyRunning {
 			return callNoAnswer{}
 		}
-		return callRefused{code}
+		return callRefused{Code: code, Said: f.said(body)}
 	case status < 200 || status >= 300:
 		return callNoAnswer{}
 	case tooLarge:
@@ -683,9 +752,9 @@ func (f answerForm) end(status int, body []byte) callEnd {
 		case code == keyRunning:
 			return callNoAnswer{}
 		case !ok || !codeForm.MatchString(code):
-			return callRefused{codeRefused}
+			return callRefused{Code: codeRefused, Said: f.said(body)}
 		}
-		return callRefused{code}
+		return callRefused{Code: code, Said: f.said(body)}
 	}
 	if said.Data == nil {
 		return callNoAnswer{}
