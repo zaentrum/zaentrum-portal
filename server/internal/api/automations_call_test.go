@@ -560,17 +560,23 @@ func TestASecretIsNowhereInWhatACallGivesBack(t *testing.T) {
 	if a, ok := sent.(callAnswered); !ok || strings.Contains(string(a.Answer), secret) {
 		t.Errorf("the answer: %#v", sent)
 	}
-	// A refusal's sentence loses what is shaped like a credential.
-	e.saying(saidJSON(400, `{"error":"token=`+secret+` is old","code":"refused"}`))
-	if end := e.call(run, "catalog link", nil); end != (callRefused{Code: "refused", Said: "token=***REDACTED*** is old"}) {
-		t.Errorf("%#v", end)
-	}
-	// An answer with no sentence isn't quoted for a command with secrets: one
-	// may stand under a name that no pattern knows.
-	for _, body := range []string{`{"key":"` + secret + `"}`, `[{"key":"` + secret + `"}]`, `{"key":"` + secret} {
-		e.saying(saidJSON(400, body))
+	// Nothing of a refusal is quoted for a command with secrets, whatever form
+	// it has: one may stand under a name that no pattern knows.
+	for _, c := range []struct {
+		status int
+		body   string
+	}{
+		{400, `{"error":"token=` + secret + ` is old","code":"refused"}`},
+		{400, `{"error":"the key ` + secret + ` is old"}`},
+		{200, `{"errors":[{"message":"the key ` + secret + ` is old"}]}`},
+		{400, `{"key":"` + secret + `"}`},
+		{400, `[{"key":"` + secret + `"}]`},
+		{400, `{"key":"` + secret},
+		{403, "the key " + secret + " is old"},
+	} {
+		e.saying(saidJSON(c.status, c.body))
 		if end := e.call(run, "catalog link", nil); end != (callRefused{Code: "refused"}) {
-			t.Errorf("%s: %#v", body, end)
+			t.Errorf("%s: %#v", c.body, end)
 		}
 	}
 	// Nor is the answer to its plan.

@@ -103,7 +103,7 @@ type callAnswered struct {
 // sends no such request. Said is the service's own sentence, for the run log
 // alone: no value of a flow reads it, no code is taken from it, and it stands
 // in no answer to a service. It is empty where portal-api refuses before
-// anything is sent.
+// anything is sent, and of a command with secrets.
 type callRefused struct{ Code, Said string }
 
 // callNoAnswer: nobody knows whether it was done. The same request may be sent
@@ -293,12 +293,10 @@ func (a *API) prepareCall(ctx context.Context, run automationRun, command string
 		}
 		prepared.Plan = withoutSecrets(answer, secrets)
 	}
-	// Where the command goes by what its plan answered, a plan that says
-	// nothing ends it.
-	if confirm.Stop != nil || confirm.Bind != nil {
-		if _, ok := plan.(map[string]any); !ok {
-			return nil, callNoAnswer{}
-		}
+	// A plan that was answered and gives nothing to go by ends the command:
+	// nothing is sent. To stop or to bind by it, it has to be an object.
+	if _, object := plan.(map[string]any); confirm.Plan != nil && plan == nil || (confirm.Stop != nil || confirm.Bind != nil) && !object {
+		return nil, callRefused{Code: codeRefused}
 	}
 	if confirm.Stop != nil && confirm.Stop.holds(plan, values) {
 		return nil, callRefused{Code: codeRefused}
@@ -408,7 +406,7 @@ func (a *API) readPlan(ctx context.Context, run automationRun, world automationW
 	// The plan's answer is read as its own declaration says; its secrets are
 	// the command's, taken out after what goes by it was read.
 	shape := answerOf(read.body, nil)
-	shape.secretive = len(c.Command.Auto.Secrets) > 0
+	shape.secretive, shape.ofPlan = len(c.Command.Auto.Secrets) > 0, true
 	switch end := a.signAndSend(ctx, run, world, c, request, shape, may).(type) {
 	case callAnswered:
 		if end.TooLarge {
@@ -662,6 +660,9 @@ type answerForm struct {
 	secrets []string
 	// secretive: the command has secrets, so no answer of it is quoted.
 	secretive bool
+	// ofPlan: the answer is a plan's, where a result of null is an answer
+	// that says nothing.
+	ofPlan bool
 }
 
 // answerOf is the form of the answer to a call with the declared body.
@@ -693,9 +694,9 @@ func saidCode(body []byte) string {
 			} `json:"extensions"`
 		} `json:"errors"`
 	}
-	if json.Unmarshal(body, &said) != nil {
-		return codeRefused
-	}
+	// A member of another type leaves the others readable, so the error is not
+	// asked for: of what is no JSON nothing is read.
+	_ = json.Unmarshal(body, &said)
 	codes := []any{said.Code, said.Error}
 	if len(said.Errors) > 0 {
 		codes = append(codes, said.Errors[0].Extensions.Code)
@@ -713,8 +714,13 @@ const mostSaid = 4 << 10
 
 // said is the sentence of a refusal, as the run log keeps it: the answer's
 // error, or a GraphQL error's message, or else the answer itself where it is
-// text. Credentials and control characters are taken out of it.
+// text. Credentials and control characters are taken out of it. Of a command
+// with secrets nothing is quoted: one may stand in any form of a refusal,
+// under a name that no pattern knows.
 func (f answerForm) said(body []byte) string {
+	if f.secretive {
+		return ""
+	}
 	var answer struct {
 		Error  any `json:"error"`
 		Errors []struct {
@@ -732,11 +738,6 @@ func (f answerForm) said(body []byte) string {
 		sentence, _ = answer.Errors[0].Message.(string)
 	}
 	if sentence == "" {
-		// The answer of a command with secrets may hold one under a name
-		// no pattern knows, so no JSON of it is quoted.
-		if t := bytes.TrimSpace(body); f.secretive && len(t) > 0 && (t[0] == '{' || t[0] == '[') {
-			return ""
-		}
 		// Far more than is kept, so that no credential is cut before it is
 		// found.
 		sentence = cutAtLetter(string(body), 16*mostSaid)
@@ -771,12 +772,36 @@ func cutAtLetter(s string, n int) string {
 // runs.
 const keyRunning = "key-running"
 
+// dataBesideErrors says that a GraphQL answer holds errors and, under data,
+// something that is not null: something was done, and nobody knows what.
+func dataBesideErrors(body []byte) bool {
+	var said struct {
+		Data   json.RawMessage   `json:"data"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal(body, &said) != nil || len(said.Errors) == 0 || !given(said.Data) {
+		return false
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(said.Data, &members) != nil {
+		return true
+	}
+	for _, member := range members {
+		if given(member) {
+			return true
+		}
+	}
+	return false
+}
+
 // end is how a call ended that was answered with status and body. Only what
 // says that nothing was done is a refusal; an answer that can't be read as
 // what the command declares is none.
 func (f answerForm) end(status int, body []byte) callEnd {
 	tooLarge := len(body) > mostAnswer
 	switch {
+	case f.graphQL && dataBesideErrors(body):
+		return callNoAnswer{}
 	case status >= 500:
 		return callNoAnswer{}
 	case status >= 400 && status != http.StatusRequestTimeout:
@@ -826,6 +851,9 @@ func (f answerForm) end(status int, body []byte) callEnd {
 	at := said.Data
 	if f.result != "" {
 		for _, name := range strings.Split(f.result, ".") {
+			if f.ofPlan && !given(at) {
+				break
+			}
 			var members map[string]json.RawMessage
 			if json.Unmarshal(at, &members) != nil {
 				return callNoAnswer{}
