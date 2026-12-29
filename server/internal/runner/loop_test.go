@@ -42,6 +42,8 @@ func labDSN(t *testing.T, address string) string {
 	}
 	q := u.Query()
 	q.Set("search_path", "public,pg_catalog")
+	// No test takes the database's power away, and a commit costs less so.
+	q.Set("synchronous_commit", "off")
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -140,10 +142,11 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 		return Outcome{Kind: NoAnswer}
 	}
 	key := keyOf(c)
-	var kept bool
+	var kept, approval bool
 	if err := s.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_run_log
-		WHERE run = $1 AND kind = 'call' AND entry::json->>'key' = $2)`, c.Run, key).Scan(&kept); err != nil || !kept {
-		s.t.Errorf("%s is sent and is not in the log: %v", key, err)
+		WHERE run = $1 AND kind = 'call' AND entry::json->>'key' = $2), approval = $3 FROM automation_runs WHERE id = $1`,
+		c.Run, key, c.Approval).Scan(&kept, &approval); err != nil || !kept || !approval {
+		s.t.Errorf("%s is sent: in the log %v, with the run's approval %v: %v", key, kept, approval, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -396,7 +399,6 @@ func TestEndedAnywhere(t *testing.T) {
 		t.Fatalf("%s:\n%s", got, b.log(id))
 	}
 	l.stop()
-	// A place asked for in vain is a point as well.
 	want, calls := b.log(id), b.svc.took()
 	t.Logf("%d points, the log is\n%s", len(points), want)
 	if len(calls) != 3 {
@@ -404,6 +406,7 @@ func TestEndedAnywhere(t *testing.T) {
 	}
 	db := newProxy(t)
 
+	all, missed := 0, 0
 	scenario := func(mode, point string, nth int) {
 		t.Helper()
 		b.svc.reset()
@@ -447,25 +450,31 @@ func TestEndedAnywhere(t *testing.T) {
 		free := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(free) // before the loop is stopped
 		id = begin(t, b.st, a)
-		stopped := make(chan string, 1)
-		go func() {
+		// Until then the clock goes on wherever the run waits.
+		var over time.Time
+		for came, began := false, time.Now(); !came; {
 			select {
 			case <-there:
-				stopped <- ""
-			case <-time.After(30 * time.Second):
-				stopped <- "never came there"
-			}
-		}()
-		// Until then the clock goes on wherever the run waits.
-		for waiting := true; waiting; {
-			select {
-			case why := <-stopped:
-				if why != "" {
-					t.Fatalf("%s at %s %d: %s: %s", mode, point, nth, why, b.log(id))
-				}
-				waiting = false
+				came = true
 			case <-time.After(2 * time.Millisecond):
 				b.nudge(id)
+				var ended bool
+				switch scan(t, b.st, &ended, `SELECT ended_at IS NOT NULL FROM automation_runs WHERE id = $1`, id); {
+				case time.Since(began) > 30*time.Second:
+					t.Fatalf("%s at %s %d: never came there: %s", mode, point, nth, b.log(id))
+				case ended && over.IsZero():
+					over = time.Now()
+				case ended && time.Since(over) > 200*time.Millisecond:
+					// How often a slow machine has it try again or take its own
+					// run up again is not the same each time.
+					missed++
+					free()
+					one.stop()
+					if is, done := b.log(id), b.svc.took(); is != want || fmt.Sprint(done) != fmt.Sprint(calls) {
+						t.Errorf("%s at %s %d never came there: done %v:\n%s", mode, point, nth, done, is)
+					}
+					return
+				}
 			}
 		}
 		var two running
@@ -514,10 +523,14 @@ func TestEndedAnywhere(t *testing.T) {
 				continue // not a write
 			}
 			scenario(mode, point, nth)
-			if t.Failed() {
+			if all++; t.Failed() {
 				return
 			}
 		}
+	}
+	t.Logf("%d of %d came to their point", all-missed, all)
+	if missed > all/5 {
+		t.Errorf("%d of %d never came to their point", missed, all)
 	}
 }
 

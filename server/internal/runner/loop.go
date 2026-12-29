@@ -28,6 +28,7 @@ import (
 type Calling struct {
 	Automation string
 	Version    int
+	Approval   int64  // the approval the run began with
 	Run, Step  string // the run, and the step's path
 	Call       int
 	Hold       int64
@@ -474,7 +475,7 @@ func (l *Loop) places() error {
 				return err
 			})
 		}
-		if err == nil {
+		if err == nil && ok {
 			err = l.point("placed")
 		}
 		if err != nil {

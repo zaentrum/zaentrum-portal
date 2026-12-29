@@ -46,6 +46,7 @@ type Run struct {
 	ID         string
 	Automation string
 	Version    int
+	Approval   int64 // the one it began with
 	Flow       *Flow
 	Zone       *time.Location
 	State      State

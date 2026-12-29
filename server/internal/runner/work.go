@@ -205,7 +205,7 @@ func (l *Loop) giveUp(h *holding) error {
 // ─── calling ─────────────────────────────────────────────────────────────────
 
 func (h *holding) calling(a Action) Calling {
-	return Calling{Automation: h.run.Automation, Version: h.run.Version, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command}
+	return Calling{Automation: h.run.Automation, Version: h.run.Version, Approval: h.run.Approval, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command}
 }
 
 // until is the time a call has: to the end of the step's limit, and for as long

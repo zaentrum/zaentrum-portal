@@ -103,7 +103,7 @@ func Open(ctx context.Context, st *store.Store, id string, zone *time.Location) 
 		return nil, ownFault{fmt.Errorf("run %s: its code can't be read: %w", id, err)}
 	}
 	r := NewRun(id, NewFlow(d, approvedCommands(declared)), zone)
-	r.Automation, r.Version = row.Automation, row.Version
+	r.Automation, r.Version, r.Approval = row.Automation, row.Version, row.Approval
 	if err := st.RunLog(ctx, id, func(x store.RunEntry) error { return own(r.take(x)) }); err != nil {
 		return nil, err
 	}
