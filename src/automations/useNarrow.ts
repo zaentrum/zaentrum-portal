@@ -1,16 +1,19 @@
 import { useSyncExternalStore } from 'react';
 
-// Below 768 pixels the editor doesn't open: the flow is shown as a list, to
-// read (R.C46).
-const query = () => window.matchMedia('(max-width: 767.98px)');
-
-export function useNarrow(): boolean {
+function useMedia(query: string): boolean {
   return useSyncExternalStore(
     (changed) => {
-      const media = query();
+      const media = window.matchMedia(query);
       media.addEventListener('change', changed);
       return () => media.removeEventListener('change', changed);
     },
-    () => query().matches,
+    () => window.matchMedia(query).matches,
   );
 }
+
+// Below 768 pixels the editor doesn't open: the flow is shown as a list, to
+// read (R.C46).
+export const useNarrow = (): boolean => useMedia('(max-width: 767.98px)');
+
+// From 1,200 pixels on the code stands beside the drawing (the view "both").
+export const useWide = (): boolean => useMedia('(min-width: 1200px)');

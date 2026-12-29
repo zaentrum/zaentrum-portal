@@ -100,8 +100,8 @@ test('R.C46 the editor opens the draft: its title, when it was saved, and the li
   await row(page, 'again').click();
   await expect(row(page, 'again')).toHaveAttribute('aria-current', 'true');
   // What comes with another change has no place here yet.
-  await expect(page.getByRole('tab')).toHaveText(['drawing', 'list']);
-  for (const later of ['code', 'both', 'test', 'publish', 'compare']) {
+  await expect(page.getByRole('tab')).toHaveText(['drawing', 'list', 'code', 'both']);
+  for (const later of ['test', 'publish', 'compare']) {
     await expect(main(page).getByRole('button', { name: later, exact: true })).toHaveCount(0);
     await expect(main(page).getByRole('tab', { name: later, exact: true })).toHaveCount(0);
   }

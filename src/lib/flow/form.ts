@@ -108,7 +108,7 @@ export function listOf(how: string): { type: string; name: string; rule: string 
 export const seg = (s: string): string => s.replaceAll('~', '~0').replaceAll('/', '~1');
 export const join = (path: string, key: string): string => (path === '' ? key : `${path}/${key}`);
 
-const hiddenRanges: [number, number][] = (JSON.parse(SIGNS_JSON) as { hidden: string[] }).hidden.map((r) => {
+export const hiddenRanges: [number, number][] = (JSON.parse(SIGNS_JSON) as { hidden: string[] }).hidden.map((r) => {
   const [from, to = from] = r.split('-');
   return [parseInt(from, 16), parseInt(to, 16)];
 });

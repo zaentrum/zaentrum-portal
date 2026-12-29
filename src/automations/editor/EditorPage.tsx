@@ -11,8 +11,9 @@ import { Plus, Redo2, Undo2, X } from 'lucide-react';
 import { shown, type Doc, type Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
-import { Draft, unsavedOf } from '../../lib/draft';
-import { Session } from '../../lib/editing';
+import { entryAt, lineOfEntry, normalized } from '../../lib/codeText';
+import { Draft } from '../../lib/draft';
+import { seenBy, Session } from '../../lib/editing';
 import { entries, own, str, type Definition } from '../../lib/flow/form';
 import { Refused as NotTaken, removeStep } from '../../lib/flow/model';
 import { parse } from '../../lib/flow/read';
@@ -25,7 +26,9 @@ import { addedAt, dropped } from '../../lib/drawn';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
-import { useNarrow } from '../useNarrow';
+import { useNarrow, useWide } from '../useNarrow';
+import { CodeView, type CodeHandlers } from './code';
+import { CodePane, noteOf, Told, type Found } from './CodePane';
 import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
@@ -43,7 +46,9 @@ const POLL_MS = 5000;
 const PRESSABLE =
   'button, a, input, select, textarea, label, summary, [role="tab"], [role="menu"], [role="dialog"], [data-nc-card], [data-nc-connection], .flow__steps, .flow__form, .nc-canvas__bar, .react-flow__minimap';
 
-type View = 'drawing' | 'list';
+const VIEWS = ['drawing', 'list', 'code', 'both'] as const;
+type View = (typeof VIEWS)[number];
+type Alone = Exclude<View, 'both'>;
 
 export default function EditorPage() {
   const { name = '' } = useParams();
@@ -146,12 +151,15 @@ function Drafting({ doc, who }: { doc: Doc; who: string }) {
 const timeText = (at: string) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session }) {
-  const { draft, editing } = useSyncExternalStore(session.subscribe, session.get);
+  const seen = useMemo(() => seenBy(session), [session]);
+  const draft = useSyncExternalStore(session.subscribe, seen);
   const narrow = useNarrow();
+  const wide = useWide();
   const palette = useLoad<Steps>('/automation-steps');
-  const code = editing.history.now;
+  // What was typed in the view code is here once the keys rest.
+  const code = draft.read;
   const read = useMemo(() => parse(code), [code]);
-  const unsaved = unsavedOf(draft);
+  const unsaved = draft.unsaved;
   const answer = draft.answer?.code === code ? draft.answer : null;
 
   // The flow as the code last could be read.
@@ -176,10 +184,18 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const silent = (palette.data ?? draft.answer)?.noAnswer ?? [];
 
   const [view, setView] = useState<View>('drawing');
+  // The view last shown alone: a window too narrow for both shows it.
+  const alone = useRef<Alone>('drawing');
+  const shownView: View = narrow ? 'list' : view === 'both' && !wide ? alone.current : view;
+  const withCode = shownView === 'code' || shownView === 'both';
+  const drawn = shownView === 'drawing' || shownView === 'both';
   const sight = useRef<Sight>(null);
   // What is selected stays selected from view to view. One thing is: an entry,
   // or in the drawing a connection.
   const [selected, setSelected] = useState<string | null>(null);
+  // Selected by the line the cursor stands in: no form opens beside the drawing
+  // for it, until its card or row is pressed.
+  const [byCursor, setByCursor] = useState(false);
   const [connection, setConnection] = useState<string | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
   // One more for each entry opened: a form starts with nothing half typed.
@@ -214,20 +230,81 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     still.current = false;
   });
 
+  // The field of the view code, made when it is first shown and kept from then
+  // on, with its cursor and what is folded in it.
+  const codeRef = useRef<CodeView | null>(null);
+  const onCode = useRef<CodeHandlers>(null!);
+  const codeView = () => (codeRef.current ??= new CodeView(session.get().editing.history.now, words.edit.code, () => onCode.current));
+  const field = withCode ? codeView() : null;
+  // Every change to the code is written into the field, whichever view made it.
+  useEffect(() => session.subscribe(() => codeRef.current?.sync(session.get().editing.history.now)), [session]);
+  // A step back or forward: in the code the cursor goes to what it changed.
+  function travel(to: () => void) {
+    const before = session.get().editing.history.now;
+    to();
+    if (session.get().editing.history.now !== before) codeRef.current?.toChange();
+  }
+  const undo = () => travel(() => session.undo());
+  const redo = () => travel(() => session.redo());
+
+  // The line the cursor stands in selects its step. While what is typed is not
+  // read yet, and in a code with a fault, the selection stays.
+  function cursorMoved() {
+    const view = codeRef.current;
+    if (!view || read.fault || view.text() !== normalized(code)) return;
+    const id = entryAt(view.text(), read.lines, view.line()) || null;
+    if (!flowOpen && id === selected) return;
+    setPending(null);
+    setConnection(null);
+    setFlowOpen(false);
+    setSelected(id);
+    setByCursor(true);
+  }
+  onCode.current = {
+    typed: (text) => session.type(text),
+    moved: cursorMoved,
+    left: () => {
+      session.leftField();
+      session.readNow();
+    },
+    undo,
+    redo,
+  };
+  // Once what was typed is read.
+  useEffect(() => {
+    if (codeRef.current?.focused) cursorMoved();
+  }, [code]);
+  // Selected in another view, or the code just shown: the cursor goes to the
+  // step's line, unless it stands in the step already.
+  useEffect(() => {
+    const view = codeRef.current;
+    if (!withCode || !view || byCursor || selected === null || read.fault || view.text() !== normalized(code)) return;
+    const at = lineOfEntry(read.lines, selected);
+    if (at && entryAt(view.text(), read.lines, view.line()) !== selected) view.go(at, false);
+  }, [selected, opening, shownView]);
+
   // A step whose form opens is in sight: where the form or the palette would
   // cover its card or it stands outside, the drawing moves to it.
   const show = (id: string) => sight.current?.show(id);
   useEffect(() => {
-    if (!flowOpen && selected !== null && view === 'drawing' && !narrow) show(selected);
-  }, [opening, view, narrow, unfolded]);
+    if (!flowOpen && selected !== null && drawn) show(selected);
+  }, [opening, shownView, unfolded, byCursor ? selected : null]);
 
-  // The entry's card or row; the title where there is none. A card is brought
-  // into sight first, unless nothing may move.
+  // The entry's card, row or line; the title where there is none. A card is
+  // brought into sight first, unless nothing may move.
   function focusOn(id: string, unmoved = false) {
     const h1 = () => pageRef.current?.querySelector<HTMLElement>('h1')?.focus();
     if (id === '') h1();
+    else if (shownView === 'code') {
+      const view = codeRef.current;
+      if (!view) return;
+      // Where the cursor stands in it already, it stays at its place.
+      const at = read.fault || entryAt(view.text(), read.lines, view.line()) === id ? 0 : lineOfEntry(read.lines, id);
+      if (at) view.go(at, true);
+      else view.focus();
+    }
     // The drawing gives a card its focus once it is drawn.
-    else if (view === 'drawing' && !narrow) sight.current?.focus(id, !unmoved);
+    else if (drawn) sight.current?.focus(id, !unmoved);
     else {
       const row = rowOf(id);
       if (row) row.focus();
@@ -243,6 +320,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     setPending(null);
     setConnection(null);
     setSelected(id);
+    setByCursor(false);
     setFlowOpen(false);
   }
 
@@ -262,7 +340,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   // Closed, the focus goes back to what was open, and nothing moves.
   function close() {
-    landing.current = flowOpen ? '' : selected;
+    // Closed by Escape out of the code, the focus stays there.
+    landing.current = codeRef.current?.focused ? null : flowOpen ? '' : selected;
     still.current = true;
     setPending(null);
     setFlowOpen(false);
@@ -318,8 +397,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     if (item) put((d) => dropped(d, item, it));
   }
 
+  // A form opens for the flow itself wherever it is asked for, for a step in the
+  // drawing and the list, and beside the code only once the step was pressed.
+  const openForm = !narrow && (flowOpen || (selected !== null && shownView !== 'code' && !(shownView === 'both' && byCursor)));
   // Escape closes the form; in a dialog and where something else took it, not.
-  const openForm = !narrow && (flowOpen || selected !== null);
   useEffect(() => {
     if (!openForm) return;
     const keys = (event: KeyboardEvent) => {
@@ -355,8 +436,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
       if ((event.target as HTMLElement).closest?.('input, textarea, [contenteditable], [role="dialog"]')) return;
       event.preventDefault();
-      if (event.shiftKey) session.redo();
-      else session.undo();
+      if (event.shiftKey) redo();
+      else undo();
     };
     document.addEventListener('keydown', keys);
     return () => document.removeEventListener('keydown', keys);
@@ -387,7 +468,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     if (from.on.closest('[data-nc-card]')) setPending(null);
     if (from.on.closest(PRESSABLE)) return;
     setPending(null);
-    if (flowOpen && view === 'drawing' && !narrow && from.on.closest('.flow__list')) {
+    if (flowOpen && drawn && from.on.closest('.flow__list')) {
       setFlowOpen(false);
       setSelected(null);
     }
@@ -412,6 +493,34 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     focusOn(id);
   }
 
+  function showView(value: View) {
+    setPending(null);
+    if (value !== 'both') alone.current = value;
+    setView(value);
+  }
+
+  // The line of a fault or a problem, pressed: the cursor goes there, and its
+  // step is selected.
+  function goLine(line: number) {
+    const view = codeView();
+    view.go(line, true);
+    if (read.fault || view.text() !== normalized(code)) return;
+    const id = entryAt(view.text(), read.lines, line) || null;
+    if (id !== selected || flowOpen) {
+      setPending(null);
+      setConnection(null);
+      setFlowOpen(false);
+      setSelected(id);
+      setByCursor(true);
+    }
+  }
+
+  // "fault", where the draft's state stands, opens its line.
+  function openFault(line: number) {
+    if (!withCode) showView('code');
+    codeView().go(line, true);
+  }
+
   const settle = (action: string, run: () => Promise<void>) => {
     setSaid(null);
     run().catch((e: unknown) => setSaid(refused(action, e)));
@@ -419,16 +528,49 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
 
   const title = str(own(definition, 'title')) || doc.title;
   const droppable = doc.version !== null && (draft.drafted || unsaved);
+  // What stands against the code, each at its line: a fault alone, else the
+  // problems.
+  const found = useMemo<Found[]>(() => {
+    if (fault) return [{ key: `fault:${fault.code}`, line: fault.line, of: '', field: '', word: words.fault[fault.code] ?? fault.code, tone: 'fault' }];
+    return marks.map((m, i) => {
+      const { line, path, code: what } = problems[i];
+      // A field written on the line needs no name there.
+      const written = !read.fault && read.lines.get(path) === line;
+      return { key: `${what}:${path}`, line, of: m.of, field: written ? '' : m.field, word: m.word, tone: m.hint ? ('hint' as const) : ('problem' as const) };
+    });
+  }, [fault, marks, problems, read]);
+  // While what stands in the field is not what was read, what stands behind its
+  // lines stays at its place in the text.
+  const notes = useMemo(() => found.map(noteOf), [found]);
+  const current = field !== null && field.text() === normalized(code);
+
+  // In the code the problems are listed under the field: the count goes there.
+  const inCode = () => pageRef.current?.querySelector<HTMLElement>('.flow-found button')?.focus();
   const state = fault ? (
-    <Status state="error" appearance="text">
-      {words.edit.fault}
-    </Status>
+    narrow ? (
+      <Status state="error" appearance="text">
+        {words.edit.fault}
+      </Status>
+    ) : (
+      <Button variant="ghost" size="sm" className="flow__count" onClick={() => openFault(fault.line)}>
+        <Status state="error" appearance="text">
+          {words.edit.fault}
+        </Status>
+      </Button>
+    )
   ) : unsaved ? (
     <Status state="neutral" appearance="text">
       {words.edit.unsaved}
     </Status>
   ) : count > 0 ? (
-    <Button variant="ghost" size="sm" className="flow__count" aria-expanded={opened} aria-controls="flow-problems" onClick={() => setOpened(!opened)}>
+    <Button
+      variant="ghost"
+      size="sm"
+      className="flow__count"
+      aria-expanded={withCode ? undefined : opened}
+      aria-controls={withCode ? undefined : 'flow-problems'}
+      onClick={() => (withCode ? inCode() : setOpened(!opened))}
+    >
       <Status state="error" appearance="text">{`${words.edit.problems} ${count}`}</Status>
     </Button>
   ) : draft.drafted && draft.savedAt ? (
@@ -461,7 +603,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           onRenamed: (to) => setSelected(to),
           onNewStep: (exit) => selected !== null && ask({ id: selected, exit }),
         };
-  const entry = forms && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
+  const entry = forms && openForm && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
   const kind = entry ? str(own(entry.entry, 'kind')) : '';
   const starts =
     !narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data ? (
@@ -496,20 +638,17 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         {!narrow && (
           <Tabs
             className="flow__views"
-            items={(['drawing', 'list'] as const).map((value) => ({ value, label: words.edit[value] }))}
-            value={view}
-            onChange={(value) => {
-              setPending(null);
-              setView(value as View);
-            }}
+            items={(wide ? VIEWS : VIEWS.filter((v) => v !== 'both')).map((value) => ({ value, label: words.edit[value] }))}
+            value={shownView}
+            onChange={(value) => showView(value as View)}
           />
         )}
         {!narrow && (
           <div className="automations__actions flow__do">
-            <IconButton variant="ghost" label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
+            <IconButton variant="ghost" label={words.edit.undo} disabled={!draft.canUndo} onClick={undo}>
               <Undo2 aria-hidden size={18} />
             </IconButton>
-            <IconButton variant="ghost" label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
+            <IconButton variant="ghost" label={words.edit.redo} disabled={!draft.canRedo} onClick={redo}>
               <Redo2 aria-hidden size={18} />
             </IconButton>
             {droppable && (
@@ -553,7 +692,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           </Banner>
         )}
         <Refused said={said} />
-        {fault && (
+        {/* Where the code is shown, the fault stands at its line. */}
+        {fault && !withCode && (
           <Banner state="error">{`${words.reasonLine(fault.line)}: ${words.fault[fault.code] ?? fault.code}`}</Banner>
         )}
         {palette.problem && !palette.data && (
@@ -576,14 +716,16 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         ))}
       </div>
 
-      {opened && count > 0 && <Problems marks={marks} onGo={go} />}
+      {opened && count > 0 && !withCode && <Problems marks={marks} onGo={go} />}
+      {!narrow && <Told found={found} quiet={!withCode} />}
 
       <div className="flow__frame">
-        <div className="flow__work">
+        <div className={`flow__work flow__work--${shownView}`}>
           {/* The palette's room is kept while it is read: the drawing is brought
-              into view once, at the width it has. */}
-          {forms && (palette.data || !palette.problem) && (
-            <div className={unfolded ? 'flow__steps flow__steps--open' : 'flow__steps'}>
+              into view once, at the width it has. In the code alone it stays
+              while the text has a fault, so that the lines don't jump. */}
+          {!narrow && definition && (shownView === 'code' || !fault) && (palette.data || !palette.problem) && (
+            <fieldset className={unfolded ? 'flow__steps flow__steps--open' : 'flow__steps'} disabled={!!fault}>
               {palette.data ? (
                 <>
                   <Button
@@ -615,10 +757,12 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               ) : (
                 <Loading blocks={[6]} />
               )}
-            </div>
+            </fieldset>
           )}
 
-          {view === 'list' || narrow ? (
+          {field && <CodePane code={field} notes={current ? notes : null} found={found} fault={!!fault} onGo={goLine} />}
+
+          {shownView === 'code' ? null : shownView === 'list' ? (
             // A press beside a step closes the form.
             <div
               className="flow__list"
@@ -649,7 +793,10 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               }}
               onClick={(event) => {
                 const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
-                if (id !== undefined) show(id);
+                if (id === undefined) return;
+                // Pressed, the card of the cursor's step opens its form too.
+                setByCursor(false);
+                show(id);
               }}
             >
               {definition && (

@@ -3,6 +3,7 @@
 // repository.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parse as yaml } from 'yaml';
 import { check } from './check.ts';
 import { drawing } from './drawing.ts';
 import { tidy } from './model.ts';
@@ -63,6 +64,9 @@ test('600 random definitions are written, read back equal, checked and drawn', (
     const got = parse(text);
     assert.deepStrictEqual(got.definition, d, `${i}: ${text}`);
     assert.equal(write(got.definition!), text);
+    // A YAML reader reads the same data of it, but for the remarks.
+    const { notes: _, ...plain } = d;
+    assert.deepStrictEqual(yaml(text), plain, `${i}: ${text}`);
     check(d, inst);
     check(d);
     const { cards, frames } = drawing(d);

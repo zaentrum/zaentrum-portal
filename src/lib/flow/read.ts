@@ -33,7 +33,7 @@ const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$/;
 // What a YAML reader takes for a number or for nothing, written in a way the platform doesn't.
 const ODD = /^(~|Null|NULL|True|TRUE|False|FALSE|[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN))$/;
 const NOT_OURS = /^[&*!%@`|>{}[\],?]|^-( |$)/;
-const HEADER = /^\|([1-9])?([-+])?$/;
+export const HEADER = /^\|([1-9])?([-+])?$/;
 const ESCAPE = /\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/gsu;
 // The names some YAML reader takes for something else than a text.
 const OTHER_NAME = /^(true|True|TRUE|false|False|FALSE|null|Null|NULL)$/;
@@ -51,14 +51,15 @@ const tr = (s: string) => trim(s);
  */
 const UNPRINTABLE = /[^\t\x20-\x7e\u{a0}-\u{d7ff}\u{e000}-\u{fffd}\u{10000}-\u{10ffff}]|[\u2028\u2029]/u;
 
-interface Line { n: number; indent: number; text: string; comment?: string }
+// at: where the remark's "#" stands.
+interface Line { n: number; indent: number; text: string; comment?: string; at?: number }
 
 /**
  * Takes a line apart: how far it stands in, what it says, and the remark behind
  * it. A quote opens a text only where a name, a value or an item of a list
  * begins; anywhere else it is a sign like another, as it is to YAML.
  */
-function split(raw: string, n: number): Line {
+export function split(raw: string, n: number): Line {
   if (UNPRINTABLE.test(raw)) fail(n, 'text');
   const indent = spaces(raw);
   let quote = '';
@@ -99,11 +100,11 @@ function split(raw: string, n: number): Line {
     else begins = false;
   }
   if (quote !== '') fail(n, 'open-quote');
-  return { n, indent, text: tr(raw.slice(indent, end)), comment };
+  return { n, indent, text: tr(raw.slice(indent, end)), comment, at: comment === undefined ? undefined : end };
 }
 
 /** One value of a line. */
-function text(s: string, n: number): string | number | boolean | null {
+export function text(s: string, n: number): string | number | boolean | null {
   if (s.startsWith('"')) {
     // YAML's escape of eight digits, which JSON doesn't have, as the one of four.
     let ok = true;
@@ -153,7 +154,7 @@ function singleQuoted(s: string): boolean {
 }
 
 /** A list written as [a, b]. */
-function inline(s: string, n: number): unknown[] {
+export function inline(s: string, n: number): unknown[] {
   if (!s.endsWith(']') || s.length < 2) fail(n, 'list');
   const out: unknown[] = [];
   const body = s.slice(1, -1);
@@ -189,7 +190,7 @@ function inline(s: string, n: number): unknown[] {
 const KEYED_QUOTED = /^("(?:[^"\\]|\\.)*"):(?: +(.*))?$/su;
 
 /** "name: rest" apart: a name in quotes, or a letter and then no `:`, `#` or `"` up to the colon. */
-function keyOf(n: number, s: string): [string, string] {
+export function keyOf(n: number, s: string): [string, string] {
   if (s.startsWith('"')) {
     const m = KEYED_QUOTED.exec(s);
     if (!m) return fail(n, 'key');

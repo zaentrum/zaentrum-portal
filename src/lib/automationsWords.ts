@@ -308,6 +308,9 @@ export const words = {
     mine: 'keep mine',
     list: 'list',
     drawing: 'drawing',
+    // The view of the flow's code, and code beside drawing.
+    code: 'code',
+    both: 'both',
     tidy: 'tidy',
     all: 'all in view',
     exits: 'exits',

@@ -50,7 +50,7 @@ test('R.C46 the first load grows by 4 kB at most, and holds nothing of the edito
   console.log(`first load: ${bytes} bytes gzipped, ${bytes - BEFORE} more than before`);
   expect(bytes).toBeLessThanOrEqual(BEFORE + 4096);
   const text = files.map(read).join('\n');
-  for (const its of ['automation-steps', 'flow-list', 'flow-problems', '.flow__head', 'react-flow', 'nc-canvas']) expect(text).not.toContain(its);
+  for (const its of ['automation-steps', 'flow-list', 'flow-problems', '.flow__head', 'react-flow', 'nc-canvas', 'cm-content']) expect(text).not.toContain(its);
 });
 
 test('R.C46 what the portal shares with the addons’ pages is react and react-dom', () => {
