@@ -54,7 +54,7 @@ function GoneList({ gone }: { gone: Gone[] }) {
       <ul className="automations__list">
         {gone.map((g) => (
           <li key={g.id}>
-            <span className="automations__titled">
+            <span className="compare__step">
               <KindIcon kind={g.kind} start={g.start} />
               <span className="automations__label">{kindWord(g.kind, g.start)}</span>
               <Data text={g.title || g.id} />

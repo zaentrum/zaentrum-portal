@@ -81,6 +81,11 @@ test('R.C53 two versions are compared as code, side by side, without layout, equ
   await expect(fact(page, 'places')).toHaveText('left out');
   await expect(older(page).locator('.cm-changedLine')).toHaveText(['    title: told 8']);
   await expect(later(page).locator('.cm-changedLine')).toHaveText(['    title: told again']);
+  // One sign for each line that differs, on either side.
+  for (const [side, sign] of [[older(page), '"−"'], [later(page), '"+"']] as const) {
+    const signs = await side.locator('.cm-changedLine, .cm-changedLine *').evaluateAll((all) => all.map((el) => getComputedStyle(el, '::before').content).filter((c) => c !== 'none'));
+    expect(signs).toEqual([sign]);
+  }
   const [a, b] = [await older(page).boundingBox(), await later(page).boundingBox()];
   expect(b!.x).toBeGreaterThanOrEqual(a!.x + a!.width - 1);
   await expect(dialog(page)).not.toContainText('layout:');
@@ -89,6 +94,8 @@ test('R.C53 two versions are compared as code, side by side, without layout, equ
   // The number of the lines folded, and no words.
   const fold = older(page).getByRole('button', { name: /^⋯ \d+$/ });
   await expect(fold).toHaveCount(1);
+  // It takes the focus once it is drawn.
+  await expect(fold).toHaveAttribute('tabindex', '0');
   await fold.focus();
   await expect(fold).toBeFocused();
   await page.keyboard.press('Enter');
@@ -217,6 +224,55 @@ test('R.C53 export writes the version that runs, or a side of the comparison, to
   await compare(page);
   expect(await downloaded(page, () => inDialog(page, 'export: version 1').click())).toEqual({ name: 'own.mine.yaml', code: long('told 8') });
 });
+
+test('R.C53 by keyboard alone: compare, export a side, and back to where it was asked', async ({ page }) => {
+  await codes(page, { 1: long('told 8'), 2: long('told again') });
+  await itsPage(page, 'versions');
+  const asks = versions(page).getByRole('button', { name: 'compare', exact: true });
+  await asks.focus();
+  await page.keyboard.press('Enter');
+  await expect(older(page)).toContainText('title: told 8');
+  const out = inDialog(page, 'export: version 1');
+  for (let i = 0; i < 20 && !(await out.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+  await expect(out).toBeFocused();
+  expect((await downloaded(page, () => page.keyboard.press('Enter'))).code).toBe(long('told 8'));
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(asks).toBeFocused();
+});
+
+// What leaves the window, or is cut off. The code and the drawing move inside
+// their own boxes.
+const overflow = (page: Page) =>
+  page.evaluate(() => {
+    const wide = document.documentElement.clientWidth;
+    const out = [...document.querySelectorAll<HTMLElement>('.automations__dialog, .automations__dialog *')]
+      .filter((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width <= 1 || el.parentElement?.closest('.cm-editor, .nc-canvas')) return false;
+        return box.right > wide + 0.5 || box.left < -0.5 || (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && getComputedStyle(el).overflowX === 'hidden');
+      })
+      .map((el) => `${el.tagName}.${el.getAttribute('class')} ${el.textContent?.slice(0, 20)}`);
+    if (document.documentElement.scrollWidth > wide) out.push('the page scrolls sideways');
+    return out;
+  });
+
+for (const width of [768, 1024, 1200, 1920]) {
+  for (const text of ['100%', '200%']) {
+    test(`R.C53 at ${width} px and ${text} text the comparison cuts nothing off`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await codes(page, { 1: long('told 8'), 2: long('a title that is as long as one of these may well be told') });
+      await itsPage(page, 'versions');
+      await page.addStyleTag({ content: `html { font-size: ${text} }` });
+      await compare(page);
+      await expect(dialog(page).locator('.cm-changedLine').first()).toBeVisible();
+      await expect.poll(() => overflow(page)).toEqual([]);
+      await tab(page, 'drawing').click();
+      await expect(dialog(page).locator('.react-flow__node').first()).toBeVisible();
+      await expect.poll(() => overflow(page)).toEqual([]);
+    });
+  }
+}
 
 test('R.C53 import makes a new one from a file, under a title and a name', async ({ page }) => {
   await page.goto(address('/automations'));

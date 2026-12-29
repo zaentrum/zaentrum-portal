@@ -8,8 +8,8 @@ import { colours, special } from '../editor/code';
 
 const FOLDED = { margin: 3, minSize: 4 };
 
-// The fold of equal lines is a button: it takes the focus, and Enter or the
-// space bar press it.
+// The fold of equal lines calls itself a button: here it takes the focus, and
+// Enter or the space bar press it.
 const folds = ViewPlugin.fromClass(
   class {
     constructor(view: EditorView) {
@@ -21,12 +21,9 @@ const folds = ViewPlugin.fromClass(
     mark(view: EditorView) {
       view.requestMeasure({
         key: this,
-        read: () => Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-collapsedLines:not([role])')),
+        read: () => Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-collapsedLines:not([tabindex])')),
         write: (found) => {
-          for (const fold of found) {
-            fold.setAttribute('role', 'button');
-            fold.tabIndex = 0;
-          }
+          for (const fold of found) fold.tabIndex = 0;
         },
       });
     }

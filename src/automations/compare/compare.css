@@ -57,8 +57,10 @@
   min-width: 0;
   padding: var(--s-2, 8px) 0;
 }
+/* A line, and in the one-after-the-other view a line that went: the merge view
+   calls a mark inside a line by that name too, which is no line. */
 .compare__code .cm-line,
-.compare__code .cm-deletedLine {
+.compare__code div.cm-deletedLine {
   position: relative;
   padding: 0 var(--s-2, 8px) 0 1.5rem;
   overflow-wrap: anywhere;
@@ -84,7 +86,7 @@
   background: color-mix(in srgb, var(--state-success) 16%, transparent);
 }
 .compare__code .cm-merge-a .cm-changedLine::before,
-.compare__code .cm-deletedLine::before {
+.compare__code div.cm-deletedLine::before {
   content: '−';
   position: absolute;
   inset-inline-start: 0.5rem;
@@ -132,13 +134,21 @@
   gap: var(--s-3, 12px);
 }
 .compare__drawn > .flow__drawing {
-  flex: 3 1 24rem;
+  flex: 1 1 24rem;
   min-width: 0;
   height: 60vh;
 }
 .compare__gone {
-  flex: 1 1 14rem;
+  flex: 0 1 14rem;
   min-width: 0;
   max-height: 60vh;
   overflow: auto;
+  overflow-wrap: anywhere;
+}
+/* A gone step: its sign, its kind and its name on one line. */
+.compare__step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2, 8px);
 }
