@@ -43,6 +43,9 @@ export const words = {
   } as Record<string, string>,
   part: { parameters: 'parameters', mayDo: 'may do', flow: 'flow', steps: 'steps', versions: 'versions' },
   action: {
+    new: 'new',
+    edit: 'edit',
+    open: 'open',
     approve: 'approve',
     pause: 'pause',
     resume: 'resume',
@@ -101,6 +104,7 @@ export const words = {
     lines: ['runs: stopped', 'open questions: default or hold', 'holds: stay', 'begun actions: continue', 'retiring: stops'],
   },
   copy: { title: (title: string) => `copy ${title}`, name: 'title', key: 'name' },
+  new: { title: 'new automation', name: 'title', key: 'name' },
   nameTaken: 'name: taken',
   resume: {
     title: (title: string) => `resume ${title}`,
@@ -179,6 +183,7 @@ export const words = {
     least: 'least',
     values: 'values',
     cron: 'written form',
+    remark: 'remark',
   } as Record<string, string>,
   unit: { s: 'seconds', m: 'minutes', h: 'hours', d: 'days' } as Record<string, string>,
   schedule: {
@@ -251,5 +256,41 @@ export const words = {
     'not-yet': 'not available yet',
     'not-reached': 'not reached',
     'short-limit': 'limit: under first pause',
+    // A command of a service that didn't answer.
+    'no-answer': 'no answer',
+  } as Record<string, string>,
+  // automations.edit.*, the editor's own.
+  edit: {
+    saved: 'saved',
+    unsaved: 'not saved',
+    fault: 'fault',
+    problems: 'problems',
+    hint: 'hint',
+    undo: 'undo',
+    redo: 'redo',
+    drop: 'drop draft',
+    saveFailed: 'draft: not saved',
+    by: 'changed by',
+    theirs: 'take theirs',
+    mine: 'keep mine',
+    list: 'list',
+    exits: 'exits',
+    // The heading of the starts, as figures 7 and 9 have it.
+    start: 'start',
+  },
+  // automations.flow.kind.*
+  kindOf: {
+    action: 'action',
+    choose: 'choice',
+    each: 'for each',
+    parallel: 'side by side',
+    wait: 'wait',
+    ask: 'question',
+    tell: 'notice',
+    script: 'script',
+    flow: 'automation',
+    model: 'model',
+    answer: 'answer',
+    end: 'end',
   } as Record<string, string>,
 };

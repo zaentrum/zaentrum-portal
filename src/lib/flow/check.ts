@@ -21,7 +21,7 @@ export const isHint = (code: string): boolean => code === 'not-reached' || code 
 
 /** What a flow is held to of a command's declaration. */
 export interface Command {
-  inputs?: Record<string, boolean>; // by name, true where one is required
+  inputs?: Record<string, boolean> | null; // by name, true where one is required; null where they are not known
   changes?: boolean;
   closed?: '' | 'not-open' | 'not-a-read';
   letsGo?: boolean;
@@ -706,7 +706,7 @@ class Checker {
     const kind = own(step, 'kind');
     if (kind === 'action') {
       const d = this.command(str(own(step, 'command')));
-      if (!d) return;
+      if (!d || d.inputs === null) return;
       takes = d.inputs ?? {};
     } else if (kind === 'flow') {
       const a = own(this.inst.automations, str(own(step, 'flow'))) as Automation | undefined;

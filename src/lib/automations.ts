@@ -464,6 +464,21 @@ export function fromText(row: { from: string; fromTitle?: string }): string {
   return words.from[row.from] ?? row.fromTitle ?? row.from;
 }
 
+// A key the server takes, of an automation of one's own.
+export const isKey = (key: string): boolean => /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(key);
+
+// The name made from a title as it is typed: what the server takes as a key.
+export function keyOf(title: string): string {
+  return title
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+}
+
 // A duration as a definition writes it, its number and its unit.
 export function durationOf(v: unknown): { n: number; unit: string } | null {
   const m = /^(\d+)([smhd])$/.exec(String(v));

@@ -19,6 +19,16 @@ export function record(h: History, code: string): History {
   return { past: [...h.past, h.now].slice(-HISTORY_LIMIT), now: code, future: [] };
 }
 
+/**
+ * The last change goes on, as what is typed in one field does: undo takes all
+ * of it back at once. Where it comes back to what was before it, it is none.
+ */
+export function amend(h: History, code: string): History {
+  if (!h.past.length) return record(h, code);
+  if (code === h.past[h.past.length - 1]) return { past: h.past.slice(0, -1), now: code, future: [] };
+  return { past: h.past, now: code, future: [] };
+}
+
 export function undo(h: History): History {
   if (!h.past.length) return h;
   return { past: h.past.slice(0, -1), now: h.past[h.past.length - 1], future: [h.now, ...h.future] };
