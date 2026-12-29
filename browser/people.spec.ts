@@ -9,6 +9,14 @@ import { NOT_HELD_YET, type LimitName } from '../src/lib/people';
 import { externalWords } from '../src/lib/peopleWords';
 import { expect, outlasting, test, type APIRequestContext, type Page } from './test';
 
+// Interception stays on from the first page to the last: a route that takes
+// every request and lets it pass. A test that added its first route, or took
+// away its last, while a page was still reading would switch interception on or
+// off under that request, which can then stay unanswered for good.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', (route) => route.fallback());
+});
+
 const console_ = '/?view=shell&at=%2Fpeople';
 const at = (id: string, more = '') => `/?view=shell&at=%2Fpeople%2F${id}${more}`;
 
