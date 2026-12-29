@@ -53,14 +53,6 @@ async function rename(page: Page, to: string) {
 }
 
 test('R.C46 the flow “nightly retry”, built from nothing by mouse and keyboard alone, is that code but for its places', async ({ page }) => {
-  // The flow tells, which the server says it doesn't run yet: the palette of
-  // this test offers it.
-  await page.route('**/api/portal/automation-steps', async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.steps = [...json.steps, 'tell'];
-    await route.fulfill({ response, json });
-  });
   await page.goto('/?view=shell&at=%2Fautomations&automations-on=1');
   await button(page, 'new').click();
   const dialog = page.getByRole('dialog');
