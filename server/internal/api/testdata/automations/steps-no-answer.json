@@ -61,7 +61,11 @@
               {
                 "path": "failedTotal"
               }
-            ]
+            ],
+            "page": {
+              "list": "failed",
+              "total": "failedTotal"
+            }
           },
           {
             "name": "catalog retry",
@@ -272,7 +276,10 @@
                   }
                 ]
               }
-            ]
+            ],
+            "page": {
+              "list": "rows"
+            }
           }
         ]
       },
@@ -451,7 +458,11 @@
               {
                 "path": "total"
               }
-            ]
+            ],
+            "page": {
+              "list": "runs",
+              "total": "total"
+            }
           },
           {
             "name": "portal automations run",
@@ -555,7 +566,10 @@
                   }
                 ]
               }
-            ]
+            ],
+            "page": {
+              "list": "steps"
+            }
           }
         ]
       }

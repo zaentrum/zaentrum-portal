@@ -373,6 +373,7 @@ type Outcome struct {
 	Plan    bool
 	Sent    time.Time // of a plan: when it was asked for
 	Answer  string    // JSON
+	Page    *Paged    // of a call of a command with pages: what Answer counts
 	Code    string    // the service's, of a refusal
 	Details string    // its own sentence
 	Reason  string    // of Never
@@ -399,7 +400,7 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 	}
 	switch o.Kind {
 	case Answered:
-		e.Came = cameAnswered
+		e.Came, e.Page = cameAnswered, o.Page
 		e.keep(map[string]string{partAnswer: o.Answer})
 		if e.Size > mostAnswer || s.Kept+e.Size > mostKept {
 			o.Kind = TooLarge

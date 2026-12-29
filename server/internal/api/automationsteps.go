@@ -54,6 +54,8 @@ type paletteCommand struct {
 	Wait    bool            `json:"wait"`
 	Inputs  []paletteInput  `json:"inputs"`
 	Outputs []paletteOutput `json:"outputs"`
+	// Page is there for a command with pages.
+	Page *palettePage `json:"page,omitempty"`
 	// PlanOutputs are the paths of its plan's answer, where the plan says how
 	// that is shown.
 	PlanOutputs []paletteOutput `json:"planOutputs,omitempty"`
@@ -148,6 +150,7 @@ func paletteOf(c automationCommand, w automationWorld) paletteCommand {
 		Changes: !reads(c.Command.Method, c.Command.Body), Key: auto.Key, LetsGo: auto.LetsGo, Data: auto.Data,
 		Wait: given(c.Command.Wait), Inputs: []paletteInput{},
 		Outputs: withTotal(outputPaths(c.Command.Output, secrets), pageTotal(c.Command), secrets),
+		Page:    countedPage(c.Command),
 	}
 	var confirm struct {
 		Plan *declaredCall `json:"plan"`
@@ -255,6 +258,74 @@ func pageTotal(c Command) string {
 		return ""
 	}
 	return page.Total
+}
+
+// palettePage is what a command's pages are counted by: the list its output
+// shows, "" where the answer is that list, and where it says how many there are
+// in all.
+type palettePage struct {
+	List  string `json:"list"`
+	Total string `json:"total,omitempty"`
+}
+
+// countedPage is the page of a command that has pages and shows a list; nil of
+// any other, whose entries nothing says how to count.
+func countedPage(c Command) *palettePage {
+	var o answerShape
+	if !given(c.Page) || !given(c.Output) || json.Unmarshal(c.Output, &o) != nil {
+		return nil
+	}
+	list, ok := o.list()
+	if !ok {
+		return nil
+	}
+	return &palettePage{List: list, Total: pageTotal(c)}
+}
+
+// list is the path of the first list an output shows.
+func (o answerShape) list() (string, bool) {
+	if o.Items != nil {
+		return *o.Items, true
+	}
+	if len(o.Columns) > 0 {
+		return "", true
+	}
+	for _, s := range o.Sections {
+		if path, ok := s.list(); ok {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// pagedOf counts the answer of a command with pages: the entries of its list,
+// and the total where the command declares one. nil where it has no pages, and
+// where the answer doesn't have one of the two.
+func pagedOf(c Command, answer json.RawMessage) *runner.Paged {
+	page := countedPage(c)
+	if page == nil {
+		return nil
+	}
+	at := func(path string) []byte {
+		if path == "" {
+			return runner.At(answer, nil)
+		}
+		return runner.At(answer, strings.Split(path, "."))
+	}
+	list := at(page.List)
+	var entries []json.RawMessage
+	if list == nil || json.Unmarshal(list, &entries) != nil {
+		return nil
+	}
+	out := &runner.Paged{Entries: len(entries)}
+	if page.Total != "" {
+		var total *int64
+		if json.Unmarshal(at(page.Total), &total) != nil || total == nil || *total < 0 {
+			return nil
+		}
+		out.Total = total
+	}
+	return out
 }
 
 // withTotal adds the total of a command's pages to the paths its output names:

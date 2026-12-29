@@ -143,7 +143,7 @@ func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
 		if end.TooLarge {
 			return runner.Outcome{Kind: runner.TooLarge}
 		}
-		return runner.Outcome{Kind: runner.Answered, Answer: string(end.Answer)}
+		return runner.Outcome{Kind: runner.Answered, Answer: string(end.Answer), Page: end.Page}
 	case callRefused:
 		if ours {
 			switch end.Code {

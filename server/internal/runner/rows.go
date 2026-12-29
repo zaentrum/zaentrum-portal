@@ -58,6 +58,8 @@ type Row struct {
 	Tries  []Try
 
 	Given, Request, Answer, Followed *TextAt
+	// Page is the counts of the call's answer, of a command with pages.
+	Page *Paged
 
 	// refused: the call's last try did nothing, and the next is another call.
 	refused bool
@@ -179,7 +181,7 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			c.Code, c.Details, c.Until = e.Code, e.Details, e.Until
 			c.refused = e.Came == cameRefused || e.Came == cameTooLarge
 			if e.Came == cameAnswered {
-				c.Answer = text(e.Number, partAnswer)
+				c.Answer, c.Page = text(e.Number, partAnswer), e.Page
 			}
 			if e.Until != nil {
 				c.State = rowWaiting

@@ -99,6 +99,8 @@ type callEnd interface{ callEnded() }
 type callAnswered struct {
 	Answer   json.RawMessage
 	TooLarge bool
+	// Page counts the answer of a command with pages.
+	Page *runner.Paged
 }
 
 // callRefused: nothing was done. Code is the service's, or why portal-api
@@ -442,7 +444,12 @@ func (a *API) sendCall(ctx context.Context, request callRequest, run automationR
 	if request.Service != c.Service || changes && request.Key != run.key() {
 		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
 	}
-	return a.signAndSend(ctx, run, world, c, request, request.form(), may)
+	end = a.signAndSend(ctx, run, world, c, request, request.form(), may)
+	if answered, ok := end.(callAnswered); ok && !answered.TooLarge {
+		answered.Page = pagedOf(c.Command, answered.Answer)
+		return answered
+	}
+	return end
 }
 
 // callHTTP sends the calls of automations, each on a connection of its own: on

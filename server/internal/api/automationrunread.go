@@ -224,6 +224,9 @@ type stepRow struct {
 	Followed *shownText `json:"followed,omitempty"`
 	// AnswerLine is the service's sentence, else its answer, in one line.
 	AnswerLine string `json:"answerLine,omitempty"`
+	// Page counts the answer of a command with pages, taken as it came: a run
+	// from before has none.
+	Page *runner.Paged `json:"page,omitempty"`
 }
 
 type runPage struct {
@@ -402,7 +405,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
 			Field: x.Field, Code: x.Code, Details: x.Details, Number: x.Number, Key: x.Key,
-			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed)}
+			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
 		if row.Name == "" {
 			row.Name = x.Command
 		}

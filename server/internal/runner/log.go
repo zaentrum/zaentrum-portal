@@ -84,6 +84,9 @@ type Entry struct {
 	Field    string    `json:"field,omitempty"` // the value the reason is about
 	Next     string    `json:"next,omitempty"`
 	Progress *Progress `json:"progress,omitempty"`
+	// Page is what an answer of a command with pages held: its text is cut
+	// after the run's end, the counts stay.
+	Page *Paged `json:"page,omitempty"`
 
 	State string `json:"state,omitempty"`
 
@@ -91,6 +94,13 @@ type Entry struct {
 	Texts map[string]string `json:"-"`
 	// Told is what the step tells, written with the entry and not part of it.
 	Told *store.Told `json:"-"`
+}
+
+// Paged counts an answer of a command with pages: the entries of its list, and
+// how many there are in all where the command says so.
+type Paged struct {
+	Entries int    `json:"entries"`
+	Total   *int64 `json:"total,omitempty"`
 }
 
 // Progress is what a step's progress came to: null for a value that isn't there.
