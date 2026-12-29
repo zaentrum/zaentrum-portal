@@ -8,6 +8,7 @@ import {
   actionsOf,
   faultText,
   fromText,
+  newestVersion,
   parameterText,
   refusalOf,
   startsOf,
@@ -29,6 +30,7 @@ import { Question } from './Question';
 import { Card, FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunNow, RunQuestion } from './RunNow';
 import { RunsCard } from './RunsCard';
+import { TakeDraft } from './TakeDraft';
 
 export function AutomationPage() {
   const { name = '' } = useParams();
@@ -249,6 +251,10 @@ function Automation({ name }: { name: string }) {
                   {data(v.by)}
                   {v.note && data(v.note)}
                   {v.fault && <Status state="error">{faultText(v.fault)}</Status>}
+                  {/* An older one comes back, where the editor opens. */}
+                  {doc.from === 'own' && doc.state !== 'removed' && !narrow && v.number < newestVersion(doc) && (
+                    <TakeDraft doc={doc} version={v.number} onSaid={setSaid} />
+                  )}
                 </span>
               ),
             }))}
