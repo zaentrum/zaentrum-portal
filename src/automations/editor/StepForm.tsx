@@ -256,7 +256,7 @@ function Exits({ definition, id, entry, start, change, onNewStep, error }: Form)
   return (
     <fieldset className="flow-form__group">
       <legend>{words.edit.exits}</legend>
-      <div className="flow-form__row">
+      <div className="flow-form__row flow-form__row--exits">
       {exitsOf(entry, start).map((exit) => {
         const label = words.exit[exit.name] ?? exit.name;
         const at = exit.id.startsWith('case:') ? `cases/${exit.name}/next` : exit.id;
@@ -296,7 +296,7 @@ export function Remark({ definition, path, change, leftField }: Editor & { path:
   const text = [...(note?.above ?? []), ...(note?.beside === undefined ? [] : [note.beside])].join('\n');
   const { typed, said, keep } = useTyped(text);
   return (
-    <Field label={words.fieldOf.remark} error={said}>
+    <Field className="flow-form__remark" label={words.fieldOf.remark} error={said}>
       <Textarea
         rows={3}
         value={typed}

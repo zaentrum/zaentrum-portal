@@ -301,6 +301,11 @@ test('R.C46 where the flow would be narrower than 480 px beside it, the palette 
   await page.setViewportSize({ width: 768, height: 900 });
   await holds(page, FLOW);
   await open(page);
+  // 768 less the palette's 13.5 rem leaves the flow 552 px: it stays.
+  await expect(palette(page)).toBeVisible();
+  await expect(button(page, 'steps')).toBeHidden();
+  // Larger text takes the room.
+  await page.addStyleTag({ content: 'html { font-size: 200% }' });
   await expect(palette(page)).toBeHidden();
   await button(page, 'steps').click();
   await expect(search(page)).toBeFocused();
@@ -310,7 +315,7 @@ test('R.C46 where the flow would be narrower than 480 px beside it, the palette 
   // The form lies over the right side.
   await expect(form(page)).toHaveCSS('position', 'absolute');
 
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 2560, height: 1440 });
   await expect(palette(page)).toBeVisible();
   await expect(button(page, 'steps')).toBeHidden();
   await expect(form(page)).toHaveCSS('position', 'relative');

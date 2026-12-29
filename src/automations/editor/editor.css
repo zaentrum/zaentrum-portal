@@ -72,32 +72,128 @@
   font: inherit;
   text-align: start;
   overflow-wrap: anywhere;
+}
+button.flow__title {
   cursor: pointer;
 }
-.flow__title:hover {
+button.flow__title:hover {
   text-decoration: underline;
 }
-.flow__title:focus-visible {
+button.flow__title:focus-visible {
   outline: 2px solid var(--cloud-blue);
   outline-offset: 2px;
 }
+.flow__said {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4, 16px);
+}
+.flow__said:empty {
+  display: none;
+}
 
-/* The palette, the flow and the form side by side. Below 1200 px of window the
-   form lies over the right side; where the flow would be narrower than 480 px
-   beside the palette, the palette folds into its button. */
+/* The editor fills the window below the portal's head, without the page's
+   margins (figures 6, 7 and 9): one row and a line, then the palette, the flow
+   and the form side by side. The page doesn't scroll, each of the three does in
+   itself. */
+.sh__main:has(> .flow--fill) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.automations.flow.flow--fill {
+  flex: 1;
+  gap: 0;
+}
+/* The row: the title on one line, the draft's state beside it, the views in the
+   middle, undo, redo and the menu at the right. Too narrow, it wraps. */
+.flow--fill > .flow__head {
+  box-sizing: border-box;
+  min-height: 3.5rem;
+  padding: 4px var(--s-4, 16px);
+  border-bottom: 1px solid var(--border);
+}
+.flow--fill .flow__heading {
+  flex: 1 1 14rem;
+  flex-wrap: nowrap;
+}
+.flow--fill .flow__heading > :not(h1) {
+  flex: none;
+}
+.flow--fill .flow__heading > h1 {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.125rem;
+}
+.flow--fill .flow__title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The title as it is written, its blanks kept, on the one line. */
+.flow--fill .flow__title .automations__data {
+  white-space: pre;
+}
+.flow--fill .flow__do {
+  flex: 1 1 14rem;
+  justify-content: flex-end;
+}
+.flow--fill > .flow__said {
+  gap: var(--s-2, 8px);
+  padding: var(--s-2, 8px) var(--s-4, 16px);
+}
+.flow--fill > .flow__said:empty {
+  display: none;
+}
+.flow--fill > .flow__problems {
+  margin: var(--s-2, 8px) var(--s-4, 16px);
+}
+
+/* The palette, the flow and the form side by side, no gaps. Below 1200 px of
+   window the form lies over the right side; where the flow would be narrower
+   than 480 px beside the palette, the palette folds into its button. */
 .flow__frame {
   container: flow / inline-size;
+}
+/* The three take the height the window has left, whatever they hold. In a
+   window lower than 40 rem they are 32 rem high and the page scrolls. */
+.flow--fill > .flow__frame {
+  position: relative;
+  flex: 1 1 0;
+  min-height: clamp(16rem, (40rem - 100vh) * 1000, 32rem);
 }
 .flow__work {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--s-4, 16px);
   min-height: 24rem;
 }
+.flow--fill .flow__work {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+/* Each holds what it scrolls, the words kept for a screen reader too: none of
+   them makes the page longer. */
+.flow--fill .flow__list {
+  position: relative;
+  min-height: 0;
+  padding: var(--s-3, 12px) var(--s-4, 16px);
+  overflow: auto;
+}
 .flow__steps {
-  flex: 0 0 15rem;
+  position: relative;
+  flex: 0 0 13.5rem;
+  box-sizing: border-box;
   min-width: 0;
+  padding: var(--s-3, 12px);
+  overflow: auto;
+  border-inline-end: 1px solid var(--border);
 }
 .flow__list {
   flex: 1 1 0;
@@ -109,11 +205,12 @@
 }
 .flow__form {
   position: relative;
-  flex: 0 0 22rem;
+  flex: 0 0 21.5rem;
   box-sizing: border-box;
   min-width: 0;
-  padding: var(--s-3, 12px);
-  border: 1px solid var(--border);
+  padding: var(--s-4, 16px);
+  overflow: auto;
+  border-inline-start: 1px solid var(--border);
   background: var(--surface);
 }
 .flow__close {
@@ -129,10 +226,9 @@
     position: absolute;
     z-index: 2;
     top: 0;
+    bottom: 0;
     inset-inline-end: 0;
-    width: min(22rem, 100%);
-    max-height: max(100%, min(36rem, 80vh));
-    overflow: auto;
+    width: min(21.5rem, 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
 }
@@ -142,26 +238,48 @@
     position: absolute;
     z-index: 2;
     top: 0;
+    bottom: 0;
     inset-inline-end: 0;
-    width: min(22rem, 100%);
-    max-height: max(100%, min(36rem, 80vh));
-    overflow: auto;
+    width: min(21.5rem, 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
 }
-@container flow (width < calc(480px + 16rem)) {
-  .flow__work {
-    flex-direction: column;
-    align-items: stretch;
-  }
+/* Folded, the palette is its button over the flow's corner; unfolded, it lies
+   over the flow's left side. */
+@container flow (width < calc(480px + 13.5rem)) {
   .flow__steps {
-    flex: none;
+    position: absolute;
+    z-index: 3;
+    top: var(--s-2, 8px);
+    inset-inline-start: var(--s-2, 8px);
+    padding: 0;
+    overflow: visible;
+    border: 0;
+  }
+  .flow__steps--open {
+    top: 0;
+    bottom: 0;
+    inset-inline-start: 0;
+    width: min(13.5rem, 100%);
+    padding: var(--s-3, 12px);
+    overflow: auto;
+    border-inline-end: 1px solid var(--border);
+    background: var(--bg);
+    box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
   .flow__fold {
     display: inline-flex;
+    background: var(--surface);
+  }
+  .flow__steps--open .flow__fold {
+    margin-block-end: var(--s-3, 12px);
   }
   .flow__steps:not(.flow__steps--open) .flow-palette {
     display: none;
+  }
+  /* The button stands over no line of the list. */
+  .flow__steps:not(.flow__steps--open) ~ .flow__list {
+    padding-top: 3.25rem;
   }
 }
 
@@ -209,6 +327,16 @@
 }
 .flow-form__row > * {
   min-width: 0;
+}
+/* Three exits stand in one row, as figure 7 has them. */
+.flow-form__row--exits {
+  grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr));
+}
+/* What an action calls and the remark, each under a line as the groups are. */
+.flow-form > .flow-form__remark,
+.flow-form > .nc-facts {
+  padding-top: var(--s-2, 8px);
+  border-top: 1px solid var(--border);
 }
 .flow-form__group {
   display: flex;

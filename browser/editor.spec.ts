@@ -694,7 +694,8 @@ const overflow = (page: Page) =>
     const out = [...document.querySelectorAll<HTMLElement>('.automations, .automations *, .automations__dialog, .automations__dialog *, [role=menu] *')]
       .filter((el) => {
         const box = el.getBoundingClientRect();
-        if (box.width <= 1) return false;
+        // The title in the editor's row is one line, cut: whole under the pointer.
+        if (box.width <= 1 || el.closest('.flow--fill .flow__title')) return false;
         const clips = getComputedStyle(el).overflowX;
         return box.right > wide + 0.5 || box.left < -0.5 || (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && clips === 'hidden');
       })

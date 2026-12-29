@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status } from '@nalet/design-system';
 import { useParams } from 'react-router-dom';
 import { Plus, Redo2, Undo2, X } from 'lucide-react';
-import type { Doc, Said } from '../../lib/automations';
+import { shown, type Doc, type Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
 import { Draft, unsavedOf } from '../../lib/draft';
@@ -70,17 +70,22 @@ function NotThere({ problem, busy, onAgain }: { problem: Failure | null; busy: b
   );
 }
 
-// With onOpen the title is pressed: the flow's own form opens at it.
-function Title({ text, open, onOpen, children }: { text: string; open?: boolean; onOpen?: () => void; children?: ReactNode }) {
+// With onOpen the title is pressed: the flow's own form opens at it. In the
+// editor's row, which has no place for the heading's mark, it is one line: the
+// whole of it as the tooltip.
+function Title({ text, open, onOpen, row, children }: { text: string; open?: boolean; onOpen?: () => void; row?: boolean; children?: ReactNode }) {
+  const whole = row ? shown(text) : undefined;
   return (
     <div className="flow__heading">
-      <Heading level={1} chevron tabIndex={-1}>
+      <Heading level={1} chevron={!row} tabIndex={-1}>
         {onOpen ? (
-          <button type="button" className="flow__title" aria-expanded={open} onClick={onOpen}>
+          <button type="button" className="flow__title" title={whole} aria-expanded={open} onClick={onOpen}>
             <Data text={text} />
           </button>
         ) : (
-          <Data text={text} />
+          <span className={row ? 'flow__title' : undefined} title={whole}>
+            <Data text={text} />
+          </span>
         )}
       </Heading>
       {children}
@@ -357,17 +362,18 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   const kind = entry ? str(own(entry.entry, 'kind')) : '';
 
   return (
-    <div className="automations flow" ref={pageRef}>
+    // The editor fills the window; the list to read is a page like the others.
+    <div className={narrow ? 'automations flow' : 'automations flow flow--fill'} ref={pageRef}>
       <header className="flow__head">
-        <Title text={title} open={flowOpen} onOpen={narrow || fault ? undefined : openFlow}>
+        <Title text={title} open={flowOpen} onOpen={narrow || fault ? undefined : openFlow} row={!narrow}>
           {state}
         </Title>
         {!narrow && (
-          <div className="automations__actions">
-            <IconButton label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
+          <div className="automations__actions flow__do">
+            <IconButton variant="ghost" label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
               <Undo2 aria-hidden size={18} />
             </IconButton>
-            <IconButton label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
+            <IconButton variant="ghost" label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
               <Redo2 aria-hidden size={18} />
             </IconButton>
             {droppable && (
@@ -380,56 +386,59 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
         )}
       </header>
 
-      {draft.late && (
-        <Banner state="error" actions={<Button size="sm" onClick={() => void session.draft.retry()}>{words.tryAgain}</Button>}>
-          {words.edit.saveFailed}
-        </Banner>
-      )}
-      {draft.conflict && (
-        <Banner
-          state="warning"
-          actions={
-            <>
-              <Button size="sm" onClick={() => settle(words.edit.theirs, () => session.draft.takeTheirs())}>
-                {words.edit.theirs}
-              </Button>
-              <Button size="sm" onClick={() => settle(words.edit.mine, () => session.draft.keepMine())}>
-                {words.edit.mine}
-              </Button>
-            </>
-          }
-        >
-          {draft.conflict.by ? (
-            <>
-              {words.edit.by} <Data text={draft.conflict.by} />, {dateText(draft.conflict.at)}
-            </>
-          ) : (
-            words.edit.changed
-          )}
-        </Banner>
-      )}
-      <Refused said={said} />
-      {fault && (
-        <Banner state="error">{`${words.reasonLine(fault.line)}: ${words.fault[fault.code] ?? fault.code}`}</Banner>
-      )}
-      {palette.problem && !palette.data && (
-        <Banner
-          state="warning"
-          details={palette.problem.detail}
-          actions={<Button size="sm" loading={palette.reading} onClick={() => void palette.load()}>{words.tryAgain}</Button>}
-        >
-          {`${words.part.steps}: ${words.problem['no-answer']}`}
-        </Banner>
-      )}
-      {silent.map((service) => (
-        <Banner
-          key={service}
-          state="warning"
-          actions={<Button size="sm" loading={palette.reading} onClick={() => void palette.load()}>{words.tryAgain}</Button>}
-        >
-          <Data text={service} />: {words.problem['no-answer']}
-        </Banner>
-      ))}
+      {/* What is said of the flow takes its room above the three. */}
+      <div className="flow__said">
+        {draft.late && (
+          <Banner state="error" actions={<Button size="sm" onClick={() => void session.draft.retry()}>{words.tryAgain}</Button>}>
+            {words.edit.saveFailed}
+          </Banner>
+        )}
+        {draft.conflict && (
+          <Banner
+            state="warning"
+            actions={
+              <>
+                <Button size="sm" onClick={() => settle(words.edit.theirs, () => session.draft.takeTheirs())}>
+                  {words.edit.theirs}
+                </Button>
+                <Button size="sm" onClick={() => settle(words.edit.mine, () => session.draft.keepMine())}>
+                  {words.edit.mine}
+                </Button>
+              </>
+            }
+          >
+            {draft.conflict.by ? (
+              <>
+                {words.edit.by} <Data text={draft.conflict.by} />, {dateText(draft.conflict.at)}
+              </>
+            ) : (
+              words.edit.changed
+            )}
+          </Banner>
+        )}
+        <Refused said={said} />
+        {fault && (
+          <Banner state="error">{`${words.reasonLine(fault.line)}: ${words.fault[fault.code] ?? fault.code}`}</Banner>
+        )}
+        {palette.problem && !palette.data && (
+          <Banner
+            state="warning"
+            details={palette.problem.detail}
+            actions={<Button size="sm" loading={palette.reading} onClick={() => void palette.load()}>{words.tryAgain}</Button>}
+          >
+            {`${words.part.steps}: ${words.problem['no-answer']}`}
+          </Banner>
+        )}
+        {silent.map((service) => (
+          <Banner
+            key={service}
+            state="warning"
+            actions={<Button size="sm" loading={palette.reading} onClick={() => void palette.load()}>{words.tryAgain}</Button>}
+          >
+            <Data text={service} />: {words.problem['no-answer']}
+          </Banner>
+        ))}
+      </div>
 
       {opened && count > 0 && <Problems marks={marks} onGo={go} />}
 
