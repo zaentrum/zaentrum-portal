@@ -435,7 +435,8 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
                 onBack={() => {
                   setPending(null);
                   setUnfolded(false);
-                  landing.current = selected ?? '';
+                  // Back to where the step was asked from.
+                  landing.current = pending?.id ?? selected ?? '';
                 }}
                 searchRef={search}
               />
