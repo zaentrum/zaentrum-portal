@@ -1,6 +1,7 @@
 // The words of the automations' pages (R.C38): the table “Words of the
 // automations' pages” of the specification, by its keys, and nothing else.
 // What the table has no word for stands as its value alone.
+import { AUTOMATIONS_FAILED } from './automationsFailed.ts';
 
 export const words = {
   title: 'automations',
@@ -60,7 +61,7 @@ export const words = {
     more: 'show more',
   },
   none: 'no automations',
-  failed: "couldn't load the automations",
+  failed: AUTOMATIONS_FAILED,
   failedOne: "couldn't load the automation",
   // As every page of the portal says it.
   tryAgain: 'try again',

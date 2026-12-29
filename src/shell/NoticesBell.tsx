@@ -21,6 +21,7 @@ import {
 } from '../lib/notices';
 import { useBellAlerts, usePolled } from './useBellAlerts';
 import { useBellTold } from './useBellTold';
+import { LoadBoundary } from './LoadBoundary';
 import './notices.css';
 
 // What an automation told, loaded when there is one.
@@ -59,6 +60,8 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
   const [list, setList] = useState<NoticeList | null>(null);
   const [absent, setAbsent] = useState(false);
   const [failed, setFailed] = useState(false);
+  // What an automation told can't be drawn: its code couldn't be loaded.
+  const [lost, setLost] = useState(false);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const root = useRef<HTMLDivElement>(null);
@@ -210,7 +213,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
               <span className="nb__title">{alertsWords.bell.notices}</span>
             </div>
           )}
-          {failed && <p className="nb__note">Notices could not be loaded just now.</p>}
+          {(failed || lost) && <p className="nb__note">Notices could not be loaded just now.</p>}
           {list === null && !failed && (
             <div className="nb__note">
               <Spinner />
@@ -223,9 +226,11 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
               {rows.map((row) => {
                 if ('told' in row) {
                   return (
-                    <Suspense key={`told ${row.told.id}`} fallback={null}>
-                      <ToldEntry told={row.told} age={ageText(row.told.at, now)} onOpen={followTold} />
-                    </Suspense>
+                    <LoadBoundary key={`told ${row.told.id}`} instead={null} onFail={() => setLost(true)}>
+                      <Suspense fallback={null}>
+                        <ToldEntry told={row.told} age={ageText(row.told.at, now)} onOpen={followTold} />
+                      </Suspense>
+                    </LoadBoundary>
                   );
                 }
                 const n = row.own;

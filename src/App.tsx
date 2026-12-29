@@ -2,7 +2,9 @@ import { Suspense, lazy, useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { Button, Spinner, Text } from '@nalet/design-system';
+import { Button, EmptyState, Spinner, Text } from '@nalet/design-system';
+import { LoadBoundary } from './shell/LoadBoundary';
+import { AUTOMATIONS_FAILED } from './lib/automationsFailed';
 import { Shell } from './shell/Shell';
 import { Launchpad } from './Launchpad';
 import { AppHost } from './apps/AppHost';
@@ -202,9 +204,19 @@ function AuthedApp() {
           path="automations/*"
           element={
             <RequireAdmin me={me}>
-              <Suspense>
-                <AutomationsPages />
-              </Suspense>
+              <LoadBoundary
+                instead={
+                  <EmptyState
+                    illustration="error"
+                    title={AUTOMATIONS_FAILED}
+                    actions={<Button onClick={() => window.location.reload()}>{backupsWords.buttons.tryAgain}</Button>}
+                  />
+                }
+              >
+                <Suspense>
+                  <AutomationsPages />
+                </Suspense>
+              </LoadBoundary>
             </RequireAdmin>
           }
         />

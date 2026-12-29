@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { automationsCode } from '../lib/automationsLoad';
+import { AUTOMATIONS_FAILED } from '../lib/automationsFailed';
+import { LoadBoundary } from '../shell/LoadBoundary';
 import { useAuth } from 'react-oidc-context';
 import { Banner, Button, Checkbox, EmptyState, Field, Heading, Input, Modal, Select, Spinner, Switch, Table, Text, Toaster, Worklist, toast } from '@nalet/design-system';
 import type { TableColumn } from '@nalet/design-system';
@@ -418,9 +420,24 @@ function Backups() {
           <Sets sets={sets} onRestore={setRestore} />
         )}
         <LastRestoreSection doc={d} />
-        <Suspense fallback={null}>
-          <AutomationsPaused />
-        </Suspense>
+        <LoadBoundary
+          instead={
+            <Banner
+              state="error"
+              actions={
+                <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
+                  {words.buttons.tryAgain}
+                </Button>
+              }
+            >
+              {AUTOMATIONS_FAILED}
+            </Banner>
+          }
+        >
+          <Suspense fallback={null}>
+            <AutomationsPaused />
+          </Suspense>
+        </LoadBoundary>
       </Worklist>
 
       {restore && (
