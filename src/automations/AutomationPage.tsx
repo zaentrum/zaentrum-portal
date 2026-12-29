@@ -26,7 +26,7 @@ import { Copy, CopyResume, NamedList, Refused, Remove, Withdraw, refused } from 
 import { FlowList } from './FlowList';
 import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
-import { CompareVersions } from './CompareVersions';
+import { CompareOriginal, CompareVersions } from './CompareVersions';
 import { download } from './files';
 import { ImportDraft } from './ImportDraft';
 import { Question } from './Question';
@@ -382,8 +382,19 @@ function About({ doc, list }: { doc: Doc; list: List | null }) {
           },
         ]
       : []),
+    // Said only while the original is there, with the version copied from.
     ...(copied && copied.originalNow !== null && copied.originalNow > copied.version
-      ? [{ name: words.field.originalNow, value: copied.originalNow }]
+      ? [
+          {
+            name: words.field.originalNow,
+            value: (
+              <span className="automations__actions">
+                <span>{copied.originalNow}</span>
+                <CompareOriginal of={{ ...copied, originalNow: copied.originalNow }} />
+              </span>
+            ),
+          },
+        ]
       : []),
     ...(doc.pausedBy.length > 0 ? [{ name: words.field.pausedBy, value: <Paused by={doc.pausedBy} rows={list?.automations ?? []} /> }] : []),
   ];

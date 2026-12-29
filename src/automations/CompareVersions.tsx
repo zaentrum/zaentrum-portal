@@ -9,6 +9,32 @@ import { Comparison, draftSource, versionSource } from './Comparison';
 import { refused } from './Dialogs';
 import { useSend } from './parts';
 
+// compare where a copy says what its original is now: the version the copy was
+// made from beside the original's newest.
+export function CompareOriginal({ of }: { of: { name: string; title: string; version: number; originalNow: number } }) {
+  const send = useSend();
+  const path = `/automations/${encodeURIComponent(of.name)}`;
+  // The two as they were when it was opened.
+  const [open, setOpen] = useState<{ older: number; later: number } | null>(null);
+  return (
+    <>
+      <Button variant="ghost" size="sm" aria-label={`${words.field.originalNow}: ${words.action.compare}`} onClick={() => setOpen({ older: of.version, later: of.originalNow })}>
+        {words.action.compare}
+      </Button>
+      {open && (
+        <Comparison
+          title={of.title}
+          name={of.name}
+          sources={[versionSource(send, path, open.older), versionSource(send, path, open.later)]}
+          older={String(open.older)}
+          later={String(open.later)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </>
+  );
+}
+
 export function CompareVersions({ doc, onSaid }: { doc: Doc; onSaid: (said: Said | null) => void }) {
   const send = useSend();
   const path = `/automations/${encodeURIComponent(doc.name)}`;

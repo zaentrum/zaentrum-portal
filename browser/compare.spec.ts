@@ -3,6 +3,7 @@
 // (mock-automations.mjs); the code of the versions that are compared is made of
 // the request on its way.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { expect, outlasting, test, type Page } from './test';
 
 const main = (page: Page) => page.getByRole('main');
@@ -405,6 +406,83 @@ for (const width of [768, 1024, 1200, 1920]) {
       await expect.poll(() => overflow(page)).toEqual([]);
     });
   }
+}
+
+// A copy's page with what it was made from as the server says it. The mock's
+// original holds the versions 1 and 2.
+async function copyPage(page: Page, from: { version: number; originalNow: number | null; title?: string }) {
+  await page.route(
+    '**/api/portal/automations/own.set',
+    outlasting(async (route) => {
+      const doc = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...doc, copiedFrom: { ...doc.copiedFrom, ...from } } });
+    }),
+  );
+  await page.goto(address('/automations/own.set', 'copied'));
+  await expect(itsFact(page, 'copied from')).toContainText('zaentrum.set');
+}
+const itsFact = (page: Page, name: string) => main(page).locator('.nc-facts__item').filter({ has: page.locator('.nc-facts__name').getByText(name, { exact: true }) }).locator('.nc-facts__value');
+const compareNow = (page: Page) => button(page, 'original now: compare');
+const COPIED_THEN_NOW = { 1: long('told 8'), 2: long('told again') };
+
+test('R.C53 a copy’s page compares the version it was made from with the original’s newest, from the keyboard', async ({ page }) => {
+  await codes(page, COPIED_THEN_NOW, 'zaentrum.set');
+  await copyPage(page, { version: 1, originalNow: 2 });
+  await expect(itsFact(page, 'original now').locator('span > span')).toHaveText('2');
+  // What the button says is what it is read by.
+  await expect(compareNow(page)).toHaveText('compare');
+  await compareNow(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog(page)).toHaveAccessibleName('set');
+  await expect(fact(page, 'old')).toHaveText('version 1');
+  await expect(fact(page, 'new')).toHaveText('version 2');
+  await expect(older(page).locator('.cm-changedLine')).toHaveText(['    title: told 8']);
+  await expect(later(page).locator('.cm-changedLine')).toHaveText(['    title: told again']);
+  // These two and no other.
+  await expect(dialog(page).getByRole('combobox')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(compareNow(page)).toBeFocused();
+});
+
+test('R.C53 a copy’s page has no compare where the original has nothing newer, or is gone', async ({ page }) => {
+  // What the server says of an original that is gone: no title, no version.
+  for (const from of [{ version: 2, originalNow: 2 }, { version: 2, originalNow: null, title: '' }]) {
+    await copyPage(page, from);
+    await expect(itsFact(page, 'original now')).toHaveCount(0);
+    await expect(compareNow(page)).toHaveCount(0);
+  }
+});
+
+const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+for (const [width, rtl] of [[320, false], [390, true]] as const) {
+  test(`R.C53 a copy’s compare at ${width} pixels, text 200 %${rtl ? ', right to left' : ''}: nothing beside the page, the accessibility check finds nothing`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await copyPage(page, { version: 1, originalNow: 2 });
+    if (rtl) await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    await expect(compareNow(page)).toBeVisible();
+    const over = await itsFact(page, 'original now').evaluate((el) =>
+      [el, ...el.querySelectorAll('*')]
+        .filter((e) => {
+          const box = e.getBoundingClientRect();
+          return box.width > 1 && (box.left < -1 || box.right > document.documentElement.clientWidth + 1);
+        })
+        .map((e) => `${e.tagName}.${String(e.getAttribute('class'))} ${Math.round(e.getBoundingClientRect().right)}`),
+    );
+    expect(over).toEqual([]);
+    await page.addScriptTag({ path: axe });
+    const found = await page.evaluate(async () => {
+      type Run = (of: unknown) => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }>;
+      const { run } = (window as unknown as { axe: { run: Run } }).axe;
+      // The shell's own user menu is the design system's, and is checked there.
+      // The card "may do" and its table are two regions of one name on every
+      // automation's page: not this test's.
+      const of = await run({ exclude: ['.nc-usermenu__trigger', '[aria-labelledby="automations-maydo"]'] });
+      return of.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 80)).join(' | ')}`);
+    });
+    expect(found).toEqual([]);
+  });
 }
 
 test('R.C53 import makes a new one from a file, under a title and a name', async ({ page }) => {
