@@ -328,6 +328,51 @@ func TestHolds(t *testing.T) {
 	held(t, st, id)
 }
 
+// A hold that was let go is never told again, though who tells it knows its
+// number: neither after it, nor where the two meet at the run's row.
+func TestAHoldThatWasLetGoStaysSo(t *testing.T) {
+	st, ctx := runnerStore(t), context.Background()
+	id := begin(t, st, approved(t, st, "own.a", flowText(oneAction)))
+	hold, _ := place(t, st, "one")
+	free := func(what string, kept map[string]bool, err error) {
+		t.Helper()
+		if err != nil || len(kept) != 0 {
+			t.Errorf("%s: told again: %v %v", what, kept, err)
+		}
+		next, ok, err := st.TakeUp(ctx, "two", nil)
+		if err != nil || !ok || next.ID != id || next.Hold != hold.Hold+1 {
+			t.Fatalf("%s: not taken up at once: %+v %v %v", what, next, ok, err)
+		}
+		hold = next
+	}
+	if err := st.LetRunsGo(ctx, []store.HeldRun{hold}, true); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := st.KeepRuns(ctx, []store.HeldRun{hold})
+	free("after it", kept, err)
+
+	// It is let go, and not yet committed, as the hold is told.
+	tx, err := st.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE automation_runs SET held_at = NULL, held_by = '' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		kept, err = st.KeepRuns(ctx, []store.HeldRun{hold})
+		done <- err
+	}()
+	becomes(t, st, "it waits for the row", `SELECT count(*) = 1 FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'`)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err = <-done
+	free("at the same time", kept, err)
+}
+
 func TestTheLogStays(t *testing.T) {
 	st, ctx := runnerStore(t), context.Background()
 	id := begin(t, st, approved(t, st, "own.a", flowText(oneAction)))

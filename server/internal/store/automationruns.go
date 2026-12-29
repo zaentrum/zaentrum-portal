@@ -306,12 +306,13 @@ const heldRuns = `mine AS (
 	)`
 
 // KeepRuns tells the holds again, in one statement, and answers the ids of those
-// that still hold. A run that is not among them is another's, or has ended.
+// that still hold. A run that is not among them is another's, or has ended, or
+// was let go while this was on its way: that one stays free.
 func (s *Store) KeepRuns(ctx context.Context, held []HeldRun) (map[string]bool, error) {
 	ids, holds := heldLists(held)
 	rows, err := s.pool.Query(ctx, `
 		WITH `+heldRuns+`
-		UPDATE automation_runs r SET held_at = clock_timestamp() FROM mine WHERE r.id = mine.id RETURNING r.id`, ids, holds)
+		UPDATE automation_runs r SET held_at = clock_timestamp() FROM mine WHERE r.id = mine.id AND r.held_at IS NOT NULL RETURNING r.id`, ids, holds)
 	if err != nil {
 		return nil, err
 	}
