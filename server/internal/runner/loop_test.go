@@ -105,6 +105,9 @@ type services struct {
 	send  func(ctx context.Context, c Calling) *Outcome
 	reads func(ctx context.Context, c Calling, with string, answered AnsweredAt) (Outcome, bool)
 	long  func(ctx context.Context) string // the plan
+	// before comes before a plan and a call, several at once, and says what comes
+	// of it where that is not nil.
+	before func(ctx context.Context, c Calling, plan bool) *Outcome
 }
 
 // ofLoop are the services as one loop reaches them.
@@ -129,6 +132,11 @@ func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, 
 	if !s.check(c) {
 		return Prepared{}, Outcome{Kind: Held}, false
 	}
+	if s.before != nil {
+		if o := s.before(ctx, c, true); o != nil {
+			return Prepared{}, *o, false
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.plans++
@@ -150,6 +158,11 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	}
 	if s.at("service") != nil {
 		return Outcome{Kind: NoAnswer}
+	}
+	if s.before != nil {
+		if o := s.before(ctx, c, false); o != nil {
+			return *o
+		}
 	}
 	if s.send != nil {
 		if o := s.send(ctx, c); o != nil {
