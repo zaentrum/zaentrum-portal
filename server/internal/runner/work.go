@@ -105,6 +105,10 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			l.idle(h, time.Time{})
 			continue
 		case h.under > 0 && !h.free():
+			// No line is asked now. One that got its turn to be asked with it may
+			// have nothing to do any more, as another failed meanwhile, and what is
+			// under way may wait for that turn.
+			l.quiet(h, true)
 			l.idle(h, time.Time{})
 			continue
 		}
@@ -192,7 +196,8 @@ func (l *Loop) open(id string) (r *Run, err error) {
 }
 
 // quiet has the lines of which nothing is under way hold nothing long; those that
-// just got their turn for it keep that until they were asked, unless all is set.
+// just got their turn for it keep that until they were asked, unless all is set,
+// as it is before each wait: nothing is held through one but by what is under way.
 func (l *Loop) quiet(h *holding, all bool) {
 	for _, ln := range h.lanes {
 		if !ln.job && (all || !ln.keeps) {

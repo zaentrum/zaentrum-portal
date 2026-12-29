@@ -120,6 +120,9 @@ func (l *Loop) beside(h *holding, key string, ln *lane, job func() (func() error
 // end of the process where that has not come yet. until is by the database's
 // clock, which is looked at again and again: it may be set.
 func (l *Loop) idle(h *holding, until time.Time) {
+	if l.waits != nil {
+		l.waits(h)
+	}
 	stopped := l.stopped.Done()
 	if l.stopped.Err() != nil {
 		stopped = nil
@@ -161,6 +164,9 @@ func (l *Loop) leave(h *holding) {
 		l.halt(h)
 		if h.under == 0 {
 			break
+		}
+		if l.waits != nil {
+			l.waits(h)
 		}
 		<-h.mail.there
 	}

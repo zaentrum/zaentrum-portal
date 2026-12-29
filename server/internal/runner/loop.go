@@ -158,6 +158,8 @@ type Loop struct {
 
 	// at stands between the steps; a test stops there, or has a write look lost.
 	at func(point string) error
+	// waits is told of each wait for what is under way in a run, by a test.
+	waits func(h *holding)
 }
 
 // holding is a run this portal-api holds.

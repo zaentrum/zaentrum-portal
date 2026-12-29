@@ -70,6 +70,18 @@ func newLab(t *testing.T) *lab {
 	return b
 }
 
+// waits holds each wait of a run's goroutine to what it promises: a line of which
+// nothing is under way has neither the turn nor a call.
+func (b *lab) waits(h *holding) {
+	for key, ln := range h.lanes {
+		ln.turn.mu.Lock()
+		if !ln.job && (ln.turn.mine || ln.slot) {
+			b.t.Errorf("run %s waits, and its line %q has the turn %v, a call %v", h.ID, key, ln.turn.mine, ln.slot)
+		}
+		ln.turn.mu.Unlock()
+	}
+}
+
 func (b *lab) later(d time.Duration) {
 	b.t.Helper()
 	exec(b.t, b.st, `UPDATE public.shifted SET by = by + $1::interval`, fmt.Sprintf("%d microseconds", d.Microseconds()))
@@ -259,7 +271,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 				return b.changed(declared, d)
 			}
 		}})
-	l.pace, l.at = pace, at
+	l.pace, l.at, l.waits = pace, at, b.waits
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

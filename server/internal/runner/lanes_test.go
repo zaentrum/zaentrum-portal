@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -962,6 +965,176 @@ func TestTheWorkEndsWithATurnHeld(t *testing.T) {
 				t.Errorf("at the end %d turns and %d calls are taken, %d wait", len(l.long), l.slots.all, len(l.slots.waits))
 			}
 		})
+	}
+}
+
+// besideALoop is a loop with three items at once, and a branch beside it.
+const besideALoop = "  - id: a\n    kind: parallel\n    branches:\n      - name: one\n        first: b\n        steps:\n          - id: b\n            kind: each\n            in: \"{start.list}\"\n            at-once: 3\n" +
+	"            first: x\n            steps:\n              - id: x\n                kind: action\n                command: catalog do\n                with:\n                  x: \"{item}\"\n" +
+	"      - name: two\n        first: f\n        steps:\n          - id: f\n            kind: action\n            command: catalog do\n"
+
+// A loop is to begin its fourth item, which is long, and gets the turn for it
+// when it begins nothing any more: one of its items failed meanwhile, or a branch
+// beside it. It holds the turn from none of its calls then.
+func TestATurnForNothing(t *testing.T) {
+	for name, beside := range map[string]bool{"an item failed": false, "a branch beside it failed": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newLab(t)
+			has, waits, second, fails, over, got := make(chan bool), make(chan bool), make(chan bool), make(chan bool), make(chan bool), make(chan bool)
+			failed := &Outcome{Kind: Refused, Code: "not-now"}
+			b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+				if plan {
+					return nil
+				}
+				on := func(there chan bool) {
+					select {
+					case <-there:
+					case <-ctx.Done():
+					}
+				}
+				turn := func() {
+					if err := TakeTurn(ctx); err != nil {
+						t.Errorf("%s has no turn: %v", c.Step, err)
+					}
+				}
+				switch c.Step {
+				case "a:1/b:1[1]/x:1":
+					turn()
+					close(has)
+					if on(over); !beside {
+						return failed
+					}
+				case "a:1/b:1[2]/x:1":
+					on(waits)
+					close(second)
+					turn()
+					close(got)
+				case "a:1/b:1[3]/x:1":
+					on(has)
+				case "a:1/f:1":
+					if beside {
+						on(fails)
+						return failed
+					}
+				}
+				return nil
+			}
+			l := b.start(b.st, nil)
+			a := approved(t, b.st, "own.a", flowText(besideALoop))
+			a.Input = M{"list": []any{1, 2, 3, strings.Repeat("x", Long+1)}}
+			id := begin(t, b.st, a)
+			b.is("the third is over", `SELECT count(*) = 1 FROM automation_run_log WHERE run = $1 AND kind = 'item' AND entry::jsonb->>'path' LIKE '%b:1[3]'`, id)
+			time.Sleep(100 * time.Millisecond) // the loop waits for the turn
+			close(waits)
+			select {
+			case <-second:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("the second item makes no call: %.2000s", b.log(id))
+			}
+			time.Sleep(20 * time.Millisecond) // and behind it the second item's call
+			if beside {
+				close(fails)
+				b.is("the branch beside it failed", `SELECT count(*) = 1 FROM automation_run_log WHERE run = $1 AND entry::jsonb->>'state' = 'failed'`, id)
+			}
+			close(over)
+			select {
+			case <-got:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the second item never gets the turn: %.2000s", b.log(id))
+			}
+			if got := b.ends(id); got != "failed refused" {
+				t.Errorf("%s: %.2000s", got, b.log(id))
+			}
+			l.stop()
+			if n := len(b.svc.took()); n != 3 || len(l.long) != 0 {
+				t.Errorf("done %v, and %d turns are taken", b.svc.took(), len(l.long))
+			}
+		})
+	}
+}
+
+// Random flows with frames at a loop, and every other time the one above, their
+// lists, items and answers long or short, with failures and lost answers between
+// them: each run comes to its end, or can be stopped, and nothing is held after it.
+func TestRandomFramesAtTheLoop(t *testing.T) {
+	b := newLab(t)
+	big := strings.Repeat("x", Long+1)
+	of := func(c Calling, plan bool) uint32 {
+		h := fnv.New32a()
+		fmt.Fprint(h, c.Automation, c.Step, c.Call, plan)
+		return h.Sum32() >> 4
+	}
+	b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+		n := of(c, plan)
+		if n%3 == 0 {
+			if err := TakeTurn(ctx); err != nil {
+				return &Outcome{Kind: NoAnswer}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(time.Duration(n%7) * time.Millisecond)
+		switch n / 21 % 12 {
+		case 0:
+			return &Outcome{Kind: Refused, Code: "not-now"}
+		case 1:
+			return &Outcome{Kind: NoAnswer}
+		}
+		return nil
+	}
+	answers := map[bool]string{true: written(M{"n": big, "list": []any{1, big}}), false: `{"n":1,"list":[1,2]}`}
+	b.svc.say = func(c Calling) Outcome { return Outcome{Kind: Answered, Answer: answers[of(c, false)%3 == 0]} }
+	l := b.start(b.st, nil)
+	going := map[string]uint64{}
+	for seed := range uint64(160) {
+		r := rand.New(rand.NewPCG(seed, 2929))
+		code, list := flow.Write(randomFrames(r)), []any{1, big, []any{1, big}, "x", 5}[:2+r.IntN(4)]
+		if seed%2 == 0 {
+			code, list = flowText(strings.Replace(besideALoop, "at-once: 3", "at-once: 6", 1)), []any{}
+			for range 16 {
+				list = append(list, []any{big, "x"}[r.IntN(2)])
+			}
+		}
+		a := approved(t, b.st, fmt.Sprintf("own.r%d", seed), code)
+		a.Input = M{"n": 1, "list": list, "none": []any{}}
+		going[begin(t, b.st, a)] = seed
+	}
+	ends, stopped := map[string]int{}, map[string]bool{}
+	for last := time.Now(); len(going) > 0; time.Sleep(5 * time.Millisecond) {
+		// The clock goes on to what the first of them waits for once all wait.
+		exec(t, b.st, `UPDATE public.shifted SET by = by + coalesce((SELECT CASE WHEN bool_and(waits_for IN ('clock', 'action'))
+			THEN greatest('0', least(min(until) FILTER (WHERE waits_for = 'clock') - clock_timestamp(), CASE WHEN bool_or(waits_for = 'action') THEN interval '5 seconds' END)) END
+			FROM automation_runs WHERE ended_at IS NULL), '100 milliseconds')`)
+		for id, seed := range going {
+			run, _, _, err := b.st.AutomationRun(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case run.EndedAt != nil:
+				held(t, b.st, id)
+				ends[run.State]++
+				delete(going, id)
+				last = time.Now()
+			case time.Since(last) > 40*time.Second:
+				t.Fatalf("%d runs don't end, among them flow %d: %+v: %.3000s", len(going), seed, run, b.log(id))
+			case !stopped[id]:
+				var many bool
+				if scan(t, b.st, &many, `SELECT count(*) > 150 FROM automation_run_log WHERE run = $1`, id); many {
+					if _, err := b.st.StopRun(context.Background(), id, "second"); err != nil {
+						t.Fatal(err)
+					}
+					stopped[id] = true
+				}
+			}
+		}
+	}
+	l.stop()
+	t.Logf("the runs ended %v", ends)
+	if len(l.long) != 0 || l.slots.all != 0 || len(l.slots.of) != 0 || len(l.slots.waits) != 0 {
+		t.Errorf("at the end %d turns and %d calls are taken, %d wait", len(l.long), l.slots.all, len(l.slots.waits))
+	}
+	if ends["done"] < 5 || ends["failed"] < 5 {
+		t.Error("too few came to an end by themselves")
 	}
 }
 
