@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zaentrum/zaentrum-portal/server/internal/alerts"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail"
 	"github.com/zaentrum/zaentrum-portal/server/internal/people"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
@@ -584,7 +583,7 @@ func (a *API) sendAlertMail(ctx context.Context, env *alertMailEnv, s *alertSend
 		m = mail.AlertEndMail(mail.AlertEnd{To: s.address, Title: s.alert.Title, Text: s.alert.EndText, Host: host,
 			Started: s.alert.StartedAt, Ended: *s.alert.EndedAt})
 	} else {
-		link := strings.TrimRight(strings.TrimSpace(a.cfg.PublicURL), "/") + alerts.Link(s.alert.Kind)
+		link := strings.TrimRight(strings.TrimSpace(a.cfg.PublicURL), "/") + linkOf(s.alert)
 		m = mail.AlertMail(mail.AlertStart{To: s.address, Title: s.subject, Text: s.text, Link: link, Host: host})
 	}
 	err := mail.New(a.cfg.Mail, a.mailLocalName()).Send(ctx, m)

@@ -32,7 +32,8 @@ import (
 // ended, and mails them (alertmail.go). A check writes every start and every
 // end before any mail is sent, and the mails go on a loop of their own, so a
 // mail server that does not answer delays no alert, and a check that fails
-// stops no later one.
+// stops no later one. The sixth, an automation stopped, is read from the run
+// log at the same check, with the operator or without (automationstopped.go).
 //
 //	GET   /alerts               admin   the alerts of the last 90 days, what is watched, and how many are unseen
 //	PATCH /alerts/settings      admin   writes spec.alerts
@@ -204,9 +205,10 @@ func (a *API) alertsSince(ctx context.Context, st *operator.AlertStatus) alerts.
 // on a loop of its own, and sweeps those past their keeping every hour, until
 // ctx ends.
 func (a *API) RunAlerts(ctx context.Context) {
-	if a.alerts == nil || a.op == nil {
+	if a.alerts == nil || a.op == nil && a.autos == nil {
 		return
 	}
+	a.alertsBegan = a.clock()
 	log.Printf("alerts: the platform's status is read every 60s; an alert is kept 90 days after it ends")
 	done := make(chan struct{})
 	go func() {
@@ -259,7 +261,7 @@ func (e *statusUnread) Error() string { return clusterWords(e.err) }
 // status, and starts, ends and writes again the alerts as the rules say,
 // with what is decided of each start's mail.
 func (a *API) checkAlerts(ctx context.Context) {
-	if a.alerts == nil || a.op == nil {
+	if a.alerts == nil || a.op == nil && a.autos == nil {
 		return
 	}
 	var err error
@@ -271,27 +273,50 @@ func (a *API) checkAlerts(ctx context.Context) {
 		a.alertWatch.checked(a.clock(), err)
 	}()
 	var said string
+	// A status that cannot be read stops the five and not the sixth, whose
+	// fact is not the operator's.
+	var statusFailed *statusUnread
 	written, ran, err := a.alerts.CheckAlerts(ctx, func(c store.AlertCheck) (store.AlertWrites, error) {
 		rctx, cancel := context.WithTimeout(ctx, alertCheckReads)
 		defer cancel()
-		st, err := a.op.AlertStatus(rctx)
-		a.alertWatch.checkRead(ctx, err)
-		switch {
-		case errors.Is(err, operator.ErrNoResource):
-			said = "alerts: the platform is not run by the operator, so no alert is raised"
-			return store.AlertWrites{}, nil
-		case err != nil:
-			return store.AlertWrites{}, &statusUnread{err}
+		statusFailed = nil
+		var changes alerts.Changes
+		young := false
+		if a.op == nil {
+			said = noOperator(a.autos != nil)
+		} else {
+			st, err := a.op.AlertStatus(rctx)
+			a.alertWatch.checkRead(ctx, err)
+			now := a.clock()
+			switch {
+			case errors.Is(err, operator.ErrNoResource):
+				said = noOperator(a.autos != nil)
+			case err != nil:
+				statusFailed = &statusUnread{err}
+				if a.autos == nil {
+					return store.AlertWrites{}, statusFailed
+				}
+			case now.Sub(st.Facts.Created) < alerts.Grace:
+				young = true
+				said = "alerts: the resource is younger than 1 hour, so no alert is raised yet"
+			default:
+				st.Facts.Since = a.alertsSince(rctx, st)
+				changes = alerts.Decide(now, st.Facts, st.Spec.Settings(), activeOf(c.Active))
+			}
 		}
-		now := a.clock()
-		if now.Sub(st.Facts.Created) < alerts.Grace {
-			said = "alerts: the resource is younger than 1 hour, so no alert is raised yet"
-			return store.AlertWrites{}, nil
+		if a.autos != nil && !young {
+			six, err := a.stopped(rctx, c.Active)
+			if err != nil {
+				log.Printf("alerts: the run log could not be read, so no alert of an automation starts or ends: %v", err)
+			} else {
+				changes.Starts = append(changes.Starts, six.Starts...)
+				changes.Ends = append(changes.Ends, six.Ends...)
+				changes.Rewrites = append(changes.Rewrites, six.Rewrites...)
+			}
 		}
-		st.Facts.Since = a.alertsSince(rctx, st)
-		w := unchanged(c.Active, writesOf(alerts.Decide(now, st.Facts, st.Spec.Settings(), activeOf(c.Active))))
-		w.At = now
-		a.mailAtStart(rctx, c, w.Starts, now)
+		w := unchanged(c.Active, writesOf(changes))
+		w.At = a.clock()
+		a.mailAtStart(rctx, c, w.Starts, w.At)
 		return w, nil
 	})
 	var unread *statusUnread
@@ -313,6 +338,9 @@ func (a *API) checkAlerts(ctx context.Context) {
 		// Another portal-api checks now.
 		return
 	}
+	if statusFailed != nil {
+		err, said = statusFailed, "" // the five made no check
+	}
 	a.alertWatch.once(said)
 	for _, al := range written.Started {
 		log.Printf("alerts: %s about %s started", al.Kind, alerts.Clean(al.About))
@@ -330,6 +358,16 @@ func (a *API) checkAlerts(ctx context.Context) {
 	if len(written.Started)+len(written.Ended) > 0 {
 		a.alertWatch.wake()
 	}
+}
+
+// noOperator is what a check says once of a platform the operator does not run;
+// there the sixth alert alone is raised.
+func noOperator(automations bool) string {
+	const line = "alerts: the platform is not run by the operator, so no alert is raised"
+	if automations {
+		return line + " but the automations'"
+	}
+	return line
 }
 
 // mailAtStart decides, as the check writes the starts, what is decided of
@@ -464,6 +502,8 @@ func refuseAlertValueKind(field string) refusal {
 // alertsDoc is GET /alerts.
 type alertsDoc struct {
 	Available bool `json:"available"`
+	// Reason says why not where it is not: no-operator.
+	Reason string `json:"reason,omitempty"`
 	// Alerts are every active alert and the newest 500 that ended in the
 	// last 90 days; More where older ones are kept.
 	Alerts []alertView `json:"alerts"`
@@ -502,7 +542,14 @@ func viewOf(al store.Alert) alertView {
 		state = "ended"
 	}
 	return alertView{ID: al.ID, Kind: al.Kind, About: al.About, Title: al.Title, Text: al.Text, Values: values,
-		Link: alerts.Link(al.Kind), StartedAt: al.StartedAt, EndedAt: al.EndedAt, State: state, Mail: m.view(), Seen: al.Seen()}
+		Link: linkOf(al), StartedAt: al.StartedAt, EndedAt: al.EndedAt, State: state, Mail: m.view(), Seen: al.Seen()}
+}
+
+// linkOf is the page of the portal that explains an alert.
+func linkOf(al store.Alert) string {
+	var values map[string]any
+	_ = json.Unmarshal(al.Values, &values)
+	return alerts.LinkOf(al.Kind, values)
 }
 
 // alertStatus reads the platform's resource for a route; false once it
@@ -538,21 +585,30 @@ func (a *API) notRunByOperator(w http.ResponseWriter, write bool) {
 
 // getAlerts handles GET /alerts. Where the cluster cannot be read, the
 // alerts kept are answered all the same, and what is watched says that the
-// status cannot be read.
+// status cannot be read. A platform the operator does not run answers that it
+// is not available, with the sixth alert alone beside.
 func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
-	if a.op == nil || a.alerts == nil {
+	if a.alerts == nil {
 		a.notRunByOperator(w, false)
 		return
 	}
 	ctx, sub := r.Context(), caller(r)
-	st, err := a.op.AlertStatus(ctx)
-	a.alertWatch.routeRead(ctx, err)
-	switch {
-	case errors.Is(err, operator.ErrNoResource):
+	var st *operator.AlertStatus
+	operated := a.op != nil
+	if operated {
+		var err error
+		st, err = a.op.AlertStatus(ctx)
+		a.alertWatch.routeRead(ctx, err)
+		switch {
+		case errors.Is(err, operator.ErrNoResource):
+			st, operated = nil, false
+		case err != nil:
+			st = nil
+		}
+	}
+	if !operated && a.autos == nil {
 		a.notRunByOperator(w, false)
 		return
-	case err != nil:
-		st = nil
 	}
 	now := a.clock()
 	list, more, err := a.alerts.Alerts(ctx, sub, now.Add(-alerts.Kept), alertsListed)
@@ -565,13 +621,26 @@ func (a *API) getAlerts(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	doc := alertsDoc{Available: true, Alerts: []alertView{}, More: more, Unseen: unseen, Watched: alerts.Unwatched()}
-	if st != nil {
+	doc := alertsDoc{Available: operated, Alerts: []alertView{}, More: more, Unseen: unseen, Watched: alerts.Unwatched()}
+	switch {
+	case !operated:
+		doc.Reason, doc.Watched = "no-operator", []alerts.Watched{}
+	case st != nil:
 		st.Facts.Since = a.alertsSince(ctx, st)
 		doc.Watched = alerts.Watch(now, st.Facts, st.Spec.Settings())
 	}
+	if a.autos != nil {
+		on, err := a.autos.AutomationsOn(ctx)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		doc.Watched = append(doc.Watched, alerts.WatchAutomations(!a.cfg.AutomationsEnabled, on))
+	}
 	for _, al := range list {
-		doc.Alerts = append(doc.Alerts, viewOf(al))
+		if operated || al.Kind == alerts.AutomationStopped {
+			doc.Alerts = append(doc.Alerts, viewOf(al))
+		}
 	}
 	writeJSON(w, http.StatusOK, doc)
 }

@@ -298,6 +298,15 @@ type Memo struct {
 	// Check is the failed self-check the update's alert holds for, until a
 	// later one passes.
 	Check *Check `json:"check,omitempty"`
+	// What an automation's alert was raised for (automations.go): its cause,
+	// the run it is for with when that began, when it failed, how many failed,
+	// and the automation's title, for an end once the automation is gone.
+	Cause string     `json:"cause,omitempty"`
+	Run   string     `json:"run,omitempty"`
+	Began *time.Time `json:"began,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	Count int        `json:"count,omitempty"`
+	Title string     `json:"title,omitempty"`
 }
 
 // Start is an alert to start.
