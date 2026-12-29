@@ -1,29 +1,28 @@
 // The editor (R.C46), /portal/automations/<name>/edit: the draft of one of the
 // installation's own automations, changed and saved as it goes. Any other
-// automation, and every one on a narrow screen, is shown to read.
+// automation is shown as it runs. Narrower than 768 pixels the same draft, as it
+// stands here, is a list to read.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status } from '@nalet/design-system';
-import { useAuth } from 'react-oidc-context';
 import { useParams } from 'react-router-dom';
 import { Redo2, Undo2 } from 'lucide-react';
-import { usePortalApi } from '../../lib/api';
-import { refusalOf, type Doc, type Said } from '../../lib/automations';
+import type { Doc, Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
-import { Draft, type DraftDoc, type DraftIo, type Kept } from '../../lib/draft';
+import { Draft, unsavedOf } from '../../lib/draft';
 import { Session } from '../../lib/editing';
 import { entries, own, str, type Definition } from '../../lib/flow/form';
 import { addStart, freeID, removeStep } from '../../lib/flow/model';
 import { parse } from '../../lib/flow/read';
-import { write } from '../../lib/flow/write';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette } from '../../lib/palette';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
-import { Data, Loading, useHeadingFocus, useLoad, useSend } from '../parts';
+import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow } from '../useNarrow';
+import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
 import './editor.css';
 
 // A second admin's save shows within this long.
@@ -35,14 +34,12 @@ export default function EditorPage() {
   return <Page key={name} name={name} />;
 }
 
-const pathOf = (name: string) => `/automations/${encodeURIComponent(name)}`;
-
 function Page({ name }: { name: string }) {
   const { data: doc, problem, reading, load } = useLoad<Doc>(pathOf(name));
-  const narrow = useNarrow();
+  const who = useSignedIn();
   if (!doc) return <NotThere problem={problem} busy={reading} onAgain={() => void load()} />;
   if (doc.from !== 'own' || doc.state === 'removed') return <Reading title={doc.title} definition={doc.definition} />;
-  return narrow ? <ReadingDraft doc={doc} /> : <Drafting doc={doc} />;
+  return <Drafting key={who} doc={doc} who={who} />;
 }
 
 function NotThere({ problem, busy, onAgain }: { problem: Failure | null; busy: boolean; onAgain: () => void }) {
@@ -90,76 +87,17 @@ function Reading({ title, definition }: { title: string; definition: Definition 
   );
 }
 
-// On a narrow screen the draft is read, not changed.
-function ReadingDraft({ doc }: { doc: Doc }) {
-  const { data, problem, reading, load } = useLoad<DraftDoc>(`${pathOf(doc.name)}/draft`);
-  if (!data) return <NotThere problem={problem} busy={reading} onAgain={() => void load()} />;
-  const read = data.code === null ? null : parse(data.code);
-  const definition = read && !read.fault ? read.definition : doc.definition;
-  return <Reading title={str(own(definition, 'title')) || doc.title} definition={definition} />;
-}
-
-// What a change not saved is kept under in this tab, for a page loaded anew.
-const keptKey = (name: string) => `portal.flow.${name}`;
-
-function keptOf(name: string, who: string): Kept | null {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(keptKey(name)) ?? 'null') as (Kept & { who: string }) | null;
-    return kept && kept.who === who && typeof kept.code === 'string' ? kept : null;
-  } catch {
-    return null;
-  }
-}
-
-function useDraftIo(doc: Doc, who: string): DraftIo {
-  const api = usePortalApi();
-  const send = useSend();
-  // Every request goes with the newest of the sign-in's tokens.
-  const latest = useRef(api);
-  const sent = useRef(send);
-  useEffect(() => {
-    latest.current = api;
-    sent.current = send;
-  }, [api, send]);
-  return useMemo(() => {
-    const path = pathOf(doc.name);
-    return {
-      get: () => latest.current<DraftDoc>(`${path}/draft`),
-      put: (code, revision, signal) => latest.current<DraftDoc>(`${path}/draft`, { method: 'PUT', body: JSON.stringify({ code, revision }), signal }),
-      // A save has its end in the draft; anything else that is sent, here.
-      drop: (revision) => sent.current<DraftDoc>(`${path}/draft?revision=${revision}`, { method: 'DELETE' }),
-      base: async () => {
-        const now = await latest.current<Doc>(path);
-        if (now.version === null) return write({ flow: 1, title: now.title, starts: [], steps: [] });
-        return (await latest.current<{ code: string }>(`${path}/versions/${now.version}`)).code;
-      },
-      refusal: refusalOf,
-      keep: (kept) => {
-        try {
-          if (kept) sessionStorage.setItem(keptKey(doc.name), JSON.stringify({ ...kept, who }));
-          else sessionStorage.removeItem(keptKey(doc.name));
-        } catch {
-          // A tab that keeps nothing saves all the same.
-        }
-      },
-      after: (ms, f) => {
-        const timer = window.setTimeout(f, ms);
-        return () => window.clearTimeout(timer);
-      },
-    };
-  }, [doc.name, who]);
-}
-
-function Drafting({ doc }: { doc: Doc }) {
-  const who = useAuth().user?.profile.sub ?? '';
-  const io = useDraftIo(doc, who);
-  const [session, setSession] = useState<Session | null>(null);
+// The draft held for this automation, with its undo, or one read anew.
+function Drafting({ doc, who }: { doc: Doc; who: string }) {
+  const [session, setSession] = useState<Session | null>(() => drafts.get(who, doc.name) ?? null);
   const [problem, setProblem] = useState<Failure | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (session) return;
     let gone = false;
     setProblem(null);
+    const io = draftIo(doc.name, who);
     (async () => {
       const draft = await io.get();
       const base = draft.code === null ? await io.base() : '';
@@ -170,20 +108,21 @@ function Drafting({ doc }: { doc: Doc }) {
     return () => {
       gone = true;
     };
-  }, [io, attempt]);
+  }, [session, doc.name, who, attempt]);
 
   if (!session) return <NotThere problem={problem} busy={false} onAgain={() => setAttempt((n) => n + 1)} />;
-  return <Editor doc={doc} session={session} />;
+  return <Editor doc={doc} who={who} session={session} />;
 }
 
 const timeText = (at: string) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-function Editor({ doc, session }: { doc: Doc; session: Session }) {
+function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session }) {
   const { draft, editing } = useSyncExternalStore(session.subscribe, session.get);
+  const narrow = useNarrow();
   const palette = useLoad<Palette>('/automation-steps');
   const code = editing.history.now;
   const read = useMemo(() => parse(code), [code]);
-  const unsaved = draft.code !== draft.saved;
+  const unsaved = unsavedOf(draft);
   const answer = draft.answer?.code === code ? draft.answer : null;
 
   // The flow as the code last could be read.
@@ -191,6 +130,8 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
   if (!read.fault) last.current = read.definition;
   const definition = read.fault ? last.current : read.definition;
   const fault = read.fault ?? answer?.fault ?? null;
+  // A flow with neither a start nor a step is new, not wrong.
+  const blank = entries(own(definition, 'starts')).length === 0 && entries(own(definition, 'steps')).length === 0;
 
   // The check's problems at each change; the server's take their place once
   // the save has answered.
@@ -198,7 +139,7 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
     if (read.fault) return [];
     return answer ? answer.problems : problemsOf(read.definition, read.lines, palette.data);
   }, [read, answer, palette.data]);
-  const marks = useMemo(() => (definition && !fault ? marksOf(definition, problems) : []), [definition, fault, problems]);
+  const marks = useMemo(() => (definition && !fault && !blank ? marksOf(definition, problems) : []), [definition, fault, blank, problems]);
   const list = useMemo(() => (definition ? listOf(definition) : []), [definition]);
   const count = marks.filter((m) => !m.hint).length;
   // The palette says what did not answer; without one, the save's answer does.
@@ -210,7 +151,8 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
   const [said, setSaid] = useState<Said | null>(null);
   // Opened by an action that took away what had the focus: it goes to the title.
   const pageRef = useHeadingFocus(true);
-  // The row the focus moves to once the one that had it is gone.
+  // The row the focus moves to once it stands, or once the one that had it is
+  // gone.
   const landing = useRef<string | null>(null);
 
   const rowOf = (id: string) => pageRef.current?.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
@@ -220,11 +162,8 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
     landing.current = null;
   });
 
-  // The page leaving sends what is open at once.
-  useEffect(() => {
-    session.draft.open();
-    return () => session.draft.leave();
-  }, [session]);
+  // The draft outlives the page: what is open when it goes is sent at once.
+  useEffect(() => drafts.show(who, doc.name, session), [who, doc.name, session]);
 
   // What another admin saved is taken while the page is seen.
   useEffect(() => {
@@ -239,19 +178,9 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
     };
   }, [session]);
 
-  // Closing the tab over a change not saved lets the browser ask.
-  useEffect(() => {
-    if (!unsaved) return;
-    const ask = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
-  }, [unsaved]);
-
   // Ctrl or ⌘ with Z. In a text field and in a dialog the keys are theirs.
   useEffect(() => {
+    if (narrow) return;
     const keys = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
       if ((event.target as HTMLElement).closest?.('input, textarea, [contenteditable], [role="dialog"]')) return;
@@ -261,10 +190,9 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
     };
     document.addEventListener('keydown', keys);
     return () => document.removeEventListener('keydown', keys);
-  }, [session]);
+  }, [session, narrow]);
 
   function remove(id: string) {
-    if (fault) return;
     const order = allOf(list).map((e) => e.id);
     const at = order.indexOf(id);
     session.change((d) => removeStep(d, id));
@@ -275,7 +203,18 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
   }
 
   function start(kind: string) {
-    session.change((d) => addStart(d, { id: freeID(d, kind), kind }));
+    session.change((d) => {
+      const id = freeID(d, kind);
+      landing.current = id;
+      return addStart(d, { id, kind });
+    });
+  }
+
+  function go(id: string) {
+    setSelected(id);
+    const row = rowOf(id);
+    if (narrow) row?.scrollIntoView({ block: 'nearest' });
+    else row?.focus();
   }
 
   const settle = (action: string, run: () => Promise<void>) => {
@@ -305,20 +244,22 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
     <div className="automations flow" ref={pageRef}>
       <header className="flow__head">
         <Title text={title}>{state}</Title>
-        <div className="automations__actions">
-          <IconButton label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
-            <Undo2 aria-hidden size={18} />
-          </IconButton>
-          <IconButton label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
-            <Redo2 aria-hidden size={18} />
-          </IconButton>
-          {droppable && (
-            <ActionMenu
-              label={`${words.field.automation}: ${title}`}
-              items={[{ id: 'drop', label: words.edit.drop, danger: true, onSelect: () => setDropping(true) }]}
-            />
-          )}
-        </div>
+        {!narrow && (
+          <div className="automations__actions">
+            <IconButton label={words.edit.undo} disabled={editing.history.past.length === 0} onClick={() => session.undo()}>
+              <Undo2 aria-hidden size={18} />
+            </IconButton>
+            <IconButton label={words.edit.redo} disabled={editing.history.future.length === 0} onClick={() => session.redo()}>
+              <Redo2 aria-hidden size={18} />
+            </IconButton>
+            {droppable && (
+              <ActionMenu
+                label={`${words.field.automation}: ${title}`}
+                items={[{ id: 'drop', label: words.edit.drop, danger: true, onSelect: () => setDropping(true) }]}
+              />
+            )}
+          </div>
+        )}
       </header>
 
       {draft.late && (
@@ -340,7 +281,13 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
             </>
           }
         >
-          {words.edit.by} <Data text={draft.conflict.by} />, {dateText(draft.conflict.at)}
+          {draft.conflict.by ? (
+            <>
+              {words.edit.by} <Data text={draft.conflict.by} />, {dateText(draft.conflict.at)}
+            </>
+          ) : (
+            words.edit.changed
+          )}
         </Banner>
       )}
       <Refused said={said} />
@@ -353,7 +300,7 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
           details={palette.problem.detail}
           actions={<Button size="sm" loading={palette.reading} onClick={() => void palette.load()}>{words.tryAgain}</Button>}
         >
-          {`${words.part.steps}: ${words.runFailed}`}
+          {`${words.part.steps}: ${words.problem['no-answer']}`}
         </Banner>
       )}
       {silent.map((service) => (
@@ -366,12 +313,9 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
         </Banner>
       ))}
 
-      {opened && count > 0 && <Problems marks={marks} onGo={(id) => {
-        setSelected(id);
-        rowOf(id)?.focus();
-      }} />}
+      {opened && count > 0 && <Problems marks={marks} onGo={go} />}
 
-      {!read.fault && entries(own(definition, 'starts')).length === 0 && palette.data && (
+      {!narrow && !read.fault && entries(own(definition, 'starts')).length === 0 && palette.data && (
         <section className="flow__starts" aria-labelledby="flow-starts">
           <Heading level={2} id="flow-starts">
             {words.edit.start}
@@ -390,13 +334,13 @@ function Editor({ doc, session }: { doc: Doc; session: Session }) {
         list={list}
         marks={marks}
         remarks={definition ? remarksOf(definition) : undefined}
-        selected={selected}
-        onSelect={fault ? undefined : setSelected}
+        selected={narrow ? undefined : selected}
+        onSelect={narrow || fault ? undefined : setSelected}
         onRemove={remove}
         grey={!!fault}
       />
 
-      {dropping && <DropDraft name={doc.name} title={title} onClose={() => setDropping(false)} onDrop={() => session.draft.drop()} />}
+      {!narrow && dropping && <DropDraft name={doc.name} title={title} onClose={() => setDropping(false)} onDrop={() => session.draft.drop()} />}
     </div>
   );
 }

@@ -464,28 +464,28 @@ export class ApiError extends Error {
   }
 }
 
-// usePortalApi returns a fetcher bound to the current access token. It throws an
+// callPortal is one call of portal-api with an access token. It throws an
 // ApiError (with the server message) on any non-2xx.
+export async function callPortal<T>(token: string | undefined, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${PORTAL_API}${path}`, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  if (!res.ok) throw new ApiError(res.status, text.trim() || `portal-api ${res.status}`);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+// usePortalApi returns a fetcher bound to the current access token.
 export function usePortalApi() {
   const auth = useAuth();
   const token = auth.user?.access_token;
-  return useCallback(
-    async function api<T>(path: string, init?: RequestInit): Promise<T> {
-      const res = await fetch(`${PORTAL_API}${path}`, {
-        ...init,
-        headers: {
-          Accept: 'application/json',
-          ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-      const text = await res.text();
-      if (!res.ok) throw new ApiError(res.status, text.trim() || `portal-api ${res.status}`);
-      return (text ? JSON.parse(text) : undefined) as T;
-    },
-    [token],
-  );
+  return useCallback(<T,>(path: string, init?: RequestInit) => callPortal<T>(token, path, init), [token]);
 }
 
 // usePortalText fetches a text/plain endpoint (container logs) with auth and

@@ -78,15 +78,31 @@ declare global {
     harnessSignInAs?: (sub: string) => void;
   }
 }
+// What the library says to whoever listens when a sign-in is read or ends.
+const onLoaded = new Set<(of: NonNullable<typeof user>) => void>();
+const onUnloaded = new Set<() => void>();
+const events = {
+  addUserLoaded: (f: (of: NonNullable<typeof user>) => void) => {
+    onLoaded.add(f);
+    return () => void onLoaded.delete(f);
+  },
+  addUserUnloaded: (f: () => void) => {
+    onUnloaded.add(f);
+    return () => void onUnloaded.delete(f);
+  },
+};
+const loaded = () => onLoaded.forEach((f) => f(user!));
 window.harnessSignInAs = (sub) => {
   user = { access_token: `harness-${sub}`, profile: { ...profile, sub } };
   signedIn = true;
+  loaded();
   tell();
 };
 window.harnessRenews = () => {
   user = { access_token: `${user?.access_token ?? ACCESS_TOKEN}+`, profile: user?.profile ?? { ...profile, sub: 'harness' } };
   signedIn = true;
   failure = undefined;
+  loaded();
   tell();
 };
 
@@ -101,6 +117,7 @@ export function useAuth() {
     activeNavigator,
     error,
     user: holder,
+    events,
     // As the library does it, a renewal that fails does not reject: its error
     // is set, and the promise resolves null.
     signinSilent: async () => {
@@ -140,7 +157,10 @@ export function useAuth() {
       return new Promise(() => {});
     },
     // Said in the console, so a browser test can see the shell sign out.
-    signoutRedirect: () => console.log('harness: signoutRedirect'),
+    signoutRedirect: () => {
+      console.log('harness: signoutRedirect');
+      onUnloaded.forEach((f) => f());
+    },
   };
 }
 export function AuthProvider({ children }: { children: ReactNode }) {

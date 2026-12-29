@@ -38,15 +38,18 @@ export interface DraftIo {
 }
 
 export interface Conflict {
+  // by: who saved over it; "" where the draft was dropped or published.
   by: string;
   at: string;
 }
 
 export interface DraftState {
-  // code: what the page holds. saved: what the server holds, the draft, else
-  // the version that runs. Unsaved where they differ.
+  // code: what the page holds. saved: what the server last said it holds, the
+  // draft, else the version that runs.
   code: string;
   saved: string;
+  // doubt: a save was sent, and no answer has said yet what the server holds.
+  doubt: boolean;
   drafted: boolean;
   revision: number;
   savedAt?: string;
@@ -60,6 +63,8 @@ export interface DraftState {
   // the page's history begins anew with it.
   theirs: number;
 }
+
+export const unsavedOf = (s: DraftState): boolean => s.doubt || s.conflict !== null || s.code !== s.saved;
 
 export const SAVE_AFTER_MS = 1000;
 export const LATE_MS = 10_000;
@@ -78,7 +83,11 @@ export class Draft {
   // What was sent since the last answer: a save whose answer was lost is one's
   // own, not another's.
   private sent = new Set<string>();
-  private closed = false;
+  // Each change made here, so that a read that was on its way knows of it.
+  private changes = 0;
+  // take theirs or drop draft is under way: nothing is saved meanwhile.
+  private holding = false;
+  private stopped = false;
 
   constructor(io: DraftIo, doc: DraftDoc, base: string, kept: Kept | null = null) {
     this.io = io;
@@ -86,6 +95,7 @@ export class Draft {
     this.state = {
       code: saved,
       saved,
+      doubt: false,
       drafted: doc.code !== null,
       revision: doc.revision,
       savedAt: doc.savedAt,
@@ -96,9 +106,13 @@ export class Draft {
     };
     if (kept && kept.code !== saved) {
       this.state.code = kept.code;
-      // Saved over meanwhile: the person says whose stays.
-      if (kept.revision !== doc.revision) this.state.conflict = { by: doc.savedBy ?? '', at: doc.savedAt ?? '' };
-      else this.schedule(SAVE_AFTER_MS);
+      if (kept.revision !== doc.revision) {
+        // Saved over meanwhile: the person says whose stays. Until then the
+        // change is kept under the revision it began from, however often the
+        // page is loaded anew.
+        this.state.conflict = { by: doc.savedBy ?? '', at: doc.savedAt ?? '' };
+        this.state.revision = kept.revision;
+      } else this.schedule(SAVE_AFTER_MS);
     } else if (kept) io.keep(null);
   }
 
@@ -110,7 +124,7 @@ export class Draft {
   };
 
   get unsaved(): boolean {
-    return this.state.code !== this.state.saved;
+    return unsavedOf(this.state);
   }
 
   private set(next: Partial<DraftState>): void {
@@ -124,6 +138,7 @@ export class Draft {
 
   change(code: string): void {
     if (code === this.state.code) return;
+    this.changes++;
     this.set({ code });
     this.remember();
     if (!this.unsaved && !this.inflight) this.settle();
@@ -132,6 +147,8 @@ export class Draft {
 
   private schedule(ms: number): void {
     this.timer?.();
+    this.timer = null;
+    if (this.stopped) return;
     this.timer = this.io.after(ms, () => {
       this.timer = null;
       void this.save();
@@ -149,6 +166,10 @@ export class Draft {
     if (this.state.late) this.set({ late: false });
   }
 
+  private awaitLate(): void {
+    this.lateTimer ??= this.io.after(LATE_MS, () => this.set({ late: true }));
+  }
+
   // try again: what waits is sent now.
   retry(): Promise<void> {
     this.timer?.();
@@ -158,13 +179,13 @@ export class Draft {
 
   private save(): Promise<void> {
     if (this.inflight) return this.inflight;
-    if (this.state.conflict || !this.unsaved) return Promise.resolve();
-    this.lateTimer ??= this.io.after(LATE_MS, () => this.set({ late: true }));
+    if (this.stopped || this.holding || this.state.conflict || !this.unsaved) return Promise.resolve();
+    this.awaitLate();
     this.inflight = this.send().finally(() => {
       this.inflight = null;
       if (!this.unsaved) this.settle();
       // What changed meanwhile goes with the next, where nothing waits already.
-      else if (!this.timer && !this.state.conflict && !this.failures) this.schedule(this.closed ? 0 : SAVE_AFTER_MS);
+      else if (!this.timer && !this.state.conflict && !this.failures) this.schedule(SAVE_AFTER_MS);
     });
     return this.inflight;
   }
@@ -174,6 +195,9 @@ export class Draft {
     const given = new AbortController();
     const stop = this.io.after(GIVE_UP_MS, () => given.abort());
     this.sent.add(code);
+    // From here until an answer says what the server holds, this is not saved,
+    // whatever it is equal to.
+    this.set({ doubt: true });
     try {
       this.answered(await this.io.put(code, revision, given.signal), code);
     } catch (e) {
@@ -195,7 +219,7 @@ export class Draft {
         }
       }
       this.failures++;
-      if (!this.closed) this.schedule(AGAIN_MS[Math.min(this.failures, AGAIN_MS.length) - 1]);
+      this.schedule(AGAIN_MS[Math.min(this.failures, AGAIN_MS.length) - 1]);
     } finally {
       stop();
     }
@@ -203,16 +227,22 @@ export class Draft {
 
   private answered(doc: DraftDoc, code: string): void {
     this.failures = 0;
-    this.set({ saved: code, drafted: true, revision: doc.revision, savedAt: doc.savedAt, answer: doc });
+    this.sent.clear();
+    this.lateTimer?.();
+    this.lateTimer = null;
+    this.set({ saved: code, doubt: false, drafted: true, revision: doc.revision, savedAt: doc.savedAt, answer: doc, late: false });
+    // The 10 seconds count from the last answer.
+    if (this.state.code !== code) this.awaitLate();
     this.remember();
   }
 
-  private async replace(doc: DraftDoc): Promise<void> {
-    const saved = doc.code ?? (await this.io.base());
+  // What the server holds takes the place of what stands here.
+  private take(doc: DraftDoc, saved: string): void {
     this.settle();
     this.set({
       code: saved,
       saved,
+      doubt: false,
       drafted: doc.code !== null,
       revision: doc.revision,
       savedAt: doc.savedAt,
@@ -223,55 +253,78 @@ export class Draft {
     this.io.keep(null);
   }
 
+  private get busy(): boolean {
+    return this.stopped || this.holding || this.inflight !== null || this.unsaved;
+  }
+
   // poll reads the draft where nothing of one's own waits: what another saved
   // is taken.
   async poll(): Promise<void> {
-    if (this.closed || this.inflight || this.state.conflict || this.unsaved) return;
-    const before = this.state.revision;
+    if (this.busy) return;
+    const { revision } = this.state;
+    const { changes } = this;
+    // Something done here while a read was on its way is not written over: a
+    // save finds out.
+    const stands = () => !this.busy && this.changes === changes && this.state.revision === revision;
     const doc = await this.io.get();
-    // Something was done here while it was on its way: a save finds out.
-    if (this.closed || this.inflight || this.unsaved || this.state.revision !== before) return;
-    if (doc.revision !== before) await this.replace(doc);
-    else if (doc.code !== null) this.set({ answer: doc });
+    if (!stands()) return;
+    if (doc.revision === revision) {
+      if (doc.code !== null) this.set({ answer: doc });
+      return;
+    }
+    const saved = doc.code ?? (await this.io.base());
+    if (stands()) this.take(doc, saved);
   }
 
-  async takeTheirs(): Promise<void> {
-    await this.replace(await this.io.get());
+  // What was asked for is done with nothing else being saved: a change made
+  // after the press goes with it.
+  private async alone(run: () => Promise<void>): Promise<void> {
+    this.holding = true;
+    try {
+      await this.inflight;
+      await run();
+    } finally {
+      this.holding = false;
+      if (this.unsaved && !this.state.conflict && !this.timer) this.schedule(SAVE_AFTER_MS);
+    }
+  }
+
+  takeTheirs(): Promise<void> {
+    return this.alone(async () => {
+      const doc = await this.io.get();
+      this.take(doc, doc.code ?? (await this.io.base()));
+    });
   }
 
   async keepMine(): Promise<void> {
     const doc = await this.io.get();
     const saved = doc.code ?? (await this.io.base());
-    this.set({ conflict: null, revision: doc.revision, saved, drafted: doc.code !== null, answer: doc.code === null ? null : doc });
+    this.sent.clear();
+    this.set({ conflict: null, doubt: false, revision: doc.revision, saved, drafted: doc.code !== null, answer: doc.code === null ? null : doc });
     this.remember();
-    await this.save();
+    if (this.unsaved) await this.save();
+    else this.settle();
   }
 
-  async drop(): Promise<void> {
-    this.timer?.();
-    this.timer = null;
-    await this.inflight;
-    try {
-      await this.replace(await this.io.drop(this.state.revision));
-    } catch (e) {
-      // Still there: what waits goes on being saved.
-      if (this.unsaved && !this.state.conflict) this.schedule(SAVE_AFTER_MS);
-      throw e;
-    }
+  drop(): Promise<void> {
+    return this.alone(async () => {
+      const doc = await this.io.drop(this.state.revision);
+      this.take(doc, doc.code ?? (await this.io.base()));
+    });
   }
 
-  // leave sends what is open at once, and asks nothing: the page is gone.
+  // leave sends what is open at once: the page that showed the draft is gone,
+  // the draft is not, and goes on being saved.
   leave(): void {
-    this.closed = true;
+    if (this.unsaved && !this.state.conflict) void this.retry();
+  }
+
+  // A sign-out: nothing more is sent.
+  stop(): void {
+    this.stopped = true;
     this.timer?.();
     this.timer = null;
     this.lateTimer?.();
     this.lateTimer = null;
-    void this.save();
-  }
-
-  // The page is back, as React mounts an effect again.
-  open(): void {
-    this.closed = false;
   }
 }

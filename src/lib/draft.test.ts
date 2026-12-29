@@ -20,6 +20,9 @@ function world(start: { code?: string | null; revision?: number } = {}) {
     kept: null as Kept | null,
     open: 0,
     most: 0,
+    // How long a save, a drop and the reading of the version take.
+    delay: 0,
+    baseDelay: 0,
   };
   const doc = (): DraftDoc => ({
     name: 'own.x',
@@ -42,27 +45,35 @@ function world(start: { code?: string | null; revision?: number } = {}) {
       server.puts.push([code, revision]);
       server.most = Math.max(server.most, ++server.open);
       const answer = new Promise<DraftDoc>((done, failed) => {
-        if (server.mode === 'silent') signal.addEventListener('abort', () => failed(new Error('given up')));
-        else if (server.mode === 'fault') failed(new Error('500'));
-        else if (revision !== server.revision) failed(refused('changed-meanwhile'));
-        else {
-          server.code = code;
-          server.revision++;
-          server.by = 'me';
-          if (server.mode === 'lost') failed(new Error('lost'));
-          else done(doc());
-        }
+        const come = () => {
+          if (server.mode === 'silent') signal.addEventListener('abort', () => failed(new Error('given up')));
+          else if (server.mode === 'fault') failed(new Error('500'));
+          else if (revision !== server.revision) failed(refused('changed-meanwhile'));
+          else {
+            server.code = code;
+            server.revision++;
+            server.by = 'me';
+            if (server.mode === 'lost') failed(new Error('lost'));
+            else done(doc());
+          }
+        };
+        if (server.delay) io.after(server.delay, come);
+        else come();
       });
       return answer.finally(() => server.open--);
     },
     drop: async (revision) => {
+      if (server.delay) await new Promise<void>((done) => io.after(server.delay, done));
       if (server.mode !== 'up') throw new Error('away');
       if (revision !== server.revision) throw refused('changed-meanwhile');
       server.code = null;
       server.revision++;
       return doc();
     },
-    base: async () => 'version',
+    base: async () => {
+      if (server.baseDelay) await new Promise<void>((done) => io.after(server.baseDelay, done));
+      return 'version';
+    },
     refusal: (e) => (e as { refusal?: { code: string; values: Record<string, unknown> } }).refusal ?? null,
     keep: (kept) => {
       server.kept = kept;
@@ -88,7 +99,7 @@ function world(start: { code?: string | null; revision?: number } = {}) {
     now = end;
     await settled();
   };
-  const another = (code: string) => {
+  const another = (code: string | null) => {
     server.code = code;
     server.revision++;
     server.by = 'other';
@@ -290,6 +301,163 @@ test('a change kept from before another saved is asked about, not sent', async (
   assert.deepEqual(d.get().conflict, { by: 'other', at: 'at 3' });
   await w.tick(60_000);
   assert.deepEqual(w.server.puts, []);
+});
+
+test('a change kept over another’s save is asked about however often the page is loaded anew or changed', async () => {
+  const w = world({ revision: 3 });
+  const second = w.draft({ code: 'kept', revision: 2 });
+  second.change('kept and more');
+  await w.tick(60_000);
+  assert.deepEqual(w.server.kept, { code: 'kept and more', revision: 2 });
+  const third = w.draft(w.server.kept);
+  await w.tick(60_000);
+  assert.deepEqual(third.get().conflict, { by: 'other', at: 'at 3' });
+  assert.equal(third.get().code, 'kept and more');
+  assert.deepEqual(w.server.puts, []);
+});
+
+test('an answer lost, then undone back: not saved until the server says so, and the undone code stays', async () => {
+  const w = world();
+  w.server.mode = 'lost';
+  const d = w.draft();
+  d.change('b');
+  await w.tick(SAVE_AFTER_MS);
+  w.server.mode = 'up';
+  const shown: string[] = [];
+  d.subscribe(() => shown.push(d.get().code));
+  d.change('a');
+  assert.equal(d.unsaved, true);
+  await d.poll();
+  await w.tick(60_000);
+  await d.poll();
+  assert.equal(w.server.code, 'a');
+  assert.equal(d.get().code, 'a');
+  assert.equal(shown.includes('b'), false);
+  assert.equal(d.get().theirs, 0);
+  assert.equal(d.unsaved, false);
+});
+
+test('the 10 seconds count from the last answer', async () => {
+  const w = world();
+  w.server.delay = 1500;
+  const d = w.draft();
+  for (let i = 0; i < 10; i++) {
+    d.change(`v${i}`);
+    await w.tick(2000);
+    assert.equal(d.get().late, false);
+  }
+  await w.tick(10_000);
+  assert.equal(w.server.code, 'v9');
+});
+
+test('leaving while a save is on its way: what changed meanwhile goes with the next', async () => {
+  const w = world();
+  w.server.delay = 5000;
+  const d = w.draft();
+  d.change('b');
+  await w.tick(SAVE_AFTER_MS);
+  d.change('c');
+  d.leave();
+  await w.tick(60_000);
+  assert.equal(w.server.code, 'c');
+  assert.equal(d.unsaved, false);
+  assert.equal(w.timers(), 0);
+});
+
+test('leaving while saving fails: it is tried on until it is saved', async () => {
+  const w = world();
+  w.server.mode = 'fault';
+  const d = w.draft();
+  d.change('b');
+  d.leave();
+  await w.tick(120_000);
+  assert.ok(w.server.puts.length > 3);
+  w.server.mode = 'up';
+  await w.tick(10_000);
+  assert.equal(w.server.code, 'b');
+});
+
+test('after a sign-out nothing more is sent', async () => {
+  const w = world();
+  w.server.mode = 'fault';
+  const d = w.draft();
+  d.change('b');
+  await w.tick(SAVE_AFTER_MS);
+  d.stop();
+  d.change('c');
+  await w.tick(120_000);
+  assert.equal(w.server.puts.length, 1);
+  assert.equal(w.timers(), 0);
+});
+
+test('a change made while the version is read is not written over', async () => {
+  const w = world();
+  const d = w.draft();
+  w.another(null);
+  w.server.baseDelay = 2000;
+  const read = d.poll();
+  await w.tick(100);
+  d.change('typed meanwhile');
+  await w.tick(5000);
+  await read;
+  assert.equal(d.get().code, 'typed meanwhile');
+  assert.equal(d.get().theirs, 0);
+});
+
+test('take theirs: what is changed after the press goes with it', async () => {
+  const w = world();
+  const d = w.draft();
+  w.another('theirs');
+  d.change('mine');
+  await w.tick(SAVE_AFTER_MS);
+  const pressed = d.takeTheirs();
+  d.change('after the press');
+  await pressed;
+  await w.tick(60_000);
+  assert.equal(d.get().code, 'theirs');
+  assert.equal(w.server.code, 'theirs');
+  assert.equal(d.unsaved, false);
+});
+
+test('drop draft: nothing is saved while it is under way, and what is changed after the press goes with it', async () => {
+  const w = world();
+  const d = w.draft();
+  w.server.delay = 5000;
+  const pressed = d.drop();
+  d.change('after the press');
+  await w.tick(60_000);
+  await pressed;
+  assert.deepEqual(w.server.puts, []);
+  assert.equal(d.get().code, 'version');
+  assert.equal(d.get().conflict, null);
+  assert.equal(d.unsaved, false);
+});
+
+test('drop draft waits for the save on its way', async () => {
+  const w = world();
+  const d = w.draft();
+  w.server.delay = 5000;
+  d.change('b');
+  await w.tick(SAVE_AFTER_MS);
+  const pressed = d.drop();
+  await w.tick(60_000);
+  await pressed;
+  assert.equal(w.server.code, null);
+  assert.equal(d.get().code, 'version');
+  assert.equal(d.get().conflict, null);
+});
+
+test('drop draft while a save is late takes the late with it', async () => {
+  const w = world();
+  w.server.mode = 'fault';
+  const d = w.draft();
+  d.change('b');
+  await w.tick(SAVE_AFTER_MS + LATE_MS);
+  assert.equal(d.get().late, true);
+  w.server.mode = 'up';
+  await d.drop();
+  assert.equal(d.get().late, false);
+  assert.equal(d.unsaved, false);
 });
 
 test('drop draft goes back to the version that runs', async () => {

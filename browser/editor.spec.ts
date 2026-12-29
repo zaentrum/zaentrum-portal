@@ -84,7 +84,9 @@ test('R.C46 the editor opens the draft: its title, when it was saved, and the li
   await expect(row(page, 'by-hand')).toContainText('by hand');
   await expect(row(page, 'look')).toContainText('action');
   await expect(row(page, 'look')).toContainText('catalog failed');
-  await expect(row(page, 'look').locator('.flow-list__exit')).toHaveText('nextagain');
+  // Every exit has its line: where it leads, by number and title, or nowhere.
+  await expect(row(page, 'look').locator('.flow-list__exit')).toHaveText(['next2 again', /—$/, /—$/]);
+  await expect(row(page, 'again').locator('.flow-list__exit')).toHaveText(['next—', /—$/, /—$/]);
   await expect(row(page, 'look').locator('.flow-list__number')).toHaveText('1');
   await expect(row(page, 'by-hand').locator('.flow-list__number')).toHaveText('');
   await expect(button(page, 'undo')).toBeDisabled();
@@ -123,11 +125,14 @@ test('R.C46 a new automation: a title, a name made from it, then the editor with
 
   await expect(h1(page)).toHaveAccessibleName('Night sweep');
   await expect(rows(page)).toHaveCount(0);
-  await expect(state(page)).toHaveText(problems(2));
+  // With neither a start nor a step it is new, not wrong.
+  await expect(state(page)).toHaveText(SAVED);
+  await expect(main(page).getByRole('button', { name: /problems/ })).toHaveCount(0);
   const starts = main(page).getByRole('region', { name: 'start', exact: true });
   await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
-  await starts.getByRole('button', { name: 'by hand' }).click();
+  await starts.getByRole('button', { name: 'by hand' }).press('Enter');
   await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toBeFocused();
   await expect(starts).toHaveCount(0);
   await expect(state(page)).toHaveText(/not saved$/);
   await expect(state(page)).toHaveText(problems('\\d'));
@@ -158,7 +163,9 @@ test('R.C46 undo and redo, by their buttons and by Ctrl or ⌘ with Z, and the f
   await open(page);
   await takeOut(page, 'look');
   await expect(row(page, 'again')).toBeFocused();
-  await takeOut(page, 'again');
+  await row(page, 'again').focus();
+  await page.keyboard.press('Backspace');
+  await expect(row(page, 'again')).toHaveCount(0);
   await expect(row(page, 'by-hand')).toBeFocused();
   await button(page, 'undo').click();
   await expect(rows(page)).toHaveCount(2);
@@ -381,6 +388,11 @@ test('R.C46 a fault in the code: the line with what is wrong, and the list grey,
   await page.keyboard.press('Delete');
   await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
   expect(puts).toHaveLength(0);
+  // The narrow page says the same.
+  await page.setViewportSize({ width: 767, height: 800 });
+  await expect(state(page)).toHaveText('error: fault');
+  await expect(banner(page, 'line 4: notation: not allowed')).toBeVisible();
+  await expect(main(page).locator('.flow-list--grey div.flow-list__row')).toHaveCount(3);
 });
 
 test('R.C46 the palette not read whole names the service with no answer, and asks again', async ({ page }) => {
@@ -404,7 +416,7 @@ test('R.C46 no palette at all: said, with try again, and no command is called un
   );
   // The draft as saved before is what the page shows: its problems are the server's.
   await open(page);
-  const failed = banner(page, 'steps: failed');
+  const failed = banner(page, 'steps: no answer');
   await expect(failed).toBeVisible();
   down = false;
   await failed.getByRole('button', { name: 'try again' }).click();
@@ -443,6 +455,9 @@ test('R.C46 drop draft asks first, goes back to the version that runs, and begin
   await main(page).getByRole('button', { name: /^automation: / }).click();
   await page.getByRole('menuitem', { name: 'drop draft' }).click();
   const dialog = page.getByRole('dialog');
+  // In a dialog the keys are its own: nothing is taken back.
+  await dialog.getByRole('button', { name: 'cancel' }).focus();
+  await page.keyboard.press('Control+z');
   await dialog.getByRole('button', { name: 'cancel' }).click();
   expect(await ids(page)).not.toEqual(before);
 
@@ -495,6 +510,152 @@ test('R.C46 below 768 pixels the list is to read: in the editor’s address and 
   await page.setViewportSize({ width: 768, height: 800 });
   await open(page);
   await expect(rows(page)).toHaveCount(3);
+});
+
+const go = (page: Page, by: number) => page.evaluate((n) => (window as unknown as { harnessGo: (by: number) => void }).harnessGo(n), by);
+// Whether the browser would ask before the tab is closed.
+const wouldAsk = (page: Page) =>
+  page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+// The draft's saves fail until the answer is turned back on; each one's sign-in.
+async function failing(page: Page) {
+  const server = { down: true, tokens: [] as string[] };
+  await saves(page, (route) => {
+    server.tokens.push(route.request().headers().authorization ?? '');
+    return server.down ? route.fulfill({ status: 500, body: 'it broke' }) : route.continue();
+  });
+  return server;
+}
+// FLOW without its last step.
+const SHORT = FLOW.slice(0, FLOW.indexOf('\n  - id: again')).replace('    next: again\n', '');
+
+test('R.C46 left while saving fails: the draft goes on being saved from every page, the tab asks before it closes, and undo is there again', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  const server = await failing(page);
+  await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep&automations-on=1');
+  await button(page, 'edit').click();
+  await takeOut(page, 'again');
+  await go(page, -1);
+  await expect(main(page).locator('code.automations__name')).toHaveText('own.sweep');
+  await expect.poll(() => server.tokens.length).toBeGreaterThan(0);
+  expect(await wouldAsk(page)).toBe(true);
+  // Every try goes with the sign-in's newest token.
+  const first = server.tokens[0];
+  await page.evaluate(() => (window as unknown as { harnessRenews: () => void }).harnessRenews());
+  await page.clock.runFor(12_000);
+  await expect.poll(() => server.tokens.at(-1)).toBe(`${first}+`);
+
+  await button(page, 'edit').click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(state(page)).toHaveText('not saved');
+  await button(page, 'undo').click();
+  await expect(rows(page)).toHaveCount(3);
+  await button(page, 'redo').click();
+  await go(page, -1);
+  await expect(main(page).locator('code.automations__name')).toHaveText('own.sweep');
+  server.down = false;
+  await page.clock.runFor(12_000);
+  await expect.poll(async () => (await draft(page)).code).not.toContain('again');
+  await expect.poll(() => wouldAsk(page)).toBe(false);
+});
+
+test('R.C46 another signs in meanwhile: what the one before had not saved is gone, and nothing of it is sent', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  const server = await failing(page);
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(1100);
+  await expect.poll(() => server.tokens.length).toBe(1);
+  await page.evaluate(() => (window as unknown as { harnessSignInAs: (sub: string) => void }).harnessSignInAs('other'));
+  await expect(rows(page)).toHaveCount(3);
+  await expect.poll(() => wouldAsk(page)).toBe(false);
+  server.down = false;
+  await page.clock.runFor(60_000);
+  expect(server.tokens).toHaveLength(1);
+  expect((await draft(page)).code).toContain('again');
+});
+
+for (const who of ['someone', 'harness']) {
+  test(`R.C46 a change the tab kept is taken up by whoever made it: kept by ${who}`, async ({ page }) => {
+    await holds(page, FLOW);
+    const { revision } = await draft(page);
+    await page.addInitScript(([key, value]) => sessionStorage.setItem(key, value), [
+      'portal.flow.own.sweep',
+      JSON.stringify({ who, code: SHORT, revision }),
+    ]);
+    await open(page);
+    await expect(rows(page)).toHaveCount(who === 'harness' ? 2 : 3);
+  });
+}
+
+test('R.C46 a change kept over a draft that was dropped meanwhile: draft: changed', async ({ page }) => {
+  await holds(page, FLOW);
+  const { revision } = await draft(page);
+  expect((await page.request.delete(`/api/portal/automations/own.sweep/draft?revision=${revision}`)).status()).toBe(200);
+  await page.addInitScript(([key, value]) => sessionStorage.setItem(key, value), [
+    'portal.flow.own.sweep',
+    JSON.stringify({ who: 'harness', code: SHORT, revision }),
+  ]);
+  await open(page);
+  const asks = banner(page, 'draft: changed');
+  await expect(asks).toBeVisible();
+  await expect(asks).not.toContainText('changed by');
+  await expect(asks.getByRole('button')).toHaveText(['take theirs', 'keep mine']);
+  await expect(rows(page)).toHaveCount(2);
+  await asks.getByRole('button', { name: 'take theirs' }).click();
+  await expect(asks).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('R.C46 narrower than 768 pixels the same draft is read as it stands, and wide again the editor has its undo', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install();
+  const server = await failing(page);
+  await open(page);
+  await takeOut(page, 'again');
+  await page.clock.runFor(12_000);
+  await page.setViewportSize({ width: 767, height: 800 });
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(button(page, 'undo')).toHaveCount(0);
+  await expect(state(page)).toHaveText('not saved');
+  const late = banner(page, 'draft: not saved');
+  await expect(late).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(2);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(button(page, 'undo')).toBeEnabled();
+  await page.setViewportSize({ width: 767, height: 800 });
+  server.down = false;
+  await late.getByRole('button', { name: 'try again' }).click();
+  await expect(state(page)).toHaveText(SAVED);
+  await expect(late).toHaveCount(0);
+});
+
+test('R.C46 the draft is read as soon as the page is seen again', async ({ page }) => {
+  await holds(page, FLOW);
+  await page.clock.install({ time: new Date('2026-03-01T10:00:00Z') });
+  await open(page);
+  await expect(rows(page)).toHaveCount(3);
+  // No time passes from here on, so no timer reads.
+  await page.clock.pauseAt(new Date('2026-03-01T10:01:00Z'));
+  await holds(page, SHORT);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test('R.C46 what the server said of older code is not shown for newer: the check speaks at once', async ({ page }) => {
+  await holds(page, FLOW);
+  await saves(page, () => {});
+  await open(page);
+  await expect(row(page, 'again').locator('.flow-list__mark')).toHaveCount(0);
+  await takeOut(page, 'look');
+  await expect(row(page, 'again').locator('.flow-list__mark')).toHaveText('warning: not reached');
 });
 
 const MARKUP = '<img src=x onerror="window.broke=1">';
@@ -554,6 +715,16 @@ for (const width of [768, 1024, 1280, 1920]) {
     });
   }
 }
+
+test('R.C46 at 320 px and 200% text the list to read has nothing wider than the window', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await holds(page, LONG);
+  await open(page);
+  await page.addStyleTag({ content: 'html { font-size: 200% }' });
+  await expect(main(page).locator('div.flow-list__row')).toHaveCount(3);
+  await main(page).getByRole('button', { name: /problems \d+$/ }).click();
+  await expect.poll(() => overflow(page)).toEqual([]);
+});
 
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 async function violations(page: Page) {
