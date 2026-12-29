@@ -8,6 +8,7 @@ import {
   approval,
   both,
   changeLines,
+  clipped,
   labelsOf,
   leftOutWhy,
   mayPublish,
@@ -85,6 +86,16 @@ test('a publishing whose answer was lost is known by the version it made', () =>
   assert.equal(wasPublished(doc, { ...asked, version: 2 }), false);
   assert.equal(wasPublished(doc, { ...asked, hash: 'other' }), false);
   assert.equal(wasPublished(doc, { ...asked, note: 'other' }), false);
+});
+
+test('a note is counted by code point, and holds no more than it may', () => {
+  // Three signs outside the basic plane: six units of UTF-16.
+  const three = '\u{1F600}'.repeat(3);
+  assert.equal(clipped(three, '', 3), three);
+  assert.equal(clipped('abcd', '', 3), 'abc');
+  assert.equal(clipped(`${three}x`, '', 3), three);
+  // A full one takes nothing more, also in its middle.
+  assert.equal(clipped('abxc', 'abc', 3), 'abc');
 });
 
 test('publish is off with a fault, a problem, something unsaved, nothing new, or no start and step', () => {

@@ -5,6 +5,7 @@ import {
   actionName,
   approval,
   changeLines,
+  clipped,
   labelsOf,
   newestVersion,
   newIn,
@@ -41,6 +42,9 @@ interface Props {
   // Nothing waits for an approval any more.
   onOutdated?: () => void;
 }
+
+// What the server takes of a note.
+const NOTE_MOST = 120;
 
 // Question is approve's question (R.C30), and publishing's: what the version may
 // do and what changed, and a yes for exactly that.
@@ -118,17 +122,19 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
       );
       onDoc(done);
     } catch (e) {
-      // A call whose answer was lost may have done it.
-      if (lost.current) {
+      const refusal = refusalOf(e);
+      const moved = refusal?.code === 'changed-meanwhile' || refusal?.code === 'no-draft';
+      // A call whose answer was lost or said nothing of it may have done it, and
+      // a draft that is another one or gone may be its trace.
+      if (lost.current || moved) {
         const now = await latest.current<Doc>(path).catch(() => null);
         if (now && wasPublished(now, sent)) return onDoc(now);
       }
-      const refusal = refusalOf(e);
-      if (refusal?.code === 'changed-meanwhile' || refusal?.code === 'no-draft') {
+      if (moved) {
         setAsked(null);
         setPerson(false);
         setOutdated(true);
-        if (refusal.values.by) setRefused(failed(words.publish.publish, e));
+        if (refusal!.values.by) setRefused(failed(words.publish.publish, e));
         await read(null);
       } else setRefused(failed(words.publish.publish, e));
     } finally {
@@ -211,7 +217,7 @@ export function Question({ doc, publish, onClose, onDoc, onOutdated }: Props) {
           </Seen>
         )}
         {asked ? (
-          <Asks asked={asked} note={publishing ? <Input aria-label={words.publish.note} value={note} maxLength={120} autoComplete="off" onChange={(e) => setNote(e.target.value)} /> : undefined} />
+          <Asks asked={asked} note={publishing ? <Input aria-label={words.publish.note} value={note} autoComplete="off" onChange={(e) => setNote(clipped(e.target.value, note, NOTE_MOST))} /> : undefined} />
         ) : (
           !problem && !gone && <Loading blocks={[3, 4]} />
         )}

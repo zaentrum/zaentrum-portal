@@ -214,6 +214,15 @@ export function wasPublished(doc: Pick<Doc, 'versions'>, asked: { version: numbe
   return doc.versions.some((v) => v.number >= asked.version && v.hash === asked.hash && v.note === asked.note);
 }
 
+// What stands in a field that holds so many signs at most, counted as the
+// server counts them, by code point. More than that is cut off at the end; a
+// full field takes nothing more.
+export function clipped(text: string, was: string, most: number): string {
+  const signs = Array.from(text);
+  if (signs.length <= most) return text;
+  return Array.from(was).length >= most ? was : signs.slice(0, most).join('');
+}
+
 // Whether publish can be pressed. Nothing is published with a fault or a
 // problem, with something not saved, without a start and a step, or where
 // nothing differs from the version that runs.
