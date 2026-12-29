@@ -146,6 +146,13 @@ steps:
     command: catalog hold
     with:
       id: "{again.job}"
+    next: told
+  - id: told
+    kind: tell
+    title: done
+    show:
+      job: "{again.job}"
+      whole: "{again}"
 `)
 	e.saying(func(w http.ResponseWriter, c tookCall) {
 		body := `{"data":{"done":{"hold":true}}}`
@@ -210,6 +217,17 @@ steps:
 		!strings.Contains(texts["call request 2"], `"graphql":true,"result":"done","secrets":["token"]`) || texts["answer answer 2"] != `{"job":"j7"}` ||
 		texts["followed answer 1"] != `{"id":"j7","state":"DONE"}` {
 		t.Errorf("%v", texts)
+	}
+	// Nor has what it tells: the answer as the log has it is all there is.
+	var told string
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT shows FROM automation_notices WHERE run = $1`, id).Scan(&told); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(told, "hidden") {
+		t.Errorf("the notice holds a secret: %s", told)
+	}
+	if told != `[{"name":"job","value":"j7"},{"name":"whole","value":{"job":"j7"}}]` {
+		t.Errorf("told %s", told)
 	}
 }
 
@@ -384,7 +402,8 @@ func TestTheRunnerIsOff(t *testing.T) {
 	stop := e.running()
 	time.Sleep(100 * time.Millisecond)
 	stop()
-	if n := e.st.Pool().Stat().AcquireCount() - used; n != 1 {
+	// Once to look for a restore, once to end them.
+	if n := e.st.Pool().Stat().AcquireCount() - used; n != 2 {
 		t.Errorf("the database was used %d times", n)
 	}
 	if got := e.ended(id); got != "stopped switched-off" {

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -153,6 +154,46 @@ func (x *teller) is() string {
 	scan(x.t, x.st, &is, `SELECT coalesce(string_agg(count::text || CASE WHEN more THEN '+' ELSE '' END, ' ' ORDER BY since, more, id), '')
 		FROM (SELECT * FROM automation_notices WHERE automation = $1) n`, x.name)
 	return is
+}
+
+// A step's entry and its notice are written in one transaction, under the run's
+// hold: where either cannot be, neither is, and nothing is counted.
+func TestANoticeIsWrittenWithItsStepOrNotAtAll(t *testing.T) {
+	b := newLab(t)
+	x := newTeller(t, b.st, "own.a")
+	is := func() (s string) {
+		t.Helper()
+		scan(t, b.st, &s, `SELECT format('%s entries, %s notices, %s counted', (SELECT count(*) FROM automation_run_log WHERE run = $1),
+			(SELECT count(*) FROM automation_notices), (SELECT count(*) FROM automation_told))`, x.run.ID)
+		return s
+	}
+	before := is()
+	write := func(hold int64) error {
+		run := x.run
+		run.Hold = hold
+		return b.st.WriteRun(context.Background(), run, func(at time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
+			told := &store.Told{Automation: x.name, Title: "a title", Step: "once", Path: "t:1", Shows: `[]`}
+			return []store.RunEntry{{Number: last + 1, At: at, Kind: "step", Entry: "{}", Told: told}},
+				store.RunRow{State: "running", Begun: true}, nil
+		})
+	}
+	exec(t, b.st, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	for _, table := range []string{"automation_notices", "automation_run_log"} {
+		exec(t, b.st, `CREATE TRIGGER refuse BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse()`)
+		if err := write(x.run.Hold); err == nil {
+			t.Errorf("%s refuses, and the write went through", table)
+		}
+		if got := is(); got != before {
+			t.Errorf("%s refuses: %s, was %s", table, got, before)
+		}
+		exec(t, b.st, `DROP TRIGGER refuse ON `+table)
+	}
+	if err := write(x.run.Hold + 1); !errors.Is(err, store.ErrHoldLost) {
+		t.Errorf("under another hold: %v", err)
+	}
+	if got := is(); got != before {
+		t.Errorf("under another hold: %s, was %s", got, before)
+	}
 }
 
 // Past 20 in 60 minutes one automation's further ones are one notice with their
