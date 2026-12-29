@@ -36,6 +36,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/people"
 	"github.com/zaentrum/zaentrum-portal/server/internal/ratelimit"
 	"github.com/zaentrum/zaentrum-portal/server/internal/redact"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -106,6 +107,9 @@ type API struct {
 	catalog *catalog.Client
 	// now is the clock; time.Now unless a test sets one.
 	now func() time.Time
+	// runGate is how much of the database the automations' runner uses at once
+	// (automationruns.go).
+	runGate runner.Gate
 	// autos are the automations' tables, nil where the API has no database;
 	// loads is what their loading keeps (automationloader.go).
 	autos *store.Store
@@ -174,6 +178,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 	a.inviteIP, a.inviteToken = newInviteLimits()
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
 	a.pass = pass.NewKeeper(cfg.PassKeyFile, st)
+	a.runGate = runner.NewGate()
 	a.calls = newAppsCalls()
 	a.catalog = catalog.New(cfg.KatalogAPIURL)
 	if cfg.PeopleClientID != "" {

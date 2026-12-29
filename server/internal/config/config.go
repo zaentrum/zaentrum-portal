@@ -158,6 +158,9 @@ type Config struct {
 	// AutomationsEnabled is the runner's switch (spec.automations.enabled,
 	// R.C41), off without the variable.
 	AutomationsEnabled bool // PORTAL_AUTOMATIONS_ENABLED
+	// TimeZone is the zone the automations' schedules are read in, by its name in
+	// the time zone database; UTC without it.
+	TimeZone string // PORTAL_TIME_ZONE
 }
 
 func env(keys ...string) string {
@@ -274,6 +277,7 @@ func Load() Config {
 		PassKeyFile: env("PORTAL_PASS_KEY_FILE"),
 
 		AutomationsEnabled: envBool(false, "PORTAL_AUTOMATIONS_ENABLED"),
+		TimeZone:           env("PORTAL_TIME_ZONE"),
 	}
 }
 

@@ -1,0 +1,262 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// The runner of the automations as portal-api runs it (chapter 23, section The
+// runner): package runner carries the runs out, and what it calls goes through
+// here, to prepareCall and sendCall (automationcall.go).
+
+// RunRuns runs the runner until ctx ends. Switched off, it ends every run that
+// goes on, in one statement, and does nothing else.
+func (a *API) RunRuns(ctx context.Context) {
+	if a.autos == nil {
+		return
+	}
+	if !a.cfg.AutomationsEnabled {
+		n, err := runner.EndAll(ctx, a.autos, "switched-off")
+		if err != nil {
+			log.Printf("automations: switched off, and the runs that go on could not be ended: %v", err)
+		} else if n > 0 {
+			log.Printf("automations: %d runs ended: switched-off", n)
+		}
+		return
+	}
+	a.newRunner().Run(ctx)
+}
+
+func (a *API) newRunner() *runner.Loop {
+	zone, ok := runner.Zone(a.cfg.TimeZone)
+	if !ok {
+		log.Printf("automations: PORTAL_TIME_ZONE %q is no zone of the time zone database: the schedules go by UTC", a.cfg.TimeZone)
+	}
+	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a}, Gate: a.runGate, Zone: zone, Settings: settingsOf})
+}
+
+// settingsOf are the parameters' values of a definition, by their names.
+func settingsOf(d flow.Definition, kept string) map[string]any {
+	out := map[string]any{}
+	for _, p := range parametersOf(d, kept) {
+		name, _ := p["name"].(string)
+		out[name] = p["value"]
+	}
+	return out
+}
+
+// runnerServices are the services as the runner calls them.
+type runnerServices struct{ a *API }
+
+var _ runner.Services = runnerServices{}
+
+func runOfCall(c runner.Calling) automationRun {
+	return automationRun{Automation: c.Automation, Version: c.Version, Run: c.Run, Step: c.Step, Call: c.Call, Hold: c.Hold}
+}
+
+// may is portal-api's check, and the runner's own beside it: the run is still
+// held under the number the call names, and nothing ended it.
+func (s runnerServices) may(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
+	var end callEnd
+	if err := s.a.runGate.Do(ctx, func(ctx context.Context) error {
+		words, _, err := s.a.autos.RunWords(ctx, []store.HeldRun{{ID: run.Run, Hold: run.Hold}})
+		if err != nil {
+			return err
+		}
+		switch w, held := words[run.Run]; {
+		case !held || w.Over != "":
+			end = callBlocked{"stopped"}
+		case w.Paused:
+			end = callBlocked{"paused"}
+		default:
+			end = s.a.automationMayCall(ctx, run, world, command)
+		}
+		return nil
+	}); err != nil {
+		return callNotMade{err}
+	}
+	return end
+}
+
+// outcomeOf is what the runner makes of how a call ended. ours says that a code
+// may be portal-api's own, of a request it doesn't make.
+func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
+	switch end := end.(type) {
+	case callAnswered:
+		if end.TooLarge {
+			return runner.Outcome{Kind: runner.TooLarge}
+		}
+		return runner.Outcome{Kind: runner.Answered, Answer: string(end.Answer)}
+	case callRefused:
+		if ours {
+			switch end.Code {
+			case "answer-too-large":
+				return runner.Outcome{Kind: runner.TooLarge}
+			case codeNotDeclared, codeValueMissing:
+				return runner.Outcome{Kind: runner.Never, Reason: end.Code}
+			}
+		}
+		return runner.Outcome{Kind: runner.Refused, Code: end.Code}
+	case callBlocked:
+		switch end.Why {
+		case "command-changed", codeRefused:
+			return runner.Outcome{Kind: runner.Never, Reason: end.Why}
+		}
+		return runner.Outcome{Kind: runner.Held}
+	case callUnread:
+		return runner.Outcome{Kind: runner.Silent}
+	case callNotMade:
+		// It was not sent, and it may be another time.
+		log.Printf("automations: the call %s could not be made: %v", run.key(), end.Err)
+		return runner.Outcome{Kind: runner.Silent}
+	}
+	return runner.Outcome{Kind: runner.NoAnswer}
+}
+
+func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with string) (runner.Prepared, runner.Outcome, bool) {
+	run := runOfCall(c)
+	prepared, end := s.a.prepareCall(ctx, run, c.Command, inputsOf(with), s.may)
+	if end != nil {
+		return runner.Prepared{}, outcomeOf(run, end, true), false
+	}
+	request, err := json.Marshal(prepared.Request)
+	if err != nil {
+		return runner.Prepared{}, outcomeOf(run, callNotMade{err}, true), false
+	}
+	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan)}, runner.Outcome{}, true
+}
+
+func (s runnerServices) Send(ctx context.Context, c runner.Calling, request string) runner.Outcome {
+	run := runOfCall(c)
+	var r callRequest
+	if err := json.Unmarshal([]byte(request), &r); err != nil {
+		return outcomeOf(run, callNotMade{err}, false)
+	}
+	return outcomeOf(run, s.a.sendCall(ctx, r, run, s.may), false)
+}
+
+// inputsOf are a step's inputs as they are kept, their numbers as they were
+// written.
+func inputsOf(with string) map[string]any {
+	v, _ := decodedJSON([]byte(with))
+	inputs, _ := v.(map[string]any)
+	return inputs
+}
+
+// ─── waiting for the end of what a command began ─────────────────────────────
+
+// declaredWait is commands[].wait: a read, the condition on its answer that ends
+// the wait, the one that ends it as failed, and how long it lasts.
+type declaredWait struct {
+	Read   *declaredCall   `json:"read"`
+	Until  *planStop       `json:"until"`
+	Failed *planStop       `json:"failed"`
+	Limit  json.RawMessage `json:"limit"`
+}
+
+// waitOf is the wait of a command as it is declared now, with the command; end
+// says why there is none.
+func (s runnerServices) waitOf(ctx context.Context, run automationRun, command string) (world automationWorld, c automationCommand, wait declaredWait, end callEnd) {
+	world = s.a.callWorld(ctx)
+	if end = s.may(ctx, run, world, command); end != nil {
+		return world, c, wait, end
+	}
+	if c, end = callCommand(world, command); end != nil {
+		return world, c, wait, end
+	}
+	if !given(c.Command.Wait) || json.Unmarshal(c.Command.Wait, &wait) != nil || wait.Read == nil {
+		return world, c, wait, callRefused{codeNotDeclared}
+	}
+	return world, c, wait, nil
+}
+
+func (s runnerServices) Limit(ctx context.Context, c runner.Calling) (time.Duration, runner.Outcome, bool) {
+	run := runOfCall(c)
+	_, _, wait, end := s.waitOf(ctx, run, c.Command)
+	if end != nil {
+		return 0, outcomeOf(run, end, true), false
+	}
+	var seconds float64
+	var text string
+	limit := runner.MostFollow
+	switch {
+	case !given(wait.Limit):
+	case json.Unmarshal(wait.Limit, &seconds) == nil && seconds > 0:
+		limit = time.Duration(min(seconds, limit.Seconds()) * float64(time.Second))
+	case json.Unmarshal(wait.Limit, &text) == nil:
+		if d, err := time.ParseDuration(text); err == nil && d > 0 {
+			limit = min(d, limit)
+		}
+	}
+	return limit, runner.Outcome{}, true
+}
+
+// Look makes the wait's read once, with a pass of its own, and judges it as zae
+// does: failed is asked only where until holds.
+func (s runnerServices) Look(ctx context.Context, c runner.Calling, with, answer string) (o runner.Outcome, more bool) {
+	run := runOfCall(c)
+	world, command, wait, end := s.waitOf(ctx, run, c.Command)
+	if end != nil {
+		return outcomeOf(run, end, true), false
+	}
+	values, code := callValues(command.Command, inputsOf(with))
+	if code != "" {
+		return outcomeOf(run, callRefused{code}, true), false
+	}
+	prefix, ok := s.a.servicePrefix(command)
+	if !ok {
+		return outcomeOf(run, callUnread{command.Service}, true), false
+	}
+	read, end := s.a.readPlan(ctx, run, world, command, *wait.Read, values, prefix, s.may)
+	if end != nil {
+		return outcomeOf(run, end, true), false
+	}
+	is, err := decodedJSON(read)
+	if err != nil {
+		return runner.Outcome{Kind: runner.NoAnswer}, false
+	}
+	called, _ := decodedJSON([]byte(answer))
+	o = runner.Outcome{Kind: runner.Answered, Answer: string(withoutSecrets(read, command.Command.Auto.Secrets))}
+	switch {
+	case wait.Until != nil && !ofAnswer(*wait.Until, called).holds(is, values):
+		return o, true
+	case wait.Failed != nil && (wait.Failed.Set != nil || len(wait.Failed.Is) > 0 || len(wait.Failed.Not) > 0) &&
+		ofAnswer(*wait.Failed, called).holds(is, values):
+		o.Kind = runner.Refused
+	}
+	return o, false
+}
+
+// ofAnswer puts the values of the call's own answer into a condition: a value
+// "{answer.<path>}" stands for what the answer holds there.
+func ofAnswer(w planStop, answer any) planStop {
+	put := func(raw json.RawMessage) json.RawMessage {
+		if len(raw) == 0 {
+			return raw
+		}
+		v, err := decodedJSON(raw)
+		if err != nil {
+			return raw
+		}
+		list, many := v.([]any)
+		if !many {
+			list = []any{v}
+		}
+		for i, e := range list {
+			text, _ := e.(string)
+			if path, ok := strings.CutPrefix(text, "{answer."); ok && strings.HasSuffix(path, "}") {
+				list[i] = atPath(answer, strings.TrimSuffix(path, "}"))
+			}
+		}
+		return jsonValue(list)
+	}
+	w.Is, w.Not = put(w.Is), put(w.Not)
+	return w
+}

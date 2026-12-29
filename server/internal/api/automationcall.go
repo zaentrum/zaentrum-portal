@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/pass"
 	"github.com/zaentrum/zaentrum-portal/server/internal/redact"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
@@ -225,8 +226,11 @@ func (a *API) callWorld(ctx context.Context) automationWorld {
 	if !ok {
 		return installationOf(nil, nil)
 	}
-	installed, err := a.addons.ListAddons(ctx)
-	if err != nil {
+	var installed []model.Addon
+	if err := a.runGate.Do(ctx, func(ctx context.Context) (err error) {
+		installed, err = a.addons.ListAddons(ctx)
+		return err
+	}); err != nil {
 		log.Printf("automations: the installed addons could not be listed: %v", err)
 		return installationOf(nil, nil)
 	}

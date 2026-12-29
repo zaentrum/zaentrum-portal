@@ -186,6 +186,17 @@ func run() error {
 		registry.RunAlerts(bgCtx)
 	}()
 
+	// The runner of the automations, or, switched off, the end of every run that
+	// goes on. It is stopped before the rest, so that a call under way has the
+	// time there is.
+	runnerCtx, stopRunner := context.WithCancel(context.Background())
+	defer stopRunner()
+	runnerDone := make(chan struct{})
+	go func() {
+		defer close(runnerDone)
+		registry.RunRuns(runnerCtx)
+	}()
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           r,
@@ -209,12 +220,17 @@ func run() error {
 	log.Println("shutting down…")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	stopRunner()
 	err = srv.Shutdown(shutdownCtx)
 	// The alerts stop: a check or a mail in flight ends with the context, a
 	// try it left is made again by the next portal-api.
 	bgCancel()
 	select {
 	case <-alertsDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-runnerDone:
 	case <-shutdownCtx.Done():
 	}
 	return err
