@@ -114,7 +114,9 @@ remote's bundle.
   `server/internal/keycloak/kctest`.
 - The cluster and Kafka: the operator console runs against a fake
   (`server/internal/k8s/k8sfake`), the event tap without a broker.
-- `server/internal/chino`'s deletion calls and `server/cmd/server` have no tests; its lock
+- `server/cmd/server`'s tests see the process begin and end with its runner of automations,
+  and nothing else of it.
+- `server/internal/chino`'s deletion calls have no tests; its lock
   calls (the security tab, P.C14) run against a stand-in of chino-api's admin lock routes,
   never a real chino-api. A user's credentials are listed and deleted against the fake
   Keycloak; `TestAgainstARealKeycloak` lists a password, but no second factor is set up

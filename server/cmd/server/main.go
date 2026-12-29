@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,7 +49,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	// Curated read-only DB browser for the admin debug console. Opens a small
+	// read-only pool per database lazily, all derived from the portal DSN.
+	br := dbbrowse.New(cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword)
+	// A pool's close waits for its connections, and one to a database that
+	// doesn't answer comes back late or never: the process ends all the same.
+	defer closeWithin(3*time.Second, br.Close, st.Close)
 
 	// Apply the embedded, idempotent schema + seed on boot (no init job).
 	if err := st.Migrate(bgCtx, db.Migrations, cfg.AdminRole); err != nil {
@@ -113,11 +119,6 @@ func run() error {
 	} else {
 		log.Printf("kafka tap: KAFKA_BROKERS unset — event console will report unavailable")
 	}
-
-	// Curated read-only DB browser for the admin debug console. Opens a small
-	// read-only pool per database lazily, all derived from the portal DSN.
-	br := dbbrowse.New(cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword)
-	defer br.Close()
 
 	r := chi.NewRouter()
 	r.Use(middleware.RealIP)
@@ -234,6 +235,29 @@ func run() error {
 	case <-shutdownCtx.Done():
 	}
 	return err
+}
+
+// closeWithin closes what there is, all at once, and waits for it no longer
+// than most.
+func closeWithin(most time.Duration, closes ...func()) {
+	var open sync.WaitGroup
+	for _, fn := range closes {
+		open.Add(1)
+		go func() {
+			defer open.Done()
+			fn()
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		open.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(most):
+		log.Printf("the database's connections did not close in %s, and the process ends without", most)
+	}
 }
 
 func writeText(w http.ResponseWriter, s string) {
