@@ -131,6 +131,17 @@ func TestAnAutomationsPassIsForOneRequestForAMinute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every claim of an automation's pass, its key, and the type of another
+	// token.
+	plain, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: k.priv, KeyID: k.ID}},
+		(&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed, err := jwt.Signed(plain).Claims(autoClaims("catalog").At(autoNow)).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		token, aud, request string
 		at                  time.Time
@@ -142,6 +153,7 @@ func TestAnAutomationsPassIsForOneRequestForAMinute(t *testing.T) {
 		"a minute later":  {token, "catalog", request, autoNow.Add(66 * time.Second)},
 		"before its time": {token, "catalog", request, autoNow.Add(-time.Minute)},
 		"a role":          {roled, "catalog", request, autoNow},
+		"the type JWT":    {typed, "catalog", request, autoNow},
 		"an hour's":       {longer, "catalog", request, autoNow},
 		"another's key":   {other, "catalog", request, autoNow},
 		"no token":        {"x.y.z", "catalog", request, autoNow},
