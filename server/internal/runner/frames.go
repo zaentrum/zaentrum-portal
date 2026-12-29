@@ -212,6 +212,14 @@ func (r *Run) stops(l *Line) bool {
 	return false
 }
 
+// drops says that what a line waits for is over, as it is to begin nothing more:
+// a time, or a try of what was not sent, or was refused. What was sent and not
+// answered is sent again all the same, and the end of an action waited for.
+func (r *Run) drops(l *Line) bool {
+	c := l.Cur
+	return c != nil && c.Frame == nil && !c.Flying && !c.Answered && (!c.Open || c.First.IsZero()) && r.stops(l)
+}
+
 // more says that the frame of a line begins one more now.
 func (r *Run) more(l *Line) bool {
 	f := l.Cur.Frame
@@ -224,7 +232,7 @@ func (r *Run) busy(l *Line) bool {
 	if l.Cur != nil && l.Cur.Frame != nil {
 		return l.Cur.Frame.Going == 0 || r.more(l)
 	}
-	return l.Waits == ""
+	return l.Waits == "" || r.drops(l)
 }
 
 // settle says what the run waits for: nothing or a place while one of its lines

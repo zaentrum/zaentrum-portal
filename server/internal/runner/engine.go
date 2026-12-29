@@ -325,13 +325,13 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	s := &r.State
 	c := l.Cur
 	step := r.Flow.steps[c.Step]
-	stops := r.stops(l)
 	if c.Frame != nil {
-		return r.goOnIn(l, stops, now, load)
+		return r.goOnIn(l, r.stops(l), now, load)
 	}
+	drops := r.drops(l)
 	if step["kind"] == "wait" {
 		switch {
-		case stops: // nothing is under way
+		case drops:
 			return r.leaves(l, load)
 		case now.Before(l.Till):
 			return Action{Do: Wait, Until: l.Till}, nil
@@ -349,7 +349,7 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		entries, err := r.CameOf(l, Outcome{Kind: NoAnswer}, now, load)
 		return write(entries...), err
 	}
-	if stops && !c.Answered && (!c.Open || c.First.IsZero()) {
+	if drops {
 		// What was not sent is not sent any more: the step ends as the last
 		// refusal said, or without a word where there was none.
 		if c.Said != "" {

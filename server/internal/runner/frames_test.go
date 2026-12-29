@@ -600,6 +600,77 @@ func TestWhatLinesWaitFor(t *testing.T) {
 	g.is("the run", g.over(), "done")
 }
 
+// A time a line waits for is over once one beside it failed: the run has
+// something to do then, and says so, also to whoever takes it up there. What was
+// sent is waited for as before.
+func TestAFailureEndsATime(t *testing.T) {
+	const until, call = "kind: action\ncommand: catalog do\nuntil-done: true\n", "kind: action\ncommand: catalog do\nretry:\n  times: 5\n  wait: 30m\n  longest: 30m\n"
+	step := func(by, id int, body string) string {
+		in := strings.Repeat(" ", by)
+		return fmt.Sprintf("%s- id: s%d\n%s  ", in, id, in) + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n"+in+"  ") + "\n"
+	}
+	kinds := map[string]struct {
+		body string
+		came *Outcome // before the failure
+		over bool
+	}{
+		"a wait": {"kind: wait\nfor: 1h\n", nil, true}, "refused": {call, &no, true}, "no answer": {call, &nothing, false}, "an action's end": {until, &yes, false},
+	}
+	for _, beside := range [][]string{{"a wait"}, {"refused"}, {"a wait", "refused"}, {"no answer"}, {"an action's end"}, {"no answer", "a wait", "an action's end"}} {
+		// The first line is the one that fails: the end of its action is waited
+		// for, so that all wait before.
+		each := "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    at-once: 5\n    first: c\n    steps:\n      - id: c\n        kind: choose\n        value: \"{item}\"\n        cases:\n"
+		parallel, steps, list := "  - id: a\n    kind: parallel\n    branches:\n", "", []any{}
+		for i, kind := range append([]string{"an action's end"}, beside...) {
+			each += fmt.Sprintf("          - name: n%d\n            is: [%d]\n            next: s%d\n", i, i+1, i)
+			parallel += fmt.Sprintf("      - name: b%d\n        first: s%d\n        steps:\n%s", i, i, step(10, i, kinds[kind].body))
+			steps, list = steps+step(6, i, kinds[kind].body), append(list, i+1)
+		}
+		for name, code := range map[string]string{"a:1[%d]": each + "        otherwise: s0\n" + steps, "a:1#%d": parallel} {
+			t.Run(fmt.Sprint(name, beside), func(t *testing.T) {
+				g := rigOf(t, code+"    failed: z\n"+reads(`d: "{a.done}"`), M{"list": list})
+				key := func(n int) string { return fmt.Sprintf(name, n+1) }
+				g.all()
+				follow := func(n int) { g.write(g.run.FollowingOf(g.run.State.line(key(n)), 20*time.Minute, g.now)) }
+				g.of(key(0), yes)
+				follow(0)
+				anyOver := false
+				for i, kind := range beside {
+					if k := kinds[kind]; k.came != nil {
+						if g.of(key(i+1), *k.came); k.came == &yes {
+							follow(i + 1)
+						}
+					}
+					anyOver = anyOver || kinds[kind].over
+				}
+				if row := g.run.State.Row(); row.State != "waiting" || row.Until == nil || row.Place {
+					t.Fatalf("not all wait: %+v after %s", row, g.lines())
+				}
+				entries, err := g.run.FollowedOf(g.run.State.line(key(0)), no, g.load)
+				if err != nil {
+					t.Fatal(err)
+				}
+				g.write(entries...)
+				g.goes(key(0)) // the end of the item
+				row := g.run.State.Row()
+				if asks := row.WaitsFor == forPlace && row.Until == nil && row.AskedAt != nil; asks != anyOver || row.Place || !asks && row.Until == nil {
+					t.Errorf("after the failure the row is %+v", row)
+				}
+				r := g.again()
+				for i, kind := range beside {
+					a, err := r.NextOf(key(i+1), g.now, g.load)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ends := a.Do == Write; ends != kinds[kind].over {
+						t.Errorf("taken up there, %s does %+v", kind, a)
+					}
+				}
+			})
+		}
+	}
+}
+
 // Rows 15 and the ends from inside: whatever a frame says, the run ends, once
 // what is under way is written.
 func TestARunEndsFromInside(t *testing.T) {
