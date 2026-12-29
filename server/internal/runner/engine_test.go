@@ -365,8 +365,18 @@ func TestSixDays(t *testing.T) {
 		t.Errorf("%s: %s", got, g.lines())
 	}
 
-	// The check before the pass said no: nothing was sent, and nothing counts.
+	// Nothing was sent as the declaration couldn't be read: there is no first time.
+	g = newRig(t, parsed(t, flowText(oneAction+"    retry:\n      times: 2\n      wait: 7d\n      longest: 7d\n")), nil, nil)
+	g.call(Outcome{Kind: Silent})
+	g.call(Outcome{Kind: Answered, Answer: "{}"})
+	if got := g.ends(); got != "done" || g.now.Sub(rigTime) != 7*24*time.Hour {
+		t.Errorf("%s after %s", got, g.now.Sub(rigTime))
+	}
+
+	// The check before the pass said no, twice: nothing was sent, and nothing counts.
 	g = newRig(t, parsed(t, flowText(oneAction)), nil, nil)
+	g.call(Outcome{Kind: Held})
+	g.now = g.now.Add(5 * time.Second)
 	g.call(Outcome{Kind: Held})
 	g.write(Paused())
 	g.now = g.now.Add(8 * 24 * time.Hour)

@@ -452,17 +452,7 @@ func becomes(t *testing.T, st *store.Store, what, q string) {
 func TestRunsAreLockedInOneOrder(t *testing.T) {
 	st, ctx := runnerStore(t), context.Background()
 	a := approved(t, st, "own.a", flowText(oneAction, "runs:\n  at-once: 1000\n"))
-	ids := []string{}
-	for len(ids) < 4 || slices.Min(ids) == ids[0] {
-		ids = append(ids, begin(t, st, a))
-	}
-	first := slices.Min(ids)
-	mine := []store.HeldRun{{ID: first}}
-	for _, id := range ids {
-		if id != first {
-			mine = append([]store.HeldRun{{ID: id}}, mine...)
-		}
-	}
+	var mine []store.HeldRun
 	for _, c := range []struct {
 		name string
 		do   func() error
@@ -471,6 +461,20 @@ func TestRunsAreLockedInOneOrder(t *testing.T) {
 		{"KeepRuns", func() error { _, err := st.KeepRuns(ctx, mine); return err }},
 		{"LetRunsGo", func() error { return st.LetRunsGo(ctx, mine, false) }},
 	} {
+		// The first by id is neither the first that was written nor the first named.
+		exec(t, st, `DELETE FROM automation_runs`)
+		ids := []string{}
+		for len(ids) < 4 || slices.Min(ids) == ids[0] {
+			ids = append(ids, begin(t, st, a))
+		}
+		first := slices.Min(ids)
+		mine = nil
+		for _, id := range ids {
+			if id != first {
+				mine = append(mine, store.HeldRun{ID: id})
+			}
+		}
+		mine = append(mine, store.HeldRun{ID: first})
 		row, err := st.Pool().Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -489,7 +493,6 @@ func TestRunsAreLockedInOneOrder(t *testing.T) {
 		if free != len(ids)-1 {
 			t.Errorf("%s waits for the first of %d and has %d of the others", c.name, len(ids), len(ids)-1-free)
 		}
-		exec(t, st, `UPDATE automation_runs SET ended_at = NULL, hold = 0`) // for the next
 	}
 }
 
