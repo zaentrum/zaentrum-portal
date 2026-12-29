@@ -51,8 +51,10 @@ async function holds(page: Page, body: string, name = 'own.sweep') {
 }
 const saved = (page: Page) => expect.poll(() => code(page));
 
-// The middle of a part of the page.
+// The middle of a part of the page, once it stands still: the drawing is brought
+// into view after its cards are measured.
 async function middle(page: Page, of: ReturnType<Page['locator']>) {
+  await of.hover({ trial: true });
   const box = (await of.boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -115,6 +117,8 @@ test('R.C46 a connection is drawn from an exit to a card, and one let go over no
 test('R.C46 by key: A adds after a card, Escape goes back, Delete takes it out with its connections', async ({ page }) => {
   await holds(page, FLOW);
   await open(page);
+  // A card takes the focus once it is drawn.
+  await expect(card(page, 'again')).toBeVisible();
   await card(page, 'again').focus();
   await page.keyboard.press('a');
   await expect(search(page)).toBeFocused();

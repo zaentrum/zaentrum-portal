@@ -138,7 +138,7 @@ test('R.C46 a new automation: a title, a name made from it, then the editor with
   const starts = main(page).getByRole('region', { name: 'start', exact: true });
   await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
   await starts.getByRole('button', { name: 'by hand' }).press('Enter');
-  await expect(main(page).locator('[data-nc-card="by-hand"]')).toBeFocused();
+  await expect(main(page).locator('[data-nc-card="hand"]')).toBeFocused();
   await view(page, 'list');
   await expect(rows(page)).toHaveCount(1);
   await expect(starts).toHaveCount(0);

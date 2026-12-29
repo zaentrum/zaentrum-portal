@@ -21,14 +21,16 @@ import { drawn, mayConnect, moved, removed } from '../../lib/drawn';
 import { CARD_WIDTH, type Card, type Point } from '../../lib/flow/drawing';
 import type { Definition } from '../../lib/flow/form';
 import { connect, tidy } from '../../lib/flow/model';
-import { allOf, listOf, type Mark } from '../../lib/flowList';
+import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { KindIcon, kindWord } from '../FlowList';
 import { Data } from '../parts';
+
+// One object for good: the canvas draws every card anew for other words.
+const CANVAS_WORDS = { allInView: words.edit.all };
 
 export interface DrawingProps {
   definition: Definition;
   marks: Mark[];
-  remarks: Set<string>;
   selected: string | null;
   // The flow as the code last could be read takes no change.
   readOnly: boolean;
@@ -42,9 +44,10 @@ export interface DrawingProps {
   empty?: ReactNode;
 }
 
-export default function Drawing({ definition, marks, remarks, selected, readOnly, onChange, onSelect, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
+export default function Drawing({ definition, marks, selected, readOnly, onChange, onSelect, onAdd, onDrop, onOpenEnd, handle, empty }: DrawingProps) {
   const shownAt = useMemo(() => drawn(definition), [definition]);
   const calls = useMemo(() => new Map(allOf(listOf(definition)).map((e) => [e.id, e.calls])), [definition]);
+  const remarks = useMemo(() => remarksOf(definition), [definition]);
   const [dragged, setDragged] = useState<Record<string, Point>>({});
   const [connection, setConnection] = useState<string | null>(null);
 
@@ -171,7 +174,7 @@ export default function Drawing({ definition, marks, remarks, selected, readOnly
           </Button>
         )
       }
-      words={{ allInView: words.edit.all }}
+      words={CANVAS_WORDS}
     />
   );
 }

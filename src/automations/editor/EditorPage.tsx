@@ -2,7 +2,7 @@
 // installation's own automations, changed and saved as it goes. Any other
 // automation is shown as it runs. Narrower than 768 pixels the same draft, as it
 // stands here, is a list to read.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Tabs } from '@nalet/design-system';
 import type { CanvasDrop, CanvasHandle } from '@nalet/design-system/canvas';
@@ -21,11 +21,11 @@ import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { added, entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
 import { dropped } from '../../lib/drawn';
-import { loadedAnew } from '../../lib/loadedAnew';
 import { DropDraft, Refused, refused } from '../Dialogs';
 import { FlowList, KindIcon, kindWord } from '../FlowList';
 import { Data, Loading, useHeadingFocus, useLoad } from '../parts';
 import { useNarrow } from '../useNarrow';
+import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
 import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
@@ -37,8 +37,6 @@ import './editor.css';
 // A second admin's save shows within this long.
 const POLL_MS = 5000;
 
-// The canvas and its stylesheet are loaded where a flow is drawn alone.
-const Drawing = lazy(() => loadedAnew(import('./Drawing')));
 type View = 'drawing' | 'list';
 
 export default function EditorPage() {
@@ -556,23 +554,20 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
           ) : (
             <div className="flow__list">
               {definition && (
-                <Suspense fallback={<Loading blocks={[4]} />}>
-                  <Drawing
-                    handle={canvas}
-                    definition={definition}
-                    marks={marks}
-                    remarks={remarksOf(definition)}
-                    selected={flowOpen ? null : selected}
-                    readOnly={!!fault}
-                    onChange={(change) => session.change(change)}
-                    // On the empty drawing a press beside closes the form.
-                    onSelect={(id) => (id === null ? setSelected(null) : select(id))}
-                    onAdd={(id) => ask({ id })}
-                    onDrop={drop}
-                    onOpenEnd={(end) => ask({ id: end.from, exit: end.exit, at: end.position })}
-                    empty={starts}
-                  />
-                </Suspense>
+                <Drawing
+                  handle={canvas}
+                  definition={definition}
+                  marks={marks}
+                  selected={flowOpen ? null : selected}
+                  readOnly={!!fault}
+                  onChange={(change) => session.change(change)}
+                  // On the empty drawing a press beside closes the form.
+                  onSelect={(id) => (id === null ? setSelected(null) : select(id))}
+                  onAdd={(id) => ask({ id })}
+                  onDrop={drop}
+                  onOpenEnd={(end) => ask({ id: end.from, exit: end.exit, at: end.position })}
+                  empty={starts}
+                />
               )}
             </div>
           )}
