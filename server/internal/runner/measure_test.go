@@ -81,7 +81,7 @@ func TestMeasureFrames(t *testing.T) {
 		var entries, log, texts, tables int64
 		scan(t, b.st, &entries, `SELECT count(*) FROM automation_run_log`)
 		scan(t, b.st, &log, `SELECT sum(length(entry)) >> 10 FROM automation_run_log`)
-		scan(t, b.st, &texts, `SELECT sum(size) >> 10 FROM automation_run_texts`)
+		scan(t, b.st, &texts, `SELECT sum(size)::bigint >> 10 FROM automation_run_texts`)
 		scan(t, b.st, &tables, `SELECT (pg_total_relation_size('automation_run_log') + pg_total_relation_size('automation_run_texts')) >> 20`)
 		t.Logf("%s, %d entries of %d KiB, texts of %d KiB, %d MiB in the database, the process had %d MiB", took, entries, log, texts, tables, most)
 
