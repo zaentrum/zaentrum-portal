@@ -117,7 +117,7 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
   const { definition, id, entry, palette, name, service, command, unanswered } = form;
   const given = (own(entry, 'with') ?? {}) as M;
   const declared = command?.inputs ?? [];
-  const other = unanswered ? [] : Object.keys(given).filter((k) => !declared.some((i) => i.name === k));
+  const other = Object.keys(given).filter((k) => !declared.some((i) => i.name === k));
   const setInput = (input: string) => (value: unknown, typed?: boolean) => form.set('with', within(given, input, value), typed ? `with/${input}` : undefined);
   const props = (input: string) => ({
     label: input,
@@ -138,7 +138,8 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
             id: 'command',
             name: words.fieldOf.command,
             value: (
-              <>
+              // The command, what is said of it and what may be done: apart.
+              <span className="flow-form__said">
                 {command?.summary ? (
                   <Tooltip content={shown(command.summary)}>
                     <Data text={name} />
@@ -156,7 +157,7 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
                 ) : (
                   !unanswered && form.error('command') && <span className="flow-form__problem">{form.error('command')}</span>
                 )}
-              </>
+              </span>
             ),
           },
           ...(service ? [{ id: 'service', name: words.approve.service, value: <Data text={service.title || service.service} /> }] : []),

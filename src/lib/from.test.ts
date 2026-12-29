@@ -125,6 +125,15 @@ test('what a case is held against is tried as one in a list', () => {
   assert.ok(!listed.some((v) => v.startsWith('{look.')), listed.join(' '));
 });
 
+test('what stays with its service is not listed for another’s input', () => {
+  const kept = structuredClone(palette);
+  kept.services.flatMap((s) => s.commands).find((c) => c.name === 'catalog failed')!.data = ['person'];
+  const listed = (p: Palette) => valuesFor(flow, 'hold', fieldAt.input('name'), p).map((v) => v.value);
+  assert.ok(listed(palette).includes('{look.failed}'));
+  assert.ok(!listed(kept).includes('{look.failed}'));
+  assert.ok(listed(kept).includes('{run.id}'));
+});
+
 test('a step that is not there has nothing to name', () => {
   assert.deepEqual(valuesFor(flow, 'nowhere', fieldAt.input('limit'), palette), []);
 });

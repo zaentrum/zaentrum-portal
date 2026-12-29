@@ -186,6 +186,7 @@ test('R.C46 a case with both bounds shows both, keeps the other, and each way ta
   await saved(page).toContain('name: words\n        is: [a, b]');
   // And the bounds go back where they were.
   await choice(page, 'between: value').selectOption('unset');
+  await saved(page).not.toContain('most: 12');
   await choice(page, 'between: value').selectOption('least');
   await saved(page).toContain('least: 1\n        most: 12');
 });
@@ -239,6 +240,43 @@ test('R.C46 a schedule stays on “other” while it is typed, and the day chose
   await expect(choice(page, 'on').locator('option')).toHaveCount(28);
   await choice(page, 'every').selectOption('week');
   await expect(choice(page, 'on')).toHaveValue('5');
+});
+
+test('R.C46 a schedule of no preset stays “other” while what is typed reads as one', async ({ page }) => {
+  await holds(page, step(`  - id: look
+    kind: end
+    outcome: done
+`).replace('kind: hand\n', 'kind: schedule\n    cron: 0 22 * * 1-5\n'));
+  await open(page);
+  await row(page, 'by-hand').click();
+  await expect(choice(page, 'every')).toHaveValue('other');
+  await text(page, 'written form').fill('0 22 * * *');
+  await saved(page).toContain('cron: 0 22 * * *');
+  await expect(choice(page, 'every')).toHaveValue('other');
+  await expect(text(page, 'written form')).toHaveValue('0 22 * * *');
+});
+
+test('R.C46 a switch turned off says so, what is none of the choices or not the command’s stays as written', async ({ page }) => {
+  await holds(page, step(`  - id: look
+    kind: action
+    command: catalog rules
+    with:
+      sort: newest
+      gone: 1
+`).replace('starts:\n', 'parameters:\n  - name: n\n    label: n\n    type: float\n\nstarts:\n'));
+  await open(page);
+  await row(page, 'look').click();
+  await expect(written(page, 'sort')).toContainText('newest');
+  const descending = form(page).getByRole('switch', { name: 'descending' });
+  await descending.check();
+  await saved(page).toContain('descending: true');
+  await descending.uncheck();
+  await saved(page).toContain('descending: false');
+  await left(page).filter({ hasText: 'gone' }).getByRole('button').click();
+  await saved(page).not.toContain('gone');
+  // A type that is none of them is named as it stands.
+  await h1(page).getByRole('button').click();
+  await expect(choice(page, 'type').locator('option:checked')).toHaveText('float');
 });
 
 test('R.C46 after and time of day each keep what was set in them', async ({ page }) => {
@@ -428,6 +466,12 @@ test('R.C46 the inputs of a command whose service didn’t answer are read, and 
   await expect(form(page)).not.toContainText('input: unknown');
   await expect(form(page)).toContainText('no answer');
   await expect(form(page).getByRole('button', { name: 'try again' })).toBeVisible();
+  // The command, what is said of it and the button stand apart.
+  const crowded = await form(page).locator('.flow-form__said').evaluate((said) => {
+    const boxes = [...said.children].map((c) => c.getBoundingClientRect());
+    return boxes.length < 3 || boxes.some((box, i) => i > 0 && box.top < boxes[i - 1].bottom && box.left - boxes[i - 1].right < 4);
+  });
+  expect(crowded).toBe(false);
 });
 
 test('R.C46 what may be named from before: the item’s columns in an each, what it leaves after it, the run', async ({ page }) => {
@@ -495,6 +539,7 @@ steps:
   await text(page, 'a').fill('');
   await text(page, 'remark').fill('beside still');
   await saved(page).not.toContain('title: said');
+  await saved(page).not.toMatch(/\n {4}title:/);
   await saved(page).toContain('a: ""');
   await saved(page).toContain('- id: look # beside still');
   await h1(page).getByRole('button').click();

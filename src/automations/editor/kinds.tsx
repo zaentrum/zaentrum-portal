@@ -120,7 +120,7 @@ export function CaseFields(form: Form) {
             for (const k of heldBy(way)) delete next[k];
             if (family(way) === 'list' && way !== '') stash.list = list;
             if (family(way) === 'bounds') stash.bounds = bounds;
-            if (family(to) === 'list') next = withField(next, to, list ?? stash.list);
+            if (family(to) === 'list') next = withField(next, to, stash.list);
             else if (family(to) === 'bounds') {
               const back = family(way) === 'bounds' ? bounds : (stash.bounds ?? {});
               const one = Object.keys(back).length === 1 ? { [to]: Object.values(back)[0] } : back;

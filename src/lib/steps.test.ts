@@ -36,6 +36,9 @@ test('the search finds a command, its summary and its service', () => {
   assert.ok(found('catalog').length > 1);
   assert.deepEqual(found('by HAND'), ['start:hand']);
   assert.deepEqual(found('nothing of this'), []);
+  // A service by its title, where no command's name says it.
+  const renamed = { ...palette, services: [{ ...palette.services[0], title: 'Shelves' }] };
+  assert.equal(groupsOf(renamed, 'shelves').flatMap((g) => g.items).length, palette.services[0].commands.length);
 });
 
 test('a start stands by itself, and a step goes after what is named', () => {

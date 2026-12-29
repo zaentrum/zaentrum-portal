@@ -239,6 +239,7 @@
 .flow-form__problem {
   color: var(--state-error);
 }
+.flow-form__said,
 .flow-form__gone {
   display: flex;
   flex-wrap: wrap;
