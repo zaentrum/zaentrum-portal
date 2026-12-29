@@ -405,6 +405,7 @@ func TestAnInnerFrameBesideAFailure(t *testing.T) {
 		"      - id: f\n        kind: action\n        command: catalog do\n" +
 		"      - id: b\n        kind: each\n        in: \"{item}\"\n        at-once: 2\n        first: x\n        steps:\n" +
 		"          - id: x\n            kind: action\n            command: catalog do\n    failed: z\n" + reads(`r: "{a.results}"`)
+	further := strings.Replace(code, "do\n    failed: z\n", "do\n            next: y\n          - id: y\n            kind: action\n            command: catalog do\n    failed: z\n", 1)
 	fail := func(items ...any) *rig {
 		g := rigOf(t, code, M{"list": []any{0, items}})
 		g.all()
@@ -431,6 +432,13 @@ func TestAnInnerFrameBesideAFailure(t *testing.T) {
 	g.cameOf("a:1[2]/b:1[2]", yes)
 	g.is("the run", g.over(), "done")
 	g.is("two", g.frame("a:1"), `failed refused {"done":1,"failed":1,"left":0,"results":[`+first+`,{"index":2,"state":"done","value":null}]}`)
+	// An item two frames within the failure begins no further step either.
+	code = further
+	g = fail(1, 2)
+	g.cameOf("a:1[2]/b:1[1]", yes)
+	g.cameOf("a:1[2]/b:1[2]", yes)
+	g.is("the run", g.over(), "done")
+	g.is("further", g.frame("a:1"), `failed refused {"done":0,"failed":1,"left":1,"results":[`+first+`]}`)
 }
 
 // ─── parallel ────────────────────────────────────────────────────────────────
