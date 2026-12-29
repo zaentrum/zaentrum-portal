@@ -83,6 +83,7 @@ function standing(mode) {
     },
     removed: { list: 'list-removed', docs: { ...base.docs, 'example.sweep': 'automation-removed' } },
     none: { list: 'list-none', docs: {} },
+    restored: { list: 'after-a-restore', docs: {} },
   }[mode] ?? base;
   const list = answer(of.list).body;
   const docs = new Map();
@@ -176,8 +177,59 @@ function runsOf(name) {
   return { runs, total: runs.length };
 }
 
+// ─── what is told, the switch and after a restore ────────────────────────────
+// ?told=some: what automations told, as the server's file holds it; old: a
+// portal-api from before it; down: no answer of use. Without it nothing was
+// told, so that the bell's other states stay as they were. ?switch=unrun|
+// forbidden|refused|cluster: the switch is refused. ?automations=restored: two
+// automations a restore paused, one of them paused by an admin too.
+const SWITCH_REFUSALS = {
+  unrun: 'settings-not-operated',
+  forbidden: 'settings-write-forbidden',
+  refused: 'settings-write-refused',
+  cluster: 'settings-cluster-failed',
+};
+
+function toldMock() {
+  const states = new Map();
+  return (req, pathname, send) => {
+    const at = /^\/api\/portal\/automation-notices(?:\/([^/]+))?(?:\/(read))?$/.exec(pathname);
+    if (!at) return false;
+    const mode = cookie(req, 'mock-told');
+    if (mode === 'old') return send(404, { error: 'not-found' });
+    if (mode === 'down') return send(502, { error: 'cluster-failed' });
+    if (!states.has(mode)) states.set(mode, answer(mode === 'some' ? 'notices' : 'notices-none').body);
+    const held = states.get(mode);
+    const unseen = () => held.notices.filter((n) => !n.seen).length;
+    if (req.method === 'GET') return send(200, { ...held, unseen: unseen() });
+    if (at[1] === 'read-all') {
+      const read = unseen();
+      for (const n of held.notices) n.seen = true;
+      return send(200, { read, unseen: 0 });
+    }
+    const notice = held.notices.find((n) => n.id === at[1]);
+    if (!notice) return send(404, { error: 'no-notice' });
+    notice.seen = true;
+    return send(200, { unseen: unseen() });
+  };
+}
+
+// The list once the restore's pause is lifted from every automation.
+function resumeRestored(list) {
+  const said = answer('resume-restored').body;
+  list.automations = list.automations.map((row) => {
+    const pausedBy = row.pausedBy.filter((p) => p.by !== 'restore');
+    return { ...row, pausedBy, state: row.state === 'paused' && pausedBy.length === 0 ? 'on' : row.state };
+  });
+  list.pausedByRestore = 0;
+  return said;
+}
+
 export function automationsMock() {
   const states = new Map();
+  const serveTold = toldMock();
+  // What the switch was last set to, by what stands.
+  const switched = new Map();
   // The runs that were stopped here.
   const stopped = new Map();
 
@@ -214,7 +266,8 @@ export function automationsMock() {
     const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?(?:\/(\d+))?$/.exec(pathname);
     const run = /^\/api\/portal\/automation-runs\/([^/]+)(\/stop)?$/.exec(pathname);
     const palette = pathname === '/api/portal/automation-steps';
-    if (!at && !palette && !run) return false;
+    const told = pathname.startsWith('/api/portal/automation-notices');
+    if (!at && !palette && !run && !told) return false;
     const mode = cookie(req, 'mock-automations');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -225,6 +278,8 @@ export function automationsMock() {
       const a = answer(name);
       return send(a.status, a.body);
     };
+    // Told before the automations' own states: the bell reads it on every page.
+    if (told) return serveTold(req, pathname, send);
     if (mode === 'down') {
       res.writeHead(502, { 'Content-Type': 'text/plain' });
       res.end('bad gateway');
@@ -243,6 +298,14 @@ export function automationsMock() {
     const { list, docs, drafts } = states.get(mode);
     const name = at[1] && decodeURIComponent(at[1]);
     const action = at[2];
+    if (name === 'settings' && req.method === 'PATCH') {
+      const refusal = SWITCH_REFUSALS[cookie(req, 'mock-switch')];
+      if (refusal) return file(refusal);
+      const { enabled } = await readBody(req);
+      switched.set(mode, enabled);
+      return send(200, { enabled, runsKeptDays: 90 });
+    }
+    if (name === 'resume-restored' && req.method === 'POST') return send(200, resumeRestored(list));
     const saved = () => ({ savedBy: cookie(req, 'mock-who') || 'harness', savedAt: new Date().toISOString() });
     if (!name && req.method === 'POST') {
       const { title, key } = await readBody(req);
@@ -260,7 +323,7 @@ export function automationsMock() {
     if (!name) {
       return send(200, {
         ...list,
-        enabled: cookie(req, 'mock-automations-on') === '1',
+        enabled: switched.get(mode) ?? cookie(req, 'mock-automations-on') === '1',
         automations: list.automations.map((row) => (docs.has(row.name) ? { ...row, ...rowOf(docs.get(row.name)) } : row)),
       });
     }

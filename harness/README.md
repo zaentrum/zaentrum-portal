@@ -247,6 +247,11 @@ tile:
     http://localhost:8792/?view=shell&at=/automations                  # off
     http://localhost:8792/?view=shell&at=/automations&automations-on=1&automations=paused
 
+`told=some` puts what automations told into an admin's bell (`old`, `down`);
+`switch=unrun`, `forbidden`, `refused` or `cluster` refuses the automations'
+switch; `automations=restored` holds two automations a restore paused, which the
+backups page at `at=/backups` shows.
+
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
 hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`

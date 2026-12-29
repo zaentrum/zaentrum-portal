@@ -156,6 +156,10 @@ document.cookie = `mock-storage=${params.get('storage') ?? ''}; path=/; SameSite
 // automations run (mock-automations.mjs).
 document.cookie = `mock-automations=${params.get('automations') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-automations-on=${params.get('automations-on') ?? ''}; path=/; SameSite=Lax`;
+// ?told=some|old|down: what automations told an admin; ?switch=unrun|forbidden|
+// refused|cluster: the automations' switch is refused (mock-automations.mjs).
+document.cookie = `mock-told=${params.get('told') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-switch=${params.get('switch') ?? ''}; path=/; SameSite=Lax`;
 // ?palette=unanswered|leftout: what the editor's palette says.
 document.cookie = `mock-palette=${params.get('palette') ?? ''}; path=/; SameSite=Lax`;
 // ?alerts=some|ended|unread|older|unmanaged|refused|down|old: what the alerts
