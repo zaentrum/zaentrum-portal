@@ -279,3 +279,21 @@ test('R.C46 a card says a value from before as the form does, and a decision poi
   await expect(detail('before-encode')).toHaveText('before the first encode');
 });
 
+test('R.C46 the frames of the specification’s flow stand apart, and no card of it on another', async ({ page }) => {
+  await holds(page, FLOOR);
+  await open(page);
+  await expect.poll(() => allInside(page)).toBe(16);
+  const all = await cards(page).evaluateAll((l) =>
+    l.map((n) => {
+      const b = n.getBoundingClientRect();
+      return { id: (n as HTMLElement).dataset.ncCard!, frame: n.classList.contains('react-flow__node-nc-frame'), x: b.x, y: b.y, width: b.width, height: b.height };
+    }),
+  );
+  // What stands in a frame lies inside it; the rest are each on their own.
+  const inFrame = ['fills', 'pause', 'fills-too', 'resume'];
+  const top = all.filter((c) => !inFrame.includes(c.id));
+  for (const level of [top, all.filter((c) => inFrame.includes(c.id))]) {
+    for (const a of level) for (const b of level) if (a.id < b.id) expect(apart(a, b), `${a.id} on ${b.id}`).toBe(true);
+  }
+  expect(all.filter((c) => c.frame).map((c) => c.id).sort()).toEqual(['hold-back', 'let-go']);
+});
