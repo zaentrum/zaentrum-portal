@@ -1,0 +1,140 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000003?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.going",
+    "title": "going",
+    "id": "00000000000000000000000000000003",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "running",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "number": 1,
+        "key": "00000000000000000000000000000003/s1:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"hang\"}",
+          "size": 13,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"hang\\\"}}\",\"key\":\"00000000000000000000000000000003/s1:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 306,
+          "cut": false
+        }
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "key": "00000000000000000000000000000003/s0:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"t1\"}",
+          "size": 11,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"t1\\\"}}\",\"key\":\"00000000000000000000000000000003/s0:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 304,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"hold\":true}",
+          "size": 13,
+          "cut": false
+        },
+        "answerLine": "{\"hold\":true}"
+      }
+    ],
+    "total": 2,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog hold",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "id": "t1"
+          }
+        },
+        {
+          "command": "catalog hold",
+          "id": "s1",
+          "kind": "action",
+          "with": {
+            "id": "hang"
+          }
+        }
+      ],
+      "title": "going"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "exits": []
+      }
+    ]
+  }
+}

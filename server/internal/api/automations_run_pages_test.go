@@ -46,7 +46,16 @@ func runPages(p *pages, e *callEnv) {
 	t := e.t
 	t.Helper()
 	p.e, p.normal = e.autoEnv, sameEachTime()
-	defer func() { p.normal = nil }()
+	// Every answer of a run has the marks its rows come to, in the state it is
+	// in then.
+	p.answered = func(of string, out jsonMap) {
+		t.Helper()
+		id, _ := out["id"].(string)
+		if id != "" && (strings.Contains(of, " /automation-runs/") || strings.HasSuffix(of, "/start")) {
+			marksHold(t, of, e.must(200, "GET", "/automation-runs/"+id+"?drawing=marks&limit=100", nil))
+		}
+	}
+	defer func() { p.normal, p.answered = nil, nil }()
 
 	step := func(command, id string, more ...string) string {
 		return "kind: action\ncommand: " + command + "\nwith:\n  id: \"" + id + "\"\n" + strings.Join(more, "")

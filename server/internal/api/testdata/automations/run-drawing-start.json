@@ -1,0 +1,47 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000001?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.short",
+    "title": "short",
+    "id": "00000000000000000000000000000001",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "waiting",
+    "waitsFor": "place",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [],
+    "total": 0,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog hold",
+          "id": "s0",
+          "kind": "action",
+          "with": {
+            "id": "t1"
+          }
+        }
+      ],
+      "title": "short"
+    },
+    "marks": []
+  }
+}

@@ -27,6 +27,9 @@ type pages struct {
 	taken []string
 	// normal, where it is set, makes of a file what is the same each time.
 	normal func([]byte) []byte
+	// answered, where it is set, is given each answer as it was taken, with the
+	// request.
+	answered func(of string, out jsonMap)
 }
 
 func (p *pages) take(file string, status int, method, target string, body any) jsonMap {
@@ -39,6 +42,9 @@ func (p *pages) take(file string, status int, method, target string, body any) j
 	out := jsonMap{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("%s: %v: %s", file, err, rec.Body)
+	}
+	if p.answered != nil {
+		p.answered(method+" "+target, out)
 	}
 	page := struct {
 		Method string          `json:"method"`
@@ -237,6 +243,7 @@ func TestAutomationsPages(t *testing.T) {
 
 	// The runs, each carried out by the runner against the test services.
 	runPages(p, newCallEnv(t))
+	drawingPages(p, newCallEnv(t))
 
 	// What automations told, on a portal of its own.
 	p.e = newAutoEnv(t)
