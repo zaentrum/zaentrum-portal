@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import type { Definition } from './flow/form.ts';
-import { codeOf, cronOf, everyOf, levelOf, pathOf, renamed, scalarOf } from './forms.ts';
+import { entries, fieldsOf, type Definition, type M } from './flow/form.ts';
+import { parse } from './flow/read.ts';
+import { codeOf, controlsOf, cronOf, everyOf, FLOW_CONTROLS, leftOver, levelOf, lineControls, pathOf, readScalar, renamed, runsNow, showScalar } from './forms.ts';
 
 const nested: Definition = {
   flow: 1,
@@ -48,22 +50,112 @@ test('a renamed entry of a map stays where it stood', () => {
   assert.deepEqual(Object.keys(renamed({ a: 1, b: 2, c: 3 }, 'b', 'z')), ['a', 'z', 'c']);
 });
 
-test('a typed line is a number or a yes and no where it is written as one, and a text stays a text', () => {
-  assert.equal(scalarOf('12', undefined), 12);
-  assert.equal(scalarOf('-1.5', 3), -1.5);
-  assert.equal(scalarOf('true', undefined), true);
-  assert.equal(scalarOf('false', 1), false);
-  assert.equal(scalarOf('007', undefined), '007');
-  assert.equal(scalarOf('1e3', undefined), '1e3');
-  assert.equal(scalarOf('', undefined), '');
-  assert.equal(scalarOf('12', 'twelve'), '12');
-  assert.equal(scalarOf('true', 'yes'), 'true');
+test('a typed line is a number or a yes and no where the code would write it so, a text in quotes a text', () => {
+  for (const [typed, value] of [
+    ['12', 12], ['-1.5', -1.5], ['0', 0], ['true', true], ['false', false],
+    ['007', '007'], ['1e3', '1e3'], ['1.50', '1.50'], ['-0', '-0'], ['', ''], ['90000000000000000', '90000000000000000'],
+    ['"12"', '12'], ['"true"', 'true'], ['""a""', '"a"'], ['"', '"'], ['say "hi"', 'say "hi"'],
+  ] as const) assert.equal(readScalar(typed), value, typed);
+});
+
+test('a value shows as it reads back: a text that would else be another in quotes', () => {
+  for (const [value, line] of [[5, '5'], ['5', '"5"'], [true, 'true'], ['false', '"false"'], ['abc', 'abc'], ['', ''], ['"a"', '""a""'], ['1.50', '1.50']] as const) {
+    assert.equal(showScalar(value), line);
+    assert.equal(readScalar(line), value, line);
+  }
+});
+
+// Every field of the table, on every kind that there is and one that isn't: it
+// has a control, is read as code, or stands below to be taken out.
+const holding = (type: string, kind: string): M => ({ ...Object.fromEntries(fieldsOf(type).map((f) => [f.name, 'x'])), kind });
+const kindsOf = (type: string) => [...fieldsOf(type).find((f) => f.name === 'kind')!.form.slice('word:'.length).split('|'), 'made-up'];
+
+test('no field of a start or a step is lost, whatever its kind', () => {
+  for (const start of [true, false]) {
+    const type = start ? 'start' : 'step';
+    for (const kind of kindsOf(type)) {
+      for (const wait of [true, false]) {
+        const entry = holding(type, kind);
+        delete entry.fact;
+        const { controls, code } = controlsOf(entry, start, wait);
+        const left = leftOver(type, entry, [...controls, ...code]);
+        for (const name of Object.keys(entry)) assert.equal([controls, code, left].filter((list) => list.includes(name)).length, 1, `${type} ${kind}: ${name}`);
+        // A control stands only for what the kind uses.
+        for (const name of controls) {
+          const field = fieldsOf(type).find((f) => f.name === name);
+          if (!field || field.takes === '' || ['next', 'yes', 'no', 'otherwise', 'late', 'failed', 'steps', 'branches'].includes(name)) continue;
+          assert.ok(field.takes.split(' ').includes(kind), `${type} ${kind}: ${name}`);
+        }
+        // And every field a kind with a form uses has one, but what another kind of waiting uses.
+        if (runsNow(entry, start)) {
+          for (const field of fieldsOf(type)) {
+            if (!field.takes.split(' ').includes(kind) || (field.name === 'until-done' && !wait)) continue;
+            if (kind === 'wait' && ['for', 'fact', 'where', 'limit'].includes(field.name)) continue;
+            assert.ok(controls.includes(field.name), `${type} ${kind} has no control for ${field.name}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+// The flow the browser opens every form of holds every kind and every field.
+test('the flow of every field reads without a fault and holds them all', () => {
+  const read = parse(readFileSync(new URL('../../browser/vectors/every-field.yaml', import.meta.url), 'utf8'));
+  assert.equal(read.fault, undefined, JSON.stringify(read.fault));
+  const found = new Map<string, Set<string>>();
+  const see = (type: string, o: unknown) => {
+    const set = found.get(type) ?? new Set<string>();
+    found.set(type, set);
+    for (const name of Object.keys(o as M)) set.add(name);
+  };
+  const d = read.definition as Definition;
+  see('flow', d);
+  for (const p of entries(d.parameters)) see('parameter', p);
+  for (const s of entries(d.starts)) {
+    see('start', s);
+    for (const t of entries(s.takes)) see('take', t);
+  }
+  const kinds = { start: new Set(entries(d.starts).map((s) => s.kind)), step: new Set<unknown>() };
+  const walk = (list: unknown) => {
+    for (const s of entries(list)) {
+      see('step', s);
+      kinds.step.add(s.kind);
+      for (const c of entries(s.cases)) see('case', c);
+      walk(s.steps);
+      for (const b of entries(s.branches)) walk(b.steps);
+    }
+  };
+  walk(d.steps);
+  for (const type of ['flow', 'parameter', 'take', 'start', 'step', 'case']) {
+    const names = fieldsOf(type).map((f) => f.name).filter((n) => !(type === 'flow' && n === 'layout'));
+    assert.deepEqual(names.filter((n) => !found.get(type)!.has(n)), [], type);
+  }
+  for (const type of ['start', 'step'] as const) {
+    const all = fieldsOf(type).find((f) => f.name === 'kind')!.form.slice('word:'.length).split('|');
+    assert.deepEqual(all.filter((k) => !kinds[type].has(k)), [], type);
+  }
+});
+
+test('what a form has no control for is left over, in the order of the table', () => {
+  const entry = { id: 'a', kind: 'choose', value: 'x', limit: '1d', cases: [], gives: 'x', next: 'b' };
+  const { controls } = controlsOf(entry, false);
+  assert.deepEqual(leftOver('step', entry, controls), ['gives', 'limit']);
+  assert.deepEqual(leftOver('step', { id: 'a', kind: 'action', command: 'c', 'until-done': true }, controlsOf({ id: 'a', kind: 'action' }, false, false).controls), ['until-done']);
+  assert.deepEqual(leftOver('start', { id: 'a', kind: 'flow', takes: [] }, controlsOf({ id: 'a', kind: 'flow' }, true).controls), ['takes']);
+  assert.deepEqual(leftOver('start', { id: 'a', kind: 'hand', takes: [], cron: 'x' }, controlsOf({ id: 'a', kind: 'hand' }, true).controls), ['cron']);
+  assert.deepEqual(leftOver('take', { name: 'n', labels: {}, values: [] }, lineControls({ type: 'int' })), ['labels', 'values']);
+  assert.deepEqual(leftOver('parameter', { name: 'n', least: 1, most: 2 }, lineControls({ type: 'bool' })), ['least', 'most']);
+  assert.deepEqual(leftOver('parameter', { name: 'n', least: 1 }, lineControls({ type: 'text' })), ['least']);
+  assert.deepEqual(leftOver('case', { name: 'a', is: [], set: true, next: 'b' }, ['name', 'next', 'is']), ['set']);
+  assert.deepEqual(leftOver('flow', { flow: 1, title: 'x', titles: {}, campaign: true, layout: {} }, FLOW_CONTROLS), ['titles', 'campaign']);
 });
 
 test('a kind the forms have no control for is read as the code has it', () => {
-  const lines = codeOf({ id: 'ok', kind: 'ask', title: 'ask', yes: 'x', show: { what: 'go?' }, limit: '1d' });
+  const entry = { id: 'ok', kind: 'ask', title: 'ask', yes: 'x', show: { what: 'go?' }, limit: '1d' };
+  const lines = codeOf(entry, controlsOf(entry, false).code);
   assert.ok(lines.includes('show:\n  what: "go?"'), lines);
   assert.ok(lines.includes('limit: 1d'), lines);
   assert.ok(!/\bid:|kind:|title:|yes:/.test(lines), lines);
-  assert.equal(codeOf({ id: 'x', kind: 'end' }), '');
+  assert.equal(codeOf({ id: 'x', kind: 'end' }, []), '');
 });

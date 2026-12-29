@@ -3,19 +3,22 @@
 // a field can't show is shown as it is written and kept until it is changed.
 import { cloneElement, useId, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { Button, Checkbox, Field, IconButton, Input, Select, Switch } from '@nalet/design-system';
+import { Button, Checkbox, Field, IconButton, Input, Select, Switch, Textarea } from '@nalet/design-system';
 import { Braces, X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
 import { GROUPS, namedBy, type Given } from '../../lib/from';
-import { durationOf, valueText } from '../../lib/automations';
+import { durationOf, shown, valueText } from '../../lib/automations';
+import { readScalar, showScalar } from '../../lib/forms';
 import { Data } from '../parts';
+import { refusal, type Write } from './form';
+import { useLines } from './landing';
 
 // What a field of a form is given: what stands there, what a change writes
 // (undefined takes it out), and what the problems say of it.
 export interface FieldProps {
   label: string;
   value: unknown;
-  onSet: (value: unknown) => void;
+  onSet: Write;
   onLeave?: () => void;
   error?: string;
   required?: boolean;
@@ -25,16 +28,61 @@ export interface FieldProps {
 
 const isValue = (v: unknown): v is string => typeof v === 'string' && /^\{[^{}]+\}$/.test(v);
 
+// A value as the code writes it, for where a field has no control for it.
+export const written = (v: unknown): string =>
+  typeof v === 'string' && v !== '' ? shown(showScalar(v)) : typeof v === 'number' || typeof v === 'boolean' ? String(v) : valueText(v);
+
+const multiline = (v: unknown) => typeof v === 'string' && v.includes('\n');
+
+// A field that had a text of several lines keeps being one of several lines.
+function useLatched(now: boolean): boolean {
+  const [latched, setLatched] = useState(now);
+  if (now && !latched) setLatched(true);
+  return latched || now;
+}
+
+// What is typed stays as typed while the flow says the same of it, and where
+// the flow can't take it, with what it says of it.
+export function useTyped(is: string) {
+  const [kept, setKept] = useState<{ of: string; typed: string; said?: string }>({ of: is, typed: is });
+  if (kept.of !== is) setKept({ of: is, typed: is });
+  const held = kept.of === is ? kept : { of: is, typed: is, said: undefined };
+  return {
+    typed: held.typed,
+    said: held.said,
+    // keep: what was typed, and what the field's value reads as with it.
+    keep: (typed: string, of: string, said?: string) => setKept({ of, typed, said }),
+    // Left: the value as it is read is shown, but what the flow couldn't take.
+    left: () => (held.said === undefined && held.typed !== held.of ? setKept({ of: is, typed: is }) : undefined),
+  };
+}
+
 // A field's label and, where one may name a value from before, its button.
-function Framed({ label, error, required, values, onSet, children }: FieldProps & { children: (id: string) => ReactNode }) {
+function Framed({ label, error, required, values, onSet, children }: FieldProps & { children: (id: string, remove: () => void) => ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
+  const { key, land } = useLines();
   const listed = open && values ? values() : [];
+  // Taken out, or a value picked: the focus goes to the field.
+  const write = (value: unknown) => {
+    onSet(value);
+    land();
+  };
   return (
-    <div className="flow-field">
+    <div
+      className="flow-field"
+      data-lines={key}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        e.currentTarget.querySelector<HTMLElement>('[aria-expanded]')?.focus();
+      }}
+    >
       <div className="flow-field__line">
         <Field label={label} htmlFor={id} required={required} error={error} className="flow-field__body">
-          {children(id) as React.ReactElement}
+          {children(id, () => write(undefined)) as React.ReactElement}
         </Field>
         {values && (
           <IconButton
@@ -48,14 +96,7 @@ function Framed({ label, error, required, values, onSet, children }: FieldProps 
         )}
       </div>
       {open && (
-        <div
-          className="flow-field__values"
-          onKeyDown={(e) => {
-            if (e.key !== 'Escape') return;
-            e.stopPropagation();
-            setOpen(false);
-          }}
-        >
+        <div className="flow-field__values">
           {GROUPS.map((group) => {
             const its = listed.filter((v) => v.group === group.key);
             if (!its.length) return null;
@@ -68,8 +109,8 @@ function Framed({ label, error, required, values, onSet, children }: FieldProps 
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      onSet(v.value);
                       setOpen(false);
+                      write(v.value);
                     }}
                   >
                     <Named value={v} />
@@ -106,94 +147,113 @@ function Beside({ className, control, children, ...field }: { className: string;
   );
 }
 
+const Out = ({ of, onClick }: { of: string; onClick: () => void }) => (
+  <IconButton label={`${of}: ${words.action.remove}`} size="sm" onClick={onClick}>
+    <X aria-hidden size={14} />
+  </IconButton>
+);
+
 // A value the field has no control for: as it is written, to be taken out.
-function AsWritten({ id, value, onSet, label }: { id: string; value: unknown; onSet: (v: unknown) => void; label: string }) {
+function AsWritten({ id, value, onRemove, label }: { id: string; value: unknown; onRemove: () => void; label: string }) {
   return (
     <span className="flow-field__written" role="group" aria-label={label}>
       <code id={id} tabIndex={0} className="automations__data automations__exact">
-        {valueText(value)}
+        {written(value)}
       </code>
-      <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
-        <X aria-hidden size={14} />
-      </IconButton>
+      <Out of={label} onClick={onRemove} />
     </span>
   );
 }
 
-// The name of the value a field holds, where it holds one from before.
-function Holding({ value, values }: { value: unknown; values?: () => Given[] }) {
+// The name of the value a field holds, where it holds one from before. Where
+// the field doesn't show the value itself and it has no name, it stands as
+// written.
+function Holding({ value, values, always = false }: { value: unknown; values?: () => Given[]; always?: boolean }) {
   if (!values || !isValue(value)) return null;
   const named = namedBy(values(), value);
-  return named ? <Named value={named} /> : null;
+  if (named) return <Named value={named} />;
+  return always ? <code className="automations__data automations__exact">{written(value)}</code> : null;
 }
 
-// A text, which may hold values among its words.
-export function TextValue(props: FieldProps) {
-  const { value, onSet, onLeave, label } = props;
+// A whole field that holds a value from before: its name, to be taken out.
+function Held({ label, value, values, onRemove }: { label: string; value: unknown; values: () => Given[]; onRemove: () => void }) {
   return (
-    <Framed {...props}>
-      {(id) =>
-        value === undefined || typeof value === 'string' ? (
+    <span className="flow-field__written" role="group" aria-label={label}>
+      <Holding value={value} values={values} always />
+      <Out of={label} onClick={onRemove} />
+    </span>
+  );
+}
+
+const isScalar = (v: unknown) => ['string', 'number', 'boolean'].includes(typeof v);
+
+// A text, which may hold values among its words; with several lines, in a field
+// of several lines. scalar: a number, true and false are read as written.
+export function TextValue({ scalar = false, ...props }: FieldProps & { scalar?: boolean }) {
+  const { value, onSet, onLeave, label } = props;
+  const many = useLatched(multiline(value));
+  const fits = value === undefined || (scalar ? isScalar(value) : typeof value === 'string');
+  const is = !fits || value === undefined ? '' : scalar ? showScalar(value) : (value as string);
+  const { typed, said, keep, left } = useTyped(is);
+  const change = (now: string) => {
+    const next = scalar ? readScalar(now) : now;
+    const code = onSet(now === '' ? undefined : next, true);
+    keep(now, code ? is : now === '' || !scalar ? now : showScalar(next), code && refusal(code, now));
+  };
+  const leave = () => {
+    left();
+    onLeave?.();
+  };
+  return (
+    <Framed {...props} error={said ?? props.error}>
+      {(id, remove) =>
+        fits ? (
           // What it names stands under it: the field keeps its width.
           <Beside
             className="flow-field__held"
             control={
-              <Input
-                value={typeof value === 'string' ? value : ''}
-                onChange={(e) => onSet(e.target.value === '' ? undefined : e.target.value)}
-                onBlur={onLeave}
-              />
+              many ? (
+                <Textarea rows={3} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+              ) : (
+                <Input value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+              )
             }
           >
             <Holding value={value} values={props.values} />
           </Beside>
         ) : (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         )
       }
     </Framed>
   );
 }
 
-// What is typed stays as typed until it is a number, and is written then.
-function useTyped(value: unknown): [string, (typed: string) => void] {
-  const shown = value === undefined ? '' : String(value);
-  const [kept, setKept] = useState({ of: shown, typed: shown });
-  if (kept.of !== shown) setKept({ of: shown, typed: shown });
-  return [kept.of === shown ? kept.typed : shown, (typed) => setKept({ of: shown, typed })];
-}
-
 const NUMBER = /^-?\d+(\.\d+)?$/;
+const numberOf = (typed: string) => (NUMBER.test(typed) && Math.abs(Number(typed)) <= Number.MAX_SAFE_INTEGER ? Number(typed) : undefined);
 
 export function NumberValue(props: FieldProps) {
   const { value, onSet, onLeave, label } = props;
-  const [typed, setTyped] = useTyped(value);
-  const bad = typed !== '' && !NUMBER.test(typed);
+  const is = value === undefined ? '' : String(value);
+  const { typed, said, keep } = useTyped(is);
+  const now = typed.trim();
+  const bad = now !== '' && numberOf(now) === undefined;
+  const change = (text: string) => {
+    const trimmed = text.trim();
+    const number = numberOf(trimmed);
+    if (trimmed !== '' && number === undefined) return keep(text, is);
+    const code = onSet(number, true);
+    keep(text, code ? is : number === undefined ? '' : String(number), code && refusal(code, text));
+  };
   return (
-    <Framed {...props} error={bad ? words.problem.form : props.error}>
-      {(id) =>
+    <Framed {...props} error={bad ? words.problem.form : (said ?? props.error)}>
+      {(id, remove) =>
         value === undefined || typeof value === 'number' ? (
-          <Input
-            id={id}
-            inputMode="decimal"
-            value={typed}
-            onChange={(e) => {
-              const now = e.target.value.trim();
-              setTyped(e.target.value);
-              if (now === '') onSet(undefined);
-              else if (NUMBER.test(now)) onSet(Number(now));
-            }}
-            onBlur={onLeave}
-          />
+          <Input id={id} inputMode="decimal" value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />
         ) : isValue(value) && props.values ? (
-          <span className="flow-field__written" role="group" aria-label={label}>
-            <Holding value={value} values={props.values} />
-            <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
-              <X aria-hidden size={14} />
-            </IconButton>
-          </span>
+          <Held label={label} value={value} values={props.values} onRemove={remove} />
         ) : (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         )
       }
     </Framed>
@@ -205,7 +265,7 @@ export function ChoiceValue({ choices, ...props }: FieldProps & { choices: { val
   const known = value === undefined || (typeof value === 'string' && choices.some((c) => c.value === value));
   return (
     <Framed {...props}>
-      {(id) =>
+      {(id, remove) =>
         known ? (
           <Select
             id={id}
@@ -215,7 +275,7 @@ export function ChoiceValue({ choices, ...props }: FieldProps & { choices: { val
             onBlur={onLeave}
           />
         ) : (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         )
       }
     </Framed>
@@ -228,20 +288,16 @@ export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOf
   const { value, onSet, label } = props;
   return (
     <Framed {...props}>
-      {(id) =>
+      {(id, remove) =>
         value === undefined || typeof value === 'boolean' ? (
           <Beside
             className="flow-field__written"
             control={<Switch checked={value === true} onChange={(e) => onSet(e.target.checked || keepOff ? e.target.checked : undefined)} />}
           >
-            {keepOff && value !== undefined && (
-              <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
-                <X aria-hidden size={14} />
-              </IconButton>
-            )}
+            {keepOff && value !== undefined && <Out of={label} onClick={remove} />}
           </Beside>
         ) : (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         )
       }
     </Framed>
@@ -249,35 +305,36 @@ export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOf
 }
 
 const UNITS = ['s', 'm', 'h', 'd'];
+const WHOLE = /^\d{1,6}$/;
 
-// A duration as a definition writes it: its number and its unit.
+// A duration as a definition writes it: its whole number and its unit.
 export function DurationValue(props: FieldProps) {
   const { value, onSet, onLeave, label } = props;
   const held = durationOf(value);
   const [unit, setUnit] = useState(held?.unit ?? 'm');
-  const n = held ? String(held.n) : '';
-  const shown = held?.unit ?? unit;
+  const is = held ? String(held.n) : '';
+  const shownUnit = held?.unit ?? unit;
+  const { typed, said, keep } = useTyped(is);
+  const now = typed.trim();
+  const bad = now !== '' && !WHOLE.test(now);
+  const change = (text: string) => {
+    const trimmed = text.trim();
+    if (trimmed !== '' && !WHOLE.test(trimmed)) return keep(text, is);
+    const next = trimmed === '' ? undefined : `${Number(trimmed)}${shownUnit}`;
+    const code = onSet(next, true);
+    keep(text, code ? is : next === undefined ? '' : String(Number(trimmed)), code && refusal(code, text));
+  };
   return (
-    <Framed {...props}>
-      {(id) =>
+    <Framed {...props} error={bad ? words.problem.form : (said ?? props.error)}>
+      {(id, remove) =>
         value === undefined || held ? (
           <Beside
             className="flow-field__duration"
-            control={
-              <Input
-                inputMode="numeric"
-                value={n}
-                onChange={(e) => {
-                  const typed = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  onSet(typed === '' ? undefined : `${Number(typed)}${shown}`);
-                }}
-                onBlur={onLeave}
-              />
-            }
+            control={<Input inputMode="numeric" value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />}
           >
             <Select
-              aria-label={`${label}: ${words.unit[shown]}`}
-              value={shown}
+              aria-label={`${label}: ${words.unit[shownUnit]}`}
+              value={shownUnit}
               options={UNITS.map((u) => ({ value: u, label: words.unit[u] }))}
               onChange={(e) => {
                 setUnit(e.target.value);
@@ -286,33 +343,62 @@ export function DurationValue(props: FieldProps) {
             />
           </Beside>
         ) : (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         )
       }
     </Framed>
   );
 }
 
+// One line of a list; scalar: a number, true and false are read as written.
+function Line({ label, value, scalar, onType, onLeave, onRemove }: { label: string; value: unknown; scalar: boolean; onType: (v: unknown) => ReturnType<Write>; onLeave?: () => void; onRemove: () => void }) {
+  const is = scalar ? showScalar(value) : String(value);
+  const many = useLatched(multiline(value));
+  const { typed, said, keep, left } = useTyped(is);
+  const change = (now: string) => {
+    const next = scalar ? readScalar(now) : now;
+    const code = onType(next);
+    keep(now, code ? is : scalar ? showScalar(next) : now, code && refusal(code, now));
+  };
+  const leave = () => {
+    left();
+    onLeave?.();
+  };
+  return (
+    <span data-line className="flow-field__written">
+      {many ? (
+        <Textarea rows={3} aria-label={label} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+      ) : (
+        <Input aria-label={label} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+      )}
+      {said && <span className="flow-form__problem">{said}</span>}
+      <Out of={label} onClick={onRemove} />
+    </span>
+  );
+}
+
 // A list: a line each, to be added to and taken from. An emptied list goes out.
-export function ListValue({ choices, ...props }: FieldProps & { choices?: string[] }) {
+// scalar: the lines are texts, numbers and yes or no.
+export function ListValue({ choices, scalar = false, ...props }: FieldProps & { choices?: string[]; scalar?: boolean }) {
   const { value, onSet, onLeave, label } = props;
-  const lines = value === undefined ? [] : Array.isArray(value) && value.every((x) => typeof x === 'string') ? (value as string[]) : null;
-  const set = (next: string[]) => onSet(next.length ? next : undefined);
+  const { key, land } = useLines();
+  const taken = (x: unknown) => (scalar ? isScalar(x) : typeof x === 'string');
+  const lines: unknown[] | null = value === undefined ? [] : Array.isArray(value) && value.every(taken) ? value : null;
+  const set = (next: unknown[], typed?: boolean) => onSet(next.length ? next : undefined, typed);
+  const take = (i: number) => {
+    set((lines ?? []).filter((_, at) => at !== i));
+    land(i);
+  };
   return (
     <Framed {...props}>
-      {(id) =>
+      {(id, remove) =>
         lines === null && isValue(value) && props.values ? (
           // The whole list as a value from before.
-          <span className="flow-field__written" role="group" aria-label={label}>
-            <Holding value={value} values={props.values} />
-            <IconButton label={`${label}: ${words.action.remove}`} size="sm" onClick={() => onSet(undefined)}>
-              <X aria-hidden size={14} />
-            </IconButton>
-          </span>
+          <Held label={label} value={value} values={props.values} onRemove={remove} />
         ) : lines === null ? (
-          <AsWritten id={id} value={value} onSet={onSet} label={label} />
+          <AsWritten id={id} value={value} onRemove={remove} label={label} />
         ) : choices ? (
-          <span id={id} className="flow-field__checks" role="group" aria-label={label}>
+          <span id={id} className="flow-field__checks" role="group" aria-label={label} data-lines={key}>
             {choices.map((c) => (
               <Checkbox
                 key={c}
@@ -321,28 +407,63 @@ export function ListValue({ choices, ...props }: FieldProps & { choices?: string
                 onChange={(e) => set(e.target.checked ? [...lines, c] : lines.filter((x) => x !== c))}
               />
             ))}
+            {/* What stands there and is none of the choices. */}
+            {lines.map((x, i) =>
+              choices.includes(x as string) ? null : (
+                <span key={i} data-line className="flow-field__written">
+                  <code className="automations__data automations__exact">{written(x)}</code>
+                  <Out of={`${label} ${i + 1}`} onClick={() => take(i)} />
+                </span>
+              ),
+            )}
           </span>
         ) : (
-          <span id={id} className="flow-field__lines" role="group" aria-label={label}>
+          <span id={id} className="flow-field__lines" role="group" aria-label={label} data-lines={key}>
             {lines.map((line, i) => (
-              <span key={i} className="flow-field__written">
-                <Input
-                  aria-label={`${label} ${i + 1}`}
-                  value={line}
-                  onChange={(e) => set(lines.map((x, at) => (at === i ? e.target.value : x)))}
-                  onBlur={onLeave}
-                />
-                <IconButton label={`${label} ${i + 1}: ${words.action.remove}`} size="sm" onClick={() => set(lines.filter((_, at) => at !== i))}>
-                  <X aria-hidden size={14} />
-                </IconButton>
-              </span>
+              <Line
+                key={i}
+                label={`${label} ${i + 1}`}
+                value={line}
+                scalar={scalar}
+                onType={(v) => set(lines.map((x, at) => (at === i ? v : x)), true)}
+                onLeave={onLeave}
+                onRemove={() => take(i)}
+              />
             ))}
-            <Button variant="ghost" size="sm" aria-label={`${label}: ${words.action.new}`} onClick={() => set([...lines, ''])}>
+            <Button variant="ghost" size="sm" data-add aria-label={`${label}: ${words.action.new}`} onClick={() => set([...lines, ''])}>
               {words.action.new}
             </Button>
           </span>
         )
       }
     </Framed>
+  );
+}
+
+// What an entry holds that its form has no control for: as written, with its
+// problem, to be taken out. One whose remove isn't offered stays as it is.
+export function Left({ rows }: { rows: { name: string; label: string; value: unknown; error?: string; onRemove?: () => void }[] }) {
+  const { key, land } = useLines();
+  return (
+    <div className="flow-form__left" data-lines={key}>
+      {rows.map((row, i) => (
+        <div key={row.name} data-line className="flow-form__gone">
+          <span className="automations__label">
+            <Data text={row.label} />
+          </span>
+          <code className="automations__data automations__exact">{written(row.value)}</code>
+          {row.error && <span className="flow-form__problem">{row.error}</span>}
+          {row.onRemove && (
+            <Out
+              of={row.label}
+              onClick={() => {
+                row.onRemove!();
+                land(i);
+              }}
+            />
+          )}
+        </div>
+      ))}
+    </div>
   );
 }

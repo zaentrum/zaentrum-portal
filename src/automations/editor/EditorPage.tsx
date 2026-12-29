@@ -26,6 +26,7 @@ import { useNarrow } from '../useNarrow';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
 import { draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
+import { FormBody } from './landing';
 import { Palette } from './Palette';
 import { StepForm } from './StepForm';
 import './editor.css';
@@ -188,20 +189,25 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
     landing.current = null;
   });
 
+  // What was asked for is forgotten once another entry is selected, the flow's
+  // own form opens or the form is closed.
   function select(id: string) {
     if (id !== selected || flowOpen) setOpening((n) => n + 1);
+    if (id !== pending?.id) setPending(null);
     setSelected(id);
     setFlowOpen(false);
   }
 
   function openFlow() {
     setOpening((n) => n + 1);
+    setPending(null);
     setFlowOpen(true);
   }
 
   // Closed, the focus goes back to what was open.
   function close() {
     landing.current = flowOpen ? '' : selected;
+    setPending(null);
     setFlowOpen(false);
     setSelected(null);
   }
@@ -281,6 +287,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
   function remove(id: string) {
     const order = allOf(list).map((e) => e.id);
     const at = order.indexOf(id);
+    if (pending?.id === id) setPending(null);
     session.change((d) => removeStep(d, id));
     // To the next that is still there, else the one before, else the title.
     const now = parse(session.get().editing.history.now);
@@ -327,8 +334,20 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
       : {
           definition,
           palette: palette.data,
+          silent,
+          unread: Boolean(palette.problem && !palette.data),
+          asking: palette.reading,
+          askAgain: () => void palette.load(),
           problems,
-          change: (change, group) => session.change(change, group),
+          change: (change, group) => {
+            try {
+              session.change(change, group);
+              return undefined;
+            } catch (e) {
+              if (!(e instanceof NotTaken)) throw e;
+              return e.code;
+            }
+          },
           leftField: () => session.leftField(),
           onRenamed: (to) => setSelected(to),
           onNewStep: (exit) => selected !== null && ask({ id: selected, exit }),
@@ -431,6 +450,7 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               </Button>
               <Palette
                 palette={palette.data}
+                asked={pending !== null}
                 onAdd={add}
                 onBack={() => {
                   setPending(null);
@@ -484,14 +504,16 @@ function Editor({ doc, who, session }: { doc: Doc; who: string; session: Session
               <IconButton className="flow__close" label={words.edit.close} size="sm" onClick={close}>
                 <X aria-hidden size={16} />
               </IconButton>
-              {entry && selected !== null ? (
-                <StepForm key={opening} {...formOf(forms, selected, entry.entry, entry.start)} />
-              ) : (
-                <div key={opening} className="flow-form">
-                  <p className="flow-form__kind">{words.part.flow}</p>
-                  <FlowForm {...forms} />
-                </div>
-              )}
+              <FormBody key={opening}>
+                {entry && selected !== null ? (
+                  <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
+                ) : (
+                  <>
+                    <p className="flow-form__kind">{words.part.flow}</p>
+                    <FlowForm {...forms} />
+                  </>
+                )}
+              </FormBody>
             </aside>
           )}
         </div>

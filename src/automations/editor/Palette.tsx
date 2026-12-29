@@ -13,18 +13,21 @@ import { Data } from '../parts';
 
 export function Palette({
   palette,
+  asked,
   onAdd,
   onBack,
   searchRef,
 }: {
   palette: Answer;
+  // A step is asked for after another: no start stands there.
+  asked: boolean;
   onAdd: (item: Item) => void;
   // Escape goes back to where the palette was called from.
   onBack: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
 }) {
   const [search, setSearch] = useState('');
-  const groups = groupsOf(palette, search);
+  const groups = groupsOf(palette, search).filter((g) => !asked || g.key !== 'start');
   const add = (item: Item) => {
     setSearch('');
     onAdd(item);
@@ -50,8 +53,9 @@ export function Palette({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         onKeyDown={(e) => {
-          // Enter adds the first that is found.
-          if (e.key !== 'Enter' || !groups.length) return;
+          // Enter adds the first that is found; where a step is asked for, only
+          // once something was searched for.
+          if (e.key !== 'Enter' || !groups.length || (asked && !search.trim())) return;
           e.preventDefault();
           add(groups[0].items[0].item);
         }}

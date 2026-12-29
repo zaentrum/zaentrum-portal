@@ -1,16 +1,37 @@
 // What a form is given: the flow, the entry it is of, and how it is changed.
-import { own, type Definition, type M } from '../../lib/flow/form';
-import { setField, setFlowField } from '../../lib/flow/model';
+import { hasHidden, own, type Definition, type M } from '../../lib/flow/form';
+import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
 import { fieldAt, valuesFor, type Given } from '../../lib/from';
 import { pathOf } from '../../lib/forms';
 import type { Palette } from '../../lib/palette';
 import { words } from '../../lib/automationsWords';
 
-export type Change = (change: (d: Definition) => Definition, group?: string) => void;
+// A change of the definition. group names the field it is typed in, and what is
+// typed there goes on as one step back; without it the change is a press, and a
+// step of its own. Where the flow can't take it, nothing is changed and the
+// answer says why.
+export type Change = (change: (d: Definition) => Definition, group?: string) => RefusedCode | undefined;
+
+// What a control writes: what was pressed, or with typed what is being typed.
+export type Write = (value: unknown, typed?: boolean) => RefusedCode | undefined;
+
+// The word of why a flow couldn't take what was typed, as the problems have it.
+export function refusal(code: RefusedCode, typed: string): string {
+  if (code === 'twice') return words.nameTaken;
+  if (code === 'too-large') return words.problem['too-large'];
+  if (code === 'name' || code === 'reserved') return words.problem.name;
+  return hasHidden(typed) ? words.problem['hidden-sign'] : words.problem.form;
+}
 
 export interface Editor {
   definition: Definition;
   palette: Palette | null;
+  // The services that didn't answer, whether the palette couldn't be read at
+  // all, whether it is being asked, and to ask again.
+  silent: string[];
+  unread: boolean;
+  asking: boolean;
+  askAgain: () => void;
   problems: { path: string; code: string }[];
   change: Change;
   leftField: () => void;
@@ -20,7 +41,7 @@ export interface Editor {
 
 export interface Bound {
   value: unknown;
-  onSet: (value: unknown) => void;
+  onSet: Write;
   onLeave: () => void;
   error: string | undefined;
   values?: () => Given[];
@@ -30,8 +51,8 @@ export interface Form extends Editor {
   id: string;
   entry: M;
   start: boolean;
-  // set writes a field of the entry; group names the one typed in.
-  set: (name: string, value: unknown, group?: string) => void;
+  // set writes a field of the entry; typed names what is being typed in.
+  set: (name: string, value: unknown, typed?: string) => RefusedCode | undefined;
   // field is a field of the entry as a control takes it; from: where it may
   // name a value from before.
   field: (name: string, from?: boolean) => Bound;
@@ -48,7 +69,7 @@ export const wordAt = (problems: { path: string; code: string }[], path: string)
 export function formOf(editor: Editor, id: string, entry: M, start: boolean): Form {
   const path = pathOf(editor.definition, id);
   const error = (at: string) => wordAt(editor.problems, at === '' ? path : `${path}/${at}`);
-  const set = (name: string, value: unknown, group = name) => editor.change((d) => setField(d, id, name, value), `${id}:${group}`);
+  const set = (name: string, value: unknown, typed?: string) => editor.change((d) => setField(d, id, name, value), typed === undefined ? undefined : `${id}:${typed}`);
   return {
     ...editor,
     id,
@@ -58,7 +79,7 @@ export function formOf(editor: Editor, id: string, entry: M, start: boolean): Fo
     error,
     field: (name, from = false) => ({
       value: own(entry, name),
-      onSet: (value) => set(name, value),
+      onSet: (value, typed) => set(name, value, typed ? name : undefined),
       onLeave: editor.leftField,
       error: error(name),
       ...(from ? { values: () => valuesFor(editor.definition, id, fieldAt.own(name), editor.palette) } : null),
@@ -68,7 +89,7 @@ export function formOf(editor: Editor, id: string, entry: M, start: boolean): Fo
 
 export const flowField = (editor: Editor, name: string): Bound => ({
   value: own(editor.definition, name),
-  onSet: (value) => editor.change((d) => setFlowField(d, name, value), `flow:${name}`),
+  onSet: (value, typed) => editor.change((d) => setFlowField(d, name, value), typed ? `flow:${name}` : undefined),
   onLeave: editor.leftField,
   error: wordAt(editor.problems, name),
 });

@@ -1,6 +1,7 @@
 // What the forms of the editor read of a definition. Pure, so npm test runs it
 // under node.
-import { entries, own, seg, str, type Definition, type M } from './flow/form.ts';
+import { exitsOf } from './flow/drawing.ts';
+import { entries, fieldsOf, own, seg, str, type Definition, type M } from './flow/form.ts';
 import { write } from './flow/write.ts';
 
 interface Spot {
@@ -69,21 +70,80 @@ export function cronOf({ every, time, on }: { every: 'day' | 'week' | 'month'; t
 // The entries of a map with one under another name, where it stood.
 export const renamed = (map: M, from: string, to: string): M => Object.fromEntries(Object.entries(map).map(([k, v]) => [k === from ? to : k, v]));
 
-// What a typed line is held against as: a number or a yes and no where it is
-// written as one is, and a text that stood there before stays a text.
-export function scalarOf(typed: string, before: unknown): unknown {
-  if (typeof before === 'string') return typed;
+// The number as the code writes one (form 1).
+const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$/;
+
+// What a typed line says, read as it would be in the code: a number, true or
+// false where it is written as one, a text in quotes where it is in quotes, and
+// a text else.
+export function readScalar(typed: string): unknown {
+  if (typed.length >= 2 && typed.startsWith('"') && typed.endsWith('"')) return typed.slice(1, -1);
   if (typed === 'true') return true;
   if (typed === 'false') return false;
-  return typed !== '' && String(Number(typed)) === typed ? Number(typed) : typed;
+  const n = Number(typed);
+  return NUMBER.test(typed) && String(n) === typed && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : typed;
 }
 
-const OWN = ['id', 'kind', 'title', 'next', 'yes', 'no', 'otherwise', 'late', 'failed', 'takes', 'steps', 'branches'];
+// A value as its line shows it: a text that would else be read as something
+// other, in quotes.
+export const showScalar = (v: unknown): string => (typeof v === 'string' ? (readScalar(v) === v ? v : `"${v}"`) : String(v));
 
-// The fields of an entry the forms have no control for, as the code has them,
-// to be read: a kind's the platform doesn't run yet.
-export function codeOf(entry: M): string {
-  const rest = Object.fromEntries(Object.entries(entry).filter(([name]) => !OWN.includes(name)));
+// The kinds with a form of their own: those this platform runs.
+export const runsNow = (entry: M, start: boolean): boolean => {
+  const kind = str(own(entry, 'kind'));
+  return start ? kind === 'hand' || kind === 'schedule' : ['action', 'choose', 'tell', 'end'].includes(kind) || (kind === 'wait' && !Object.hasOwn(entry, 'fact'));
+};
+
+// The fields of each kind's form, beside id, kind, title and the exits.
+const FORMS: Record<string, string[]> = {
+  hand: ['takes'],
+  schedule: ['cron'],
+  action: ['command', 'with', 'progress', 'retry', 'limit'],
+  choose: ['value', 'cases'],
+  tell: ['show'],
+  end: ['outcome', 'reason'],
+};
+
+// What the form of a start or a step has a control for, and, of a kind with no
+// form yet, what it uses, which is read as the code has it. wait: the command
+// declares one, so the form offers until done. The steps and branches of a frame
+// are the flow's own, in the list and the drawing.
+export function controlsOf(entry: M, start: boolean, wait = false): { controls: string[]; code: string[] } {
+  const kind = str(own(entry, 'kind'));
+  const exits = exitsOf(entry, start).map((e) => e.id);
+  const controls = ['id', 'kind', 'title', 'steps', 'branches', ...exits];
+  if (runsNow(entry, start)) {
+    controls.push(...(FORMS[kind] ?? []));
+    if (kind === 'action' && wait) controls.push('until-done');
+    // One of the two: what the choice of waiting shows.
+    if (kind === 'wait') controls.push(Object.hasOwn(entry, 'until') ? 'until' : 'for');
+    return { controls, code: [] };
+  }
+  const fields = fieldsOf(start ? 'start' : 'step');
+  const known = fields.find((f) => f.name === 'kind')!.form.slice('word:'.length).split('|').includes(kind);
+  const uses = fields.filter((f) => !known || f.takes === '' || f.takes.split(' ').includes(kind)).map((f) => f.name);
+  // A flow start's takes: its form isn't there yet, and it is left over.
+  return { controls, code: uses.filter((name) => !controls.includes(name) && name !== 'takes') };
+}
+
+// What the line of a parameter, or of what a start takes, has a control for.
+export function lineControls(entry: M): string[] {
+  const type = str(own(entry, 'type'));
+  const bounds = type === 'bool' || type === 'choice' || type === 'time' ? [] : type === 'text' ? ['most'] : ['least', 'most'];
+  return ['name', 'label', 'type', 'default', ...bounds, ...(type === 'choice' ? ['values'] : [])];
+}
+
+export const FLOW_CONTROLS = ['flow', 'title', 'fills', 'runs', 'parameters', 'starts', 'steps', 'layout'];
+
+// The fields of an entry of the table Every field that its form has no control
+// for. Each stands below as written, to be taken out: none is lost.
+export const leftOver = (type: string, entry: M, shown: readonly string[]): string[] =>
+  fieldsOf(type).map((f) => f.name).filter((name) => Object.hasOwn(entry, name) && !shown.includes(name));
+
+// The fields named, as the code has them, to be read: a kind's the platform
+// doesn't run yet.
+export function codeOf(entry: M, names: readonly string[]): string {
+  const rest = Object.fromEntries(Object.entries(entry).filter(([name]) => names.includes(name)));
   const lines = write({ flow: 1, title: 'x', starts: [], steps: [{ id: 'x', kind: entry.kind, ...rest }] }).split('\n');
   const at = lines.findIndex((l) => l.startsWith('  - id:'));
   return lines

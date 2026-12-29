@@ -1,0 +1,229 @@
+# Every kind of start and step, and every field of the table, written by hand.
+flow: 1
+title: "my sweep"
+titles:
+  de: "mein Durchlauf"
+fills: true
+campaign: true
+runs:
+  at-once: 2
+
+parameters:
+  - name: batch
+    label: titles in a batch
+    labels:
+      de: "Titel je Runde"
+    type: int
+    default: 20 # one night does about 60
+    least: 1
+    most: 200
+  - name: order
+    label: order
+    type: choice
+    default: size
+    values: [size, "2", title]
+  - name: quiet
+    label: quiet
+    type: bool
+    default: false
+  - name: odd
+    label: a type there is none of
+    type: number
+    default: "5"
+    values: [a]
+  - name: note
+    label: note
+    type: text
+    default: "two\nlines"
+    least: 1
+    most: 60
+
+starts:
+  - id: nightly
+    kind: schedule
+    cron: 0 22 * * 1-5
+    next: look
+  - id: by-hand
+    kind: hand
+    title: by hand
+    takes:
+      - name: term
+        label: search term
+        labels:
+          de: Suche
+        type: choice
+        default: "1"
+        values: ["1", "2"]
+      - name: age
+        label: age
+        type: duration
+        default: 12h
+        least: 1h
+        most: 30d
+    next: look
+    cron: 0 3 * * *
+  - id: told
+    kind: fact
+    fact: catalog.step.ended
+    where:
+      outcome: [done, skipped]
+    next: look
+  - id: seen
+    kind: measured
+    next: look
+  - id: asked
+    kind: point
+    point: catalog.duplicate
+    next: look
+  - id: inner
+    kind: flow
+    takes:
+      - name: word
+        label: word
+        type: text
+    next: look
+  - id: broke
+    kind: failed
+    of: [own.sweep]
+    next: look
+
+steps:
+  # look first
+  - id: look
+    kind: action
+    title: what failed
+    command: "catalog rules"
+    with:
+      descending: false
+      rule: [over-size-cap, no-such-rule]
+      sort: "size"
+      first: "5"
+      gone: [a, b]
+    until-done: true
+    progress:
+      done: 1
+      of: "{look.checkedTitles}"
+    retry:
+      times: 3
+      wait: 05m
+      longest: 1h
+    limit: 2d
+    next: some
+    failed: said
+
+  - id: some
+    kind: choose
+    value: '{look.failed}'
+    cases:
+      - name: words
+        is: ["1", 2, true, "true"]
+        next: hold
+      - name: not these
+        not: [x]
+      - name: between
+        least: 1
+        most: 9
+      - name: there
+        set: true
+      - name: gone
+        set: false
+      - name: nothing
+      - name: both
+        is: [a]
+        set: true
+    otherwise: hold
+    limit: 5m
+
+  - id: hold
+    kind: wait
+    until: "06:00"
+    for: 10m
+    next: said
+
+  - id: said
+    kind: tell
+    show:
+      zed: "{look.failed}"
+      alpha: 1
+      note: "two\nlines"
+      "a list": [a, b]
+
+  - id: all
+    kind: each
+    in: "{look.rows}"
+    at-once: 2
+    most: 200
+    on-failure: go-on
+    gives: "{one.state}"
+    progress:
+      done: "{all.done}"
+      of: "{look.checkedTitles}"
+    first: one
+    steps:
+      - id: one
+        kind: wait
+        fact: catalog.step.ended
+        where:
+          itemId: "{item.itemId}"
+        limit: 1h
+        late: two
+      - id: two
+        kind: script
+        calls: [catalog titles]
+        code: |
+          def run(input):
+              return {"again": False}
+    next: sides
+
+  - id: sides
+    kind: parallel
+    branches:
+      - name: left
+        first: three
+        steps:
+          - id: three
+            kind: ask
+            show:
+              what: "go on?"
+            limit: 1d
+            yes: four
+            no: four
+          - id: four
+            kind: flow
+            flow: own.sweep
+            with:
+              word: x
+      - name: right
+        first: five
+        steps:
+          - id: five
+            kind: model
+            question: "which one?"
+            answer:
+              - name: pick
+                type: choice
+                values: [a, b]
+              - name: sure
+                type: number
+                least: 0
+                most: 1
+            adapter: default
+            limit: 30s
+    next: end-it
+    failed: end-it
+
+  - id: end-it
+    kind: answer
+    outcome: keep
+    reason: "{look.reason}"
+
+  - id: stop
+    kind: end
+    outcome: failed
+    reason: refused
+    in: "{look.rows}"
+
+layout:
+  nightly: [0, 0]
+  look: [216, 0]
+# end

@@ -245,6 +245,20 @@
   align-items: center;
   gap: 4px 8px;
 }
+.flow-form__gone code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* What a form has no control for; nothing where there is nothing. */
+.flow-form__left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.flow-form__left:empty {
+  display: none;
+}
 .flow-form__code {
   max-height: 16rem;
   margin: 0;
@@ -310,6 +324,10 @@
   display: flex;
   align-items: center;
   gap: var(--s-2, 8px);
+  min-width: 0;
+}
+.flow-field__written textarea {
+  flex: 1;
   min-width: 0;
 }
 .flow-field__written code {

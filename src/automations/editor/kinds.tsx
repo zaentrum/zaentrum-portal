@@ -1,21 +1,23 @@
 // The fields of each kind that has a form of its own beside the action
 // (section Every field): a choice's cases, a wait, what is shown, how a run
-// ends, a schedule, and the parameters a flow or a start takes.
-import { useState } from 'react';
+// ends, a schedule, and the parameters a flow or a start takes. What a change of
+// the way takes off the page is kept while the form is open.
+import { useRef, useState } from 'react';
 import { Button, Field, IconButton, Input, Select } from '@nalet/design-system';
 import { X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
-import { entries, items, own, str, type M } from '../../lib/flow/form';
-import { setFlowField } from '../../lib/flow/model';
+import { entries, own, str, type M } from '../../lib/flow/form';
+import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
 import { fieldAt, valuesFor } from '../../lib/from';
-import { cronOf, everyOf, pathOf, renamed, scalarOf, type Every } from '../../lib/forms';
-import type { Editor, Form } from './form';
-import { wordAt } from './form';
-import { ChoiceValue, DurationValue, ListValue, NumberValue, SwitchValue, TextValue } from './fields';
+import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, type Every } from '../../lib/forms';
+import type { Editor, Form, Write } from './form';
+import { refusal, wordAt } from './form';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, SwitchValue, TextValue, written } from './fields';
+import { useLines } from './landing';
 
 // A name of an entry of a list, or of a line: taken once the field is left, and
 // refused at the field where it can't be had.
-function NameField({ label, value, taken, onName, error }: { label: string; value: string; taken: string[]; onName: (name: string) => void; error?: string }) {
+function NameField({ label, value, taken, onName, error }: { label: string; value: string; taken: string[]; onName: (name: string) => RefusedCode | undefined; error?: string }) {
   const [typed, setTyped] = useState({ of: value, typed: value });
   const [said, setSaid] = useState<string | undefined>();
   if (typed.of !== value) setTyped({ of: value, typed: value });
@@ -24,8 +26,8 @@ function NameField({ label, value, taken, onName, error }: { label: string; valu
     if (name === value) return setSaid(undefined);
     if (name === '') return setSaid(words.problem.name);
     if (taken.includes(name)) return setSaid(words.nameTaken);
-    setSaid(undefined);
-    onName(name);
+    const code = onName(name);
+    setSaid(code && refusal(code, name));
   };
   return (
     <Field label={label} error={said ?? error}>
@@ -49,7 +51,7 @@ const Remove = ({ of, onClick }: { of: string; onClick: () => void }) => (
 );
 
 const Add = ({ to, onClick }: { to: string; onClick: () => void }) => (
-  <Button variant="ghost" size="sm" aria-label={`${to}: ${words.action.new}`} onClick={onClick}>
+  <Button variant="ghost" size="sm" data-add aria-label={`${to}: ${words.action.new}`} onClick={onClick}>
     {words.action.new}
   </Button>
 );
@@ -61,87 +63,144 @@ function free(base: string, taken: string[]): string {
   return name;
 }
 
+// An entry with one of its fields set, or without it.
+function withField(entry: M, name: string, value: unknown): M {
+  const next: M = { ...entry };
+  if (value === undefined) delete next[name];
+  else next[name] = value;
+  return next;
+}
+
 const HOW = ['is', 'not', 'least', 'most', 'set', 'unset'] as const;
 type How = (typeof HOW)[number];
-const howOf = (c: M): How =>
-  Object.hasOwn(c, 'is') ? 'is' : Object.hasOwn(c, 'not') ? 'not' : Object.hasOwn(c, 'least') ? 'least' : Object.hasOwn(c, 'most') ? 'most' : own(c, 'set') === false ? 'unset' : 'set';
+// The ways that are held against the same: the values, the two bounds, or
+// whether it is there.
+const family = (how: How | '') => (how === 'is' || how === 'not' ? 'list' : how === 'least' || how === 'most' ? 'bounds' : 'there');
+
+// The way a case is held: the one chosen while it agrees with what stands
+// there, else the first that stands there; "" where nothing does.
+function wayOf(c: M, chosen?: How): How | '' {
+  const there: How[] = (['is', 'not', 'least', 'most'] as const).filter((k) => Object.hasOwn(c, k));
+  if (typeof own(c, 'set') === 'boolean') there.push(c.set ? 'set' : 'unset');
+  if (chosen && (!there.length || there.includes(chosen) || (family(chosen) === 'bounds' && there.some((h) => family(h) === 'bounds')))) return chosen;
+  return there[0] ?? '';
+}
+
+// The fields of a case the way shown has a control for.
+const heldBy = (way: How | ''): string[] => (way === '' ? [] : family(way) === 'list' ? [way] : family(way) === 'bounds' ? ['least', 'most'] : ['set']);
 
 export function CaseFields(form: Form) {
   const { definition, id, entry, palette } = form;
   const cases = entries(own(entry, 'cases'));
   const names = cases.map((c) => str(c.name));
-  const write = (next: M[], group: string) => form.set('cases', next.length ? next : undefined, group);
-  // The way chosen for a case that holds nothing to compare with yet: the flow
-  // has no word for it until there is a value.
-  const [chosen, setChosen] = useState<Record<number, How>>({});
+  const lines = useLines();
+  const write = (next: M[], typed?: string) => form.set('cases', next.length ? next : undefined, typed);
+  // By the case's name: the way chosen, and what stood there in another.
+  const [chosen, setChosen] = useState<Record<string, How>>({});
+  const kept = useRef<Record<string, { list?: unknown; bounds?: M }>>({});
   return (
     <>
       <TextValue {...form.field('value', true)} label={words.fieldOf.value} required />
-      <fieldset className="flow-form__group">
+      <fieldset className="flow-form__group" data-lines={lines.key}>
         <legend>{words.fieldOf.cases}</legend>
         {cases.map((c, i) => {
           const name = str(c.name);
-          const how = ['is', 'not', 'least', 'most', 'set'].some((k) => Object.hasOwn(c, k)) ? howOf(c) : (chosen[i] ?? 'set');
+          const way = wayOf(c, chosen[name]);
           const at = `cases/${name}`;
-          const put = (next: M, group: string) => write(cases.map((x, n) => (n === i ? next : x)), `cases/${i}/${group}`);
-          const way = (to: How) => setChosen((now) => ({ ...now, [i]: to }));
-          // One way of holding it at a time: another takes the place of the one before.
-          const held = (to: How, value: unknown): M => {
-            const { is, not, least, most, set, next, ...rest } = c;
-            return {
-              ...rest,
-              ...(to === 'set' || to === 'unset' ? { set: to === 'set' } : value === undefined ? {} : { [to]: value }),
-              ...(next === undefined ? null : { next }),
-            };
+          const put = (next: M, typed?: string) => write(cases.map((x, n) => (n === i ? next : x)), typed === undefined ? undefined : `cases/${i}/${typed}`);
+          // at least and at most take the values along, and so do is and is
+          // not; any other way puts back what stood there before.
+          const choose = (to: How) => {
+            if (to === way) return;
+            setChosen((now) => ({ ...now, [name]: to }));
+            const stash = (kept.current[name] ??= {});
+            let next: M = { ...c };
+            const list = way !== '' && family(way) === 'list' ? own(c, way) : undefined;
+            const bounds: M = way !== '' && family(way) === 'bounds' ? Object.fromEntries(['least', 'most'].filter((k) => Object.hasOwn(c, k)).map((k) => [k, c[k]])) : {};
+            for (const k of heldBy(way)) delete next[k];
+            if (family(way) === 'list' && way !== '') stash.list = list;
+            if (family(way) === 'bounds') stash.bounds = bounds;
+            if (family(to) === 'list') next = withField(next, to, list ?? stash.list);
+            else if (family(to) === 'bounds') {
+              const back = family(way) === 'bounds' ? bounds : (stash.bounds ?? {});
+              const one = Object.keys(back).length === 1 ? { [to]: Object.values(back)[0] } : back;
+              next = { ...next, ...one };
+            } else next = { ...next, set: to === 'set' };
+            put(next);
           };
+          const over = leftOver('case', c, ['name', 'next', ...heldBy(way)]);
           return (
-            <div key={i} className="flow-form__entry">
-              <NameField label={words.fieldOf.name} value={name} taken={names} error={form.error(at)} onName={(to) => put({ ...c, name: to }, 'name')} />
-              <Select
-                aria-label={`${name}: ${words.fieldOf.value}`}
-                value={how}
-                options={HOW.map((h) => ({ value: h, label: words.edit.case[h] }))}
-                onChange={(e) => {
-                  way(e.target.value as How);
-                  put(held(e.target.value as How, undefined), 'how');
+            <div key={i} data-line className="flow-form__entry">
+              <NameField
+                label={words.fieldOf.name}
+                value={name}
+                taken={names}
+                error={form.error(at)}
+                onName={(to) => {
+                  setChosen(({ [name]: mine, ...rest }) => (mine ? { ...rest, [to]: mine } : rest));
+                  if (kept.current[name]) kept.current[to] = kept.current[name];
+                  return put(withField(c, 'name', to));
                 }}
               />
-              {(how === 'is' || how === 'not') && (
+              <Select
+                aria-label={`${name}: ${words.fieldOf.value}`}
+                value={way}
+                options={[...(way === '' ? [{ value: '', label: '—' }] : []), ...HOW.map((h) => ({ value: h, label: words.edit.case[h] }))]}
+                onChange={(e) => e.target.value !== '' && choose(e.target.value as How)}
+              />
+              {(way === 'is' || way === 'not') && (
                 <ListValue
-                  label={words.edit.case[how]}
-                  value={own(c, how) === undefined ? undefined : items(own(c, how)).map(String)}
-                  error={form.error(`${at}/${how}`)}
+                  scalar
+                  label={words.edit.case[way]}
+                  value={own(c, way)}
+                  error={form.error(`${at}/${way}`)}
                   onLeave={form.leftField}
-                  onSet={(value) => {
-                    way(how);
-                    put(held(how, value === undefined ? undefined : typeof value === 'string' ? [value] : (value as string[]).map((x, n) => scalarOf(x, items(own(c, how))[n]))), how);
+                  onSet={(value, typed) => {
+                    setChosen((now) => ({ ...now, [name]: way }));
+                    // A value picked stands beside those that are there.
+                    const held = own(c, way);
+                    const next = typeof value === 'string' ? [...(Array.isArray(held) ? held.filter((x) => x !== '') : []), value] : value;
+                    return put(withField(c, way, next), typed ? way : undefined);
                   }}
-                  values={() => valuesFor(definition, id, fieldAt.held(i, name, how), palette)}
+                  values={() => valuesFor(definition, id, fieldAt.held(i, name, way), palette)}
                 />
               )}
-              {(how === 'least' || how === 'most') && (
-                <NumberValue
-                  label={words.edit.case[how]}
-                  value={own(c, how)}
-                  error={form.error(`${at}/${how}`)}
-                  onLeave={form.leftField}
-                  onSet={(value) => {
-                    way(how);
-                    put(held(how, value), how);
-                  }}
-                />
-              )}
+              {(way === 'least' || way === 'most') &&
+                (['least', 'most'] as const).map((bound) => (
+                  <NumberValue
+                    key={bound}
+                    label={words.edit.case[bound]}
+                    value={own(c, bound)}
+                    error={form.error(`${at}/${bound}`)}
+                    onLeave={form.leftField}
+                    onSet={(value, typed) => {
+                      setChosen((now) => ({ ...now, [name]: way }));
+                      return put(withField(c, bound, value), typed ? bound : undefined);
+                    }}
+                  />
+                ))}
               <Remove
                 of={name}
                 onClick={() => {
-                  setChosen({});
-                  write(cases.filter((_, n) => n !== i), 'cases');
+                  setChosen(({ [name]: _, ...rest }) => rest);
+                  delete kept.current[name];
+                  write(cases.filter((_, n) => n !== i));
+                  lines.land(i);
                 }}
+              />
+              <Left
+                rows={over.map((field) => ({
+                  name: field,
+                  label: words.fieldOf[field] ?? words.edit.case[field] ?? field,
+                  value: c[field],
+                  error: form.error(`${at}/${field}`),
+                  onRemove: () => put(withField(c, field, undefined)),
+                }))}
               />
             </div>
           );
         })}
-        <Add to={words.fieldOf.cases} onClick={() => write([...cases, { name: free('case', names), set: true }], 'cases')} />
+        <Add to={words.fieldOf.cases} onClick={() => write([...cases, { name: free('case', names), set: true }])} />
         {form.error('cases') && <span className="flow-form__problem">{form.error('cases')}</span>}
       </fieldset>
     </>
@@ -150,9 +209,20 @@ export function CaseFields(form: Form) {
 
 // A wait: for a time, or until a time of day.
 export function WaitFields(form: Form) {
-  const { entry } = form;
+  const { id, entry } = form;
   const [chosen, setChosen] = useState<'for' | 'until'>('for');
   const until = Object.hasOwn(entry, 'until') ? 'until' : Object.hasOwn(entry, 'for') ? 'for' : chosen;
+  const kept = useRef<{ for?: unknown; until?: unknown }>({});
+  const choose = (to: 'for' | 'until') => {
+    setChosen(to);
+    if (to === until) return;
+    const had = Object.hasOwn(entry, until);
+    if (had) kept.current[until] = entry[until];
+    form.change((d) => {
+      const next = had ? setField(d, id, until, undefined) : d;
+      return Object.hasOwn(entry, to) || kept.current[to] === undefined ? next : setField(next, id, to, kept.current[to]);
+    });
+  };
   return (
     <>
       <Field label={words.fieldOf.waits} error={form.error('')}>
@@ -162,11 +232,7 @@ export function WaitFields(form: Form) {
             { value: 'for', label: words.fieldOf.for },
             { value: 'until', label: words.fieldOf.until },
           ]}
-          onChange={(e) => {
-            const to = e.target.value as 'for' | 'until';
-            setChosen(to);
-            form.set(to === 'for' ? 'until' : 'for', undefined);
-          }}
+          onChange={(e) => choose(e.target.value as 'for' | 'until')}
         />
       </Field>
       {until === 'for' ? (
@@ -183,25 +249,32 @@ export function TellFields(form: Form) {
   const { definition, id, entry, palette } = form;
   const shown = (own(entry, 'show') ?? {}) as M;
   const names = Object.keys(shown);
-  const write = (next: M, group: string) => form.set('show', Object.keys(next).length ? next : undefined, group);
+  const lines = useLines();
+  const write = (next: M, typed?: string) => form.set('show', Object.keys(next).length ? next : undefined, typed);
   return (
-    <fieldset className="flow-form__group">
+    <fieldset className="flow-form__group" data-lines={lines.key}>
       <legend>{words.fieldOf.show}</legend>
       {names.map((name, i) => (
-        <div key={i} className="flow-form__entry">
-          <NameField label={words.fieldOf.name} value={name} taken={names} onName={(to) => write(renamed(shown, name, to), 'show')} />
+        <div key={i} data-line className="flow-form__entry">
+          <NameField label={words.fieldOf.name} value={name} taken={names} onName={(to) => write(renamed(shown, name, to))} />
           <TextValue
             label={name}
             value={shown[name]}
             error={form.error(`show/${name}`)}
             onLeave={form.leftField}
-            onSet={(value) => write({ ...shown, [name]: value ?? '' }, `show/${i}`)}
+            onSet={(value, typed) => write({ ...shown, [name]: value ?? '' }, typed ? `show/${i}` : undefined)}
             values={() => valuesFor(definition, id, fieldAt.shown(name), palette)}
           />
-          <Remove of={name} onClick={() => write(Object.fromEntries(Object.entries(shown).filter(([k]) => k !== name)), 'show')} />
+          <Remove
+            of={name}
+            onClick={() => {
+              write(Object.fromEntries(Object.entries(shown).filter(([k]) => k !== name)));
+              lines.land(i);
+            }}
+          />
         </div>
       ))}
-      <Add to={words.fieldOf.show} onClick={() => write({ ...shown, [free('what', names)]: '' }, 'show')} />
+      <Add to={words.fieldOf.show} onClick={() => write({ ...shown, [free('what', names)]: '' })} />
       {form.error('show') && <span className="flow-form__problem">{form.error('show')}</span>}
     </fieldset>
   );
@@ -235,22 +308,37 @@ export function ScheduleFields(form: Form) {
   const cron = str(own(form.entry, 'cron'));
   // One with nothing written yet starts at every day, its time still to be given.
   const read: Every = cron === '' ? { every: 'day', time: '' } : everyOf(cron);
+  // other: chosen, or the written form is being typed; it stays, whatever the
+  // text reads as meanwhile.
   const [other, setOther] = useState(false);
   const every: Every['every'] = other ? 'other' : read.every;
-  const set = (value: unknown) => form.set('cron', value);
+  // The day of each week and month, and the written form as it was left.
+  const days = useRef<{ week?: number; month?: number }>({});
+  const left = useRef<{ text: string; wrote: string } | null>(null);
   const time = 'time' in read ? read.time : '00:00';
   const on = 'on' in read ? read.on : undefined;
+  const set = (value: string, typed?: boolean) => form.set('cron', value, typed ? 'cron' : undefined);
+  const choose = (to: Every['every']) => {
+    if (to === 'other') {
+      setOther(true);
+      if (left.current && cron === left.current.wrote) set(left.current.text);
+      return;
+    }
+    setOther(false);
+    if (read.every === to) return;
+    if (read.every === 'week' || read.every === 'month') days.current[read.every] = read.on;
+    const next = cronOf({ every: to, time: time || '00:00', on: (to === 'day' ? undefined : days.current[to]) ?? 1 });
+    if (every === 'other') left.current = { text: cron, wrote: next };
+    else if (left.current) left.current.wrote = next;
+    set(next);
+  };
   return (
     <>
       <Field label={words.schedule.every}>
         <Select
           value={every}
           options={(['day', 'week', 'month', 'other'] as const).map((v) => ({ value: v, label: words.schedule[v] }))}
-          onChange={(e) => {
-            const to = e.target.value as Every['every'];
-            setOther(to === 'other');
-            if (to !== 'other') set(cronOf({ every: to, time: time || '00:00', on: 1 }));
-          }}
+          onChange={(e) => choose(e.target.value as Every['every'])}
         />
       </Field>
       {(every === 'week' || every === 'month') && (
@@ -268,11 +356,18 @@ export function ScheduleFields(form: Form) {
       )}
       {every !== 'other' && (
         <Field label={words.schedule.at}>
-          <Input type="time" value={time} onChange={(e) => e.target.value && set(cronOf({ every, time: e.target.value, on: on ?? 1 }))} />
+          <Input type="time" value={time} onChange={(e) => e.target.value && set(cronOf({ every, time: e.target.value, on: on ?? 1 }), true)} onBlur={form.leftField} />
         </Field>
       )}
       {every === 'other' ? (
-        <TextValue {...form.field('cron')} label={words.schedule.written} />
+        <TextValue
+          {...form.field('cron')}
+          label={words.schedule.written}
+          onSet={(value, typed) => {
+            setOther(true);
+            return form.set('cron', value, typed ? 'cron' : undefined);
+          }}
+        />
       ) : (
         cron !== '' && (
           <dl className="flow-form__facts">
@@ -289,7 +384,7 @@ export function ScheduleFields(form: Form) {
 const TYPES = ['int', 'percent', 'duration', 'time', 'bool', 'choice', 'text'];
 
 // A parameter's default, least or most, as its type is written.
-function Typed({ type, label, ...rest }: { type: string; label: string; value: unknown; onSet: (v: unknown) => void; onLeave: () => void; error?: string; values?: string[] }) {
+function Typed({ type, label, ...rest }: { type: string; label: string; value: unknown; onSet: Write; onLeave: () => void; error?: string; values?: string[] }) {
   const { values, ...props } = rest;
   if (type === 'int' || type === 'percent') return <NumberValue {...props} label={label} />;
   if (type === 'duration') return <DurationValue {...props} label={label} />;
@@ -298,49 +393,74 @@ function Typed({ type, label, ...rest }: { type: string; label: string; value: u
   return <TextValue {...props} label={label} />;
 }
 
+// The type of a line: those there are, and what else stands there.
+function TypeField({ value, error, onSet }: { value: unknown; error?: string; onSet: (type: string) => void }) {
+  const known = typeof value === 'string' && TYPES.includes(value);
+  return (
+    <Field label={words.fieldOf.type} error={error}>
+      <Select
+        value={known ? value : value === undefined ? '' : '?'}
+        options={[
+          ...(value === undefined ? [{ value: '', label: '—' }] : known ? [] : [{ value: '?', label: written(value) }]),
+          ...TYPES.map((t) => ({ value: t, label: words.edit.type[t] })),
+        ]}
+        onChange={(e) => TYPES.includes(e.target.value) && onSet(e.target.value)}
+      />
+    </Field>
+  );
+}
+
 // The parameters of the flow, or what a start takes: a line for each, with its
 // label, type, default, least, most and values.
-export function ParameterLines({ editor, list, of, path, onList }: { editor: Editor; list: 'parameters' | 'takes'; of: M[]; path: string; onList: (next: M[] | undefined, group: string) => void }) {
+export function ParameterLines({ editor, list, of, path, onList }: { editor: Editor; list: 'parameters' | 'takes'; of: M[]; path: string; onList: (next: M[] | undefined, typed?: string) => RefusedCode | undefined }) {
   const names = of.map((p) => str(p.name));
+  const lines = useLines();
   return (
-    <fieldset className="flow-form__group">
+    <fieldset className="flow-form__group" data-lines={lines.key}>
       <legend>{words.fieldOf[list]}</legend>
       {of.map((p, i) => {
         const name = str(p.name);
         const type = str(own(p, 'type'));
         const at = `${path}/${name}`;
-        const put = (field: string, value: unknown) => {
-          const next: M = { ...p };
-          if (value === undefined) delete next[field];
-          else next[field] = value;
-          onList(of.map((x, n) => (n === i ? next : x)), `${list}/${i}/${field}`);
-        };
+        const controls = lineControls(p);
+        const put = (field: string, value: unknown, typed?: boolean) =>
+          onList(of.map((x, n) => (n === i ? withField(p, field, value) : x)), typed ? `${list}/${i}/${field}` : undefined);
         const bound = (field: string) => ({
           value: own(p, field),
-          onSet: (value: unknown) => put(field, value),
+          onSet: (value: unknown, typed?: boolean) => put(field, value, typed),
           onLeave: editor.leftField,
           error: wordAt(editor.problems, `${at}/${field}`),
         });
+        const values = own(p, 'values');
         return (
-          <div key={i} className="flow-form__entry">
+          <div key={i} data-line className="flow-form__entry">
             <NameField label={words.fieldOf.name} value={name} taken={names} error={wordAt(editor.problems, at)} onName={(to) => put('name', to)} />
             <TextValue {...bound('label')} label={words.fieldOf.label} />
-            <Field label={words.fieldOf.type} error={wordAt(editor.problems, `${at}/type`)}>
-              <Select value={type} options={TYPES.map((t) => ({ value: t, label: words.edit.type[t] }))} onChange={(e) => put('type', e.target.value)} />
-            </Field>
-            <Typed {...bound('default')} type={type} label={words.fieldOf.default} values={items(own(p, 'values')).map(String)} />
-            {type !== 'bool' && type !== 'choice' && type !== 'time' && (
-              <>
-                {type !== 'text' && <Typed {...bound('least')} type={type} label={words.fieldOf.least} />}
-                <Typed {...bound('most')} type={type === 'text' ? 'int' : type} label={words.fieldOf.most} />
-              </>
-            )}
-            {type === 'choice' && <ListValue {...bound('values')} label={words.fieldOf.values} />}
-            <Remove of={name} onClick={() => onList(of.length > 1 ? of.filter((_, n) => n !== i) : undefined, list)} />
+            <TypeField value={own(p, 'type')} error={wordAt(editor.problems, `${at}/type`)} onSet={(to) => put('type', to)} />
+            <Typed {...bound('default')} type={type} label={words.fieldOf.default} values={Array.isArray(values) ? values.map(String) : []} />
+            {controls.includes('least') && <Typed {...bound('least')} type={type} label={words.fieldOf.least} />}
+            {controls.includes('most') && <Typed {...bound('most')} type={type === 'text' ? 'int' : type} label={words.fieldOf.most} />}
+            {controls.includes('values') && <ListValue {...bound('values')} label={words.fieldOf.values} />}
+            <Remove
+              of={name}
+              onClick={() => {
+                onList(of.length > 1 ? of.filter((_, n) => n !== i) : undefined);
+                lines.land(i);
+              }}
+            />
+            <Left
+              rows={leftOver(list === 'takes' ? 'take' : 'parameter', p, controls).map((field) => ({
+                name: field,
+                label: words.fieldOf[field] ?? field,
+                value: p[field],
+                error: wordAt(editor.problems, `${at}/${field}`),
+                onRemove: () => put(field, undefined),
+              }))}
+            />
           </div>
         );
       })}
-      <Add to={words.fieldOf[list]} onClick={() => onList([...of, { name: free('value', names), label: free('value', names), type: 'text', ...(list === 'parameters' ? { default: '' } : null) }], list)} />
+      <Add to={words.fieldOf[list]} onClick={() => onList([...of, { name: free('value', names), label: free('value', names), type: 'text', ...(list === 'parameters' ? { default: '' } : null) }])} />
     </fieldset>
   );
 }
@@ -352,7 +472,7 @@ export function TakesFields(form: Form) {
       list="takes"
       of={entries(own(form.entry, 'takes'))}
       path={`${pathOf(form.definition, form.id)}/takes`}
-      onList={(next, group) => form.set('takes', next, group)}
+      onList={(next, typed) => form.set('takes', next, typed)}
     />
   );
 }
@@ -364,7 +484,7 @@ export function FlowParameters(editor: Editor) {
       list="parameters"
       of={entries(own(editor.definition, 'parameters'))}
       path="parameters"
-      onList={(next, group) => editor.change((d) => setFlowField(d, 'parameters', next), `flow:${group}`)}
+      onList={(next, typed) => editor.change((d) => setFlowField(d, 'parameters', next), typed && `flow:${typed}`)}
     />
   );
 }
