@@ -25,6 +25,21 @@ export function StepForm(form: Form) {
   const called = useCommand(form);
   const { controls, code } = controlsOf(entry, start, Boolean(called.command?.wait));
   const over = leftOver(start ? 'start' : 'step', entry, [...controls, ...code]);
+  const action = run && kind === 'action';
+  // What the entry holds that the form has no control for.
+  const left = (
+    <Left
+      rows={over.map((name) => ({
+        name,
+        label: words.fieldOf[name] ?? name,
+        value: entry[name],
+        // Whether the command waits isn't known while its service is silent.
+        ...(name === 'until-done' && called.unanswered ? null : { error: form.error(name), onRemove: () => void form.set(name, undefined) }),
+      }))}
+    />
+  );
+  // An action reads as figure 7 has it: id and title, the command, its inputs,
+  // the exits, try again and limit, progress, the remark.
   return (
     <>
       <p className="flow-form__kind">
@@ -35,23 +50,23 @@ export function StepForm(form: Form) {
         <TextValue {...form.field('title')} label={words.fieldOf.title} />
       </div>
       {!run && <CodeRest entry={entry} names={code} />}
-      {run && kind === 'action' && <ActionFields {...form} {...called} />}
+      {action && <ActionFields {...form} {...called} />}
       {run && kind === 'choose' && <CaseFields {...form} />}
       {run && kind === 'wait' && <WaitFields {...form} />}
       {run && kind === 'tell' && <TellFields {...form} />}
       {run && kind === 'end' && <EndFields {...form} />}
       {run && kind === 'schedule' && <ScheduleFields {...form} />}
       {run && kind === 'hand' && <TakesFields {...form} />}
-      <Left
-        rows={over.map((name) => ({
-          name,
-          label: words.fieldOf[name] ?? name,
-          value: entry[name],
-          // Whether the command waits isn't known while its service is silent.
-          ...(name === 'until-done' && called.unanswered ? null : { error: form.error(name), onRemove: () => void form.set(name, undefined) }),
-        }))}
-      />
+      {!action && left}
       {exitsOf(entry, start).length > 0 && <Exits {...form} />}
+      {action && (
+        <>
+          <Retry {...form} />
+          <DurationValue {...form.field('limit')} label={words.fieldOf.limit} />
+          <Progress {...form} />
+          {left}
+        </>
+      )}
       <Remark {...form} path={pathOf(definition, id)} />
     </>
   );
@@ -187,9 +202,6 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
         </fieldset>
       )}
       {command?.wait && <SwitchValue {...form.field('until-done')} label={words.fieldOf['until-done']} />}
-      <Progress {...form} />
-      <Retry {...form} />
-      <DurationValue {...form.field('limit')} label={words.fieldOf.limit} />
     </>
   );
 }

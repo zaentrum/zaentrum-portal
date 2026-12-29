@@ -191,6 +191,25 @@ test('R.C46 a case with both bounds shows both, keeps the other, and each way ta
   await saved(page).toContain('least: 1\n        most: 12');
 });
 
+
+test('R.C46 an action’s form is in the order of figure 7', async ({ page }) => {
+  await holds(page, step(`  # said of it
+  - id: look
+    kind: action
+    command: catalog rework matching
+`));
+  await open(page);
+  await row(page, 'look').click();
+  await expect(form(page).getByRole('switch', { name: 'until done' })).toHaveCount(1);
+  const order = await form(page)
+    .locator('.flow-form :is(legend, label, dt, .nc-facts__name)')
+    .allTextContents();
+  const at = (word: string) => order.findIndex((t) => t.replace('*', '').trim() === word);
+  const found = ['id', 'title', 'command', 'inputs', 'exits', 'try again', 'limit', 'progress', 'remark'].map(at);
+  expect(found, order.join(' | ')).toEqual([...found].sort((a, b) => a - b));
+  expect(found).not.toContain(-1);
+});
+
 test('R.C46 what a case is held against is read as written: a number, true, false, a text in quotes', async ({ page }) => {
   await holds(page, step(`  - id: look
     kind: choose
