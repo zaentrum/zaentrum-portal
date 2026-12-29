@@ -1,7 +1,6 @@
 // The problems as the browser lists them (R.C46), held to the server's: over
 // the answers portal-api's own tests hold (server/internal/api/testdata), both
-// lists are the same. The palette's answers are its tests' too and stand in
-// harness/automation-steps until they are on main.
+// lists are the same. The palette's answers are its tests' too.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +10,7 @@ import type { DraftDoc } from './draft.ts';
 
 const held = <T>(path: string): T => (JSON.parse(readFileSync(new URL(`../../${path}.json`, import.meta.url), 'utf8')) as { body: T }).body;
 const answer = <T>(name: string): T => held<T>(`server/internal/api/testdata/automations/${name}`);
-const steps = (name: string) => held<Palette>(`harness/automation-steps/${name}`);
+const steps = (name: string) => answer<Palette>(name);
 
 const palette = steps('steps');
 // The palette of an instance whose catalog does not answer.

@@ -32,10 +32,8 @@ const answer = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, DIR), '
 
 const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9]*)`))?.[1] ?? '';
 
-// The palette's answers, in the harness until they are on main.
-const STEPS = new URL('./automation-steps/', import.meta.url);
 const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
-const paletteOf = (req) => JSON.parse(readFileSync(new URL(`${PALETTES[cookie(req, 'mock-palette')] ?? 'steps'}.json`, STEPS), 'utf8')).body;
+const paletteOf = (req) => answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
 
 // The draft as the server answers it.
 function draftDoc(req, name, held) {

@@ -252,9 +252,7 @@ installation's own. The mock holds each draft with its revision, as the server
 does, and lists a saved draft's problems with the front end's own check. The
 cookie `mock-who=` names who saves, so two browsers play two admins.
 `palette=unanswered` leaves a service out as one that did not answer, and
-`palette=leftout` names commands the palette leaves out. The palette's three
-answers stand in `automation-steps/`, copied from portal-api's tests, until
-they are on main:
+`palette=leftout` names commands the palette leaves out:
 
     http://localhost:8792/?view=shell&at=/automations/own.sweep/edit&automations-on=1
 
