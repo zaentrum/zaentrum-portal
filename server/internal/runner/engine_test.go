@@ -228,7 +228,9 @@ func TestWhatFollows(t *testing.T) {
 		{"selection changed", "", []try{{changed, 0, 1}}, "failed selection-changed"},
 		{"no answer, then one", "", []try{{none, 0, 1}, {ok, time.Minute, 1}}, "done"},
 		{"no answer", "", []try{{none, 0, 1}, {none, time.Minute, 1}, {none, 5 * time.Minute, 1}}, "failed no-answer"},
-		{"no answer, then refused", "", []try{{none, 0, 1}, {no, time.Minute, 1}}, "failed refused"},
+		{"no answer, then refused", "", []try{{none, 0, 1}, {no, time.Minute, 1}}, "failed no-answer"},
+		{"no answer, then gone", "", []try{{none, 0, 1}, {Outcome{Kind: Never, Reason: refused}, time.Minute, 1}}, "failed no-answer"},
+		{"no answer, then changed", "", []try{{none, 0, 1}, {Outcome{Kind: Never, Reason: commandChanged}, time.Minute, 1}}, "failed command-changed"},
 		{"no plan", "", []try{{plan(none), 0, 1}, {plan(none), time.Minute, 1}, {plan(none), 5 * time.Minute, 1}}, "failed no-answer"},
 		{"no plan, then one", "", []try{{plan(none), 0, 1}, {ok, time.Minute, 1}}, "done"},
 		{"a plan refused", "", []try{{plan(no), 0, 1}}, "failed refused"},
@@ -236,8 +238,12 @@ func TestWhatFollows(t *testing.T) {
 		{"changed", retry, []try{{Outcome{Kind: Never, Reason: commandChanged}, 0, 1}}, "failed command-changed"},
 		{"retry, refused", retry, []try{{no, 0, 1}, {changed, 2 * time.Minute, 2}, {no, 4 * time.Minute, 3}, {no, 5 * time.Minute, 4}}, "failed refused"},
 		{"retry, no answer", retry, []try{{none, 0, 1}, {none, 2 * time.Minute, 1}, {none, 4 * time.Minute, 1}, {none, 5 * time.Minute, 1}}, "failed no-answer"},
-		{"retry, both", retry, []try{{none, 0, 1}, {no, 2 * time.Minute, 1}, {none, 4 * time.Minute, 2}, {ok, 5 * time.Minute, 2}}, "done"},
-		{"retry, both, over", retry, []try{{no, 0, 1}, {plan(none), 2 * time.Minute, 2}, {none, 4 * time.Minute, 2}, {no, 5 * time.Minute, 2}}, "failed refused"},
+		// A refusal says nothing of the try before it: no new number, whatever retry says.
+		{"retry, both", retry, []try{{none, 0, 1}, {no, 2 * time.Minute, 1}}, "failed no-answer"},
+		{"retry, both, unread between", retry, []try{{none, 0, 1}, {Outcome{Kind: Silent}, 2 * time.Minute, 1}, {no, 4 * time.Minute, 1}}, "failed no-answer"},
+		{"retry, both, of another number", retry, []try{{no, 0, 1}, {plan(none), 2 * time.Minute, 2}, {no, 4 * time.Minute, 2}, {ok, 5 * time.Minute, 3}}, "done"},
+		{"retry, both, the second number", retry, []try{{no, 0, 1}, {none, 2 * time.Minute, 2}, {no, 4 * time.Minute, 2}}, "failed no-answer"},
+		{"retry, no answer, then a changed selection", retry, []try{{none, 0, 1}, {changed, 2 * time.Minute, 1}, {no, 4 * time.Minute, 2}, {ok, 5 * time.Minute, 3}}, "done"},
 		{"the declaration unread", "", []try{{Outcome{Kind: Silent}, 0, 1}, {Outcome{Kind: Silent}, time.Minute, 1}, {ok, 5 * time.Minute, 1}}, "done"},
 		{"retry, as it is without wait", "    retry:\n      times: 2\n", []try{{no, 0, 1}, {no, time.Minute, 2}, {no, 2 * time.Minute, 3}}, "failed refused"},
 	} {
@@ -289,6 +295,33 @@ func TestTakenUpInACall(t *testing.T) {
 	g.send(b, Outcome{Kind: Answered, Answer: "{}"})
 	if got := g.ends(); got != "done" {
 		t.Error(got)
+	}
+
+	// The try whose answer was never written is one nobody knows of: a refusal
+	// after it ends the step, and stands in the log.
+	for _, late := range []bool{false, true} {
+		g = newRig(t, parsed(t, flowText(oneAction+"    limit: 10m\n    retry:\n      times: 5\n")), nil, nil)
+		a = g.on()
+		e, _ = g.run.Ready(a.Key, "", "the request")
+		g.write(e)
+		g.run = g.again()
+		if b = g.on(); b.Do != Wait {
+			t.Fatalf("%+v", b)
+		}
+		g.now = b.Until
+		b = g.on()
+		g.write(b.Entries...)
+		if late {
+			g.now = b.Late
+		}
+		g.came(Outcome{Kind: Refused, Code: "busy", Details: "not now"})
+		was, _ := entryOf(g.log[len(g.log)-2])
+		if was.Came != cameRefused || was.Code != "busy" || was.Details != "not now" {
+			t.Errorf("the log has %+v", was)
+		}
+		if got := g.ends(); got != "failed no-answer" || (g.run.State.Exit.Name == "late") != late {
+			t.Errorf("late %v: %s by %s", late, got, g.run.State.Exit.Name)
+		}
 	}
 }
 
@@ -405,6 +438,14 @@ func TestLimit(t *testing.T) {
 	g.write(Resumed())
 	late("paused", g)
 
+	// Thirty days are the most, also where the limit is a value.
+	for limit, want := range map[string]string{"30d": "", "31d": "over-limit"} {
+		g = newRig(t, parsed(t, flowText(oneAction+"    limit: \"{setting.limit}\"\n")), nil, M{"limit": limit})
+		if a = g.on(); (a.Do == Call) != (want == "") || g.run.State.Reason != want {
+			t.Errorf("a limit of %s: %+v %s", limit, a, g.lines())
+		}
+	}
+
 	// An answer that came is one, however late it is written.
 	g = newRig(t, d, nil, nil)
 	a = g.on()
@@ -434,7 +475,16 @@ func TestUntilDone(t *testing.T) {
 		if row := g.run.State.Row(); row.WaitsFor != "action" || row.Place || row.State != "waiting" {
 			t.Fatalf("%+v", row)
 		}
+		if n := g.run.State.Straight; n != 0 {
+			t.Errorf("%d steps without a wait, and it waits", n)
+		}
 		return g
+	}
+	for _, kind := range []Came{Held, Silent} {
+		g := began()
+		if entries, err := g.run.Followed(Outcome{Kind: kind}, g.load); err == nil {
+			t.Errorf("outcome %d ends the wait: %+v", kind, entries)
+		}
 	}
 	for want, o := range map[string]Outcome{
 		"done":                    {Kind: Answered, Answer: `{"state":"done"}`},
@@ -451,6 +501,26 @@ func TestUntilDone(t *testing.T) {
 		if got := g.ends(); got != want {
 			t.Errorf("%s, want %s: %s", got, want, g.lines())
 		}
+	}
+
+	// The step's limit bounds the wait, and not the command's; where it is over
+	// before the wait began, there is none.
+	d := parsed(t, flowText(oneAction+"    until-done: true\n    limit: 20m\n"))
+	g := newRig(t, d, nil, nil)
+	g.call(Outcome{Kind: Answered, Answer: "{}"})
+	g.now = g.now.Add(5 * time.Minute)
+	g.write(g.run.Following(time.Hour, g.now))
+	if a := g.on(); a.Do != Follow || !a.Until.Equal(rigTime.Add(20*time.Minute)) {
+		t.Errorf("%+v", a)
+	}
+	g = newRig(t, d, nil, nil)
+	a := g.on()
+	e, _ := g.run.Ready(a.Key, "", "x")
+	g.write(e)
+	g.now = rigTime.Add(20 * time.Minute)
+	g.came(Outcome{Kind: Answered, Answer: "{}"})
+	if got := g.ends(); got != "failed no-answer" || g.run.State.Exit.Name != "late" || g.count(kindFollow) != 0 {
+		t.Errorf("%s: %s", got, g.lines())
 	}
 }
 
@@ -586,6 +656,25 @@ func TestKeptTexts(t *testing.T) {
 	if got := g.ends(); got != "failed answer-too-large" || answers != 31 || g.run.State.Kept > mostKept {
 		t.Errorf("%s after %d answers, %d kept", got, answers, g.run.State.Kept)
 	}
+
+	// What a step is given and a request count too: the last bytes are left.
+	g = newRig(t, parsed(t, flowText(oneAction+"    with:\n      x: 1\n")), nil, nil)
+	g.write(Entry{Kind: kindPlace})
+	for left, fits := range map[int64]bool{7: true, 6: false} { // {"x":1}
+		g.run.State.Kept = mostKept - left
+		x := g.next().Entries
+		if len(x) == 1 != fits || !fits && (x[0].Texts != nil || x[1].Reason != answerTooLarge) {
+			t.Errorf("%d bytes are left for inputs of 7: %+v", left, x)
+		}
+	}
+	g = newRig(t, d, nil, nil)
+	a := g.on()
+	for left, fits := range map[int64]bool{10: true, 9: false} {
+		g.run.State.Kept = mostKept - left
+		if e, ok := g.run.Ready(a.Key, "", "0123456789"); ok != fits || !ok && e.Reason != answerTooLarge {
+			t.Errorf("%d bytes are left for a request of 10: %v %+v", left, ok, e)
+		}
+	}
 }
 
 // ─── random flows ────────────────────────────────────────────────────────────
@@ -652,6 +741,8 @@ type service struct {
 	first    map[string]time.Time // when it came first
 	settled  map[string]bool      // answered or refused, and the runner was told
 	last     map[string]int       // the number of the last call of each step
+	lost     map[string]bool      // nobody was told what came of a try
+	over     map[string]bool      // steps that may call no more
 }
 
 func (s *service) call(g *rig, a Action, request string) Outcome {
@@ -661,6 +752,9 @@ func (s *service) call(g *rig, a Action, request string) Outcome {
 	}
 	if s.settled[a.Key] {
 		s.t.Fatalf("%s is sent again after its answer: %s", a.Key, g.lines())
+	}
+	if s.over[a.Path] {
+		s.t.Fatalf("%s is sent after a refusal that followed a try without an answer: %s", a.Key, g.lines())
 	}
 	if n := s.last[a.Path]; a.Number != n {
 		if a.Number != n+1 || n > 0 && !s.settled[fmt.Sprintf("r1/%s/%d", a.Path, n)] {
@@ -676,6 +770,8 @@ func (s *service) call(g *rig, a Action, request string) Outcome {
 	s.requests[a.Key], s.last[a.Path] = request, a.Number
 	o := s.outcome(false)
 	s.settled[a.Key] = o.Kind == Answered || o.Kind == Refused || o.Kind == TooLarge
+	s.over[a.Path] = s.lost[a.Key] && o.Kind == Refused && o.Code != selectionChanged
+	s.lost[a.Key] = s.lost[a.Key] || o.Kind == NoAnswer
 	return o
 }
 
@@ -698,7 +794,8 @@ func TestTheLogSaysTheState(t *testing.T) {
 	for seed := range 2000 {
 		r := rand.New(rand.NewPCG(uint64(seed), 20261229))
 		g := newRig(t, randomFlow(r), M{"n": 9}, M{"n": 20, "limit": "4m"})
-		s := &service{t: t, r: r, requests: map[string]string{}, first: map[string]time.Time{}, settled: map[string]bool{}, last: map[string]int{}}
+		s := &service{t: t, r: r, requests: map[string]string{}, first: map[string]time.Time{}, settled: map[string]bool{}, last: map[string]int{},
+			lost: map[string]bool{}, over: map[string]bool{}}
 		for len(g.log) < 60 {
 			g.now = g.now.Add(time.Duration(r.IntN(3000)) * time.Millisecond)
 			if r.IntN(5) == 0 {
@@ -754,7 +851,7 @@ func TestTheLogSaysTheState(t *testing.T) {
 					g.run = g.again()
 				case 1: // ended before its answer was written
 					s.call(g, a, request)
-					s.settled[a.Key] = false
+					s.settled[a.Key], s.over[a.Path], s.lost[a.Key] = false, false, true
 					g.run = g.again()
 				case 2:
 					g.came([]Outcome{{Kind: Held}, {Kind: Silent}, {Kind: Never, Reason: commandChanged}}[r.IntN(3)])

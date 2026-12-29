@@ -104,6 +104,9 @@ type Current struct {
 	// was done. Request is its entry.
 	Open    bool
 	Request int
+	// Lost: a try of it was sent and nobody knows its answer, whatever comes of
+	// the tries after it.
+	Lost bool
 	// Flying: it is being sent, or whoever sent it is gone.
 	Flying bool
 	First  time.Time // when the request was sent first
@@ -197,9 +200,10 @@ func (r *Run) Apply(e Entry) error {
 			c.Open, c.Answered = false, true
 			s.Answers[c.Step] = e.Number
 		case cameRefused, cameTooLarge:
-			c.Open = false
+			c.Open, c.Lost = false, false
 			c.Tries++
 		case cameNothing:
+			c.Lost = true
 			c.Tries++
 		case cameSilent, cameHeld:
 			// Nothing was sent this time.

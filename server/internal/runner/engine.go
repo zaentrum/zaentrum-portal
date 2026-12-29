@@ -352,7 +352,7 @@ type Came int
 const (
 	NoAnswer Came = iota // nobody knows whether it was done
 	Answered
-	Refused  // nothing was done
+	Refused  // nothing was done this time
 	TooLarge // an answer past what is kept
 	Silent   // nothing was sent: the service's declaration couldn't be read
 	Held     // nothing was sent: the run may not go on now
@@ -411,6 +411,9 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 		e.Came = cameHeld
 		return []Entry{e}, nil
 	case Never:
+		if c.Lost && o.Reason == refused {
+			o.Reason = noAnswer // as of a refusal: the try before may have been done
+		}
 		exit := r.failed(step, c.Path, o.Reason, o.Field)
 		if o.Plan {
 			// Its sentence stands with the exit: there is no entry of a plan.
@@ -427,12 +430,16 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 	}
 
 	// The next try, if there is one.
-	reason, open := noAnswer, c.Open
+	reason, open, over := noAnswer, c.Open, false
 	switch o.Kind {
 	case Refused:
 		reason, open, e.Came = refused, false, cameRefused
-		if o.Code == selectionChanged {
+		switch {
+		case o.Code == selectionChanged: // only said of a call that was never begun
 			reason = selectionChanged
+		case c.Lost:
+			// It says nothing of the try before, which may have been done.
+			reason, over = noAnswer, true
 		}
 	case Silent:
 		e.Came = cameSilent
@@ -442,6 +449,7 @@ func (r *Run) Came(o Outcome, now time.Time, load Load) ([]Entry, error) {
 	}
 	late := !c.Late.IsZero() && !now.Before(c.Late)
 	pause, more := tryAgain(step, c.Tries+1, reason == noAnswer)
+	more = more && !over
 	due := sent.Add(pause)
 	first := c.First
 	if o.Kind == Silent && c.before.IsZero() {
@@ -500,7 +508,8 @@ func (r *Run) Following(limit time.Duration, now time.Time) Entry {
 }
 
 // Followed ends that wait: Answered where it came to its end, Refused where the
-// command's wait calls it failed, NoAnswer where the time was over, TooLarge.
+// command's wait calls it failed, NoAnswer where the time was over, TooLarge, and
+// Never. Any other outcome ends nothing and is an error.
 // Answer is the last one that was read, "" where there was none.
 func (r *Run) Followed(o Outcome, load Load) ([]Entry, error) {
 	s := &r.State
@@ -530,7 +539,9 @@ func (r *Run) Followed(o Outcome, load Load) ([]Entry, error) {
 	case Never:
 		e.Came = cameHeld
 		return []Entry{e, r.failed(step, c.Path, o.Reason, o.Field)}, nil
+	case NoAnswer:
+		e.Came = cameNothing
+		return []Entry{e, r.late(step, c.Path)}, nil
 	}
-	e.Came = cameNothing
-	return []Entry{e, r.late(step, c.Path)}, nil
+	return nil, fmt.Errorf("run %s: an outcome that ends no wait: %d", r.ID, o.Kind)
 }
