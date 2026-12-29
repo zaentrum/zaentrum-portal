@@ -35,6 +35,28 @@ func TestRC47AnOutputIsAPathOfTheAnswer(t *testing.T) {
 	}
 }
 
+// An app that was switched off is not asked: the palette names it as no
+// service that did not answer.
+func TestRC47ASwitchedOffAppDidNotFailToAnswer(t *testing.T) {
+	e := newAutoEnv(t)
+	e.install()
+	noAnswer := func() []any {
+		t.Helper()
+		return e.must(200, "GET", "/automation-steps", nil)["noAnswer"].([]any)
+	}
+	e.addon.set(true)
+	if got := noAnswer(); !reflect.DeepEqual(got, []any{"example"}) {
+		t.Fatalf("not answering: %v", got)
+	}
+	if _, err := e.st.Pool().Exec(context.Background(), `UPDATE apps SET enabled = false WHERE key = 'example'`); err != nil {
+		t.Fatal(err)
+	}
+	invalidateDiscovery()
+	if got := noAnswer(); len(got) != 0 {
+		t.Errorf("switched off: %v", got)
+	}
+}
+
 // An automation is offered of portal-api's own storage what a pass gets: the
 // palette, the check of a flow and the call go by the same. What zae reads is
 // as it was.

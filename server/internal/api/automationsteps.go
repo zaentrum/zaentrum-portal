@@ -84,7 +84,12 @@ type paletteLeftOut struct {
 // service: it says what was read last.
 func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 	world := a.automationInstallation(r.Context())
-	titles := a.appTitles(r)
+	titles, off := map[string]string{}, map[string]bool{}
+	if apps, err := a.addons.ListApps(r.Context()); err == nil {
+		for _, app := range apps {
+			titles[app.Key], off[app.Key] = app.Title, !app.Enabled
+		}
+	}
 	starts, steps := flow.Kinds(automationsNotYet)
 	out := paletteAnswer{
 		Services: []paletteService{}, Starts: starts, Steps: steps,
@@ -102,6 +107,8 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.Sort(out.NoAnswer)
 	}
+	// A switched-off app is not asked, so it did not fail to answer.
+	out.NoAnswer = slices.DeleteFunc(out.NoAnswer, func(service string) bool { return off[service] })
 	at := map[string]int{}
 	for _, name := range world.order {
 		c := world.commands[name]
