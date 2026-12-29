@@ -220,7 +220,9 @@ func closedTo(d Descriptor, c Command) (said bool, why string) {
 
 // keptCommand is what an approval keeps of a command (section When a command
 // changes). The method, the path and the document are held of an addon's alone:
-// the platform's own may change with a release, which answers for them.
+// the platform's own may change with a release, which answers for them. Of an
+// addon's command that lets something go, what goes into the call and what its
+// plan does to it are held too, each left out where there is nothing.
 type keptCommand struct {
 	Service string `json:"service"` // by its key
 	Changes bool   `json:"changes"`
@@ -230,6 +232,61 @@ type keptCommand struct {
 	Method   string          `json:"method,omitempty"`
 	Path     string          `json:"path,omitempty"`
 	Document json.RawMessage `json:"document,omitempty"`
+	Inputs   []keptInput     `json:"inputs,omitempty"`
+	// Plan is the confirm's plan, without what it says of showing its answer,
+	// with its stop and its bind.
+	Plan json.RawMessage `json:"plan,omitempty"`
+}
+
+// keptInput is an input of a command as an approval keeps it: all that decides
+// what is sent for it, and nothing of what it is called.
+type keptInput struct {
+	Name     string          `json:"name"`
+	In       string          `json:"in,omitempty"`
+	Type     string          `json:"type,omitempty"`
+	Required bool            `json:"required,omitempty"`
+	Values   json.RawMessage `json:"values,omitempty"`
+	Default  json.RawMessage `json:"default,omitempty"`
+	Clear    json.RawMessage `json:"clear,omitempty"`
+}
+
+// keptInputs are a command's inputs by their names: their order says nothing of
+// what is sent.
+func keptInputs(c Command) []keptInput {
+	out := []keptInput{}
+	for _, p := range c.Params {
+		out = append(out, keptInput{Name: p.Name, In: p.In, Type: p.Type, Required: p.Required,
+			Values: canonicalJSON(p.Values), Default: canonicalJSON(p.Default), Clear: canonicalJSON(p.Clear)})
+	}
+	slices.SortStableFunc(out, func(a, b keptInput) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// keptPlan is a command's plan with what stops it and what it binds; nil where
+// it declares none of them.
+func keptPlan(c Command) json.RawMessage {
+	if !given(c.Confirm) {
+		return nil
+	}
+	v, err := decodedJSON(c.Confirm)
+	confirm, ok := v.(map[string]any)
+	if err != nil || !ok {
+		return canonicalJSON(c.Confirm)
+	}
+	kept := map[string]any{}
+	for _, name := range []string{"plan", "stop", "bind"} {
+		if part := confirm[name]; part != nil {
+			kept[name] = part
+		}
+	}
+	if plan, ok := kept["plan"].(map[string]any); ok {
+		delete(plan, "output")
+		delete(plan, "as")
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return jsonValue(kept)
 }
 
 // automationWorld is what the installation offers automations, as it was read.
@@ -311,6 +368,9 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 			if addon {
 				kept.Method, kept.Path = strings.ToUpper(c.Method), c.Path
 				kept.Document = canonicalJSON(c.Body)
+				if held.LetsGo {
+					kept.Inputs, kept.Plan = keptInputs(c), keptPlan(c)
+				}
 			}
 			w.kept[name] = kept
 		}

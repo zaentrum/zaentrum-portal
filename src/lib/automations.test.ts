@@ -132,6 +132,23 @@ test('a command declared otherwise has a line for each thing that differs', () =
   assert.deepEqual([none.length, none[0].old, none[0].now], [1, 'none', '—']);
 });
 
+test('a command that lets something go has a line for its inputs and for its plan', () => {
+  const was = { service: 'example', changes: true, data: [], letsGo: true, method: 'POST', path: '/sweep' };
+  const is = {
+    ...was,
+    inputs: [{ name: 'all', in: 'body', type: 'bool', default: true }, { name: 'of' }],
+    plan: { stop: { path: 'count', is: 0 } },
+  };
+  const lines = changeLines([{ path: 'example sweep', kind: 'command', old: was, new: is }], new Map());
+  assert.deepEqual(
+    lines.map((l) => [l.field[0], l.old, l.now]),
+    [
+      ['inputs', '—', '{"name":"all","in":"body","type":"bool","default":true}\n{"name":"of"}'],
+      ['plan', '—', '{"stop":{"path":"count","is":0}}'],
+    ],
+  );
+});
+
 test('two different values never read the same', () => {
   assert.deepEqual(both(5, '5'), ['5', '"5"']);
   assert.deepEqual(both(true, 'yes'), ['true', '"yes"']);

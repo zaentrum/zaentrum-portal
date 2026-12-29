@@ -87,6 +87,8 @@ export const words = {
     method: 'method',
     path: 'path',
     document: 'document',
+    inputs: 'inputs',
+    plan: 'plan',
     action: 'action',
     none: 'none',
     inside: 'on the installation',

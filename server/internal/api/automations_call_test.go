@@ -743,6 +743,78 @@ func TestAChangedDeclarationSignsNothing(t *testing.T) {
 	}
 }
 
+// Of an addon's command that lets something go, what goes into the call and
+// what its plan does are held too; of every other one they may change with an
+// update of the addon.
+func TestWhatGoesIntoACallThatLetsGoIsHeld(t *testing.T) {
+	sweep := func(letsGo bool, change func(c jsonMap, inputs []jsonMap, confirm jsonMap)) jsonMap {
+		d := exampleDescriptor()
+		c := d["commands"].([]jsonMap)[1]
+		inputs := []jsonMap{{"name": "every", "in": "body", "type": "bool", "summary": "every", "default": false},
+			{"name": "of", "in": "query"}}
+		confirm := jsonMap{"plan": jsonMap{"path": "/plan", "output": jsonMap{"columns": 1}},
+			"stop": jsonMap{"path": "count", "is": 0}, "bind": jsonMap{"plan": "id", "query": "batch"}}
+		c["letsGo"], c["params"], c["confirm"] = letsGo, inputs, confirm
+		if change != nil {
+			change(c, inputs, confirm)
+		}
+		return d
+	}
+	var e *callEnv
+	for _, letsGo := range []bool{true, false} {
+		e = newCallEnv(t)
+		e.install()
+		e.saying(saidJSON(200, `{"count":3,"id":"b7"}`))
+		e.addon.serve(sweep(letsGo, nil))
+		run := e.approved("example sweep")
+		answeredAs(t, e.call(run, "example sweep", nil), `{"count":3,"id":"b7"}`)
+		for name, row := range map[string]struct {
+			held   bool
+			change func(c jsonMap, inputs []jsonMap, confirm jsonMap)
+		}{
+			"an input's name":     {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["name"] = "from" }},
+			"where it goes":       {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["in"] = "body" }},
+			"its type":            {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["type"] = "int" }},
+			"that it is required": {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["required"] = true }},
+			"its values":          {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["values"] = []string{"a"} }},
+			"its default":         {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[0]["default"] = true }},
+			"its clear word":      {true, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[1]["clear"] = "none" }},
+			"one input less":      {true, func(c jsonMap, in []jsonMap, _ jsonMap) { c["params"] = in[:1] }},
+			"the plan":            {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["plan"].(jsonMap)["path"] = "/plan?all=1" }},
+			"what stops it":       {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["stop"].(jsonMap)["is"] = 3 }},
+			"what it binds":       {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["bind"].(jsonMap)["query"] = "all" }},
+			"no confirm":          {true, func(c jsonMap, _ []jsonMap, _ jsonMap) { delete(c, "confirm") }},
+			"its summary":         {false, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[0]["summary"] = "everything" }},
+			"the inputs' order":   {false, func(c jsonMap, in []jsonMap, _ jsonMap) { c["params"] = []jsonMap{in[1], in[0]} }},
+			"how the plan shows":  {false, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["plan"].(jsonMap)["as"] = "items" }},
+			"what the plan shows": {false, func(_ jsonMap, _ []jsonMap, f jsonMap) { delete(f["plan"].(jsonMap), "output") }},
+			"its secrets":         {false, func(c jsonMap, _ []jsonMap, _ jsonMap) { c["secrets"] = []string{"token"} }},
+		} {
+			e.addon.serve(sweep(letsGo, row.change))
+			before := len(e.calls())
+			end := e.call(run, "example sweep", nil)
+			blocked := end == callEnd(callBlocked{"command-changed"})
+			if blocked != (row.held && letsGo) || blocked && len(e.calls()) != before {
+				t.Errorf("%s, letsGo %v: ended %#v after %d calls", name, letsGo, end, len(e.calls())-before)
+			}
+		}
+	}
+	// Of a command with no input and no plan nothing is added.
+	var declared string
+	e = newCallEnv(t)
+	e.install()
+	bare := exampleDescriptor()
+	bare["commands"].([]jsonMap)[1]["letsGo"] = true
+	e.addon.serve(bare)
+	e.approved("example sweep")
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT declared FROM automation_approvals ORDER BY id DESC LIMIT 1`).Scan(&declared); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(declared, "inputs") || strings.Contains(declared, `"plan"`) {
+		t.Errorf("kept %s", declared)
+	}
+}
+
 // Whose the service is: another app that serves the same service's commands
 // under another key is not the one approved.
 func TestAnotherServicesKeySignsNothing(t *testing.T) {

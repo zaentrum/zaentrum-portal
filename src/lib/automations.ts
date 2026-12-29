@@ -106,6 +106,10 @@ export interface KeptCommand {
   method?: string;
   path?: string;
   document?: unknown;
+  // Of an addon's command that lets something go alone: what goes into the
+  // call, and its plan with what stops it and what it binds.
+  inputs?: unknown[];
+  plan?: unknown;
 }
 export interface Change {
   path: string;
@@ -354,6 +358,8 @@ const KEPT: [keyof KeptCommand, () => string, (v: unknown) => string][] = [
   ['method', () => words.approve.method, valueText],
   ['path', () => words.approve.path, valueText],
   ['document', () => words.approve.document, valueText],
+  ['inputs', () => words.approve.inputs, valueText],
+  ['plan', () => words.approve.plan, valueText],
 ];
 
 // changeLines are the lines of what changed, in the order they came; a script
