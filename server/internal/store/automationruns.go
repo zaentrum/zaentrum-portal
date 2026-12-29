@@ -32,6 +32,8 @@ type RunEntry struct {
 	Kind   string
 	Entry  string
 	Texts  map[string]string
+	// Told is what the step tells, written with its entry.
+	Told *Told
 }
 
 // RunRow is what stands beside a run's log, as the log says it.
@@ -176,7 +178,17 @@ func addEntries(ctx context.Context, tx pgx.Tx, run HeldRun, entries []RunEntry,
 		begun = $9, place = $10, asked_at = $11, ended_at = $12, faults = 0 WHERE id = $1`,
 		run.ID, entries[len(entries)-1].Number, row.State, row.Reason, row.WaitsFor, row.Until, row.Step, row.Progress,
 		row.Begun, row.Place, row.AskedAt, row.EndedAt)
-	return tx.SendBatch(ctx, b).Close()
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Told != nil {
+			if err := tell(ctx, tx, run.ID, *e.Told, e.At); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // WriteRun adds entries to a run's log, and is refused, ErrHoldLost, where the

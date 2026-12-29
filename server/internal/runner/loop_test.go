@@ -370,7 +370,13 @@ const everything = `  - id: a
       - name: again
         is: [1]
         next: a
-    otherwise: u
+    otherwise: t
+  - id: t
+    kind: tell
+    title: counted
+    show:
+      n: "{a.n}"
+    next: u
   - id: u
     kind: action
     command: catalog list
@@ -435,6 +441,18 @@ func TestEndedAnywhere(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("done %v", calls)
 	}
+	// The run tells once, whatever happens to it, and it counts once.
+	toldOnce := func(what, id string) {
+		t.Helper()
+		var told string
+		scan(t, b.st, &told, `SELECT coalesce(string_agg(format('%s %s %s', step, shows, count), '; '), '') || ' / ' ||
+			(SELECT count(*) FROM automation_told)::text FROM automation_notices WHERE run = $1`, id)
+		if told != `counted [{"name":"n","value":2}] 1 / 1` {
+			t.Errorf("%s: it told %s", what, told)
+		}
+		exec(t, b.st, `DELETE FROM automation_notices; DELETE FROM automation_told`)
+	}
+	toldOnce("nothing happened", id)
 	db := newProxy(t)
 
 	all, missed := 0, 0
@@ -504,6 +522,7 @@ func TestEndedAnywhere(t *testing.T) {
 					if is, done := b.log(id), b.svc.took(); is != want || fmt.Sprint(done) != fmt.Sprint(calls) {
 						t.Errorf("%s at %s %d never came there: done %v:\n%s", mode, point, nth, done, is)
 					}
+					toldOnce("not come to", id)
 					return
 				}
 			}
@@ -538,6 +557,7 @@ func TestEndedAnywhere(t *testing.T) {
 		if is := b.svc.took(); fmt.Sprint(is) != fmt.Sprint(calls) {
 			t.Errorf("%s at %s %d: done %v, want %v", mode, point, nth, is, calls)
 		}
+		toldOnce(fmt.Sprintf("%s at %s %d", mode, point, nth), id)
 		held(t, b.st, id)
 		free()
 		one.stop()

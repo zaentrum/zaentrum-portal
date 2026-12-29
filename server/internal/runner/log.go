@@ -89,6 +89,8 @@ type Entry struct {
 
 	Size  int64             `json:"size,omitempty"` // of its texts together
 	Texts map[string]string `json:"-"`
+	// Told is what the step tells, written with the entry and not part of it.
+	Told *store.Told `json:"-"`
 }
 
 // Progress is what a step's progress came to: null for a value that isn't there.
@@ -150,7 +152,7 @@ func (e Entry) stored() store.RunEntry {
 	if err != nil {
 		panic(err) // its fields are JSON's
 	}
-	return store.RunEntry{Number: e.Number, At: e.At, Kind: e.Kind, Entry: string(b), Texts: e.Texts}
+	return store.RunEntry{Number: e.Number, At: e.At, Kind: e.Kind, Entry: string(b), Texts: e.Texts, Told: e.Told}
 }
 
 func entryOf(x store.RunEntry) (Entry, error) {

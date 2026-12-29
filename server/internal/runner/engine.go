@@ -159,6 +159,14 @@ func (r *Run) begin(now time.Time, load Load) (Action, error) {
 			name, next, err := v.choice(step, is)
 			after = []Entry{{Kind: kindExit, Path: e.Path, Exit: name, Next: next}}
 			return err
+		case "tell":
+			values, shown, err := v.shows(step)
+			if err != nil {
+				return err
+			}
+			exit, err := r.ended(step, e.Path, v)
+			given, e.Told, after = values, r.tells(step, e.Path, shown), []Entry{exit}
+			return err
 		case "wait":
 			until, err := r.waitsUntil(step, v, given, now)
 			if err == nil {
@@ -178,7 +186,7 @@ func (r *Run) begin(now time.Time, load Load) (Action, error) {
 	}()
 	var f *fault
 	if errors.As(err, &f) {
-		e.Late, e.Until = nil, nil
+		e.Late, e.Until, e.Told = nil, nil, nil
 		return write(e, r.failed(step, e.Path, f.reason, f.field)), nil
 	}
 	if err != nil {
@@ -187,7 +195,7 @@ func (r *Run) begin(now time.Time, load Load) (Action, error) {
 	if len(given) > 0 {
 		e.keep(map[string]string{partGiven: written(given)})
 		if s.Kept+e.Size > mostKept {
-			e.Texts, e.Size, e.Late, e.Until = nil, 0, nil, nil
+			e.Texts, e.Size, e.Late, e.Until, e.Told = nil, 0, nil, nil, nil
 			return write(e, r.failed(step, e.Path, answerTooLarge, "")), nil
 		}
 	}
