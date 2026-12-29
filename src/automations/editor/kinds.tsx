@@ -12,7 +12,7 @@ import { fieldAt, valuesFor } from '../../lib/from';
 import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, type Every } from '../../lib/forms';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
-import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, written } from './fields';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useUntaken, written } from './fields';
 import { useLines } from './landing';
 import { Data } from '../parts';
 
@@ -23,6 +23,7 @@ function NameField({ label, value, taken, onName, error }: { label: string; valu
   const [said, setSaid] = useState<string | undefined>();
   const alone = useAlone();
   if (typed.of !== value) setTyped({ of: value, typed: value });
+  useUntaken(said !== undefined && typed.typed !== value);
   if (alone) {
     return (
       <Said label={label} error={error}>

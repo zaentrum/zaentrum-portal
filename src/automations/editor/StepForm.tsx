@@ -15,7 +15,7 @@ import { codeOf, controlsOf, leftOver, levelOf, pathOf, runsNow } from '../../li
 import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
 import { refusal, type Editor, type Form } from './form';
-import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped } from './fields';
+import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken } from './fields';
 import { CaseFields, EndFields, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 
 export function StepForm(form: Form) {
@@ -90,6 +90,7 @@ function IdField({ definition, id, change, onRenamed }: Form) {
   const typed = kept.of === id ? kept.typed : id;
   const setTyped = (value: string) => setKept({ of: id, typed: value });
   const [error, setError] = useState<string | undefined>();
+  useUntaken(error !== undefined);
   if (useAlone()) {
     return (
       <Said label={words.fieldOf.id}>

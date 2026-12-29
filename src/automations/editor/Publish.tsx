@@ -8,7 +8,8 @@ import { words } from '../../lib/automationsWords';
 import { Question } from '../Question';
 
 // revision: that of the draft the page shows, as the question is opened.
-export function Publish({ doc, off, revision }: { doc: Doc; off: boolean; revision: () => number }) {
+// button: whether it can be asked for here; the question that is open stays.
+export function Publish({ doc, off, button, revision }: { doc: Doc; off: boolean; button: boolean; revision: () => number }) {
   const [asked, setAsked] = useState<number | null>(null);
   const navigate = useNavigate();
   // An answer that comes after the page was left leads nowhere.
@@ -21,9 +22,11 @@ export function Publish({ doc, off, revision }: { doc: Doc; off: boolean; revisi
   }, []);
   return (
     <>
-      <Button variant="primary" disabled={off} onClick={() => setAsked(revision())}>
-        {words.publish.publish}
-      </Button>
+      {button && (
+        <Button variant="primary" disabled={off} onClick={() => setAsked(revision())}>
+          {words.publish.publish}
+        </Button>
+      )}
       {asked !== null && (
         <Question
           doc={doc}

@@ -1,7 +1,7 @@
 // The fields of the editor's forms (R.C46). A form writes only what was set: a
 // field not touched stays out of the flow, and an emptied one goes out. A value
 // a field can't show is shown as it is written and kept until it is changed.
-import { cloneElement, createContext, useContext, useId, useState } from 'react';
+import { cloneElement, createContext, useContext, useId, useLayoutEffect, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Button, Checkbox, Field, IconButton, Input, Select, Switch, Textarea } from '@nalet/design-system';
 import { Braces, X } from 'lucide-react';
@@ -41,13 +41,30 @@ function useLatched(now: boolean): boolean {
   return latched || now;
 }
 
+// Counts the fields of the open form that hold what the flow didn't take, by
+// one more and one less: nothing is published while there is one.
+export const Untaken = createContext<(by: number) => void>(() => {});
+
+export function useUntaken(untaken: boolean) {
+  const count = useContext(Untaken);
+  useLayoutEffect(() => {
+    if (!untaken) return;
+    count(1);
+    return () => count(-1);
+  }, [untaken, count]);
+}
+
 // What is typed stays as typed while the flow says the same of it, and where
-// the flow can't take it, with what it says of it.
-export function useTyped(is: string) {
+// the flow can't take it, with what it says of it. bad: what the field itself
+// can't take.
+export function useTyped(is: string, bad?: (typed: string) => boolean) {
   const [kept, setKept] = useState<{ of: string; typed: string; said?: string }>({ of: is, typed: is });
   if (kept.of !== is) setKept({ of: is, typed: is });
   const held = kept.of === is ? kept : { of: is, typed: is, said: undefined };
+  const wrong = bad?.(held.typed) ?? false;
+  useUntaken(wrong || held.said !== undefined);
   return {
+    bad: wrong,
     typed: held.typed,
     said: held.said,
     // keep: what was typed, and what the field's value reads as with it.
@@ -289,9 +306,7 @@ const numberOf = (typed: string) => (NUMBER.test(typed) && Math.abs(Number(typed
 export function NumberValue(props: FieldProps) {
   const { value, onSet, onLeave, label } = props;
   const is = value === undefined ? '' : String(value);
-  const { typed, said, keep } = useTyped(is);
-  const now = typed.trim();
-  const bad = now !== '' && numberOf(now) === undefined;
+  const { typed, said, bad, keep } = useTyped(is, (t) => t.trim() !== '' && numberOf(t.trim()) === undefined);
   const change = (text: string) => {
     const trimmed = text.trim();
     const number = numberOf(trimmed);
@@ -368,9 +383,7 @@ export function DurationValue(props: FieldProps) {
   const [unit, setUnit] = useState(held?.unit ?? 'm');
   const is = held ? String(held.n) : '';
   const shownUnit = held?.unit ?? unit;
-  const { typed, said, keep } = useTyped(is);
-  const now = typed.trim();
-  const bad = now !== '' && !WHOLE.test(now);
+  const { typed, said, bad, keep } = useTyped(is, (t) => t.trim() !== '' && !WHOLE.test(t.trim()));
   const change = (text: string) => {
     const trimmed = text.trim();
     if (trimmed !== '' && !WHOLE.test(trimmed)) return keep(text, is);

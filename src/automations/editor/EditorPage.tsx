@@ -2,7 +2,7 @@
 // installation's own automations, changed and saved as it goes. Any other
 // automation is shown as it runs. Narrower than 768 pixels the same draft, as it
 // stands here, is a list to read.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Heading, IconButton, Status, Tabs } from '@nalet/design-system';
 import type { CanvasDrop } from '@nalet/design-system/canvas';
@@ -32,7 +32,7 @@ import { CodePane, FoundList, noteOf, Told, type Found } from './CodePane';
 import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
 import { formOf, type Editor as Forms } from './form';
-import { ReadAlone } from './fields';
+import { ReadAlone, Untaken } from './fields';
 import { aloneDraft, draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
 import { FormBody } from './landing';
 import { Palette } from './Palette';
@@ -218,6 +218,9 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
   const seek = useRef(false);
   const [opened, setOpened] = useState(false);
   const [dropping, setDropping] = useState(false);
+  // The fields of the open form that hold what the flow didn't take.
+  const [untaken, setUntaken] = useState(0);
+  const countUntaken = useCallback((by: number) => setUntaken((n) => n + by), []);
   const [said, setSaid] = useState<Said | null>(null);
   // Opened by an action that took away what had the focus: it goes to the title.
   const pageRef = useHeadingFocus(true);
@@ -658,20 +661,27 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
             onChange={(value) => showView(value as View)}
           />
         )}
-        {!narrow && !toRead && (
-          <div className="automations__actions flow__do">
-            <IconButton variant="ghost" label={words.edit.undo} disabled={!draft.canUndo} onClick={undo}>
-              <Undo2 aria-hidden size={18} />
-            </IconButton>
-            <IconButton variant="ghost" label={words.edit.redo} disabled={!draft.canRedo} onClick={redo}>
-              <Redo2 aria-hidden size={18} />
-            </IconButton>
+        {!toRead && (
+          // Narrow, only what is pressed goes: an open question and what was
+          // sent stay.
+          <div className={narrow ? undefined : 'automations__actions flow__do'} hidden={narrow}>
+            {!narrow && (
+              <>
+                <IconButton variant="ghost" label={words.edit.undo} disabled={!draft.canUndo} onClick={undo}>
+                  <Undo2 aria-hidden size={18} />
+                </IconButton>
+                <IconButton variant="ghost" label={words.edit.redo} disabled={!draft.canRedo} onClick={redo}>
+                  <Redo2 aria-hidden size={18} />
+                </IconButton>
+              </>
+            )}
             <Publish
               doc={{ ...doc, title }}
-              off={!mayPublish({ fault: !!fault, unsaved, problems: count, drafted: draft.drafted, same: !!answer?.same, definition })}
+              button={!narrow}
+              off={untaken > 0 || !mayPublish({ fault: !!fault, unsaved, problems: count, drafted: draft.drafted, same: !!answer?.same, definition })}
               revision={() => session.get().draft.revision}
             />
-            {droppable && (
+            {!narrow && droppable && (
               <ActionMenu
                 label={`${words.field.automation}: ${title}`}
                 items={[{ id: 'drop', label: words.edit.drop, danger: true, onSelect: () => setDropping(true) }]}
@@ -866,16 +876,18 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
                 <X aria-hidden size={16} />
               </IconButton>
               <ReadAlone.Provider value={toRead}>
-                <FormBody key={opening}>
-                  {entry && selected !== null ? (
-                    <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
-                  ) : (
-                    <>
-                      <p className="flow-form__kind">{words.part.flow}</p>
-                      <FlowForm {...forms} />
-                    </>
-                  )}
-                </FormBody>
+                <Untaken.Provider value={countUntaken}>
+                  <FormBody key={opening}>
+                    {entry && selected !== null ? (
+                      <StepForm {...formOf(forms, selected, entry.entry, entry.start)} />
+                    ) : (
+                      <>
+                        <p className="flow-form__kind">{words.part.flow}</p>
+                        <FlowForm {...forms} />
+                      </>
+                    )}
+                  </FormBody>
+                </Untaken.Provider>
               </ReadAlone.Provider>
             </aside>
           )}
