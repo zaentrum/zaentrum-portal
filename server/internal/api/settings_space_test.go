@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -134,6 +135,58 @@ func TestHC4TheRegistryRefusesTheKeySettings(t *testing.T) {
 	}
 	if rec := e.do(adminPortal, http.MethodPost, "/api/portal/spaces", map[string]any{"key": "setting", "title": "setting"}); rec.Code != http.StatusOK {
 		t.Errorf("another key = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// H.C4: an addon whose manifest names a space keyed settings is refused as the
+// API refuses the key, at the check and at the install by its address, and
+// nothing is written. A settings space from before stays as it is: the addon
+// that names it is still installed and refreshed, and writes the space neither
+// its title nor its order.
+func TestH_C4AnAddonsSpaceKeyedSettings(t *testing.T) {
+	const refusal = "settings is the portal's own space. Choose another key."
+	for _, key := range []string{"settings", "Settings", " SETTINGS "} {
+		addr := manifestServer(t, strings.Replace(localhostManifest, `"ui": {`, `"ui": {"space": {"key": "`+key+`", "title": "mine", "order": 1},`, 1))
+		for _, dryRun := range []bool{true, false} {
+			fake := newFakeStore()
+			rec := postInstall(t, &API{addons: fake}, map[string]any{"proxyUrl": addr, "dryRun": dryRun})
+			if rec.Code != http.StatusUnprocessableEntity || strings.TrimSpace(rec.Body.String()) != refusal {
+				t.Errorf("%q (dry run %v) = %d %s", key, dryRun, rec.Code, rec.Body)
+			}
+			if len(fake.installs) != 0 {
+				t.Errorf("%q (dry run %v): a refused install wrote %+v", key, dryRun, fake.installs)
+			}
+		}
+	}
+
+	addr := manifestServer(t, strings.Replace(localhostManifest, `"ui": {`, `"ui": {"space": {"key": "settings", "title": "mine", "order": 1},`, 1))
+	fake := newFakeStore()
+	fake.spaces["settings"] = model.Space{Key: "settings", Title: "old", Order: 70}
+	rec := postInstall(t, &API{addons: fake}, map[string]any{"proxyUrl": addr})
+	if rec.Code != http.StatusOK || len(fake.installs) != 1 {
+		t.Fatalf("over a settings space from before = %d %s, %d installs", rec.Code, rec.Body, len(fake.installs))
+	}
+	in := fake.installs[0]
+	if in.Space == nil || in.Space.Title != "old" || in.Space.Order != 70 {
+		t.Errorf("the space written = %+v, want it as it was stored", in.Space)
+	}
+	if len(in.Tiles) != 1 || in.Tiles[0].SpaceKey != "settings" {
+		t.Errorf("tiles = %+v, want them in the space they were in", in.Tiles)
+	}
+}
+
+// H.C4: a chart addon whose manifest names a space keyed settings is not
+// registered, and its registration says why.
+func TestH_C4AChartAddonsSpaceKeyedSettings(t *testing.T) {
+	e := newChartEnv(t)
+	e.api.workloads = fakeWorkloads{available: true}
+	served := decodeManifest(t, strings.Replace(chartManifest, `"ui": {`, `"ui": {"space": {"key": "settings", "title": "settings"},`, 1))
+	e.api.registration.fetch = func(context.Context, string) (Descriptor, error) { return served, nil }
+	e.seed("example", map[string]any{"chart": map[string]any{"ref": "oci://registry.example.org/charts/example", "version": "1.2.0"}}, nil)
+	e.kube.SetStatus(addonPlural, "example", readyStatus(e, "1.2.0", "example"))
+	e.api.syncChartAddons(context.Background())
+	if len(e.store.installs) != 0 || !strings.Contains(e.store.regErrors["example"], "settings is the portal's own space. Choose another key.") {
+		t.Errorf("installs %d, registration errors %v", len(e.store.installs), e.store.regErrors)
 	}
 }
 

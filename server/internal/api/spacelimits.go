@@ -51,7 +51,9 @@ func spaceRefusal(spaces []model.Space, sp model.Space) string {
 // addonSpaceRefusal is why the space an addon brings, if it brings one, may
 // not be written: "" where it may. A space that is there never refuses an
 // update or an upgrade: where the manifest's title would rename it against the
-// rule of a name, sp takes the stored title, which the write then keeps.
+// rule of a name, sp takes the stored title, which the write then keeps. A
+// space keyed settings is refused as the API refuses it (H.C4); one from
+// before stays as it is, sp taking its stored title and order.
 func (a *API) addonSpaceRefusal(ctx context.Context, sp *model.Space) (string, error) {
 	if sp == nil {
 		return "", nil
@@ -62,11 +64,17 @@ func (a *API) addonSpaceRefusal(ctx context.Context, sp *model.Space) (string, e
 	}
 	for _, s := range spaces {
 		if s.Key == sp.Key {
-			if spaceNameRefusal(sp.Title) != "" {
+			switch {
+			case isSettingsKey(sp.Key):
+				sp.Title, sp.Order = s.Title, s.Order
+			case spaceNameRefusal(sp.Title) != "":
 				sp.Title = s.Title
 			}
 			return "", nil
 		}
+	}
+	if isSettingsKey(sp.Key) {
+		return settingsRefusal, nil
 	}
 	return spaceRefusal(spaces, *sp), nil
 }
