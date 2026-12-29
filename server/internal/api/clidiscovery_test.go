@@ -669,7 +669,9 @@ func TestRC23PortalAPIDecidesWhichDescriptorIsThePlatforms(t *testing.T) {
 	renamed := declares(t, "", strings.Replace(catalog, `"service": "catalog"`, `"service": "portal"`, 1))
 	in = newInstance(t, config.Config{KatalogManagerURL: renamed.URL})
 	_, v2 = in.documents()
-	if got := v2.service("portal"); got == nil || got.Base != "/api/portal" || !sameCommands(got.Commands, ownDescriptor().Commands) {
+	// The automations are switched off here, so their commands are not named.
+	own := withoutAutomationCommands([]Descriptor{ownDescriptor()})[0]
+	if got := v2.service("portal"); got == nil || got.Base != "/api/portal" || !sameCommands(got.Commands, own.Commands) {
 		t.Errorf("a descriptor read where the catalog is never becomes portal: %+v", got)
 	}
 	if !strings.Contains(in.log.String(), `calls itself "portal"`) {

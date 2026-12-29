@@ -408,6 +408,57 @@ func TestAPassOfPortalApiIsHeldToItsClaims(t *testing.T) {
 	}
 }
 
+// With the switch off discovery names no command of the automations, in
+// either version: an installation without them answers as before.
+func TestWithTheSwitchOffDiscoveryNamesNoCommandOfAutomations(t *testing.T) {
+	e := newCallEnv(t)
+	named := func(query string) (out []string) {
+		t.Helper()
+		rec := sent(e.h, "GET", "/cli/discovery"+query, "")
+		var doc struct {
+			Services []struct {
+				Service  string `json:"service"`
+				Commands []struct {
+					Name string `json:"name"`
+				} `json:"commands"`
+			} `json:"services"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); rec.Code != 200 || err != nil {
+			t.Fatalf("%d %v", rec.Code, err)
+		}
+		storage := false
+		for _, s := range doc.Services {
+			for _, c := range s.Commands {
+				storage = storage || s.Service == "portal" && c.Name == "storage"
+				if strings.HasPrefix(c.Name, "automations ") {
+					out = append(out, c.Name)
+				}
+			}
+		}
+		// The document of version 1 names no platform service.
+		if query != "" && !storage {
+			t.Errorf("portal's other commands are gone from %q", query)
+		}
+		slices.Sort(out)
+		return out
+	}
+	both := []string{"automations pause", "automations resume"}
+	if got := named("?capabilityVersion=2"); !slices.Equal(got, both) {
+		t.Errorf("switched on: %v", got)
+	}
+	e.api.cfg.AutomationsEnabled = false
+	invalidateDiscovery()
+	for _, query := range []string{"?capabilityVersion=2", ""} {
+		if got := named(query); len(got) != 0 {
+			t.Errorf("switched off, %q: %v", query, got)
+		}
+	}
+	// The pages still know them: a flow that names one stays as it was.
+	if _, there := e.api.automationInstallation(context.Background()).commands["portal automations pause"]; !there {
+		t.Error("the pages no longer have the command")
+	}
+}
+
 // The same key twice at the same moment, at two portal-apis on one database:
 // the command is done once.
 func TestTheSameKeyAtTheSameMomentIsDoneOnce(t *testing.T) {

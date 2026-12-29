@@ -1,6 +1,24 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"slices"
+)
+
+// withoutAutomationCommands is services without portal-api's commands of the
+// automations: while the switch is off, discovery says nothing of them.
+func withoutAutomationCommands(services []Descriptor) []Descriptor {
+	declared := automationCommands()
+	out := slices.Clone(services)
+	for i, d := range out {
+		if d.Service == portalServiceName && d.Kind != "addon" {
+			out[i].Commands = slices.DeleteFunc(slices.Clone(d.Commands), func(c Command) bool {
+				return slices.ContainsFunc(declared, func(x Command) bool { return x.Name == c.Name })
+			})
+		}
+	}
+	return out
+}
 
 // automationCommands are what portal-api declares of its automations'
 // interface (chapter 23): pausing one and resuming it, to zae and to an

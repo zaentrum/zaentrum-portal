@@ -53,16 +53,18 @@ func (a *API) passRequestOf(r *http.Request) (passRequest, bool) {
 
 // automationGate takes every request that carries an automation's pass, before
 // any sign-in is looked at: one of the three commands is answered for the
-// automation, and every other request is refused. With the switch off no pass
-// is taken, and the request is the sign-in's to refuse.
+// automation, and every other request is refused. With the switch off it looks
+// at nothing: the request is as it was without automations, the sign-in's to
+// take or refuse.
 func (a *API) automationGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		headers := r.Header.Values("Authorization")
-		if !slices.ContainsFunc(headers, pass.Carried) || !a.cfg.AutomationsEnabled {
-			next.ServeHTTP(w, r)
-			return
+		if a.cfg.AutomationsEnabled {
+			if headers := r.Header.Values("Authorization"); slices.ContainsFunc(headers, pass.Carried) {
+				a.takePass(w, r, headers)
+				return
+			}
 		}
-		a.takePass(w, r, headers)
+		next.ServeHTTP(w, r)
 	})
 }
 
