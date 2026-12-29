@@ -37,6 +37,37 @@ const (
 	keyBeatEach = 10 * time.Second
 )
 
+// commandKeySweepEvery is how often the expired keys go.
+const commandKeySweepEvery = time.Hour
+
+// RunCommandKeySweep drops the expired keys at once, and then every hour,
+// until ctx ends: they go also where no call names a key again, and whatever
+// the automations' switch says.
+func (a *API) RunCommandKeySweep(ctx context.Context) {
+	if a.autos == nil {
+		return
+	}
+	a.sweepCommandKeys(ctx)
+	t := time.NewTicker(commandKeySweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.sweepCommandKeys(ctx)
+		}
+	}
+}
+
+// sweepCommandKeys drops the expired keys, once.
+func (a *API) sweepCommandKeys(ctx context.Context) {
+	defer survived("command keys: a sweep of the expired keys")
+	if _, err := a.autos.ExpireCommandKeys(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("command keys: the expired keys stay for now: %v", err)
+	}
+}
+
 // keyed has next, a command of portal-api's own, done once for a person's key,
 // where the request names one.
 func (a *API) keyed(command string, next http.HandlerFunc) http.HandlerFunc {

@@ -610,6 +610,39 @@ func TestNoInternalTextLeavesWithAPassOrAKey(t *testing.T) {
 	only("no signing keys", sent(e.h, "GET", "/storage", "", "Authorization", good), 503, "unavailable")
 }
 
+// Keys past their 7 days go without a call that names one, whatever the switch
+// says; one whose work still runs stays.
+func TestExpiredKeysAreSwept(t *testing.T) {
+	e := newCallEnv(t)
+	e.api.cfg.AutomationsEnabled = false
+	if _, err := e.st.Pool().Exec(context.Background(), `
+		INSERT INTO command_keys (caller, key, request, command, holder, started_at, seen_at, status) VALUES
+		('a', 'answered long ago', 'r', 'c', 'h', now() - interval '8 days', now() - interval '8 days', 200),
+		('a', 'broken off long ago', 'r', 'c', 'h', now() - interval '8 days', '-infinity', NULL),
+		('a', 'runs since long ago', 'r', 'c', 'h', now() - interval '8 days', now(), NULL),
+		('a', 'answered lately', 'r', 'c', 'h', now() - interval '6 days', now() - interval '6 days', 200)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.api.RunCommandKeySweep(ctx)
+	}()
+	for deadline := time.Now().Add(10 * time.Second); e.keys() != 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d keys are kept", e.keys())
+		}
+	}
+	stop()
+	<-done
+	var kept string
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT string_agg(key, ', ' ORDER BY key) FROM command_keys`).
+		Scan(&kept); err != nil || kept != "answered lately, runs since long ago" {
+		t.Errorf("kept %q %v", kept, err)
+	}
+}
+
 // A person's key is kept too, and a request without one is as before.
 func TestAPersonsKeyIsKeptForAPause(t *testing.T) {
 	e := newCallEnv(t)

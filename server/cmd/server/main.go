@@ -172,6 +172,9 @@ func run() error {
 	// What ships with the platform and the addons is loaded into the
 	// automations at start and as the descriptors are read. Stops with bgCtx.
 	go registry.RunAutomations(bgCtx)
+	// The expired keys of portal-api's own commands go now and every hour.
+	// Stops with bgCtx.
+	go registry.RunCommandKeySweep(bgCtx)
 	// Notices past their retention go now and every hour. Stops with bgCtx.
 	log.Printf("notices: kept %s, a person's newest %d", cfg.NoticeRetention, store.NoticesKept)
 	go registry.RunNoticeSweep(bgCtx)

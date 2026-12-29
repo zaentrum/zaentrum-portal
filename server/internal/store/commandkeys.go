@@ -39,12 +39,22 @@ const (
 	KeyUsed = "used"
 )
 
+// ExpireCommandKeys drops the keys older than 7 days, but one whose work still
+// runs, and says how many went.
+func (s *Store) ExpireCommandKeys(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM command_keys WHERE started_at < now() - interval '7 days'
+		AND (status IS NOT NULL OR seen_at < now() - interval '1 minute')`)
+	if err != nil {
+		return 0, fmt.Errorf("command keys: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // TakeCommandKey writes k for holder before its work begins, or says what is
-// kept of the key. Keys older than 7 days go, but one whose work still runs.
+// kept of the key. A key that has expired is free again.
 func (s *Store) TakeCommandKey(ctx context.Context, k CommandKey, holder string) (string, *KeyedAnswer, error) {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM command_keys WHERE started_at < now() - interval '7 days'
-		AND (status IS NOT NULL OR seen_at < now() - interval '1 minute')`); err != nil {
-		return "", nil, fmt.Errorf("command keys: %w", err)
+	if _, err := s.ExpireCommandKeys(ctx); err != nil {
+		return "", nil, err
 	}
 	// Twice: a row may go between the two statements.
 	for range 2 {
