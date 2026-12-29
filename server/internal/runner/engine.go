@@ -273,11 +273,18 @@ func (r *Run) waitsUntil(step flow.M, v *values, given M, now time.Time) (time.T
 	return until, nil
 }
 
+// changed says that a step failed as its command was changed, which ends the run.
+// An end in a frame may name that reason too, and the frame then fails with it:
+// no command was changed there.
+func (f *Flow) changed(step, reason string) bool {
+	return reason == commandChanged && f.steps[step]["kind"] == "action"
+}
+
 // failed is a step's exit failed. Where the command was changed the run ends
 // there, whichever step the exit names.
 func (r *Run) failed(step flow.M, path, reason, field string) Entry {
 	next, _ := step["failed"].(string)
-	if reason == commandChanged {
+	if id, _ := step["id"].(string); r.Flow.changed(id, reason) {
 		next = ""
 	}
 	return Entry{Kind: kindExit, Path: path, Exit: "failed", Reason: reason, Field: field, Next: next}
@@ -359,8 +366,11 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	}
 	a := Action{Command: command, UntilDone: step["until-done"] == true, Path: c.Path, Number: c.Call, Late: c.Late}
 	if c.Answered {
-		a.Do, a.Until, a.Begun = Follow, l.Till, l.Waits == forAction
-		if late && !a.Begun {
+		a.Do, a.Begun = Follow, l.Waits == forAction
+		switch {
+		case a.Begun:
+			a.Until = l.Till
+		case late:
 			return write(r.late(step, c.Path)), nil
 		}
 		return a, nil

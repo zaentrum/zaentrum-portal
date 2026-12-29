@@ -182,6 +182,9 @@ func (r *Run) Apply(e Entry) error {
 		if c == nil || c.Path != e.Path {
 			return fmt.Errorf("run %s: entry %d, %s, belongs to no step", r.ID, e.Number, e.Kind)
 		}
+		if e.Kind == kindExit && c.goesOnInside() {
+			return fmt.Errorf("run %s: entry %d ends %s, in which something goes on", r.ID, e.Number, e.Path)
+		}
 	}
 	s.Last = e.Number
 	s.Kept += e.Size
@@ -274,8 +277,11 @@ func (r *Run) Apply(e Entry) error {
 		if e.Progress != nil {
 			s.Progress = e.Progress
 		}
-		s.Changed = s.Changed || e.Reason == commandChanged
+		s.Changed = s.Changed || r.Flow.changed(c.Step, e.Reason)
 		l.Cur, l.Next, l.Waits = nil, e.Next, ""
+		if e.Reason != "" && e.Next == "" {
+			r.fell(l, e.Reason)
+		}
 		delete(r.fixed, e.Path)
 	case kindItem:
 		if err := r.endedLine(e); err != nil {

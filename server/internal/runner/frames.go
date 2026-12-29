@@ -22,6 +22,8 @@ import (
 //
 // After the first failure in a frame that stops, nothing in it begins and no
 // call is sent that was not: that follows from the log, as the failure is in it.
+// A line has failed with the exit that names no step, or with its end where an
+// end in it says so.
 
 // mostLines is how many lines a run has beside its own before a frame begins an
 // item or a branch only where none of its own goes on.
@@ -57,7 +59,8 @@ type Frame struct {
 	Of, Do, AtOnce int // how many there are, are done, and at once
 	Begun, Going   int
 	Done, Failed   int
-	// Fell: one failed, the first with the reason First.
+	// Fell: one failed, the first with the reason First. It may not have ended
+	// yet, and is not in Failed then.
 	Fell  bool
 	First string
 
@@ -198,6 +201,19 @@ func (r *Run) opened(key string) (*Line, error) {
 	s.Open = append(s.Open, key)
 	return l, nil
 }
+
+// fell says that a line failed: its frame knows from then on.
+func (r *Run) fell(l *Line, reason string) {
+	if l.Frame == "" {
+		return
+	}
+	if f := r.State.line(l.Up).Cur.Frame; !f.Fell {
+		f.Fell, f.First = true, reason
+	}
+}
+
+// goesOnInside says that a step is a frame with a line that goes on.
+func (c *Current) goesOnInside() bool { return c != nil && c.Frame != nil && c.Frame.Going > 0 }
 
 // stops says that a line is to begin nothing more, as one failed beside it or
 // beside a frame it stands in.
@@ -510,6 +526,9 @@ func (r *Run) endedLine(e Entry) error {
 	if key == "" || l == nil {
 		return fmt.Errorf("run %s: entry %d ends a line that doesn't go on: %q", r.ID, e.Number, key)
 	}
+	if l.Cur.goesOnInside() {
+		return fmt.Errorf("run %s: entry %d ends %q, in which something goes on", r.ID, e.Number, key)
+	}
 	f := s.line(l.Up).Cur.Frame
 	f.Going--
 	each := r.Flow.steps[l.Frame]["kind"] == "each"
@@ -518,9 +537,7 @@ func (r *Run) endedLine(e Entry) error {
 		f.Done++
 	case "failed":
 		f.Failed++
-		if !f.Fell {
-			f.Fell, f.First = true, e.Reason
-		}
+		r.fell(l, e.Reason)
 	case stateLeft:
 	default:
 		return fmt.Errorf("run %s: entry %d ends a line as %q", r.ID, e.Number, e.State)

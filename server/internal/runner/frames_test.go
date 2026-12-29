@@ -328,6 +328,7 @@ func TestBesideAFailure(t *testing.T) {
 			g.now = g.now.Add(2 * time.Minute)
 			g.of("a:1#2", Outcome{Kind: NoAnswer, Plan: true})
 		}, nil, "failed", refused, 1},
+		{"after a refused plan", call + retry, func(g *rig) { g.of("a:1#2", Outcome{Kind: Refused, Code: "not-now", Plan: true}) }, nil, "failed", refused, 0},
 		{"after a changed selection", call + retry, func(g *rig) { g.of("a:1#2", Outcome{Kind: Refused, Code: selectionChanged}) }, nil, "failed", selectionChanged, 1},
 		{"after a refusal, its exit connected", call + retry + after, refusedOnce, nil, stateLeft, "", 1},
 		{"after no answer", call, lost, func(g *rig) {
@@ -423,8 +424,8 @@ func TestAnInnerFrameBesideAFailure(t *testing.T) {
 	g.cameOf("a:1[2]/b:1[2]", yes)
 	g.is("the run", g.over(), "done")
 	g.is("three", g.frame("a:1"), `failed refused {"done":0,"failed":1,"left":1,"results":[`+first+`]}`)
-	if g.frame("a:1[2]/b:1") != "" {
-		t.Errorf("the inner frame took an exit: %s", g.lines())
+	if g.frame("a:1[2]/b:1") != "" || strings.Contains(g.lines(), "b:1[3]") {
+		t.Errorf("the inner frame took an exit, or its third began: %s", g.lines())
 	}
 	// Two, and both were under way: it ended by itself.
 	g = fail(1, 2)
@@ -432,6 +433,13 @@ func TestAnInnerFrameBesideAFailure(t *testing.T) {
 	g.cameOf("a:1[2]/b:1[2]", yes)
 	g.is("the run", g.over(), "done")
 	g.is("two", g.frame("a:1"), `failed refused {"done":1,"failed":1,"left":0,"results":[`+first+`,{"index":2,"state":"done","value":null}]}`)
+	// One of them failed: the inner frame ended by itself, by its own failure.
+	g = fail(1, 2, 3)
+	g.cameOf("a:1[2]/b:1[1]", Outcome{Kind: Refused, Code: selectionChanged})
+	g.cameOf("a:1[2]/b:1[2]", yes)
+	g.is("the run", g.over(), "done")
+	g.is("the inner", g.frame("a:1[2]/b:1"), `failed selection-changed {"done":1,"failed":1,"left":1,"results":[{"index":1,"state":"failed","reason":"selection-changed","value":null},{"index":2,"state":"done","value":null}]}`)
+	g.is("the outer", g.frame("a:1"), `failed refused {"done":0,"failed":2,"left":0,"results":[`+first+`,{"index":2,"state":"failed","reason":"selection-changed","value":null}]}`)
 	// An item two frames within the failure begins no further step either.
 	code = further
 	g = fail(1, 2)
@@ -439,6 +447,102 @@ func TestAnInnerFrameBesideAFailure(t *testing.T) {
 	g.cameOf("a:1[2]/b:1[2]", yes)
 	g.is("the run", g.over(), "done")
 	g.is("further", g.frame("a:1"), `failed refused {"done":0,"failed":1,"left":1,"results":[`+first+`]}`)
+}
+
+// A line has failed with its exit, not only with its end: from there no call is
+// written beside it, also by whoever takes the run up there, and its reason is
+// the frame's, whichever line ends first.
+func TestAFailureIsTheExit(t *testing.T) {
+	branches := "  - id: a\n    kind: parallel\n    branches:\n"
+	for _, id := range []string{"p", "q", "r"} {
+		branches += "      - name: " + id + "\n        first: " + id + "\n        steps:\n          - id: " + id + "\n            kind: action\n            command: catalog do\n"
+	}
+	list := M{"list": []any{1, 2, 3}}
+	changed := Outcome{Kind: Refused, Code: selectionChanged}
+	for name, c := range map[string]struct {
+		code, key string
+		stops     bool
+	}{
+		"each":     {eachOf("    at-once: 3\n", ""), "a:1[%d]", true},
+		"go-on":    {eachOf("    at-once: 3\n    on-failure: go-on\n", ""), "a:1[%d]", false},
+		"parallel": {branches + "    failed: z\n", "a:1#%d", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := rigOf(t, c.code+reads(`why: "{a.reason}"`), list)
+			key := func(n int) string { return fmt.Sprintf(c.key, n) }
+			g.all()
+			g.sends(key(1))
+			g.sends(key(2))
+			g.cameOf(key(2), changed) // its exit, and not its end
+			for _, r := range []*Run{g.run, g.again()} {
+				a, err := r.NextOf(key(3), g.now, g.load)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.stops && (a.Do != Write || a.Entries[0].State != stateLeft) || !c.stops && a.Do != Call {
+					t.Errorf("beside the exit the third does %+v", a)
+				}
+			}
+			g.cameOf(key(1), no)
+			g.goes(key(1)) // and it ends first
+			g.goes(key(2))
+			if e, _ := g.last(kindItem, strings.Split(key(2), "#")[0], ""); e.State != "failed" || e.Reason != selectionChanged {
+				t.Errorf("the one that failed ended as %+v", e)
+			}
+			if !c.stops {
+				g.of(key(3), yes)
+			}
+			g.is("the run", g.over(), "done")
+			g.is("the frame's reason", g.shown(), `{"why":"selection-changed"}`)
+		})
+	}
+
+	// The exit of a frame is one of the line around it; what failed in it is none.
+	g := rigOf(t, "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    at-once: 2\n    first: b\n    steps:\n"+
+		"      - id: b\n        kind: each\n        in: \"{start.list}\"\n        first: x\n        steps:\n"+
+		"          - id: x\n            kind: action\n            command: catalog do\n    failed: z\n"+reads(`why: "{a.reason}"`), M{"list": []any{1, 2}})
+	g.all()
+	g.sends("a:1[1]/b:1[1]")
+	g.cameOf("a:1[1]/b:1[1]", no)
+	does := func(want Do) {
+		t.Helper()
+		for _, r := range []*Run{g.run, g.again()} {
+			if a, err := r.NextOf("a:1[2]/b:1[1]", g.now, g.load); err != nil || a.Do != want {
+				t.Errorf("the other does %+v, %v after %s", a, err, g.lines())
+			}
+		}
+	}
+	does(Call)
+	g.goes("a:1[1]/b:1[1]")
+	does(Call)
+	g.goes("a:1[1]") // the inner frame's exit
+	does(Write)
+	g.is("the run", g.over(), "done")
+	g.is("the outer", g.frame("a:1"), `failed refused {"done":0,"failed":1,"left":1,"results":[{"index":1,"state":"failed","reason":"refused","value":null}]}`)
+	if g.count(kindCall) != 1 {
+		t.Errorf("a call after the failure: %s", g.lines())
+	}
+}
+
+// An end may name any reason, that of a changed command too: no command was
+// changed, and the frame fails as with any other.
+func TestAnEndThatNamesAChangedCommand(t *testing.T) {
+	end := "kind: end\n@outcome: failed\n@reason: command-changed\n"
+	each := "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    first: x\n    steps:\n      - id: x\n        " + strings.ReplaceAll(end, "@", "        ") + "    failed: z\n"
+	result := func(n int) string {
+		return fmt.Sprintf(`{"index":%d,"state":"failed","reason":"command-changed","value":null}`, n)
+	}
+	for name, c := range map[string]struct{ code, frame string }{
+		"stop":  {each, `{"done":0,"failed":1,"left":1,"results":[` + result(1) + `]}`},
+		"go-on": {strings.Replace(each, "    first: x\n", "    on-failure: go-on\n    first: x\n", 1), `{"done":0,"failed":2,"left":0,"results":[` + result(1) + `,` + result(2) + `]}`},
+		"parallel": {"  - id: a\n    kind: parallel\n    branches:\n      - name: one\n        first: x\n        steps:\n          - id: x\n            " + strings.ReplaceAll(end, "@", "            ") +
+			"      - name: two\n        first: y\n        steps:\n          - id: y\n            kind: end\n            outcome: done\n    failed: z\n", `{"done":0,"failed":1,"left":1}`},
+	} {
+		g := rigOf(t, c.code+reads(`why: "{a.reason}"`), M{"list": []any{1, 2}})
+		g.is(name+": the run", g.over(), "done")
+		g.is(name+": the frame", g.frame("a:1"), "failed command-changed "+c.frame)
+		g.is(name+": the step after", g.shown(), `{"why":"command-changed"}`)
+	}
 }
 
 // ─── parallel ────────────────────────────────────────────────────────────────
@@ -520,6 +624,39 @@ func TestValuesInFrames(t *testing.T) {
 		`{"index":2,"state":"done","value":[{"index":1,"state":"done","value":"912"}]}]}`)
 }
 
+// item and index after a step that is no each are fields of its answer.
+func TestFieldsNamedItem(t *testing.T) {
+	g := rigOf(t, "  - id: a\n    kind: action\n    command: catalog do\n    next: b\n"+
+		"  - id: b\n    kind: each\n    in: \"{start.list}\"\n    first: x\n    next: z\n    steps:\n      - id: x\n        kind: action\n        command: catalog do\n        with:\n          v: \"{a.item.k} {a.index} {item} {index}\"\n"+
+		reads("i: \"{a.item.k}\"\n      n: \"{a.index}\""), M{"list": []any{"p"}})
+	g.of("", Outcome{Kind: Answered, Answer: `{"item":{"k":5},"index":7}`})
+	a := g.of("b:1[1]", yes)
+	g.is("in an item", a.With, `{"v":"5 7 p 1"}`)
+	g.is("the run", g.over(), "done")
+	g.is("after it", g.shown(), `{"i":5,"n":7}`)
+}
+
+// What a frame's progress names beside the frame is read once: each value under
+// its own name, and none that is too long to be shown is held.
+func TestWhatAProgressKeeps(t *testing.T) {
+	input := M{"list": []any{1, 2}, "p": 3, "q": M{"r": 4, "s": 5}, "long": strings.Repeat("x", mostDetails-1), "fits": strings.Repeat("x", mostDetails-2)}
+	g := rigOf(t, eachOf("    progress:\n      done: \"{start.p} {start.q.r}\"\n      of: \"{start.q.s}\"\n", ""), input)
+	g.of("a:1[1]", yes)
+	g.goes("a:1[1]")
+	g.is("the progress", written(g.run.State.Progress), `{"done":"3 4","of":5}`)
+
+	g = rigOf(t, eachOf("    progress:\n      done: \"{start.fits}\"\n      of: \"{start.long}\"\n", ""), input)
+	g.of("a:1[1]", yes)
+	g.goes("a:1[1]")
+	held := g.run.fixed["a:1"]
+	if long, ok := held["start.long"]; !ok || long != nil || len(held["start.fits"]) != mostDetails {
+		t.Errorf("held are %d and %d bytes", len(held["start.fits"]), len(long))
+	}
+	if p := g.run.State.Progress; string(p.Of) != "null" ||len(p.Done) != mostDetails {
+		t.Errorf("shown are %d and %d bytes", len(p.Done), len(p.Of))
+	}
+}
+
 // Row 16: what stays with its service goes into no other's command, by an item,
 // by an item around, by results and out of a branch.
 func TestStrayValuesInFrames(t *testing.T) {
@@ -598,6 +735,51 @@ func TestWhatLinesWaitFor(t *testing.T) {
 	}
 	g.now = g.now.Add(4 * time.Minute)
 	g.is("the run", g.over(), "done")
+}
+
+// A run that asks for a place keeps since when, whatever its lines write.
+func TestAskedSince(t *testing.T) {
+	code := "  - id: a\n    kind: parallel\n    branches:\n"
+	for i := range 2 {
+		code += fmt.Sprintf("      - name: b%d\n        first: s%d\n        steps:\n          - id: s%d\n            kind: wait\n            for: %dm\n            next: t%d\n          - id: t%d\n            kind: action\n            command: catalog do\n", i, i, i, i+1, i, i)
+	}
+	g := rigOf(t, code, nil)
+	g.all()
+	g.now = g.now.Add(time.Minute)
+	g.goes("a:1#1")
+	asked := g.now
+	g.now = g.now.Add(time.Minute)
+	g.goes("a:1#2")
+	if row := g.run.State.Row(); row.WaitsFor != forPlace || row.AskedAt == nil || !row.AskedAt.Equal(asked) {
+		t.Errorf("it asked at %v: %+v", asked, row)
+	}
+}
+
+// A line whose limit is over before its next try goes on then, also before one
+// that waits for less long than that try.
+func TestALimitBeforeTheNextTry(t *testing.T) {
+	g := rigOf(t, "  - id: a\n    kind: parallel\n    branches:\n      - name: one\n        first: x\n        steps:\n          - id: x\n            kind: wait\n            for: 5m\n"+
+		"      - name: two\n        first: y\n        steps:\n          - id: y\n            kind: action\n            command: catalog do\n            limit: 3m\n            retry:\n              times: 2\n              wait: 10m\n", nil)
+	g.of("a:1#2", no)
+	if row := g.run.State.Row(); row.Until == nil || !row.Until.Equal(g.now.Add(3*time.Minute)) {
+		t.Errorf("the run waits until %v, it is %v", row.Until, g.now)
+	}
+}
+
+// The end of an action is not waited for until that is written: the time of the
+// wait before is none of it.
+func TestAFollowThatHasNotBegun(t *testing.T) {
+	g := rigOf(t, "  - id: a\n    kind: wait\n    for: 5m\n    next: b\n  - id: b\n    kind: action\n    command: catalog do\n    until-done: true\n", nil)
+	g.all()
+	g.now = g.now.Add(5 * time.Minute)
+	g.of("", yes)
+	if a := g.all()[""]; a.Do != Follow || a.Begun || !a.Until.IsZero() {
+		t.Errorf("not begun: %+v", a)
+	}
+	g.write(g.run.FollowingOf(&g.run.State.Line, time.Hour, g.now))
+	if a := g.all()[""]; a.Do != Follow || !a.Begun || !a.Until.Equal(g.now.Add(time.Hour)) {
+		t.Errorf("begun: %+v", a)
+	}
 }
 
 // A time a line waits for is over once one beside it failed: the run has
@@ -747,6 +929,105 @@ func TestARunEndsFromInside(t *testing.T) {
 	}
 }
 
+// The numbers of steps, near their ends: a frame that would begin one more is
+// past them, and a line beside a failure is not, as it begins nothing.
+func TestTheNumbersOfStepsInFrames(t *testing.T) {
+	g := rigOf(t, eachOf("", ""), M{"list": []any{1}})
+	g.write(Entry{Kind: kindPlace})
+	g.goes("") // the frame begins
+	for steps, over := range map[int]bool{mostSteps - 1: false, mostSteps: true} {
+		g.run.State.Steps = steps
+		a, err := g.run.NextOf("", g.now, g.load)
+		if err != nil || len(a.Entries) != 1 {
+			t.Fatalf("%+v %v", a, err)
+		}
+		if e := a.Entries[0]; over != (e.Kind == kindEnd && e.Reason == overLimit) || !over && e.Path != "a:1[1]/x:1" {
+			t.Errorf("after %d steps: %+v", steps, e)
+		}
+	}
+
+	g = rigOf(t, eachOf("    at-once: 2\n", "        next: y\n      - id: y\n        kind: action\n        command: catalog do\n")+reads("x: 1"), M{"list": []any{1, 2}})
+	g.of("a:1[1]", yes)
+	for _, failed := range []bool{false, true} {
+		if failed {
+			g.sends("a:1[2]")
+			g.cameOf("a:1[2]", no)
+		}
+		l := g.run.State.line("a:1[1]")
+		was := l.Straight
+		l.Straight = mostStraight
+		a, err := g.run.NextOf("a:1[1]", g.now, g.load)
+		if err != nil || a.Do != Write && failed {
+			t.Fatalf("%+v %v", a, err)
+		}
+		// Before the failure the run ends; the other is not under way.
+		if e := a.Entries[0]; failed != (e.Kind == kindItem && e.State == stateLeft) || !failed && e.Reason != overLimit {
+			t.Errorf("a failure beside it %v: %+v", failed, e)
+		}
+		l.Straight = was
+	}
+}
+
+// What an item gives and what a frame answers count to what a run keeps. The
+// last bytes are left.
+func TestKeptTextsInFrames(t *testing.T) {
+	g := rigOf(t, eachOf("    gives: \"{x.t}\"\n", "")+reads(`r: "{a.reason}"`), M{"list": []any{1}})
+	g.of("a:1[1]", Outcome{Kind: Answered, Answer: `{"t":"12345"}`})
+	kept := g.run.State.Kept
+	near := func(key string, left int64) Entry {
+		t.Helper()
+		g.run.State.Kept = mostKept - left
+		defer func() { g.run.State.Kept = kept }()
+		a, err := g.run.NextOf(key, g.now, g.load)
+		if err != nil || len(a.Entries) != 1 {
+			t.Fatalf("%+v %v", a, err)
+		}
+		return a.Entries[0]
+	}
+	if e := near("a:1[1]", 7); e.Texts[partValue] != `"12345"` || e.Came != "" {
+		t.Errorf("a value that fits: %+v", e)
+	}
+	tooLarge := near("a:1[1]", 6)
+	if tooLarge.State != "done" || tooLarge.Texts != nil || tooLarge.Size != 0 || tooLarge.Came != cameTooLarge {
+		t.Errorf("a value that doesn't: %+v", tooLarge)
+	}
+	g.goes("a:1[1]")
+	kept = g.run.State.Kept
+	answer := `{"done":1,"failed":0,"left":0,"results":[{"index":1,"state":"done","value":"12345"}]}`
+	if e := near("", int64(len(answer))); e.Exit != "next" || e.Texts[partAnswer] != answer {
+		t.Errorf("an answer that fits: %+v", e)
+	}
+	if e := near("", int64(len(answer))-1); e.Reason != answerTooLarge || e.Texts != nil {
+		t.Errorf("an answer that doesn't: %+v", e)
+	}
+
+	// Where one value was not kept, there are no results.
+	g = rigOf(t, eachOf("    gives: \"{x.t}\"\n", "")+reads(`r: "{a.reason}"`), M{"list": []any{1}})
+	g.of("a:1[1]", yes)
+	g.write(tooLarge)
+	g.is("the run", g.over(), "done")
+	g.is("a value that was not kept", g.frame("a:1"), "failed answer-too-large")
+
+	// The whole answer is 8 MiB at most, not its values alone.
+	around := len(answer) - len("12345")
+	for more, want := range map[int]string{0: "next", 1: "failed"} {
+		g = rigOf(t, eachOf("    gives: \"{x.t}\"\n", "")+reads(`r: "{a.reason}"`), M{"list": []any{1}})
+		g.of("a:1[1]", Outcome{Kind: Answered, Answer: `{"t":"` + strings.Repeat("x", mostAnswer-around+more) + `"}`})
+		g.is("the run", g.over(), "done")
+		if e, text := g.last(kindExit, "a:1", partAnswer); e.Exit != want || want == "next" && len(text) != mostAnswer || want == "failed" && (text != "" || e.Reason != answerTooLarge) {
+			t.Errorf("%d past 8 MiB: %s %s with %d bytes", more, e.Exit, e.Reason, len(text))
+		}
+	}
+
+	// One that is left gives nothing.
+	g = rigOf(t, eachOf("    at-once: 2\n    gives: \"{index}\"\n", ""), M{"list": []any{1, 2}})
+	g.of("a:1[1]", no)
+	g.goes("a:1[2]")
+	if e, text := g.last(kindItem, "a:1[2]", partValue); e.State != stateLeft || e.Size != 0 || text != "" {
+		t.Errorf("one that is left gives %q: %+v", text, e)
+	}
+}
+
 // Past what is kept there is no answer, and no value is read for it.
 func TestResultsTooLarge(t *testing.T) {
 	g := rigOf(t, eachOf("    gives: \"{x.t}\"\n", "")+reads(`r: "{a.reason}"`), M{"list": []any{1, 2, 3}})
@@ -846,6 +1127,21 @@ func TestApplyRefusesInFrames(t *testing.T) {
 		e.Number = len(g.log) + 1
 		if err := g.again().Apply(e); err == nil {
 			t.Errorf("%s is taken", name)
+		}
+	}
+
+	// Nothing ends around what goes on in it: no frame, and no item with one.
+	g = rigOf(t, "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    first: b\n    steps:\n"+
+		"      - id: b\n        kind: parallel\n        branches:\n          - name: one\n            first: x\n            steps:\n              - id: x\n                kind: action\n                command: catalog do\n", M{"list": []any{1}})
+	g.all()
+	for _, e := range []Entry{
+		{Kind: kindExit, Path: "a:1", Exit: "next"},
+		{Kind: kindExit, Path: "a:1[1]/b:1", Exit: "next"},
+		{Kind: kindItem, Path: "a:1[1]", State: stateLeft},
+	} {
+		e.Number = len(g.log) + 1
+		if err := g.again().Apply(e); err == nil || !strings.Contains(err.Error(), "goes on") {
+			t.Errorf("%s of %s is taken: %v", e.Kind, e.Path, err)
 		}
 	}
 }
@@ -1009,6 +1305,11 @@ func framesHold(t *testing.T, f *Flow, log []store.RunEntry) (ended int) {
 			}
 		}
 		_, id := f.place(e.Path)
+		if i := strings.LastIndexByte(e.Path, '/'); i > 0 && e.Kind == kindExit && e.Reason != "" && e.Next == "" {
+			if around := frames[itemPart.ReplaceAllString(e.Path[:i], "")]; !around.fell {
+				around.fell, around.reason = true, e.Reason
+			}
+		}
 		switch {
 		case e.Kind == kindStep && isFrame(f.steps[id]) && e.AtOnce > 0:
 			frames[e.Path] = &frame{Entry: e, step: id, begun: map[string]bool{}, over: map[string]bool{}, counts: map[string]int{}}
@@ -1020,7 +1321,7 @@ func framesHold(t *testing.T, f *Flow, log []store.RunEntry) (ended int) {
 			}
 			around.over[key] = true
 			around.counts[e.State]++
-			if e.State == "failed" && !around.fell {
+			if e.State == "failed" && !around.fell { // by an end in it
 				around.fell, around.reason = true, e.Reason
 			}
 		case e.Kind == kindExit && isFrame(f.steps[id]) && x.Texts != nil:
