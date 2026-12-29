@@ -50,6 +50,7 @@
     "fault": null,
     "problems": [],
     "noAnswer": [],
-    "same": false
+    "same": false,
+    "next": {}
   }
 }

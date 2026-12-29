@@ -242,6 +242,14 @@ func TestAutomationsPages(t *testing.T) {
 	p.e = newAutoEnv(t)
 	toldPages(p)
 
+	// After a restore, where an automation stopped, and the settings.
+	p.e = newAutoEnv(t)
+	restorePages(p)
+	p.e = newAutoEnv(t)
+	alertPages(p)
+	p.e = newAutoEnv(t)
+	settingsPages(p)
+
 	// Every file there is of this test's.
 	files, err := os.ReadDir(autoPages)
 	if err != nil {

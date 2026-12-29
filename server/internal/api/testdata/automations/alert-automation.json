@@ -1,0 +1,54 @@
+{
+  "method": "GET",
+  "path": "/api/portal/alerts",
+  "status": 200,
+  "body": {
+    "available": false,
+    "reason": "no-operator",
+    "alerts": [
+      {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "kind": "automation-stopped",
+        "about": "own.sweep",
+        "title": "An automation stopped: sweeping",
+        "text": "A run of sweeping that started on 1 March 2026, 09:00 UTC failed: refused. Open automations to see why.",
+        "values": {
+          "run": "0123456789abcdef0123456789abcdef",
+          "runs": 1,
+          "cause": "failed",
+          "title": "sweeping",
+          "reason": "refused",
+          "startedAt": "2026-03-01T09:00:00Z",
+          "automation": "own.sweep"
+        },
+        "link": "/portal/automations/own.sweep/runs/0123456789abcdef0123456789abcdef",
+        "startedAt": "2026-03-01T09:00:00Z",
+        "endedAt": null,
+        "state": "active",
+        "mail": {
+          "state": "not-set-up",
+          "addresses": 0,
+          "sent": 0,
+          "message": "not sent: mail is not set up"
+        },
+        "seen": false
+      }
+    ],
+    "more": false,
+    "unseen": 1,
+    "watched": [
+      {
+        "kind": "automation-stopped",
+        "setting": null,
+        "when": "run: failed · pause: by an automation",
+        "now": {
+          "state": "automations",
+          "values": {
+            "on": 1
+          },
+          "message": "1 is on"
+        }
+      }
+    ]
+  }
+}

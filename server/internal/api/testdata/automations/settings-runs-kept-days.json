@@ -1,0 +1,15 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "runsKeptDays": 6
+  },
+  "status": 400,
+  "body": {
+    "error": "runs-kept-days",
+    "values": {
+      "least": 7,
+      "most": 365
+    }
+  }
+}

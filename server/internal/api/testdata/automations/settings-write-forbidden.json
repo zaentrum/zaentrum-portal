@@ -1,0 +1,14 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "enabled": false
+  },
+  "status": 503,
+  "body": {
+    "error": "write-forbidden",
+    "values": {
+      "details": "k8s 403 Forbidden: zaentrums is forbidden"
+    }
+  }
+}

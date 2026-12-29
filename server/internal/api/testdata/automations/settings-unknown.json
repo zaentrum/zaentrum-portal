@@ -1,0 +1,14 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "runsKeptDays": 8
+  },
+  "status": 503,
+  "body": {
+    "error": "settings-unknown",
+    "values": {
+      "details": "the cluster does not know spec.automations: k8s 422 Invalid: strict decoding error: unknown field \"spec.automations\""
+    }
+  }
+}

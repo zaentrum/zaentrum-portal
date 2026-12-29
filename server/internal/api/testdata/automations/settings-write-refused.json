@@ -1,0 +1,14 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "runsKeptDays": 8
+  },
+  "status": 422,
+  "body": {
+    "error": "write-refused",
+    "values": {
+      "details": "k8s 422 Unprocessable Entity: spec.automations.runsKeptDays: refused"
+    }
+  }
+}

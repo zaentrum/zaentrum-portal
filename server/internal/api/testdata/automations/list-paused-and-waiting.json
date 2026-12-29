@@ -53,6 +53,7 @@
       }
     ],
     "pausedByRestore": 1,
-    "leftOut": []
+    "leftOut": [],
+    "timeZone": "UTC"
   }
 }

@@ -1,0 +1,13 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "enabled": true,
+    "runsKeptDays": 30
+  },
+  "status": 200,
+  "body": {
+    "enabled": true,
+    "runsKeptDays": 30
+  }
+}

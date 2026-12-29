@@ -1,0 +1,26 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/resume-restored",
+  "status": 200,
+  "body": {
+    "resumed": [
+      {
+        "name": "own.sweep",
+        "title": "sweeping"
+      }
+    ],
+    "paused": [
+      {
+        "name": "own.guard",
+        "title": "guarding",
+        "pausedBy": [
+          {
+            "by": "admin",
+            "name": "first",
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ]
+      }
+    ]
+  }
+}

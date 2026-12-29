@@ -1,0 +1,14 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "runsKeptDays": 8
+  },
+  "status": 502,
+  "body": {
+    "error": "cluster-failed",
+    "values": {
+      "details": "k8s 500 Internal Server Error: out of order"
+    }
+  }
+}

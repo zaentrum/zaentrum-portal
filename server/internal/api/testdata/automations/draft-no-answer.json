@@ -38,6 +38,7 @@
     "noAnswer": [
       "catalog"
     ],
-    "same": false
+    "same": false,
+    "next": {}
   }
 }

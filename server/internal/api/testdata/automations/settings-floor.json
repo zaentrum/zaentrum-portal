@@ -1,0 +1,11 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "floor": 1
+  },
+  "status": 400,
+  "body": {
+    "error": "body"
+  }
+}

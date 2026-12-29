@@ -6,6 +6,7 @@
     "enabled": false,
     "automations": [],
     "pausedByRestore": 0,
-    "leftOut": []
+    "leftOut": [],
+    "timeZone": "UTC"
   }
 }

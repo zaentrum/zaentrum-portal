@@ -1,0 +1,11 @@
+{
+  "method": "PATCH",
+  "path": "/api/portal/automations/settings",
+  "sent": {
+    "enabled": true
+  },
+  "status": 409,
+  "body": {
+    "error": "not-run-by-operator"
+  }
+}

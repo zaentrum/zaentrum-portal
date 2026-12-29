@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -40,6 +41,8 @@ const (
 func (a *API) automationRoutes(r chi.Router) {
 	r.Get("/automations", a.listAutomations)
 	r.Post("/automations", a.createAutomation)
+	r.Patch("/automations/settings", a.setAutomationSettings)
+	r.Post("/automations/resume-restored", a.resumeRestored)
 	const one = "/automations/" + automationNamed
 	r.Get(one, a.getAutomation)
 	r.Delete(one, a.removeAutomation)
@@ -108,6 +111,8 @@ func automationFailed(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, refusing(http.StatusNotFound, "no-automation"))
 	case errors.Is(err, store.ErrNameTaken):
 		writeJSON(w, http.StatusConflict, refusing(http.StatusConflict, "name-taken"))
+	case errors.Is(err, store.ErrRestored):
+		writeJSON(w, http.StatusConflict, refusing(http.StatusConflict, "restored"))
 	default:
 		serverError(w, err)
 	}
@@ -327,12 +332,21 @@ type automationList struct {
 	Automations     []automationRow `json:"automations"`
 	PausedByRestore int             `json:"pausedByRestore"`
 	LeftOut         []leftOutRow    `json:"leftOut"`
+	// TimeZone is the zone the schedules are read in; TimeZoneRefused the
+	// name that was set and is no zone, so that UTC is used.
+	TimeZone        string `json:"timeZone"`
+	TimeZoneRefused string `json:"timeZoneRefused,omitempty"`
 }
 
 func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 	world := a.automationInstallation(r.Context())
 	apps := a.appTitles(r)
 	out := automationList{Enabled: a.cfg.AutomationsEnabled, Automations: []automationRow{}, LeftOut: []leftOutRow{}}
+	zone, known := runner.Zone(a.cfg.TimeZone)
+	out.TimeZone = zone.String()
+	if !known {
+		out.TimeZoneRefused = a.cfg.TimeZone
+	}
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		rows, err := tx.All()
 		if err != nil {
@@ -585,6 +599,46 @@ type draftDoc struct {
 	NoAnswer []string `json:"noAnswer"`
 	// Same: nothing differs from the version that runs.
 	Same bool `json:"same"`
+	// Next are the next three times of each start by a schedule, by the
+	// start's id; none for one with a problem, or one that never comes.
+	Next map[string][]time.Time `json:"next"`
+}
+
+// shownTimes is how many of a schedule's next times an editor shows.
+const shownTimes = 3
+
+// nextTimes are those of the draft's starts after now, in the platform's zone.
+func (a *API) nextTimes(d draftDoc) map[string][]time.Time {
+	out := map[string][]time.Time{}
+	if d.Definition == nil {
+		return out
+	}
+	zone, _ := runner.Zone(a.cfg.TimeZone)
+	starts, _ := d.Definition["starts"].([]any)
+	for _, x := range starts {
+		start, _ := x.(flow.M)
+		id, _ := start["id"].(string)
+		cron, _ := start["cron"].(string)
+		at := "starts/" + id
+		if start["kind"] != "schedule" || slices.ContainsFunc(d.Problems, func(p flow.Found) bool {
+			return p.Path == at || strings.HasPrefix(p.Path, at+"/")
+		}) {
+			continue
+		}
+		s, err := runner.ParseSchedule(cron)
+		if err != nil {
+			continue
+		}
+		t := a.clock()
+		for len(out[id]) < shownTimes {
+			next, ok := s.Next(t, zone)
+			if !ok {
+				break
+			}
+			out[id], t = append(out[id], next.UTC()), next
+		}
+	}
+	return out
 }
 
 // readDraft is what a draft's code comes to.
@@ -630,6 +684,7 @@ func (a *API) answerDraft(w http.ResponseWriter, r *http.Request, name string, s
 		automationFailed(w, err)
 		return
 	}
+	out.Next = a.nextTimes(out)
 	writeJSON(w, status, out)
 }
 

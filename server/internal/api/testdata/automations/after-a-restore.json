@@ -1,0 +1,60 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations",
+  "status": 200,
+  "body": {
+    "enabled": false,
+    "automations": [
+      {
+        "name": "own.guard",
+        "title": "guarding",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "paused",
+        "fills": false,
+        "pausedBy": [
+          {
+            "by": "admin",
+            "name": "first",
+            "at": "2026-03-01T09:00:00Z"
+          },
+          {
+            "by": "restore",
+            "name": "",
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:00:00Z",
+        "lastRun": null,
+        "nextRun": null
+      },
+      {
+        "name": "own.sweep",
+        "title": "sweeping",
+        "from": "own",
+        "version": 1,
+        "newer": null,
+        "draft": false,
+        "state": "paused",
+        "fills": false,
+        "pausedBy": [
+          {
+            "by": "restore",
+            "name": "",
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "approvedBy": "first",
+        "approvedOn": "2026-03-01T09:00:00Z",
+        "lastRun": null,
+        "nextRun": null
+      }
+    ],
+    "pausedByRestore": 2,
+    "leftOut": [],
+    "timeZone": "UTC"
+  }
+}
