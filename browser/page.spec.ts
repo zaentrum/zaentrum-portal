@@ -13,7 +13,11 @@ const flow = (page: Page) => main(page).locator('.flow__list');
 const palette = (page: Page) => main(page).locator('.flow-palette');
 const button = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
 
-const open = (page: Page) => page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep%2Fedit&automations-on=1');
+// The page on its view list, whose rows these tests read.
+async function open(page: Page) {
+  await page.goto('/?view=shell&at=%2Fautomations%2Fown.sweep%2Fedit&automations-on=1');
+  await page.getByRole('tab', { name: 'list', exact: true }).click();
+}
 async function holds(page: Page, code: string) {
   const { revision } = await (await page.request.get('/api/portal/automations/own.sweep/draft')).json();
   expect((await page.request.put('/api/portal/automations/own.sweep/draft', { data: { code, revision } })).status()).toBe(200);
