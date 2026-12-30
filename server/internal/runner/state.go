@@ -212,7 +212,9 @@ func (r *Run) Apply(e Entry) error {
 		l.begins(r.Flow, id)
 		s.Steps++
 		l.Straight++
-		l.Prior, l.Last = l.Last, e.At
+		if l.Prior = l.Last; r.Flow.isSince(id) {
+			l.Last = e.At
+		}
 		if e.Until != nil {
 			s.waited(l)
 			l.Waits, l.Till = forClock, timeOf(e.Until)

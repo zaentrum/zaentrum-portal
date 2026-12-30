@@ -171,6 +171,9 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		if err := l.facts(h); err != nil {
 			return false, err
 		}
+		if h.broke {
+			continue // what was said is looked at first
+		}
 		for _, key := range s.keys() {
 			if h.full() {
 				break // the others in the next round

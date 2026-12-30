@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -13,9 +14,10 @@ import (
 )
 
 // A step that waits for a fact (section The flow). It is met by the first fact
-// by number that has what its where asks for and happened since the step before
-// it in its line began, none that met a wait of the line before. The run holds
-// no place meanwhile, and one look reads the facts for all its lines that wait.
+// by number that has what its where asks for and happened since the last action
+// before it in its line began, or the last wait where that came after, none that
+// met a wait of the line before. The run holds no place meanwhile, and one look
+// reads the facts for all its lines that wait.
 
 // factWait is what a step waits for, as its entry was given it.
 type factWait struct {
@@ -77,10 +79,22 @@ func sortedKeys(m M) []string {
 	return out
 }
 
+// isSince says that a fact counts for a wait behind this step from its beginning
+// on: an action, which may bring the fact about, another wait, and a frame with
+// one of these in it. A choice, a message, a question, a model and a script of
+// reads change nothing, and what came of the action before them still counts.
+func (f *Flow) isSince(id string) bool {
+	switch f.steps[id]["kind"] {
+	case "action", "wait", "flow":
+		return true
+	}
+	return slices.ContainsFunc(f.inside[id], f.isSince)
+}
+
 // sinceOf is from when a fact counts for the wait that goes on in a line: since
-// the step before it began, and without one since the fact that began the run
-// happened, else since the run was written. coarse facts are held against it cut
-// to the second (before).
+// the last step before it that counts (isSince) began, and without one since the
+// fact that began the run happened, else since the run was written. coarse facts
+// are held against it cut to the second (before).
 func (r *Run) sinceOf(l *Line) time.Time {
 	if !l.Prior.IsZero() {
 		return l.Prior
@@ -156,10 +170,15 @@ type lookAt struct {
 }
 
 // facts looks for the facts the waiting lines of a run wait for, in one query
-// whatever their number: each line gets the first that meets it.
+// whatever their number: each line gets the first that meets it. It breaks off
+// between two pages where something was said about the run or the process is to
+// stop, and says so in h.broke: what was read stays read, and the next look goes
+// on from there.
 func (l *Loop) facts(h *holding) error {
+	h.broke = false
 	r := h.run
 	var waiting []lookAt
+	var begins []lookAt // those whose wait was not read yet
 	for _, key := range r.State.keys() {
 		line := r.State.line(key)
 		if line == nil || line.Cur == nil || line.Waits != forFact || r.drops(line) {
@@ -170,13 +189,16 @@ func (l *Loop) facts(h *holding) error {
 			continue
 		}
 		if ln.waitFor != line.Cur.Path {
-			w, err := l.waitOf(h, line.Cur.Entry)
-			if err != nil {
-				return err
-			}
-			ln.wait, ln.waitFor, ln.seen, ln.hit = w, line.Cur.Path, 0, nil
+			begins = append(begins, lookAt{key, line, ln, factWait{}})
+		} else {
+			waiting = append(waiting, lookAt{key, line, ln, ln.wait})
 		}
-		waiting = append(waiting, lookAt{key, line, ln, ln.wait})
+	}
+	if len(begins) > 0 {
+		if err := l.waitsOf(h, begins); err != nil {
+			return err
+		}
+		waiting = append(waiting, begins...)
 	}
 	if len(waiting) == 0 {
 		h.awaits = nil
@@ -239,6 +261,13 @@ func (l *Loop) facts(h *holding) error {
 		if after = facts[len(facts)-1].Number; after >= last {
 			break
 		}
+		if err := l.point("page"); err != nil {
+			return sorted(err)
+		}
+		if h.heeds.Load() || l.stopped.Err() != nil {
+			last, h.broke = after, true
+			break
+		}
 	}
 	h.awaits, h.seen = names, max(h.seen, last)
 	for _, w := range waiting {
@@ -277,15 +306,36 @@ func (l *Loop) awaited() error {
 	return nil
 }
 
-// waitOf reads what a step waits for from what it was given.
-func (l *Loop) waitOf(h *holding, entry int) (w factWait, err error) {
-	var text string
-	if err = l.db(func(ctx context.Context) (err error) {
-		text, err = l.Store.RunText(ctx, h.ID, entry, partGiven)
-		return err
-	}); err != nil {
-		return w, err
+// waitsOf reads what the steps of those lines wait for from what they were given,
+// in one statement: the first look after a restart is at all of a run's lines.
+func (l *Loop) waitsOf(h *holding, begins []lookAt) error {
+	entries := make([]int, len(begins))
+	for i, b := range begins {
+		entries[i] = b.line.Cur.Entry
 	}
+	texts := make(map[int]string, len(begins))
+	if err := l.db(func(ctx context.Context) error {
+		return l.Store.RunPart(ctx, h.ID, entries, partGiven, func(entry int, text string) { texts[entry] = text })
+	}); err != nil {
+		return err
+	}
+	for i := range begins {
+		b := &begins[i]
+		text, there := texts[b.line.Cur.Entry]
+		if !there {
+			return ownFault{fmt.Errorf("run %s: what entry %d was given is not there", h.ID, b.line.Cur.Entry)}
+		}
+		var err error
+		if b.wait, err = waitOf(text); err != nil {
+			return err
+		}
+		b.lane.wait, b.lane.waitFor, b.lane.seen, b.lane.hit = b.wait, b.line.Cur.Path, 0, nil
+	}
+	return nil
+}
+
+// waitOf reads what a step waits for from what it was given.
+func waitOf(text string) (w factWait, err error) {
 	var given struct {
 		Fact  string          `json:"fact"`
 		Where json.RawMessage `json:"where"`
