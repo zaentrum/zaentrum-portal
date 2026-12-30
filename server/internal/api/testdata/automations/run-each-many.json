@@ -1,0 +1,227 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000007?drawing=1&limit=5",
+  "status": 200,
+  "body": {
+    "automation": "own.many",
+    "title": "many items",
+    "id": "00000000000000000000000000000007",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedByLine": "by hand",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "running",
+    "steps": [
+      {
+        "path": "s1:1[10000]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 10000,
+            "of": 10000
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T11:46:40Z",
+        "number": 1,
+        "key": "00000000000000000000000000000007/s1:1[10000]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T11:46:40Z"
+          }
+        ]
+      },
+      {
+        "path": "s1:1[10000]/c:1",
+        "step": "c",
+        "visit": 1,
+        "kind": "choose",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 10000,
+            "of": 10000
+          }
+        ],
+        "name": "c",
+        "state": "done",
+        "began": "2026-03-01T11:46:40Z",
+        "ended": "2026-03-01T11:46:40Z",
+        "exit": "otherwise"
+      },
+      {
+        "path": "s1:1[9999]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 9999,
+            "of": 10000
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T11:46:39Z",
+        "number": 1,
+        "key": "00000000000000000000000000000007/s1:1[9999]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T11:46:39Z"
+          }
+        ]
+      },
+      {
+        "path": "s1:1[9999]/c:1",
+        "step": "c",
+        "visit": 1,
+        "kind": "choose",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 9999,
+            "of": 10000
+          }
+        ],
+        "name": "c",
+        "state": "done",
+        "began": "2026-03-01T11:46:39Z",
+        "ended": "2026-03-01T11:46:39Z",
+        "exit": "otherwise"
+      },
+      {
+        "path": "s1:1[9998]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 9998,
+            "of": 10000
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T11:46:38Z",
+        "number": 1,
+        "key": "00000000000000000000000000000007/s1:1[9998]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T11:46:38Z"
+          }
+        ]
+      }
+    ],
+    "total": 20002,
+    "next": 5,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "kind": "movie",
+            "search": "new"
+          }
+        },
+        {
+          "at-once": 3,
+          "first": "c",
+          "id": "s1",
+          "in": "{s0.ids}",
+          "kind": "each",
+          "steps": [
+            {
+              "cases": [
+                {
+                  "least": 100000,
+                  "name": "too many",
+                  "next": "x"
+                }
+              ],
+              "id": "c",
+              "kind": "choose",
+              "otherwise": "x",
+              "value": "{s0.total}"
+            },
+            {
+              "command": "catalog hold",
+              "id": "x",
+              "kind": "action",
+              "with": {
+                "id": "{item}"
+              }
+            }
+          ]
+        }
+      ],
+      "title": "many items"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:00Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "exits": [],
+        "total": 10000,
+        "done": 9997,
+        "failed": 0,
+        "left": 0,
+        "running": 3,
+        "shown": 10000
+      },
+      {
+        "step": "c",
+        "times": 1,
+        "path": "s1:1[10000]/c:1",
+        "state": "done",
+        "began": "2026-03-01T11:46:40Z",
+        "ended": "2026-03-01T11:46:40Z",
+        "exits": [
+          "otherwise"
+        ]
+      },
+      {
+        "step": "x",
+        "times": 1,
+        "path": "s1:1[10000]/x:1",
+        "state": "running",
+        "began": "2026-03-01T11:46:40Z",
+        "exits": []
+      }
+    ]
+  }
+}

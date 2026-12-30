@@ -249,6 +249,7 @@ func TestAutomationsPages(t *testing.T) {
 	// The runs, each carried out by the runner against the test services.
 	runPages(p, newCallEnv(t))
 	drawingPages(p, newCallEnv(t))
+	framePages(p, newCallEnv(t))
 
 	// What automations told, on a portal of its own.
 	p.e = newAutoEnv(t)

@@ -1,0 +1,259 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000001?drawing=marks&item=s1:1",
+  "status": 200,
+  "body": {
+    "automation": "own.going",
+    "title": "three at once",
+    "id": "00000000000000000000000000000001",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "running",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s1:1[4]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 4,
+            "of": 7
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "number": 1,
+        "key": "00000000000000000000000000000001/s1:1[4]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"hang4\"}",
+          "size": 14,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"hang4\\\"}}\",\"key\":\"00000000000000000000000000000001/s1:1[4]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 314,
+          "cut": false
+        }
+      },
+      {
+        "path": "s1:1[3]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 3,
+            "of": 7
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "number": 1,
+        "key": "00000000000000000000000000000001/s1:1[3]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"hang3\"}",
+          "size": 14,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"hang3\\\"}}\",\"key\":\"00000000000000000000000000000001/s1:1[3]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 314,
+          "cut": false
+        }
+      },
+      {
+        "path": "s1:1[2]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 2,
+            "of": 7
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "number": 1,
+        "key": "00000000000000000000000000000001/s1:1[2]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"hang2\"}",
+          "size": 14,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"hang2\\\"}}\",\"key\":\"00000000000000000000000000000001/s1:1[2]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 314,
+          "cut": false
+        }
+      },
+      {
+        "path": "s1:1[1]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 1,
+            "of": 7
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "key": "00000000000000000000000000000001/s1:1[1]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"t1\"}",
+          "size": 11,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"t1\\\"}}\",\"key\":\"00000000000000000000000000000001/s1:1[1]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 311,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"hold\":true}",
+          "size": 13,
+          "cut": false
+        },
+        "answerLine": "{\"hold\":true}"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "each",
+        "name": "s1",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "given": {
+          "text": "{\"at-once\":3,\"in\":[\"t1\",\"hang2\",\"hang3\",\"hang4\",\"t5\",\"t6\",\"t7\"]}",
+          "size": 64,
+          "cut": false
+        }
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog find",
+        "command": "catalog find",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"kind\":\"movie\",\"search\":\"new\"}",
+          "size": 31,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog find\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"query Find($search: String, $kind: Kind, $rules: [Rule!], $limit: Int, $offset: Int, $deep: Boolean) { done: find { total } }\\\",\\\"variables\\\":{\\\"kind\\\":\\\"MOVIE\\\",\\\"limit\\\":25,\\\"search\\\":\\\"new\\\"}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 342,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"total\":7,\"ids\":[\"t1\",\"hang2\",\"hang3\",\"hang4\",\"t5\",\"t6\",\"t7\"]}",
+          "size": 63,
+          "cut": false
+        },
+        "answerLine": "{\"total\":7,\"ids\":[\"t1\",\"hang2\",\"hang3\",\"hang4\",\"t5\",\"t6\",\"t7\"]}"
+      }
+    ],
+    "total": 6,
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "exits": [],
+        "total": 7,
+        "done": 1,
+        "failed": 0,
+        "left": 3,
+        "running": 3,
+        "shown": 1
+      },
+      {
+        "step": "x",
+        "times": 1,
+        "path": "s1:1[1]/x:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      }
+    ]
+  }
+}

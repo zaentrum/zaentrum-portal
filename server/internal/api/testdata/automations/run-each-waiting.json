@@ -1,0 +1,302 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000006?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.waits",
+    "title": "all wait",
+    "id": "00000000000000000000000000000006",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "waiting",
+    "waitsFor": "clock",
+    "until": "2026-03-01T09:05:00Z",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s1:1[2]/w:1",
+        "step": "w",
+        "visit": 1,
+        "kind": "wait",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 2,
+            "of": 3
+          }
+        ],
+        "name": "w",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "until": "2026-03-01T09:05:00Z",
+        "given": {
+          "text": "{\"for\":\"1h\"}",
+          "size": 12,
+          "cut": false
+        }
+      },
+      {
+        "path": "s1:1[1]/w:1",
+        "step": "w",
+        "visit": 1,
+        "kind": "wait",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 1,
+            "of": 3
+          }
+        ],
+        "name": "w",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "until": "2026-03-01T09:05:00Z",
+        "given": {
+          "text": "{\"for\":\"1h\"}",
+          "size": 12,
+          "cut": false
+        }
+      },
+      {
+        "path": "s1:1[2]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 2,
+            "of": 3
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "key": "00000000000000000000000000000006/s1:1[2]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"late2\"}",
+          "size": 14,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"late2\\\"}}\",\"key\":\"00000000000000000000000000000006/s1:1[2]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 314,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"hold\":true}",
+          "size": 13,
+          "cut": false
+        },
+        "answerLine": "{\"hold\":true}"
+      },
+      {
+        "path": "s1:1[1]/x:1",
+        "step": "x",
+        "visit": 1,
+        "kind": "action",
+        "items": [
+          {
+            "frame": "s1",
+            "n": 1,
+            "of": 3
+          }
+        ],
+        "name": "catalog hold",
+        "command": "catalog hold",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "key": "00000000000000000000000000000006/s1:1[1]/x:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"id\":\"t1\"}",
+          "size": 11,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog hold\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Hold($id: ID!) { done: holdOriginal(id: $id, hold: true) { hold } }\\\",\\\"variables\\\":{\\\"id\\\":\\\"t1\\\"}}\",\"key\":\"00000000000000000000000000000006/s1:1[1]/x:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 311,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"hold\":true}",
+          "size": 13,
+          "cut": false
+        },
+        "answerLine": "{\"hold\":true}"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "each",
+        "name": "s1",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "given": {
+          "text": "{\"at-once\":2,\"in\":[\"t1\",\"late2\",\"t3\"]}",
+          "size": 38,
+          "cut": false
+        }
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog find",
+        "command": "catalog find",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"kind\":\"movie\",\"search\":\"new\"}",
+          "size": 31,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog find\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"query Find($search: String, $kind: Kind, $rules: [Rule!], $limit: Int, $offset: Int, $deep: Boolean) { done: find { total } }\\\",\\\"variables\\\":{\\\"kind\\\":\\\"MOVIE\\\",\\\"limit\\\":25,\\\"search\\\":\\\"new\\\"}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 342,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"total\":3,\"ids\":[\"t1\",\"late2\",\"t3\"]}",
+          "size": 37,
+          "cut": false
+        },
+        "answerLine": "{\"total\":3,\"ids\":[\"t1\",\"late2\",\"t3\"]}"
+      }
+    ],
+    "total": 6,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "kind": "movie",
+            "search": "new"
+          }
+        },
+        {
+          "at-once": 2,
+          "first": "x",
+          "id": "s1",
+          "in": "{s0.ids}",
+          "kind": "each",
+          "steps": [
+            {
+              "command": "catalog hold",
+              "id": "x",
+              "kind": "action",
+              "next": "w",
+              "with": {
+                "id": "{item}"
+              }
+            },
+            {
+              "for": "1h",
+              "id": "w",
+              "kind": "wait"
+            }
+          ]
+        }
+      ],
+      "title": "all wait"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "exits": [],
+        "total": 3,
+        "done": 0,
+        "failed": 0,
+        "left": 1,
+        "running": 2,
+        "shown": 2
+      },
+      {
+        "step": "x",
+        "times": 1,
+        "path": "s1:1[2]/x:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "w",
+        "times": 1,
+        "path": "s1:1[2]/w:1",
+        "state": "waiting",
+        "began": "2026-03-01T09:00:00Z",
+        "until": "2026-03-01T09:05:00Z",
+        "exits": []
+      }
+    ]
+  }
+}
