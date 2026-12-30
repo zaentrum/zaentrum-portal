@@ -445,6 +445,8 @@ export const words = {
   // switch and the zone schedules are read in.
   switch: 'automations',
   switchOn: 'switch on',
+  // A fact whose topic isn't there.
+  away: 'away',
   timeZone: 'time zone',
   refused: 'refused',
   // automations.told.*, what an automation told in the bell.

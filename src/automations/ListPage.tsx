@@ -7,6 +7,7 @@ import { faultText, fromText, leftOutWhy, shown, type LeftOut, type List, type R
 import { words } from '../lib/automationsWords';
 import { relativeText } from '../lib/automationRuns';
 import { New } from './Dialogs';
+import FactsAway from './FactAway';
 import { FullName, Loading, Paused, Seen, StateStatus, useHeadingFocus, useLoad } from './parts';
 import { RunStatus } from './runParts';
 import { useNarrow } from './useNarrow';
@@ -203,6 +204,7 @@ export function ListPage() {
               onRowPress={(l) => 'row' in l && navigate(encodeURIComponent(l.row.name))}
             />
           )}
+          {data.factsAway && data.factsAway.length > 0 && <FactsAway names={data.factsAway} />}
           {data.timeZone && (
             <Facts
               items={[

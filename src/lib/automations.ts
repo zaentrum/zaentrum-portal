@@ -49,6 +49,8 @@ export interface List {
   pausedByRestore?: number;
   timeZone?: string;
   timeZoneRefused?: string;
+  // The facts automations name whose topic isn't there.
+  factsAway?: string[];
 }
 // What POST …/automations/resume-restored answers: those that go on, and those
 // that stay paused, each with who else paused it.
@@ -510,6 +512,8 @@ export interface Start {
   // held: what the start is held to; '' for one held to nothing.
   held: string;
   written: string;
+  // The fact a start by one is of.
+  fact?: string;
 }
 
 export function startsOf(d: Definition | null): Start[] {
@@ -524,7 +528,7 @@ export function startsOf(d: Definition | null): Start[] {
       const where = Object.entries((own(s, 'where') ?? {}) as M).map(([name, v]) => `${name}: ${valueText(v)}`);
       held = [str(own(s, 'fact')), ...where].join(', ');
     }
-    return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron };
+    return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron, ...(kind === 'fact' ? { fact: str(own(s, 'fact')) } : null) };
   });
 }
 

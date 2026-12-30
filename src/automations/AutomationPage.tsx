@@ -18,15 +18,19 @@ import {
   type List,
   type Named,
   type Said,
+  type Start,
 } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
 import { listOf, remarksOf } from '../lib/flowList';
+import type { Palette } from '../lib/palette';
+import { factLabel } from '../lib/questions';
 import { Copy, CopyResume, NamedList, Refused, Remove, Withdraw, refused } from './Dialogs';
 import { FlowList } from './FlowList';
 import { useNarrow } from './useNarrow';
 import { ParametersDialog } from './Parameters';
 import { CompareOriginal, CompareVersions } from './CompareVersions';
+import { FactAway } from './FactAway';
 import { download } from './files';
 import { ImportDraft } from './ImportDraft';
 import { Question } from './Question';
@@ -329,6 +333,12 @@ function Automation({ name }: { name: string }) {
 
 const data = (v: ReactNode) => <span className="automations__data">{v}</span>;
 
+// A start by a fact nobody sends, by the fact's label.
+function AwayStart({ start }: { start: Start }) {
+  const palette = useLoad<Palette>('/automation-steps');
+  return <FactAway label={factLabel(palette.data, start.fact!)} />;
+}
+
 // What the automation is.
 function About({ doc, list }: { doc: Doc; list: List | null }) {
   const starts = startsOf(doc.definition);
@@ -356,7 +366,7 @@ function About({ doc, list }: { doc: Doc; list: List | null }) {
               <ul className="automations__list">
                 {starts.map((s) => (
                   <li key={s.id} className="automations__data">
-                    {s.held || s.kind}
+                    {s.fact && list?.factsAway?.includes(s.fact) ? <AwayStart start={s} /> : s.held || s.kind}
                   </li>
                 ))}
               </ul>
