@@ -68,8 +68,9 @@ export interface Form extends Editor {
   field: (name: string, from?: boolean) => Bound;
   // values are those from before that may stand in a field of the entry.
   values: (field: Field) => Given[];
-  // error is the word of the first problem at a path below the entry.
-  error: (at: string) => string | undefined;
+  // error is the word of the first problem at a path below the entry, of the
+  // codes that are asked for.
+  error: (at: string, of?: (code: string) => boolean) => string | undefined;
 }
 
 // The word of the first problem at a path.
@@ -80,7 +81,8 @@ export const wordAt = (problems: { path: string; code: string }[], path: string)
 
 export function formOf(editor: Editor, id: string, entry: M, start: boolean): Form {
   const path = pathOf(editor.definition, id);
-  const error = (at: string) => wordAt(editor.problems, at === '' ? path : `${path}/${at}`);
+  const error = (at: string, of?: (code: string) => boolean) =>
+    wordAt(of ? editor.problems.filter((p) => of(p.code)) : editor.problems, at === '' ? path : `${path}/${at}`);
   const set = (name: string, value: unknown, typed?: string) => editor.change((d) => setField(d, id, name, value), typed === undefined ? undefined : `${id}:${typed}`);
   const values = (field: Field) => valuesFor(editor.definition, id, field, editor.palette, editor.answers);
   return {

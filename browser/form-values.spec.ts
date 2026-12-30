@@ -195,6 +195,45 @@ test('R.C46 a case with both bounds shows both, keeps the other, and each way ta
   await saved(page).toContain('least: 1\n        most: 12');
 });
 
+test('R.C46 the way a case shows is one that stands there, and a case held against nothing says so at its value', async ({ page }) => {
+  await holds(page, step(`  - id: look
+    kind: choose
+    value: "{look.failed}"
+    cases:
+      - name: one
+        least: 4
+        most: 9
+      - name: none
+`));
+  await open(page);
+  await row(page, 'look').click();
+  const entry = (name: string) => form(page).locator('.flow-form__entry').filter({ has: page.getByRole('combobox', { name: `${name}: value` }) });
+  const field = (name: string) => entry('one').getByRole('textbox', { name });
+  const way = choice(page, 'one: value').locator('option:checked');
+
+  // Nothing to hold it against: said at the selector, not under the name.
+  const none = entry('none');
+  await expect(none.locator('.flow-form__problem')).toHaveText('value: missing');
+  await expect(none.locator('select + .flow-form__problem, :has(> select) + .flow-form__problem')).toHaveCount(1);
+  await expect(none.getByRole('textbox', { name: 'name' })).not.toHaveAttribute('aria-invalid', 'true');
+
+  // “at most” chosen and then emptied: the selector goes where a value is.
+  await choice(page, 'one: value').selectOption('most');
+  await field('at most').fill('');
+  await expect(way).toHaveText('at least');
+  await field('at most').fill('7');
+  await field('at least').fill('');
+  await expect(way).toHaveText('at most');
+
+  // Chosen with nothing there it stands, and the problem at its value's field.
+  await choice(page, 'none: value').selectOption('least');
+  await choice(page, 'none: value').selectOption('most');
+  await expect(none.getByText('value: missing')).toHaveCount(1);
+  await expect(none.locator('.flow-form__problem')).toHaveCount(0);
+  await none.getByRole('textbox', { name: 'at least' }).fill('2');
+  await expect(choice(page, 'none: value').locator('option:checked')).toHaveText('at least');
+});
+
 const CASES = step(`  - id: look
     kind: choose
     value: "{start.n}"

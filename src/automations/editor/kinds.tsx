@@ -101,14 +101,18 @@ type How = (typeof HOW)[number];
 // whether it is there.
 const family = (how: How | '') => (how === 'is' || how === 'not' ? 'list' : how === 'least' || how === 'most' ? 'bounds' : 'there');
 
-// The way a case is held: the one chosen while it agrees with what stands
-// there, else the first that stands there; "" where nothing does.
+// The way a case is held, always one that stands there: the one chosen while it
+// is among those, or while nothing stands there yet, else the first that does;
+// "" where nothing does and none is chosen.
 function wayOf(c: M, chosen?: How): How | '' {
   const there: How[] = (['is', 'not', 'least', 'most'] as const).filter((k) => Object.hasOwn(c, k));
   if (typeof own(c, 'set') === 'boolean') there.push(c.set ? 'set' : 'unset');
-  if (chosen && (!there.length || there.includes(chosen) || (family(chosen) === 'bounds' && there.some((h) => family(h) === 'bounds')))) return chosen;
+  if (chosen && (!there.length || there.includes(chosen))) return chosen;
   return there[0] ?? '';
 }
+
+// The problems of a case that are about what it is held against, not its name.
+const aboutValue = (code: string) => code === 'missing' || code === 'several';
 
 // The fields of a case the way shown has a control for.
 const heldBy = (way: How | ''): string[] => (way === '' ? [] : family(way) === 'list' ? [way] : family(way) === 'bounds' ? ['least', 'most'] : ['set']);
@@ -158,13 +162,18 @@ export function CaseFields(form: Form) {
             put(next);
           };
           const over = leftOver('case', c, ['name', 'next', ...heldBy(way)]);
+          // What it is held against is said at the value's field where one is
+          // on the screen, else at the selector.
+          const held = form.error(at, aboutValue);
+          const inField = way !== '' && family(way) !== 'there' && (!alone || Object.hasOwn(c, way));
+          const atField = (bound: How) => form.error(`${at}/${bound}`) ?? (inField && bound === way ? held : undefined);
           return (
             <div key={i} data-line className="flow-form__entry">
               <NameField
                 label={words.fieldOf.name}
                 value={name}
                 taken={names}
-                error={form.error(at)}
+                error={form.error(at, (code) => !aboutValue(code))}
                 onName={(to) => {
                   const refused = put(withField(c, 'name', to));
                   if (refused) return refused;
@@ -187,12 +196,13 @@ export function CaseFields(form: Form) {
                 // it against nothing.
                 (way === 'set' || way === 'unset') && <Said label={words.fieldOf.value}>{words.edit.case[way]}</Said>
               )}
+              {held && !inField && <span className="flow-form__problem">{held}</span>}
               {(way === 'is' || way === 'not') && (
                 <ListValue
                   scalar
                   label={words.edit.case[way]}
                   value={own(c, way)}
-                  error={form.error(`${at}/${way}`)}
+                  error={atField(way)}
                   onLeave={form.leftField}
                   onSet={(value, typed) => {
                     setChosen((now) => ({ ...now, [name]: way }));
@@ -210,11 +220,13 @@ export function CaseFields(form: Form) {
                     key={bound}
                     label={words.edit.case[bound]}
                     value={own(c, bound)}
-                    error={form.error(`${at}/${bound}`)}
+                    error={atField(bound)}
                     onLeave={form.leftField}
                     onSet={(value, typed) => {
-                      setChosen((now) => ({ ...now, [name]: way }));
-                      return put(withField(c, bound, value), typed ? bound : undefined);
+                      // The way moves along with what stands there.
+                      const next = withField(c, bound, value);
+                      setChosen((now) => ({ ...now, [name]: wayOf(next, way) || way }));
+                      return put(next, typed ? bound : undefined);
                     }}
                   />
                 ))}
