@@ -45,6 +45,7 @@ type KeptLog struct {
 	Runs     int // runs that went
 	Entries  int // of their logs
 	Notices  int
+	Facts    int // facts past their days
 	Pieces   int
 	Longest  time.Duration // of a piece
 	Duration time.Duration
@@ -146,6 +147,10 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran
 		func() error {
 			return pieces(nil, `DELETE FROM automation_told WHERE ctid IN (SELECT ctid FROM automation_told
 				WHERE at <= clock_timestamp() - `+toldIn+` LIMIT $1)`, keepRows)
+		},
+		func() error {
+			return pieces(&done.Facts, `DELETE FROM automation_facts WHERE number IN (SELECT number FROM automation_facts
+				WHERE keep_from < clock_timestamp() - `+factsOld+` LIMIT $1)`, keepRows)
 		},
 	} {
 		if ctx.Err() != nil {
