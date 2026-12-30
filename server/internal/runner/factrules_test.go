@@ -185,8 +185,11 @@ func TestAFailureWaitsForTheNextFullLook(t *testing.T) {
 	}
 	b.publish(facts...)
 	l := b.dealer(context.Background())
-	bad := true
+	bad, tries := true, 0
 	l.at = func(point string) error {
+		if point == "fact" {
+			tries++
+		}
 		if point == "fact" && bad {
 			return errors.New("a fault of a moment")
 		}
@@ -204,6 +207,9 @@ func TestAFailureWaitsForTheNextFullLook(t *testing.T) {
 	deal(false, 1, "the first look")
 	l.between = true
 	deal(false, 1, "one that others' facts bring")
+	if tries != 1 {
+		t.Errorf("others' facts had it tried again: %d tries", tries)
+	}
 	l.between = false
 	for range mostFaults {
 		deal(false, 1, "a full look right after another")

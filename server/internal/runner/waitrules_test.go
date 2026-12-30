@@ -397,7 +397,11 @@ func TestAStopIsSeenBetweenTwoPages(t *testing.T) {
 	}
 	b.publish(append(facts, hit)...)
 	b.later(2 * time.Minute)
+	var looks atomic.Int64
 	r = b.start(b.st, func(point string) error {
+		if point == "look" {
+			looks.Add(1)
+		}
 		if point == "page" {
 			pages.Add(1)
 			l := <-loops
@@ -416,6 +420,10 @@ func TestAStopIsSeenBetweenTwoPages(t *testing.T) {
 	}
 	if n := pages.Load(); n < 5 || n > 8 {
 		t.Errorf("3001 facts in %d pages", n)
+	}
+	// All that may have been said is looked at between them, not the end alone.
+	if n := looks.Load(); n < pages.Load() {
+		t.Errorf("%d looks at what was said between %d pages", n, pages.Load())
 	}
 }
 
