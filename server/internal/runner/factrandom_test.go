@@ -68,6 +68,28 @@ func meetsModel(kind string, where flow.M) bool {
 	return want == kind
 }
 
+// earlier and inGap are the rules of time and of pauses as the specification
+// says them, written here again: the model asks nothing of the runner's own. A
+// time that was told in whole seconds is held against ours cut to the second.
+func earlier(f store.StoredFact, t time.Time) bool {
+	if f.Coarse {
+		t = t.Truncate(time.Second)
+	}
+	return f.Occurred.Before(t)
+}
+
+// inGap says that a fact came, or happened, while the automation was paused.
+func inGap(f store.StoredFact, gaps []store.FactGap) bool {
+	for _, g := range gaps {
+		came := f.Number > g.After && (g.Upto == nil || f.Number <= *g.Upto)
+		happened := !earlier(f, g.From) && (g.Till == nil || earlier(f, *g.Till))
+		if came || happened {
+			return true
+		}
+	}
+	return false
+}
+
 // deal is what the runner does with everything that is there.
 func (m *model) deal(now time.Time) {
 	if m.off {
@@ -87,17 +109,17 @@ func (m *model) deal(now time.Time) {
 				continue // not one of its names
 			}
 			last = f.Number
-			if a.paused || f.Number <= a.floor || before(f.StoredFact, a.since) || f.Number <= m.after || before(f.StoredFact, m.since) ||
-				paused(f.StoredFact, a.gaps) || before(f.StoredFact, now.Add(-7*24*time.Hour)) {
+			if a.paused || f.Number <= a.floor || earlier(f.StoredFact, a.since) || f.Number <= m.after || earlier(f.StoredFact, m.since) ||
+				inGap(f.StoredFact, a.gaps) || earlier(f.StoredFact, now.Add(-7*24*time.Hour)) {
 				continue
 			}
 			i = slices.IndexFunc(a.starts, func(s factStart) bool { return s.fact == f.Name && meetsModel(f.kind, s.where) })
 			if i < 0 || f.Subject != "" && a.open[f.Subject] {
 				continue
 			}
-			most := mostOfNeither
+			most := 100 // a day of facts about neither
 			if f.Subject != "" {
-				most = mostOfTitle
+				most = 20
 			}
 			over := a.started[f.Subject] >= most
 			if over && a.told[f.Subject] {
