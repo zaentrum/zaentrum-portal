@@ -1,8 +1,10 @@
 package flow
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -86,6 +88,28 @@ func TestASchemaThatCannotBeFollowedCallsNoFieldUnknown(t *testing.T) {
 		if _, ok := ReadSchema([]byte(none)); ok {
 			t.Errorf("%q is taken for a schema", none)
 		}
+	}
+}
+
+// Of a schema that goes on and on a part is read, and no field is said to be
+// missing by it.
+func TestALargeSchemaIsReadInPart(t *testing.T) {
+	of := func(objects int) Schema {
+		p := make([]string, objects)
+		for i := range p {
+			p[i] = fmt.Sprintf(`"a%d":{"type":"object"}`, i)
+		}
+		s, ok := ReadSchema([]byte(`{"type":"object","properties":{` + strings.Join(p, ",") + `}}`))
+		if !ok {
+			t.Fatal("no schema")
+		}
+		return s
+	}
+	if s := of(mostSchemaNodes - 1); !s.Complete || len(s.Fields) != mostSchemaNodes-1 {
+		t.Errorf("the most: whole %v, %d fields", s.Complete, len(s.Fields))
+	}
+	if s := of(mostSchemaNodes + 100); s.Complete {
+		t.Errorf("past the most: whole, with %d fields", len(s.Fields))
 	}
 }
 
