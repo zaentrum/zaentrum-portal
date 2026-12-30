@@ -33,7 +33,7 @@ type Config struct {
 	// the bus away with it.
 	Dial   func(ctx context.Context, network, address string) (net.Conn, error)
 	Prefix string // of the topics
-	Group   string // of the consumers, one for all portal-apis
+	Group  string // of the consumers, one for all portal-apis
 	// Names are the facts that are named now.
 	Names func(ctx context.Context) ([]string, error)
 	// Write writes facts in one change, and answers how many are new.
