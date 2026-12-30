@@ -150,8 +150,10 @@ func TestSizeOfALookAtWaits(t *testing.T) {
 	for n := range 20 {
 		lists["inner"] = append(lists["inner"].([]any), float64(n))
 	}
-	// Ten runs of an automation go on at once, so ten automations.
-	const runs, lines = 100, 200
+	// Ten runs of an automation go on at once, so ten automations. A run has
+	// mostLines lines beside its own, the ten items around among them: the rest
+	// wait.
+	const runs, lines = 100, mostLines - 10
 	ids := []string{}
 	for n := range runs / 10 {
 		a := approved(t, b.st, fmt.Sprintf("own.a%d", n), text)
