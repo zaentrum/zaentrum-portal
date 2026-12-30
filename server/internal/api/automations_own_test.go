@@ -287,8 +287,9 @@ func TestTheOpenCommandsOfPortalApi(t *testing.T) {
 		"portal storage"}; !slices.Equal(open, want) {
 		t.Errorf("open: %v", open)
 	}
-	// A run is started and stopped by an admin alone.
-	for _, name := range []string{"portal alerts", "portal automations start", "portal automations stop", "portal backups", "portal mail"} {
+	// A run is started, stopped and answered by an admin alone.
+	for _, name := range []string{"portal alerts", "portal automations answer", "portal automations start", "portal automations stop",
+		"portal backups", "portal mail"} {
 		if !closed[name] {
 			t.Errorf("%s is not closed", name)
 		}
@@ -453,8 +454,8 @@ func TestWithTheSwitchOffDiscoveryNamesTheCommandsOfAutomations(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	all := []string{"automations pause", "automations resume", "automations run", "automations runs", "automations start",
-		"automations stop"}
+	all := []string{"automations answer", "automations pause", "automations resume", "automations run", "automations runs",
+		"automations start", "automations stop"}
 	for _, on := range []bool{true, false} {
 		e.api.cfg.AutomationsEnabled = on
 		invalidateDiscovery()

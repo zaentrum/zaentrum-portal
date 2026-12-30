@@ -82,6 +82,7 @@ func runCommands() []Command {
 			Confirm: raw(`{}`),
 			Output:  raw(`{"fields": ` + runFields + `}`),
 		},
+		answerCommand(),
 	}
 }
 

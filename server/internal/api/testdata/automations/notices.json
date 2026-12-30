@@ -44,6 +44,8 @@
         "seen": false
       }
     ],
+    "questions": [],
+    "questionsTotal": 0,
     "unseen": 2
   }
 }

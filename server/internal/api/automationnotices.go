@@ -63,7 +63,14 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, b)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"notices": out, "more": more, "unseen": unseen})
+	// The open questions stand beside them: unseen counts the notices alone.
+	questions, total, err := a.openQuestions(r.Context())
+	if err != nil {
+		automationFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"notices": out, "more": more, "unseen": unseen,
+		"questions": questions, "questionsTotal": total})
 }
 
 func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {

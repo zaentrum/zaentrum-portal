@@ -737,7 +737,7 @@ func TestRC33TheCommandsOfRuns(t *testing.T) {
 		} `json:"columns"`
 	}
 	for name, answer := range map[string]jsonMap{"automations runs": list, "automations run": page, "automations start": page,
-		"automations stop": page} {
+		"automations stop": page, "automations answer": page} {
 		var out struct {
 			part
 			Sections []part `json:"sections"`
@@ -794,7 +794,8 @@ func TestRC33TheCommandsOfRuns(t *testing.T) {
 		!slices.ContainsFunc(one.Params, func(p Param) bool { return p.Name == "step" && p.In == "query" && !p.Required }) {
 		t.Errorf("automations run pages by %s, with %v", got, one.Params)
 	}
-	want := []string{"automations pause", "automations resume", "automations runs", "automations run", "automations start", "automations stop"}
+	want := []string{"automations pause", "automations resume", "automations runs", "automations run", "automations start", "automations stop",
+		"automations answer"}
 	if got := names(); !slices.Equal(got, want) {
 		t.Errorf("declared: %v", got)
 	}

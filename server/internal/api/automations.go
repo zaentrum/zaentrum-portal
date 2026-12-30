@@ -66,6 +66,7 @@ func (a *API) automationRoutes(r chi.Router) {
 	const run = "/automation-runs/" + runNamed
 	r.Get(run, a.getRun)
 	r.Post(run+"/stop", a.keyed("portal automations stop", a.stopRun))
+	r.Post(run+"/answer", a.answerQuestion)
 	r.Get("/automation-notices", a.listToldNotices)
 	r.Post("/automation-notices/read-all", a.readAllToldNotices)
 	r.Post("/automation-notices/{id}/read", a.readToldNotice)

@@ -5,6 +5,8 @@
   "body": {
     "more": false,
     "notices": [],
+    "questions": [],
+    "questionsTotal": 0,
     "unseen": 0
   }
 }
