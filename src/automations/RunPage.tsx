@@ -37,12 +37,14 @@ import { drawing } from '../lib/flow/drawing';
 import { listOf } from '../lib/flowList';
 import { namer } from '../lib/from';
 import { loadedAnew } from '../lib/loadedAnew';
+import { answeredOf, factLabel, factsWaited } from '../lib/questions';
 import type { Palette, PaletteCommand } from '../lib/palette';
 import { cameOf, openingStep, sightOf } from '../lib/runDrawing';
 import { framesOf, itemLines, loopsAround, type FrameInfo } from '../lib/runItems';
 import { LoadBoundary } from '../shell/LoadBoundary';
 import { Dialog } from './Dialogs';
 import { FlowList } from './FlowList';
+import { Questions, Said } from './Questions';
 import { ItemField } from './ItemField';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
@@ -79,6 +81,7 @@ function Run({ id }: { id: string }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const pageRef = useHeadingFocus(!!data && !stopping);
   const landing = useRef(false);
+  const stateRef = useRef<HTMLSpanElement>(null);
 
   const commands = useMemo(
     () => new Map<string, PaletteCommand>((palette.data?.services ?? []).flatMap((s) => s.commands.map((c) => [c.name, c]))),
@@ -159,6 +162,11 @@ function Run({ id }: { id: string }) {
   }
 
   const run: Answer = data.facts;
+  // What a fact's label adds to what started the run and to what it waits for.
+  const cause: Cause = {
+    fact: run.fact && factLabel(palette.data, run.fact.name),
+    waits: run.waitsFor === 'fact' ? factsWaited(definition, data.marks, data.visits.flatMap((v) => v.rows)).map((f) => shown(factLabel(palette.data, f))) : [],
+  };
   const title = run.title || run.automation;
   // All that began is here: the footer counts the rows, else how often a step
   // began, which is what the server counts.
@@ -178,7 +186,9 @@ function Run({ id }: { id: string }) {
           <Heading level={1} chevron tabIndex={-1}>
             <span className="automations__data">{title}</span>
           </Heading>
-          <RunStatus state={run.state} />
+          <span ref={stateRef} tabIndex={-1} className="automations__state">
+            <RunStatus state={run.state} />
+          </span>
         </div>
         <div className="automations__actions">
           {mayStop(run) && (
@@ -201,7 +211,9 @@ function Run({ id }: { id: string }) {
         </Banner>
       )}
 
-      {definition !== null && view === 'flow' && <Strip run={run} />}
+      <Questions id={id} run={run} asked={data.asked} rows={rows} frames={frames} onRead={read} onAnswered={() => stateRef.current?.focus()} />
+
+      {definition !== null && view === 'flow' && <Strip run={run} cause={cause} />}
       {definition !== null && (
         <Tabs
           items={[
@@ -286,7 +298,7 @@ function Run({ id }: { id: string }) {
       {(definition === null || view === 'steps') && (
         <>
           <div className={run.progress ? 'automations__columns' : 'automations__column'}>
-            <RunCard run={run} />
+            <RunCard run={run} cause={cause} />
             {run.progress && <Progress progress={run.progress} state={run.state} />}
           </div>
 
@@ -353,7 +365,15 @@ function Run({ id }: { id: string }) {
   );
 }
 
-function RunCard({ run }: { run: Answer }) {
+interface Cause {
+  fact?: string;
+  waits: string[];
+}
+
+const waitsFor = (run: Answer, cause: Cause) =>
+  run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: <Under value={waitsWord(run.waitsFor)} under={cause.waits} /> }] : [];
+
+function RunCard({ run, cause }: { run: Answer; cause: Cause }) {
   const why = reasonOf(run);
   return (
     <Card name="run" heading={words.run.run}>
@@ -363,8 +383,8 @@ function RunCard({ run }: { run: Answer }) {
           { name: words.field.automation, value: <AutomationName name={run.automation} /> },
           { name: words.field.version, value: run.version },
           { name: words.run.started, value: dateText(run.began) },
-          { name: words.run.startedBy, value: <StartedBy run={run} /> },
-          ...(run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: waitsWord(run.waitsFor) }] : []),
+          { name: words.run.startedBy, value: <StartedBy run={run} fact={cause.fact} /> },
+          ...waitsFor(run, cause),
           ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
           ...(run.ended ? [{ name: words.run.ended, value: dateText(run.ended) }] : []),
         ]}
@@ -374,7 +394,7 @@ function RunCard({ run }: { run: Answer }) {
 }
 
 // Above the drawing, what the run is, side by side (figure 12).
-function Strip({ run }: { run: Answer }) {
+function Strip({ run, cause }: { run: Answer; cause: Cause }) {
   const why = reasonOf(run);
   const took = tookText(run.began, run.ended);
   return (
@@ -386,9 +406,9 @@ function Strip({ run }: { run: Answer }) {
         ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
         { name: words.field.version, value: run.version },
         { name: words.run.started, value: dateText(run.began) },
-        { name: words.run.startedBy, value: <StartedBy run={run} /> },
+        { name: words.run.startedBy, value: <StartedBy run={run} fact={cause.fact} /> },
         ...(took ? [{ name: words.run.took, value: took }] : []),
-        ...(run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: waitsWord(run.waitsFor) }] : []),
+        ...waitsFor(run, cause),
         ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
         ...(run.progress ? [{ name: words.run.progress, value: progressOf(run.progress).text }] : []),
       ]}
@@ -508,6 +528,8 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
       importance: 'low',
       cell: (r) => {
         const { row } = r;
+        const verdict = answeredOf(wholeOf(r).row ?? row);
+        if (verdict) return <Said of={verdict} />;
         // A plan's answer has the paths of the plan.
         const command = row.command ? commands.get(row.command) : undefined;
         const answer = fuller(row.answer, wholeOf(r).row?.answer);
@@ -532,7 +554,7 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
 // The service's own sentence, else the code where the reason's word is not it.
 const detailsOf = (row: StepRow) => row.details || (row.code && row.code !== row.reason ? row.code : undefined);
 const triesOf = (row: StepRow) => (row.tries && row.tries.length > 1 ? row.tries : []);
-const says = (row: StepRow) => !!(row.reason || detailsOf(row) || row.given || row.answer || row.followed || triesOf(row).length);
+const says = (row: StepRow) => !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || row.answer || row.followed || triesOf(row).length);
 
 // What a step's row opens: why, its tries, what it was given, what it answered
 // and what its wait brought. The texts are the whole ones once they are read.
@@ -548,7 +570,9 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   // was read before and stays.
   const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
   const why = row.reason && { name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> };
+  const verdict = answeredOf({ ...row, answer });
   const facts = [
+    ...(verdict ? [{ name: words.run.answer, value: <Said of={verdict} /> }] : []),
     ...(below && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),
     ...(why ? [why] : []),
     ...(below ? [{ name: words.run.started, value: <time dateTime={row.began}>{dateText(row.began)}</time> }] : []),
@@ -572,7 +596,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const passed = (
     <>
       {given && <Text heading={words.run.given} of={given} told={row.kind === 'tell'} />}
-      {answer && <Text heading={words.run.answer} of={answer} />}
+      {answer && !verdict && <Text heading={words.run.answer} of={answer} />}
     </>
   );
   const until = followed && <Text heading={words.run.untilDone} of={followed} />;

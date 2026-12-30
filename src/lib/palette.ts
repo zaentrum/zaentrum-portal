@@ -47,13 +47,30 @@ export interface PaletteService {
   title?: string;
   commands: PaletteCommand[];
 }
+// A fact a service declares (R.C47): where its fields are known, each with its
+// type and the values its schema names.
+export interface PaletteField {
+  path: string;
+  type: string;
+  values?: unknown[];
+}
+export interface PaletteFact {
+  name: string;
+  label: string;
+  labels?: Record<string, string>;
+  service: string;
+  // An addon's app's.
+  title?: string;
+  data?: string[] | null;
+  fields?: PaletteField[] | null;
+}
 export interface Palette {
   services: PaletteService[];
   starts: string[];
   steps: string[];
   automations: unknown[];
   points: unknown[];
-  facts: unknown[];
+  facts: PaletteFact[];
   adapters: unknown[];
   leftOut: { name: string; why: string }[];
   noAnswer: string[];

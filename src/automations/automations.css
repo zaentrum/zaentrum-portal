@@ -780,3 +780,47 @@ button.flow-list__row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* a question stands above everything else (R.C49): no and yes side by side,
+   over the full width on a phone, at the card's end on a computer */
+.automations__question {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.automations__question .automations__card {
+  overflow-wrap: anywhere;
+}
+.automations__answer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.automations .automations__answer .nc-btn {
+  justify-content: center;
+}
+@media (max-width: 767.98px) {
+  .automations .automations__answer .nc-btn {
+    min-height: 44px;
+  }
+}
+@media (min-width: 768px) {
+  .automations__answer {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .automations .automations__answer .nc-btn {
+    min-width: 8rem;
+  }
+}
+.automations__heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.automations__state {
+  display: inline-flex;
+}

@@ -1,6 +1,10 @@
+import type { ReactNode } from 'react';
 import { Button, Status } from '@nalet/design-system';
+import { shown } from '../lib/automations';
 import { STATE_STATUS, countText, startedBy, stateWord, type RunFacts } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
+import { dateText } from '../lib/date';
+import { occurredBefore } from '../lib/questions';
 
 // Between two calls of one press.
 export const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
@@ -17,19 +21,40 @@ export function RunStatus({ state, appearance, text, className, heard }: { state
 }
 
 // A word of ours with what goes with it under it: the person under “by hand”.
-export function Under({ value, under }: { value: string; under?: string }) {
-  if (!under) return <span className="automations__data automations__word">{value}</span>;
+export function Under({ value, under }: { value: string; under?: ReactNode | ReactNode[] }) {
+  const lines = (Array.isArray(under) ? under : [under]).filter(Boolean);
+  if (lines.length === 0) return <span className="automations__data automations__word">{value}</span>;
   return (
     <span className="automations__titled">
       <span className="automations__data automations__word">{value}</span>
-      <bdi className="automations__data automations__label">{under}</bdi>
+      {lines.map((line, i) => (
+        <bdi key={i} className="automations__data automations__label">
+          {line}
+        </bdi>
+      ))}
     </span>
   );
 }
 
-export function StartedBy({ run }: { run: RunFacts }) {
+// fact is the label of the fact that started the run, where the page knows the
+// palette.
+export function StartedBy({ run, fact }: { run: RunFacts; fact?: string }) {
   const by = startedBy(run);
-  return <Under value={by.kind} under={by.person} />;
+  const at = fact === undefined ? null : occurredBefore(run);
+  return (
+    <Under
+      value={by.kind}
+      under={[
+        by.person,
+        fact === undefined ? null : shown(fact),
+        at && (
+          <time key="at" dateTime={at}>
+            {dateText(at)}
+          </time>
+        ),
+      ]}
+    />
+  );
 }
 
 // Under a table that is read in pages: how much of it stands, and “show more”.

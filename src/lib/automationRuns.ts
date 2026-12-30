@@ -35,6 +35,8 @@ export interface RunFacts {
   progressText?: string;
   stoppedBy?: string;
   stoppedAt?: string;
+  // The fact that started it.
+  fact?: { name: string; eventId: string; occurredAt?: string };
 }
 
 export interface RunList {
