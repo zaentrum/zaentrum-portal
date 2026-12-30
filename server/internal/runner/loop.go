@@ -139,6 +139,7 @@ type Loop struct {
 	heed  chan struct{} // as wake, with a look at what was said about the runs
 	looks chan struct{}
 	long  chan struct{} // the turn of what is long (turn.go)
+	pages chan struct{} // the turn of a page of facts (factwaits.go)
 	slots slots         // of the calls under way
 
 	mu   sync.Mutex
@@ -207,7 +208,7 @@ func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
-		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{},
+		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), pages: make(chan struct{}, 1), runs: map[*holding]bool{},
 		known: map[int64]*approval{},
 		slots: slots{of: map[*holding]int{}}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()

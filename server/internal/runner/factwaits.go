@@ -228,11 +228,16 @@ func (l *Loop) facts(h *holding) error {
 	for left := len(waiting); left > 0; {
 		var facts []store.StoredFact
 		var top int64
-		if err := l.db(func(ctx context.Context) (err error) {
+		on, err := l.page(func(ctx context.Context) (err error) {
 			facts, top, err = l.Store.WaitedFacts(ctx, names, after, fresh, since)
 			return err
-		}); err != nil {
+		})
+		if err != nil {
 			return err
+		}
+		if !on {
+			last, h.broke = min(last, after), true
+			break
 		}
 		fresh = nil // what follows is read after the last
 		if last == 0 {
@@ -274,6 +279,24 @@ func (l *Loop) facts(h *holding) error {
 		w.lane.seen = max(w.lane.seen, last)
 	}
 	return nil
+}
+
+// page reads one page of facts, when it is this run's turn: one run at a time
+// reads one, so that many runs behind many facts leave the rest of the runner a
+// way to the database. on is false where the process is to stop first.
+func (l *Loop) page(read func(ctx context.Context) error) (on bool, err error) {
+	select {
+	case l.pages <- struct{}{}:
+		defer func() { <-l.pages }()
+	case <-l.stopped.Done():
+	}
+	if l.stopped.Err() != nil {
+		return false, nil
+	}
+	if err := l.point("reads"); err != nil {
+		return false, sorted(err)
+	}
+	return true, l.db(read)
 }
 
 // awaited has the runs worked on for which a fact came of those they wait for:

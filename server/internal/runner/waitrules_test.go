@@ -228,6 +228,53 @@ func TestAStopIsSeenBetweenTwoPages(t *testing.T) {
 	}
 }
 
+// One run at a time reads a page of facts: while one does, the others wait for
+// their turn, a run that waits for none goes on, and the process can stop.
+func TestOneRunAtATimeReadsAPage(t *testing.T) {
+	b := newLab(t)
+	ids := []string{}
+	for n := range 5 {
+		ids = append(ids, begin(t, b.st, approved(t, b.st, fmt.Sprintf("own.w%d", n), flowText(waitFor("a", "n: 1", "")))))
+	}
+	l := b.start(b.st, nil)
+	for _, id := range ids {
+		b.awaits(id, "a")
+	}
+	l.stop()
+	b.publish(readyFact(0), readyFact(1))
+	b.later(2 * time.Minute)
+	var reading atomic.Int64
+	held := make(chan struct{})
+	l = b.start(b.st, func(point string) error {
+		if point == "reads" {
+			reading.Add(1)
+			<-held
+		}
+		return nil
+	})
+	b.is("all are taken up", `SELECT count(*) = 5 FROM automation_runs WHERE held_by = $1`, l.by)
+	quick := begin(t, b.st, approved(t, b.st, "own.quick", flowText("  - id: a\n    kind: tell\n    title: x\n    show:\n      n: x\n")))
+	l.Wake()
+	if got := b.ends(quick); got != "done" {
+		t.Errorf("a run that waits for no fact: %s", got)
+	}
+	if n := reading.Load(); n != 1 {
+		t.Errorf("%d runs read a page at once", n)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(held) })
+	l.stop()
+	if n := reading.Load(); n != 1 {
+		t.Errorf("%d pages were read though the process stops", n)
+	}
+	b.later(2 * time.Minute)
+	b.start(b.st, nil)
+	for _, id := range ids {
+		if got := b.ends(id); got != "done" {
+			t.Errorf("%s: %s", id, got)
+		}
+	}
+}
+
 // What the lines of a run wait for is read in one statement, however many they
 // are, and a page of facts reads what it brings, not all that are kept.
 func TestALookReadsNoMoreThanItNeeds(t *testing.T) {
