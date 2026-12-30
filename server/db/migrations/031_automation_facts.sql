@@ -142,10 +142,12 @@ BEGIN
     RETURN NEW;
 END $$;
 
+-- The entry is read as the text it is, as SQL casts nothing here to JSON: a
+-- quote inside a value is written with a backslash, so this is the key alone.
 CREATE OR REPLACE FUNCTION automation_run_newer_stays() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF coalesce(current_setting('zaentrum.runner', true), '') <> 'on' THEN
-        IF NEW.entry::json ->> 'reason' = 'runner-stopped' THEN
+        IF strpos(NEW.entry, '"reason":"runner-stopped"') > 0 THEN
             IF EXISTS (SELECT 1 FROM automation_runs WHERE id = NEW.run AND newer) THEN
                 RAISE EXCEPTION 'run % is of a later portal-api, which alone ends it so', NEW.run;
             END IF;
