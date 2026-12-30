@@ -7,6 +7,13 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 )
 
+// The start by a fact, the wait for one and the question are open (R.C49).
+func TestRC49FactsAndQuestionsRun(t *testing.T) {
+	if slices.Contains(NotYet.Starts, ByFact) || slices.Contains(NotYet.Steps, "ask") || slices.Contains(NotYet.Steps, "wait") {
+		t.Errorf("not yet: %v %v", NotYet.Starts, NotYet.Steps)
+	}
+}
+
 // What the list says runs is what the runner has code for, and the other way
 // round (R.C33): a step of each kind there is asked for, and a kind of start is
 // one a run is made of.
@@ -35,14 +42,12 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+body)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		_, err := g.run.Next(g.now, g.load)
-		// The runner has code for ask, and the editor no form yet.
-		listed := !slices.Contains(NotYet.Steps, kind)
-		if ahead := kind == "ask"; ahead && listed || (listed || ahead) != (err == nil) {
+		if listed := !slices.Contains(NotYet.Steps, kind); listed != (err == nil) {
 			t.Errorf("a step of the kind %s: listed to run %v, and the runner says %v", kind, listed, err)
 		}
 	}
 	for _, kind := range starts {
-		if listed, made := !slices.Contains(NotYet.Starts, kind), kind == ByHand || kind == BySchedule; listed != made {
+		if listed, made := !slices.Contains(NotYet.Starts, kind), kind == ByHand || kind == BySchedule || kind == ByFact; listed != made {
 			t.Errorf("a start of the kind %s: listed to run %v, and a run is made of it %v", kind, listed, made)
 		}
 	}

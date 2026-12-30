@@ -576,7 +576,8 @@
     ],
     "starts": [
       "hand",
-      "schedule"
+      "schedule",
+      "fact"
     ],
     "steps": [
       "action",
@@ -584,6 +585,7 @@
       "each",
       "parallel",
       "wait",
+      "ask",
       "tell",
       "end"
     ],

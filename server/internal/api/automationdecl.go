@@ -492,7 +492,6 @@ func (w automationWorld) problems(d flow.Definition, lines flow.Lines) []flow.Fo
 			problems[i].Code = "no-answer"
 		}
 	}
-	problems = append(problems, factWaits(d["steps"], "steps")...)
 	return flow.Locate(problems, lines)
 }
 
@@ -505,28 +504,6 @@ func blocking(found []flow.Found) []flow.Found {
 // pathPart is a name as a part of a problem's path.
 func pathPart(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
-}
-
-// factWaits are the waits for a fact, which the runner doesn't run yet.
-func factWaits(steps any, path string) []flow.Problem {
-	out := []flow.Problem{}
-	list, _ := steps.([]any)
-	for _, x := range list {
-		s, _ := x.(flow.M)
-		id, _ := s["id"].(string)
-		here := path + "/" + pathPart(id)
-		if _, ok := s["fact"]; ok && s["kind"] == "wait" {
-			out = append(out, flow.Problem{Path: here + "/fact", Code: "not-yet"})
-		}
-		out = append(out, factWaits(s["steps"], here+"/steps")...)
-		branches, _ := s["branches"].([]any)
-		for _, x := range branches {
-			b, _ := x.(flow.M)
-			name, _ := b["name"].(string)
-			out = append(out, factWaits(b["steps"], here+"/branches/"+pathPart(name)+"/steps")...)
-		}
-	}
-	return out
 }
 
 // valueAt is what stands at a problem's path: what a list holds is named by its

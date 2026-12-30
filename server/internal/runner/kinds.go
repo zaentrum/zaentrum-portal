@@ -5,15 +5,14 @@ import "github.com/zaentrum/zaentrum-portal/server/internal/flow"
 // What runs (the sections Every field and The run log, R.C33). The check of a
 // draft, the palette and the runner go by this one list.
 
-// NotYet are the kinds of start and of step the check says not-yet of, as it
-// does of a wait for a fact. The runner has code already for the start by a
-// fact, for that wait and for ask.
+// NotYet are the kinds of start and of step the check says not-yet of.
 var NotYet = flow.NotYet{
-	Starts: []string{"fact", "measured", "point", "flow", "failed"},
-	Steps:  []string{"script", "flow", "model", "ask", "answer"},
+	Starts: []string{"measured", "point", "flow", "failed"},
+	Steps:  []string{"script", "flow", "model", "answer"},
 }
 
-// The starts that are a person's press and a schedule's time.
+// The starts that are a person's press and a schedule's time; a fact's is
+// ByFact.
 const (
 	ByHand     = "hand"
 	BySchedule = "schedule"

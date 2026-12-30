@@ -294,11 +294,10 @@ func TestAFactNobodyOffersIsAProblemOfADraft(t *testing.T) {
 	e.draft("good", waitsFor("good", "catalog.step.ended", "state: done"))
 	e.draft("field", waitsFor("field", "catalog.step.ended", "stat: done"))
 	e.draft("gone", waitsFor("gone", "catalog.gone.thing", "stat: done"))
-	// The wait itself does not run yet.
 	for name, want := range map[string][]string{
-		"own.good":  {"steps/only/fact not-yet"},
-		"own.field": {"steps/only/fact not-yet", "steps/only/where/stat not-offered"},
-		"own.gone":  {"steps/only/fact not-offered", "steps/only/fact not-yet"},
+		"own.good":  {},
+		"own.field": {"steps/only/where/stat not-offered"},
+		"own.gone":  {"steps/only/fact not-offered"},
 	} {
 		if got := problemsOf(t, e, name); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", name, got, want)
@@ -306,31 +305,31 @@ func TestAFactNobodyOffersIsAProblemOfADraft(t *testing.T) {
 	}
 	// A service that doesn't answer makes no problem.
 	e.catalog.set(true)
-	if got := problemsOf(t, e, "own.gone"); !slices.Equal(got, []string{"steps/only/fact not-yet"}) {
+	if got := problemsOf(t, e, "own.gone"); len(got) != 0 {
 		t.Errorf("the catalog is away: %v", got)
 	}
 	e.catalog.set(false)
 	// Nor does an installed addon that is away, which may offer it.
 	e.install()
 	e.addon.set(true)
-	if got := problemsOf(t, e, "own.gone"); !slices.Equal(got, []string{"steps/only/fact not-yet"}) {
+	if got := problemsOf(t, e, "own.gone"); len(got) != 0 {
 		t.Errorf("an addon is away: %v", got)
 	}
 	e.addon.set(false)
-	if got := problemsOf(t, e, "own.gone"); len(got) != 2 {
+	if got := problemsOf(t, e, "own.gone"); len(got) != 1 {
 		t.Errorf("all answer: %v", got)
 	}
 	// A fact that breaks its form is offered by nobody.
 	broken := stepEnded()
 	broken["data"] = []string{"later"}
 	e.catalog.serve(factsDescriptor(broken))
-	if got := problemsOf(t, e, "own.good"); !slices.Equal(got, []string{"steps/only/fact not-offered", "steps/only/fact not-yet"}) {
+	if got := problemsOf(t, e, "own.good"); !slices.Equal(got, []string{"steps/only/fact not-offered"}) {
 		t.Errorf("its declaration breaks a rule: %v", got)
 	}
 }
 
 // standing makes an automation of the installation's own that is approved,
-// without the check: one that names a fact can't be published yet.
+// without the check.
 func standing(t *testing.T, e *autoEnv, name, code string) (approval int64) {
 	t.Helper()
 	ctx := context.Background()

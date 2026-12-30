@@ -210,8 +210,8 @@ func TestAutomationsDraftProblems(t *testing.T) {
 		t.Errorf("with the catalog silent: %v", got)
 	}
 	e.catalog.set(false)
-	// A wait for a fact and a step the runner doesn't run yet.
-	e.draft("later", "flow: 1\ntitle: later\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n")
+	// A wait for a fact nobody offers, and a step the runner doesn't run yet.
+	e.draft("later", "flow: 1\ntitle: later\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n    next: s\n  - id: s\n    kind: script\n    code: \"x = 1\"\n")
 	if got := problemCodes(e.must(200, "GET", "/automations/own.later/draft", nil)); got != "not-offered,not-yet" {
 		t.Errorf("a wait for a fact nobody offers: %q", got)
 	}
