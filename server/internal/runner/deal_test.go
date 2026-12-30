@@ -307,9 +307,14 @@ func TestAPoisonousFact(t *testing.T) {
 		if point != "fact" {
 			return nil
 		}
-		// The second fact, three looks in a row.
-		if n := calls.Add(1); n >= 2 && n <= 4 {
-			return errors.New("no")
+		// The second fact, until it is given up: a look may come too soon after
+		// another to count.
+		var given bool
+		if calls.Add(1) >= 2 {
+			scan(t, b.st, &given, `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE state = 'failed')`)
+			if !given {
+				return errors.New("no")
+			}
 		}
 		return nil
 	})
