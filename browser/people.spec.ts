@@ -397,7 +397,9 @@ test('P.C5 libraries are offered: chosen and saved, said in the list, and none c
   await expect(toast(page, 'Changes saved')).toBeVisible();
   // Every library is no list at all, never an empty one.
   await expect.poll(() => sent).toEqual([{ libraries: null, ifLibraries: ['kids'] }]);
-  expect(await librariesOfAccount(request, mock, id)).toBeNull();
+  // The first save's toast may still stand: the account is read until this one
+  // is answered.
+  await expect.poll(() => librariesOfAccount(request, mock, id)).toBeNull();
 });
 
 test('P.C5 a list an account holds is shown and can be taken off with one library, or none yet', async ({ page, request, mock }) => {
@@ -416,7 +418,7 @@ test('P.C5 a list an account holds is shown and can be taken off with one librar
     await save(page).click();
     await expect(toast(page, 'Changes saved')).toBeVisible();
     await expect.poll(() => sent).toEqual([{ libraries: null, ifLibraries: ['movies'] }]);
-    expect(await librariesOfAccount(request, mock, id)).toBeNull();
+    await expect.poll(() => librariesOfAccount(request, mock, id)).toBeNull();
   }
 });
 
@@ -438,7 +440,7 @@ test('P.C5 an id the catalog no longer names is shown, kept by a save, and can b
   await save(page).click();
   await expect(unsaved(page)).toHaveCount(0);
   await expect.poll(() => sent).toEqual([{ maxRating: 12 }, { libraries: ['attic', 'kids', 'shows'], ifLibraries: ['attic', 'kids'] }]);
-  expect(await librariesOfAccount(request, mock, id)).toEqual(['attic', 'kids', 'shows']);
+  await expect.poll(() => librariesOfAccount(request, mock, id)).toEqual(['attic', 'kids', 'shows']);
 
   // Taken out, it is still offered until that is saved.
   await choose(page, 'attic');
