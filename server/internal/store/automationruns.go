@@ -64,6 +64,15 @@ type NewAutomationRun struct {
 	Start, StartedBy string
 	// Sum names Code and Declared together.
 	Sum, Code, Declared string
+
+	// Of a run a fact began: the title or the extra it is about, the fact, and
+	// whether it was written as past a limit.
+	About, FactName, FactEvent string
+	FactAt                     *time.Time
+	FactNumber                 int64
+	Limited                    bool
+	// Newer: it may wait for a fact, which an older portal-api can't read.
+	Newer bool
 }
 
 // HeldRun is a run and the number of the hold on it.
@@ -163,9 +172,11 @@ func (t *AutomationTx) AddRun(n NewAutomationRun, entries []RunEntry, row RunRow
 		held = tag.RowsAffected() == 1
 	}
 	if _, err := t.tx.Exec(t.ctx, `
-		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, started_by, began_at, last_entry, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting')`,
-		n.ID, n.Automation, n.Version, n.Approval, n.Sum, n.AtOnce, n.Start, n.StartedBy, entries[0].At); err != nil {
+		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, started_by, began_at, last_entry, state,
+			about, fact_name, fact_event, fact_at, fact_number, limited, newer)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting', $10, $11, $12, $13, $14, $15, $16)`,
+		n.ID, n.Automation, n.Version, n.Approval, n.Sum, n.AtOnce, n.Start, n.StartedBy, entries[0].At,
+		n.About, n.FactName, n.FactEvent, n.FactAt, n.FactNumber, n.Limited, n.Newer); err != nil {
 		return err
 	}
 	return addEntries(t.ctx, t.tx, HeldRun{ID: n.ID}, entries, row)
@@ -349,11 +360,15 @@ func (s *Store) KeepRuns(ctx context.Context, held []HeldRun) (map[string]bool, 
 // run keeps its place. fault counts a failure of the runner's own on each.
 func (s *Store) LetRunsGo(ctx context.Context, held []HeldRun, fault bool) error {
 	ids, holds := heldLists(held)
-	_, err := s.pool.Exec(ctx, `
-		WITH `+heldRuns+`
-		UPDATE automation_runs r SET held_at = NULL, held_by = '', let_go = clock_timestamp(), faults = faults + CASE WHEN $3 THEN 1 ELSE 0 END
-		FROM mine WHERE r.id = mine.id`, ids, holds, fault)
-	return err
+	// As one that reads what its runner writes: an older portal-api counts no
+	// fault against a run it can't read (migration 031).
+	return s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			WITH `+heldRuns+`
+			UPDATE automation_runs r SET held_at = NULL, held_by = '', let_go = clock_timestamp(), faults = faults + CASE WHEN $3 THEN 1 ELSE 0 END
+			FROM mine WHERE r.id = mine.id`, ids, holds, fault)
+		return err
+	})
 }
 
 // RunWord is what stands about a run from outside it.
@@ -401,9 +416,20 @@ func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
 
 // EndRuns ends every run that has not ended, in one statement: entry is the
 // JSON of the end each log gets. Whoever holds one writes nothing any more. It
-// answers the runs it ended.
+// answers the runs it ended. Where the switch ends them, its mark is set, so
+// that no fact from before the runner is on again starts anything.
 func (s *Store) EndRuns(ctx context.Context, reason, entry string) ([]HeldRun, error) {
-	return endRuns(ctx, s.pool, reason, entry)
+	var out []HeldRun
+	err := s.automationTx(ctx, aChange, func(tx pgx.Tx) (err error) {
+		if reason == "switched-off" {
+			if _, err := tx.Exec(ctx, `UPDATE automation_fact_switch SET off = true WHERE NOT off`); err != nil {
+				return err
+			}
+		}
+		out, err = endRuns(ctx, tx, reason, entry)
+		return err
+	})
+	return out, err
 }
 
 func endRuns(ctx context.Context, on querier, reason, entry string) ([]HeldRun, error) {

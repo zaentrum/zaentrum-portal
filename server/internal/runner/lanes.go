@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
 // What goes on beside the one goroutine that has a run. That one alone reads and
@@ -42,6 +44,15 @@ type lane struct {
 	// long isn't kept between two reads.
 	with     string
 	answered map[string]json.RawMessage
+
+	// While a fact is waited for: what the step of the path waitFor waits for,
+	// the number the facts were read to for it, and the one that meets it, of
+	// the path hitFor.
+	wait    factWait
+	waitFor string
+	seen    int64
+	hit     *store.StoredFact
+	hitFor  string
 }
 
 // mostWith is how long the inputs are that are kept between two reads.

@@ -168,6 +168,9 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		}
 		h.asks.Store(false)
 		h.next = time.Time{}
+		if err := l.facts(h); err != nil {
+			return false, err
+		}
 		for _, key := range s.keys() {
 			if h.full() {
 				break // the others in the next round
@@ -478,6 +481,8 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 		case Wait:
 			h.until(a.Until)
 			return nil
+		case Await:
+			return l.await(h, key, ln, a, now)
 		case Call, Again:
 			if now.Before(ln.again) {
 				h.until(ln.again)

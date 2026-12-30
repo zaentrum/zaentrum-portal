@@ -83,9 +83,11 @@ type AutomationTx struct {
 const automationIdle = "10s"
 
 // automationTx runs fn in a transaction of that isolation level. Every one on
-// these tables is begun here.
+// these tables is begun here. zaentrum.runner tells the database that this
+// portal-api reads what its runner writes (migration 031).
 func (s *Store) automationTx(ctx context.Context, level string, fn func(pgx.Tx) error) error {
-	begin := "BEGIN ISOLATION LEVEL " + level + "; SET LOCAL idle_in_transaction_session_timeout = '" + automationIdle + "'"
+	begin := "BEGIN ISOLATION LEVEL " + level + "; SET LOCAL idle_in_transaction_session_timeout = '" + automationIdle +
+		"'; SET LOCAL zaentrum.runner = 'on'"
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{BeginQuery: begin}, fn)
 }
 

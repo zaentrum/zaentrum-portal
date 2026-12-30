@@ -72,6 +72,9 @@ type runFacts struct {
 	ProgressText  string        `json:"progressText,omitempty"`
 	StoppedBy     string        `json:"stoppedBy,omitempty"`
 	StoppedAt     string        `json:"stoppedAt,omitempty"`
+	// Fact is the fact that began it, About the title or the extra it is about.
+	Fact  *runFact  `json:"fact,omitempty"`
+	About *runAbout `json:"about,omitempty"`
 }
 
 // startKind is the kind of the start of that id.
@@ -97,6 +100,7 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 	out := runFacts{ID: run.ID, Version: run.Version, Start: run.Start, StartKind: startKind(d, run.Start), Began: stamp(run.BeganAt),
 		Ended: stampOf(run.EndedAt), State: run.State, Reason: run.Reason, WaitsFor: run.WaitsFor, Until: stampOf(run.Until),
 		StoppedAt: stampOf(run.StoppedAt)}
+	out.Fact, out.About = causeOf(run)
 	out.StartedByLine = out.StartKind
 	if out.StartKind == runner.ByHand {
 		out.StartedByLine = "by hand"

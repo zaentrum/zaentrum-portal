@@ -22,16 +22,20 @@ type ShownRun struct {
 	Flow      string
 	StoppedBy string
 	StoppedAt *time.Time
+	// The fact that began it, "" where none did, and what it is about.
+	About, FactName, FactEvent string
+	FactAt                     *time.Time
 }
 
 const shownRunCols = `r.id, r.automation, r.version, r.approval, r.start, r.started_by, r.began_at, r.state, r.reason, r.waits_for,
-	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.flow, coalesce(x.by_name, ''), x.at`
+	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.flow, coalesce(x.by_name, ''), x.at,
+	r.about, r.fact_name, r.fact_event, r.fact_at`
 
 const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id`
 
 func scanShown(row pgx.Row) (ShownRun, error) {
 	var s ShownRun
-	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt)
+	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt, &s.About, &s.FactName, &s.FactEvent, &s.FactAt)
 	s.AutomationRun = run
 	return s, err
 }

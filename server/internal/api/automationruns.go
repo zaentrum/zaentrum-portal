@@ -27,7 +27,7 @@ func (a *API) RunRuns(ctx context.Context) {
 		loop := a.newRunner()
 		a.loop.Store(loop)
 		defer a.loop.Store(nil)
-		bus := a.newFactBus(loop.Wake)
+		bus := a.newFactBus(loop.Came)
 		a.bus.Store(bus)
 		defer a.bus.Store(nil)
 		read := make(chan struct{})

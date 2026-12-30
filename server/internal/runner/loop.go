@@ -155,6 +155,11 @@ type Loop struct {
 	minute time.Time
 	known  map[int64]*approval // those that stand
 	stands string              // the database's numbers as they were seen last
+	// standing are the versions that are approved, as the last full look read
+	// them; fresh says that facts are to be looked at.
+	standing []store.StandingVersion
+	fresh    bool
+	arrived  chan struct{} // facts were written
 
 	// at stands between the steps; a test stops there, or has a write look lost.
 	at func(point string) error
@@ -183,6 +188,10 @@ type holding struct {
 	size   int64            // of their texts
 	thens  []func()         // what begins once they are
 	next   time.Time        // when a line has something to do though nothing comes back
+	// awaits are the facts its lines waited for at the last look, seen the number
+	// that look read to.
+	awaits []string
+	seen   int64
 	// ctx is that of the work on it, and ends with that. light is of what changes
 	// nothing, a plan, a read and the wait for the turn before one: a stop, a pause
 	// and the end of the process end it too, by cut.
@@ -195,7 +204,8 @@ func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
-		looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{}, known: map[int64]*approval{},
+		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), runs: map[*holding]bool{},
+		known: map[int64]*approval{},
 		slots: slots{of: map[*holding]int{}}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l
@@ -205,6 +215,14 @@ func New(c Config) *Loop {
 func (l *Loop) Wake() {
 	select {
 	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Came has the loop look now at the facts, as new ones were written.
+func (l *Loop) Came() {
+	select {
+	case l.arrived <- struct{}{}:
 	default:
 	}
 }
@@ -247,6 +265,9 @@ func (l *Loop) Run(ctx context.Context) {
 		case <-timer.C:
 			l.turn()
 		case <-l.wake:
+			l.turn()
+		case <-l.arrived:
+			l.fresh = true
 			l.turn()
 		case <-l.heed:
 			l.looked = time.Time{} // a turn that looks at everything
@@ -415,13 +436,17 @@ func (l *Loop) turn() {
 	}
 	var err error
 	if full := time.Since(l.looked) >= l.pace.look; full {
-		l.looked = time.Now()
+		l.looked, l.fresh = time.Now(), true
 		if err = l.home(); err == nil {
 			err = errors.Join(l.words(), l.times(), l.takeUp())
 		}
 	} else {
 		now := l.now()
 		l.begin(func(h *holding) bool { return !h.due.IsZero() && !now.Before(h.due) })
+	}
+	if err == nil && l.fresh {
+		l.fresh = false
+		err = errors.Join(l.dealFacts(), l.awaited())
 	}
 	if err == nil {
 		err = l.places()
@@ -647,11 +672,12 @@ type timed struct {
 // errAgain is a start that is looked at again within its minute.
 var errAgain = errors.New("the approval changed meanwhile")
 
-// approval is one that stands, as far as its schedules need it.
+// approval is one that stands, as far as its schedules and facts need it.
 type approval struct {
 	declared string
 	def      flow.Definition
 	starts   []timed
+	facts    []factStart
 	// waits: the log says that its automation waits for another.
 	waits bool
 }
@@ -669,6 +695,7 @@ func (l *Loop) times() error {
 		return err
 	}
 	l.hear(now)
+	l.standing = approved
 	minute := now.Truncate(time.Minute)
 	if minute.Equal(l.minute) {
 		return nil
@@ -707,15 +734,9 @@ func (l *Loop) timesOf(v store.StandingVersion, now time.Time, changed func() fu
 			err = ownFault{fmt.Errorf("a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))}
 		}
 	}()
-	a := l.known[v.Approval]
-	if a == nil {
-		if a, err = l.schedules(v); isAway(err) || errors.Is(err, errAgain) {
-			return err
-		}
-		l.known[v.Approval] = a // without a start where they can't be read
-		if err != nil {
-			return err
-		}
+	a, err := l.read(v)
+	if a == nil || err != nil {
+		return err
 	}
 	if v.Paused {
 		return nil
@@ -752,8 +773,23 @@ func (l *Loop) timesOf(v store.StandingVersion, now time.Time, changed func() fu
 	return err
 }
 
-// schedules reads the starts of a version that come by a schedule. After an
-// error the approval has none.
+// read is what is known of the approval that stands, read once. It is nil where
+// it could not be read now: the database is away, or the approval changed
+// meanwhile. One that can't be read has no starts.
+func (l *Loop) read(v store.StandingVersion) (*approval, error) {
+	if a := l.known[v.Approval]; a != nil {
+		return a, nil
+	}
+	a, err := l.schedules(v)
+	if isAway(err) || errors.Is(err, errAgain) {
+		return nil, err
+	}
+	l.known[v.Approval] = a
+	return a, err
+}
+
+// schedules reads the starts of a version that come by a schedule or by a
+// fact. After an error the approval has none.
 func (l *Loop) schedules(v store.StandingVersion) (*approval, error) {
 	var version store.AutomationVersion
 	a := &approval{}
@@ -788,7 +824,7 @@ func (l *Loop) schedules(v store.StandingVersion) (*approval, error) {
 		starts = append(starts, timed{id, s})
 	}
 	slices.SortFunc(starts, func(a, b timed) int { return strings.Compare(a.start, b.start) })
-	a.def, a.starts = d, starts
+	a.def, a.starts, a.facts = d, starts, factStarts(d)
 	return a, nil
 }
 
@@ -857,6 +893,10 @@ func (l *Loop) start(v store.StandingVersion, start string, at time.Time) error 
 func Began(a Asked, id string, over bool) {
 	log.Printf("automations: run %s of %s, version %d, begins by %s", id, a.Automation, a.Version, a.Start)
 	if over {
-		ended(id, a.Automation, "failed", overLimit)
+		reason := overLimit
+		if a.Fact != nil && a.Fact.Fails != "" {
+			reason = a.Fact.Fails
+		}
+		ended(id, a.Automation, "failed", reason)
 	}
 }

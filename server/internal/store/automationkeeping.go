@@ -149,6 +149,13 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran
 				WHERE at <= clock_timestamp() - `+toldIn+` LIMIT $1)`, keepRows)
 		},
 		func() error {
+			// An automation that stands held is told what it loses, first.
+			if _, _, err := piece(ctx, conn, loseFacts); err != nil {
+				return err
+			}
+			if _, _, err := piece(ctx, conn, oldGaps); err != nil {
+				return err
+			}
 			return pieces(&done.Facts, `DELETE FROM automation_facts WHERE number IN (SELECT number FROM automation_facts
 				WHERE keep_from < clock_timestamp() - `+factsOld+` LIMIT $1)`, keepRows)
 		},

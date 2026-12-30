@@ -30,6 +30,8 @@ const (
 	kindPaused   = "paused"
 	kindResumed  = "resumed"
 	kindEnd      = "end"
+	kindAwait    = "await" // the step waits for a fact
+	kindMet      = "met"   // one met it
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -90,6 +92,8 @@ type Entry struct {
 	// Page is what an answer of a command with pages held: its text is cut
 	// after the run's end, the counts stay.
 	Page *Paged `json:"page,omitempty"`
+	// Fact is the fact that began the run, or that met a wait.
+	Fact *FactRef `json:"fact,omitempty"`
 
 	State string `json:"state,omitempty"`
 
@@ -104,6 +108,16 @@ type Entry struct {
 	Texts map[string]string `json:"-"`
 	// Told is what the step tells, written with the entry and not part of it.
 	Told *store.Told `json:"-"`
+}
+
+// FactRef is what a log keeps of a fact: its body is a text of its own, the
+// run's input or the step's answer.
+type FactRef struct {
+	Name   string `json:"name"`
+	Event  string `json:"eventId"`
+	Number int64  `json:"number"`
+	// Occurred is of the one that began the run.
+	Occurred *time.Time `json:"occurredAt,omitempty"`
 }
 
 // Paged counts an answer of a command with pages: the entries of its list, and

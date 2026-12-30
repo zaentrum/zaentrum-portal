@@ -55,6 +55,8 @@ const (
 	// what it waits for may have ended while nobody looked.
 	Follow
 	Inside // the lines of a frame go on, or a call is under way before the end
+	// Await: wait for the fact the step waits for, until Until.
+	Await
 )
 
 // Action is what a run does next, with what that needs.
@@ -195,6 +197,18 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 			given, e.Told, after = values, r.tells(step, e.Path, shown), []Entry{exit}
 			return err
 		case "wait":
+			if _, ok := step["fact"]; ok {
+				limit := mostLimit
+				if x, ok := step["limit"]; ok {
+					d, err := v.duration("limit", x, mostLimit)
+					if err != nil {
+						return err
+					}
+					limit = d
+				}
+				after = []Entry{{Kind: kindAwait, Path: e.Path, Until: at(now.Add(limit))}}
+				return r.waitsFor(step, v, given)
+			}
 			until, err := r.waitsUntil(step, v, given, now)
 			if err == nil {
 				e.Until = at(until)
@@ -340,6 +354,8 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		switch {
 		case drops:
 			return r.leaves(l, load)
+		case l.Waits == forFact:
+			return Action{Do: Await, Until: l.Till, Path: c.Path}, nil
 		case now.Before(l.Till):
 			return Action{Do: Wait, Until: l.Till}, nil
 		}

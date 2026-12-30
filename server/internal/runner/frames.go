@@ -45,6 +45,12 @@ type Line struct {
 	Reasons  map[string]string // why each step that didn't end well didn't
 	Straight int               // steps since it last waited
 
+	// Last is when its step that goes on, or went on last, began, and Prior when
+	// the one before that did: a wait for a fact counts facts since then. Met
+	// are the numbers of those that met a wait of the line.
+	Prior, Last time.Time
+	Met         []int64
+
 	// Of an item or a branch: the line around it, the frame's id and the entry
 	// it began with, and which one of it this is, from 1.
 	Up     string
@@ -161,8 +167,11 @@ func (f *Flow) place(path string) (key, id string) {
 
 // inner is the line of a frame's item or branch of that number, and its key.
 func (r *Run) inner(up string, n int) (string, *Line) {
-	c := r.State.line(up).Cur
-	l := &Line{Up: up, Frame: c.Step, Entry: c.Entry, N: n}
+	around := r.State.line(up)
+	c := around.Cur
+	// Its first step has the frame's step before it: the step before that is the
+	// one before the line's first.
+	l := &Line{Up: up, Frame: c.Step, Entry: c.Entry, N: n, Last: around.Prior, Met: slices.Clone(around.Met)}
 	if r.Flow.steps[c.Step]["kind"] == "parallel" {
 		l.Prefix = c.Path + "/"
 		l.Next, _ = r.Flow.branch(c.Step, n)["first"].(string)

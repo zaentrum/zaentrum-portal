@@ -1,0 +1,458 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// Runs that a fact starts (sections The runner, and Automations from a
+// terminal). Each automation has a place in the facts' numbers, and it moves in
+// the change that begins the runs: so one fact starts one run of it, or none.
+
+const (
+	// factsAtOnce and begunAtOnce are how many facts one change of an automation
+	// looks at, and how many runs it begins.
+	factsAtOnce = 200
+	begunAtOnce = 20
+	// mostOfTitle is how often a day a title or an extra starts one automation,
+	// mostOfNeither how often facts about neither do.
+	mostOfTitle   = 20
+	mostOfNeither = 100
+)
+
+// ByFact is the kind of a start a fact makes.
+const ByFact = "fact"
+
+// Cause is the fact that begins a run.
+type Cause struct {
+	Name, Event string
+	Number      int64
+	Occurred    time.Time
+	// Body is the run's input; About the title or the extra, "" where it is about
+	// neither.
+	Body, About string
+	// Fails is why the run is written as failed at once, "" where it is begun.
+	Fails string
+}
+
+// factStart is a start of a version that a fact makes.
+type factStart struct {
+	start, fact string
+	where       flow.M
+}
+
+// factStarts are those of a definition, in the order it has them.
+func factStarts(d flow.Definition) (out []factStart) {
+	for _, s := range Starts(d, ByFact) {
+		id, _ := s["id"].(string)
+		name, _ := s["fact"].(string)
+		where, _ := s["where"].(flow.M)
+		if name != "" {
+			out = append(out, factStart{id, name, where})
+		}
+	}
+	return out
+}
+
+// meets says that a fact's body has what where asks for, at each of its paths: a
+// value of the same type that is the same, and where either is a list, one entry
+// of it. A field that isn't there meets nothing.
+func meets(body any, where flow.M) bool {
+	for path, want := range where {
+		is := body
+		for _, name := range strings.Split(path, ".") {
+			m, ok := is.(map[string]any)
+			if !ok {
+				return false
+			}
+			is = m[name]
+		}
+		if !oneOf(is, want) {
+			return false
+		}
+	}
+	return true
+}
+
+func oneOf(is, want any) bool {
+	have, wanted := []any{is}, []any{want}
+	if list, ok := is.([]any); ok {
+		have = list
+	}
+	if list, ok := want.([]any); ok {
+		wanted = list
+	}
+	for _, h := range have {
+		for _, w := range wanted {
+			if h != nil && w != nil && equal(h, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// before says that a fact happened before a time of ours. One whose time was
+// told in whole seconds is held against ours cut to the second.
+func before(f store.StoredFact, t time.Time) bool {
+	if f.Coarse {
+		t = t.Truncate(time.Second)
+	}
+	return f.Occurred.Before(t)
+}
+
+// paused says that a fact came, or happened, while its automation was paused.
+func paused(f store.StoredFact, gaps []store.FactGap) bool {
+	return slices.ContainsFunc(gaps, func(g store.FactGap) bool {
+		if f.Number > g.After && (g.Upto == nil || f.Number <= *g.Upto) {
+			return true
+		}
+		return !before(f, g.From) && (g.Till == nil || before(f, *g.Till))
+	})
+}
+
+// begunRun is a run a change began, to be said in the process's log after it.
+type begunRun struct {
+	asked Asked
+	id    string
+}
+
+// dealing is one change of one automation.
+type dealing struct {
+	l       *Loop
+	tx      *store.AutomationTx
+	v       store.StandingVersion
+	a       *approval
+	asked   Asked // without the fact and the start
+	waiting int   // runs that wait for their first place
+	changed func() []string
+	began   []begunRun
+}
+
+// dealFacts deals, and has the loop look again at once where there is more.
+func (l *Loop) dealFacts() error {
+	more, err := l.deal()
+	if more {
+		l.Came()
+	}
+	return err
+}
+
+// deal gives the automations that start by facts those after their places. more
+// says that there is more to do at once.
+func (l *Loop) deal() (more bool, err error) {
+	// The mark of the switch is taken at the first look with the runner on,
+	// whether or not anything starts by a fact then: what is approved later is
+	// given every fact from its approval on.
+	if err := l.db(l.Store.TakeFactSwitch); err != nil {
+		return false, err
+	}
+	automations, names := []string{}, []string{}
+	standing := map[string]store.StandingVersion{}
+	for _, v := range l.standing {
+		a, err := l.read(v)
+		if isAway(err) {
+			return false, err
+		}
+		if a == nil || len(a.facts) == 0 {
+			continue
+		}
+		standing[v.Name] = v
+		for _, s := range a.facts {
+			automations, names = append(automations, v.Name), append(names, s.fact)
+		}
+	}
+	if len(automations) == 0 {
+		return false, nil
+	}
+	var due []string
+	if err := l.db(func(ctx context.Context) (err error) {
+		due, err = l.Store.FactDue(ctx, automations, names)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	slices.Sort(due)
+	declared := sync.OnceValue(func() func(string, flow.Definition) []string {
+		ctx, cancel := context.WithTimeout(l.stopped, readingNow)
+		defer cancel()
+		return l.Changed(ctx)
+	})
+	for _, name := range due {
+		if l.stopped.Err() != nil {
+			break
+		}
+		v := standing[name]
+		again, err := l.dealOne(v, l.known[v.Approval], declared)
+		switch {
+		case isAway(err):
+			return false, err
+		case err != nil && !errors.Is(err, errAgain) && !errors.Is(err, store.ErrRestored):
+			log.Printf("automations: %s, version %d, could not be given its facts: %v", v.Name, v.Number, err)
+		}
+		more = more || again
+	}
+	return more, nil
+}
+
+// dealOne is one change of one automation: the facts after its place, as far as
+// one change takes them, the runs they begin, and the place behind them.
+func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() func(string, flow.Definition) []string) (more bool, err error) {
+	if err := l.point("deal"); err != nil {
+		return false, sorted(err)
+	}
+	var d *dealing
+	names := []string{}
+	for _, s := range a.facts {
+		if !slices.Contains(names, s.fact) {
+			names = append(names, s.fact)
+		}
+	}
+	err = l.db(func(ctx context.Context) error {
+		d, more = nil, false
+		return l.Store.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+			row, err := tx.Get(v.Name)
+			if errors.Is(err, store.ErrNotFound) || err == nil && row.RemovedAt != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			approval, p, err := tx.StandingApproval(v.Name)
+			if err != nil {
+				return err
+			}
+			if approval != v.Approval {
+				return ownFault{errAgain}
+			}
+			if home, err := tx.AtHome(); err != nil || !home {
+				return errors.Join(err, store.ErrRestored)
+			}
+			place, err := tx.FactPlace(v.Name)
+			if err != nil {
+				return err
+			}
+			place.Names = names
+			pauses, err := tx.Pauses(v.Name)
+			if err != nil {
+				return err
+			}
+			if len(pauses) > 0 {
+				// What came by now starts nothing.
+				last, err := tx.LastFact(names)
+				if err != nil {
+					return err
+				}
+				place.Number, place.Held, place.Lost = max(place.Number, last), false, false
+				return tx.SetFactPlace(v.Name, place)
+			}
+			facts, err := tx.FactsAfter(names, place.Number, factsAtOnce)
+			if err != nil {
+				return err
+			}
+			on, err := tx.FactSwitch()
+			if err != nil {
+				return err
+			}
+			gaps, err := tx.FactGaps(v.Name)
+			if err != nil {
+				return err
+			}
+			now, err := tx.Now()
+			if err != nil {
+				return err
+			}
+			version, err := tx.Version(v.Name, p.Number)
+			if err != nil {
+				return err
+			}
+			d = &dealing{l: l, tx: tx, v: v, a: a, asked: Asked{Automation: v.Name, Approval: approval, Version: p.Number, Code: version.Code,
+				Declared: p.Declared, Def: a.def, Settings: l.Settings(a.def, row.Parameters)}}
+			d.changed = sync.OnceValue(func() []string { return declared()(a.declared, a.def) })
+			if d.waiting, err = tx.RunsNotBegun(v.Name); err != nil {
+				return err
+			}
+			held, size := place.Held, 0
+			place.Held = false
+			var lost *store.StoredFact
+			for i := range facts {
+				f := facts[i]
+				size += len(f.Body)
+				switch {
+				case f.Number <= place.Floor || before(f, place.Since) || f.Number <= on.After || before(f, on.Since) || paused(f, gaps):
+					place.Number = f.Number
+					continue
+				case before(f, now.Add(-store.FactDays*24*time.Hour)):
+					if held {
+						place.Lost, lost = true, &facts[i]
+					}
+					place.Number = f.Number
+					continue
+				}
+				full, err := d.try(f)
+				if isAway(sorted(err)) {
+					return err
+				}
+				if err != nil {
+					log.Printf("automations: %s: fact %d could not be dealt with: %v", v.Name, f.Number, err)
+					if place.Failing != f.Number {
+						place.Failing, place.Failures = f.Number, 0
+					}
+					if place.Failures++; place.Failures >= mostFaults {
+						if err := d.failed(f, runnerStopped); err != nil {
+							log.Printf("automations: %s: fact %d is passed over: %v", v.Name, f.Number, err)
+						}
+						place.Number, place.Failing, place.Failures = f.Number, 0, 0
+					}
+					break
+				}
+				if full {
+					place.Held = true
+					break
+				}
+				place.Number, place.Failing, place.Failures = f.Number, 0, 0
+				if len(d.began) >= begunAtOnce {
+					more = true
+					break
+				}
+			}
+			if place.Lost && !place.Held {
+				f := store.StoredFact{Fact: store.Fact{Name: a.facts[0].fact, Occurred: now}}
+				if lost != nil {
+					f = *lost
+				}
+				if err := d.failed(f, overLimit); err != nil {
+					return err
+				}
+				place.Lost = false
+			}
+			more = more || !place.Held && (len(facts) >= factsAtOnce || size >= 1<<19)
+			return tx.SetFactPlace(v.Name, place)
+		})
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := l.point("dealt"); err != nil {
+		return false, sorted(err)
+	}
+	if d != nil {
+		for _, b := range d.began {
+			Began(b.asked, b.id, b.asked.Fact.Fails != "")
+		}
+	}
+	return more, nil
+}
+
+// try has a fact start what it starts, in a part of the change of its own: where
+// that fails, nothing of it is written.
+func (d *dealing) try(f store.StoredFact) (full bool, err error) {
+	began, waiting := len(d.began), d.waiting
+	err = d.tx.Try(func() (err error) {
+		defer func() {
+			if fault := recover(); fault != nil {
+				err = ownFault{fmt.Errorf("a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))}
+			}
+		}()
+		full, err = d.give(f)
+		return err
+	})
+	if err != nil {
+		d.began, d.waiting = d.began[:began], waiting
+	}
+	return full, err
+}
+
+// give is what one fact does: the first start of the definition that it meets
+// begins a run, unless one of the rules says no. full: as many runs wait as
+// may, and the fact is looked at again.
+func (d *dealing) give(f store.StoredFact) (full bool, err error) {
+	if err := d.l.point("fact"); err != nil {
+		return false, ownFault{err}
+	}
+	var body any
+	if err := decodeInto(f.Body, &body); err != nil {
+		return false, ownFault{err}
+	}
+	i := slices.IndexFunc(d.a.facts, func(s factStart) bool { return s.fact == f.Name && meets(body, s.where) })
+	if i < 0 {
+		return false, nil
+	}
+	if names := d.changed(); len(names) > 0 {
+		log.Printf("automations: %s, version %d, waits for an approval and starts nothing: declared otherwise than when it was approved: %s",
+			d.v.Name, d.v.Number, strings.Join(names, ", "))
+		return false, nil
+	}
+	// A run of this automation asked for what the fact says: it starts none, or
+	// the two would go round.
+	if f.Run != "" {
+		if name, err := d.tx.RunAutomation(f.Run); err != nil || name == d.v.Name {
+			return false, err
+		}
+	}
+	most := mostOfNeither
+	if f.Subject != "" {
+		most = mostOfTitle
+		if on, err := d.tx.AboutGoesOn(d.v.Name, f.Subject); err != nil || on {
+			return false, err
+		}
+	}
+	if d.waiting >= mostNotBegun {
+		return true, nil
+	}
+	n, told, err := d.tx.StartedByFacts(d.v.Name, f.Subject, most)
+	if err != nil {
+		return false, err
+	}
+	fails := ""
+	if n >= most {
+		if told {
+			return false, nil
+		}
+		fails = overLimit
+	}
+	return false, d.begin(d.a.facts[i].start, f, fails)
+}
+
+// failed writes a fact's run as one that failed at once.
+func (d *dealing) failed(f store.StoredFact, reason string) error {
+	f.Body = "{}"
+	start := d.a.facts[0].start
+	if i := slices.IndexFunc(d.a.facts, func(s factStart) bool { return s.fact == f.Name }); i >= 0 {
+		start = d.a.facts[i].start
+	}
+	return d.tx.Try(func() error { return d.begin(start, f, reason) })
+}
+
+func (d *dealing) begin(start string, f store.StoredFact, fails string) error {
+	a := d.asked
+	a.Start = start
+	a.Fact = &Cause{Name: f.Name, Event: f.Event, Number: f.Number, Occurred: f.Occurred, Body: f.Body, About: f.Subject, Fails: fails}
+	id, _, err := beginWhere(d.tx, a, 0)
+	if err != nil {
+		return err
+	}
+	if fails == "" {
+		d.waiting++
+	}
+	d.began = append(d.began, begunRun{a, id})
+	return nil
+}
+
+// decodeInto reads JSON with the digits of its numbers kept.
+func decodeInto(text string, into *any) error {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	return dec.Decode(into)
+}

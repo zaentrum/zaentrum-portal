@@ -67,6 +67,7 @@ const (
 	forPlace  = "place"
 	forClock  = "clock"
 	forAction = "action"
+	forFact   = "fact"
 )
 
 // State is what a run's log comes to. Nothing in it comes from anywhere else,
@@ -76,6 +77,8 @@ type State struct {
 	At    time.Time // and its time
 	Start string
 	Began time.Time
+	// Fact is the fact that began it, nil where none did.
+	Fact *FactRef
 
 	// How it ended: done, failed or stopped; "" while it goes on.
 	Ended   string
@@ -175,7 +178,7 @@ func (r *Run) Apply(e Entry) error {
 		if l.Cur != nil {
 			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
 		}
-	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit:
+	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet:
 		key, _ := r.Flow.place(e.Path)
 		if l = s.line(key); l != nil {
 			c = l.Cur
@@ -191,7 +194,7 @@ func (r *Run) Apply(e Entry) error {
 	s.Kept += e.Size
 	switch e.Kind {
 	case kindStart:
-		s.Start, s.Began, s.Next = e.Start, e.At, e.Next
+		s.Start, s.Began, s.Next, s.Fact = e.Start, e.At, e.Next, e.Fact
 	case kindPlace:
 		s.Place, s.Begun, s.For, s.Asked = true, true, "", time.Time{}
 	case kindStep:
@@ -209,6 +212,7 @@ func (r *Run) Apply(e Entry) error {
 		l.begins(r.Flow, id)
 		s.Steps++
 		l.Straight++
+		l.Prior, l.Last = l.Last, e.At
 		if e.Until != nil {
 			s.waited(l)
 			l.Waits, l.Till = forClock, timeOf(e.Until)
@@ -268,6 +272,16 @@ func (r *Run) Apply(e Entry) error {
 		l.Waits, l.Till = forAction, timeOf(e.Until)
 	case kindFollowed: // its exit is the next entry
 	case kindDue:
+		l.Waits = ""
+	case kindAwait:
+		s.waited(l)
+		l.Waits, l.Till = forFact, timeOf(e.Until)
+	case kindMet:
+		if e.Fact == nil {
+			return fmt.Errorf("run %s: entry %d names no fact", r.ID, e.Number)
+		}
+		l.answered(c.Step, e.Number)
+		l.Met = append(l.Met, e.Fact.Number)
 		l.Waits = ""
 	case kindExit:
 		l.Exit = Exit{e.Exit, e.Reason}

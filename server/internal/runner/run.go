@@ -33,6 +33,9 @@ type Asked struct {
 	// Input is what the start takes, Settings the parameters' values: as they
 	// are, the run keeps both.
 	Input, Settings map[string]any
+	// Fact is the fact that begins the run, nil where none does: its body is the
+	// input.
+	Fact *Cause
 }
 
 // Begin begins a run, in the change that found it may: it waits for its place.
@@ -40,6 +43,15 @@ type Asked struct {
 // true. Began says either in the log, after the change. In a database that was
 // restored none begins, ErrRestored, until that is dealt with (Meet).
 func Begin(tx *store.AutomationTx, a Asked) (id string, over bool, err error) {
+	waiting, err := tx.RunsNotBegun(a.Automation)
+	if err != nil {
+		return "", false, err
+	}
+	return beginWhere(tx, a, waiting)
+}
+
+// beginWhere begins a run where so many wait for their first place.
+func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over bool, err error) {
 	if home, err := tx.AtHome(); err != nil {
 		return "", false, err
 	} else if !home {
@@ -51,10 +63,6 @@ func Begin(tx *store.AutomationTx, a Asked) (id string, over bool, err error) {
 		return "", false, fmt.Errorf("automation %s has no start %q", a.Automation, a.Start)
 	}
 	next, _ := start["next"].(string)
-	waiting, err := tx.RunsNotBegun(a.Automation)
-	if err != nil {
-		return "", false, err
-	}
 	now, err := tx.Now()
 	if err != nil {
 		return "", false, err
@@ -65,18 +73,42 @@ func Begin(tx *store.AutomationTx, a Asked) (id string, over bool, err error) {
 	}
 	id = hex.EncodeToString(random[:])
 	first := Entry{Kind: kindStart, Start: a.Start, By: a.By, Next: next}
-	first.keep(map[string]string{partInput: written(orEmpty(a.Input)), partSettings: written(orEmpty(a.Settings))})
+	input := written(orEmpty(a.Input))
+	run := store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
+		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.waitsOutside()}
+	end := ""
+	if fact := a.Fact; fact != nil {
+		first.Fact = &FactRef{Name: fact.Name, Event: fact.Event, Number: fact.Number, Occurred: at(fact.Occurred)}
+		input = fact.Body
+		run.About, run.FactName, run.FactEvent, run.FactAt, run.FactNumber = fact.About, fact.Name, fact.Event, at(fact.Occurred), fact.Number
+		end, run.Limited = fact.Fails, fact.Fails != ""
+	}
+	first.keep(map[string]string{partInput: input, partSettings: written(orEmpty(a.Settings))})
 	entries := []Entry{first}
-	if over = waiting >= mostNotBegun; over {
-		entries = append(entries, End("failed", overLimit, ""))
+	if end == "" && waiting >= mostNotBegun {
+		end = overLimit
+	}
+	if over = end != ""; over {
+		entries = append(entries, End("failed", end, ""))
 	}
 	stored, row, err := NewRun(id, f, time.UTC).add(entries, now)
 	if err != nil {
 		return "", false, err
 	}
 	sum := sha256.Sum256([]byte(written([]string{a.Code, a.Declared})))
-	return id, over, tx.AddRun(store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
-		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Sum: hex.EncodeToString(sum[:]), Code: a.Code, Declared: a.Declared}, stored, row)
+	run.Sum = hex.EncodeToString(sum[:])
+	return id, over, tx.AddRun(run, stored, row)
+}
+
+// waitsOutside says that a step of the flow waits for a fact: an older
+// portal-api can't read the log of such a run.
+func (f *Flow) waitsOutside() bool {
+	for _, step := range f.steps {
+		if _, ok := step["fact"]; ok && step["kind"] == "wait" {
+			return true
+		}
+	}
+	return false
 }
 
 func orEmpty(m map[string]any) map[string]any {

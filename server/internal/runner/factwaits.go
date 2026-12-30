@@ -1,0 +1,305 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/store"
+)
+
+// A step that waits for a fact (section The flow). It is met by the first fact
+// by number that has what its where asks for and happened since the step before
+// it in its line began, none that met a wait of the line before. The run holds
+// no place meanwhile, and one look reads the facts for all its lines that wait.
+
+// factWait is what a step waits for, as its entry was given it.
+type factWait struct {
+	Fact  string `json:"fact"`
+	Where M      `json:"where,omitempty"`
+}
+
+// waiting reads what the step waits for, and since when a fact counts.
+func (r *Run) waitsFor(step flow.M, v *values, given M) error {
+	name, _ := step["fact"].(string)
+	given["fact"] = name
+	where, _ := step["where"].(flow.M)
+	if len(where) == 0 {
+		return nil
+	}
+	filled := M{}
+	for _, path := range sortedKeys(where) {
+		field := "where/" + path
+		var is any
+		var err error
+		if list, ok := where[path].([]any); ok {
+			all := make([]any, len(list))
+			for i, x := range list {
+				if all[i], err = v.needed(field, x); err != nil {
+					return err
+				}
+			}
+			is = all
+		} else if is, err = v.needed(field, where[path]); err != nil {
+			return err
+		}
+		one := []any{is}
+		if list, ok := is.([]any); ok {
+			one = list
+		}
+		if len(one) == 0 {
+			return &fault{"value-missing", field}
+		}
+		for _, x := range one {
+			switch x.(type) {
+			case M, []any:
+				return &fault{"not-declared", field}
+			case nil:
+				return &fault{"value-missing", field}
+			}
+		}
+		filled[path] = is
+	}
+	given["where"] = filled
+	return nil
+}
+
+func sortedKeys(m M) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sinceOf is from when a fact counts for the wait that goes on in a line: since
+// the step before it began, and without one since the fact that began the run
+// happened, else since the run was written. coarse facts are held against it cut
+// to the second (before).
+func (r *Run) sinceOf(l *Line) time.Time {
+	if !l.Prior.IsZero() {
+		return l.Prior
+	}
+	if f := r.State.Fact; f != nil && f.Occurred != nil {
+		return *f.Occurred
+	}
+	return r.State.Began
+}
+
+// meetsWait says that a fact meets the wait of a line, which goes on till then.
+func (r *Run) meetsWait(l *Line, w factWait, body any, f store.StoredFact) bool {
+	if f.Name != w.Fact || before(f, r.sinceOf(l)) || f.Occurred.After(l.Till) || slices.Contains(l.Met, f.Number) {
+		return false
+	}
+	if started := r.State.Fact; started != nil && f.Number <= started.Number {
+		return false
+	}
+	return meets(body, w.Where)
+}
+
+// metBy is what is written as a fact meets a line's wait: the fact, its body as
+// the step's answer, and the step's exit next.
+func (r *Run) metBy(l *Line, f store.StoredFact, load Load) ([]Entry, error) {
+	c := l.Cur
+	step := r.Flow.steps[c.Step]
+	e := Entry{Kind: kindMet, Path: c.Path, Fact: &FactRef{Name: f.Name, Event: f.Event, Number: f.Number}}
+	e.keep(map[string]string{partAnswer: f.Body})
+	if r.State.Kept+e.Size > mostKept {
+		return []Entry{r.failed(step, c.Path, answerTooLarge, "")}, nil
+	}
+	v := r.values(l, load)
+	v.own, v.ownText = c.Step, e.Texts[partAnswer]
+	exit, err := r.ended(step, c.Path, v)
+	return []Entry{e, exit}, err
+}
+
+// await is what a line that waits for a fact does now: it is met by the one the
+// look found, else it is late, else it waits.
+func (l *Loop) await(h *holding, key string, ln *lane, a Action, now time.Time) error {
+	r := h.run
+	var entries []Entry
+	switch {
+	case ln.hit != nil && ln.hitFor == a.Path:
+		var err error
+		entries, err = r.metBy(r.State.line(key), *ln.hit, l.texts(h, ln))
+		if errors.Is(err, errTurn) {
+			l.waitTurn(h, key, ln, nil)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ln.hit = nil
+	case !now.Before(a.Until):
+		entries = []Entry{r.late(r.Flow.steps[r.State.line(key).Cur.Step], a.Path)}
+	default:
+		h.until(a.Until)
+		return nil
+	}
+	if err := l.stage(h, now, entries...); err != nil {
+		return err
+	}
+	return l.ends(h, key, ln, now)
+}
+
+// lookAt is one line that waits for a fact, as far as a look goes.
+type lookAt struct {
+	key  string
+	line *Line
+	lane *lane
+	wait factWait
+}
+
+// facts looks for the facts the waiting lines of a run wait for, in one query
+// whatever their number: each line gets the first that meets it.
+func (l *Loop) facts(h *holding) error {
+	r := h.run
+	var waiting []lookAt
+	for _, key := range r.State.keys() {
+		line := r.State.line(key)
+		if line == nil || line.Cur == nil || line.Waits != forFact || r.drops(line) {
+			continue
+		}
+		ln := l.lane(h, key)
+		if ln.job || ln.hit != nil && ln.hitFor == line.Cur.Path {
+			continue
+		}
+		if ln.waitFor != line.Cur.Path {
+			w, err := l.waitOf(h, line.Cur.Entry)
+			if err != nil {
+				return err
+			}
+			ln.wait, ln.waitFor, ln.seen, ln.hit = w, line.Cur.Path, 0, nil
+		}
+		waiting = append(waiting, lookAt{key, line, ln, ln.wait})
+	}
+	if len(waiting) == 0 {
+		h.awaits = nil
+		return nil
+	}
+	// The lines that have seen none yet are read for from their times, the
+	// others from what the one furthest behind has seen.
+	names, after, since := []string{}, int64(math.MaxInt64), r.sinceOf(waiting[0].line)
+	var fresh *time.Time
+	for _, w := range waiting {
+		if !slices.Contains(names, w.wait.Fact) {
+			names = append(names, w.wait.Fact)
+		}
+		// As far back as a coarse one counts.
+		s := r.sinceOf(w.line).Truncate(time.Second)
+		if s.Before(since) {
+			since = s
+		}
+		if w.lane.seen > 0 {
+			after = min(after, w.lane.seen)
+		} else if fresh == nil || s.Before(*fresh) {
+			fresh = &s
+		}
+	}
+	since = since.Truncate(time.Second)
+	var last int64
+	for left := len(waiting); left > 0; {
+		var facts []store.StoredFact
+		var top int64
+		if err := l.db(func(ctx context.Context) (err error) {
+			facts, top, err = l.Store.WaitedFacts(ctx, names, after, fresh, since)
+			return err
+		}); err != nil {
+			return err
+		}
+		fresh = nil // what follows is read after the last
+		if last == 0 {
+			last = top
+		}
+		if len(facts) == 0 {
+			break
+		}
+		for _, f := range facts {
+			if f.Number > last {
+				break // written since: the next look
+			}
+			var body any
+			if err := decodeInto(f.Body, &body); err != nil {
+				continue
+			}
+			for i := range waiting {
+				w := &waiting[i]
+				if w.lane.hit == nil && f.Number > w.lane.seen && r.meetsWait(w.line, w.wait, body, f) {
+					hit := f
+					w.lane.hit, w.lane.hitFor = &hit, w.line.Cur.Path
+					left--
+				}
+			}
+		}
+		if after = facts[len(facts)-1].Number; after >= last {
+			break
+		}
+	}
+	h.awaits, h.seen = names, max(h.seen, last)
+	for _, w := range waiting {
+		w.lane.seen = max(w.lane.seen, last)
+	}
+	return nil
+}
+
+// awaited has the runs worked on for which a fact came of those they wait for:
+// one statement for all of them.
+func (l *Loop) awaited() error {
+	names := []string{}
+	l.waiting(func(h *holding) bool {
+		if h.run != nil && !h.run.State.Paused {
+			for _, name := range h.awaits {
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+			}
+		}
+		return false
+	})
+	if len(names) == 0 {
+		return nil
+	}
+	var last map[string]int64
+	if err := l.db(func(ctx context.Context) (err error) {
+		last, err = l.Store.LastFacts(ctx, names)
+		return err
+	}); err != nil {
+		return err
+	}
+	l.begin(func(h *holding) bool {
+		return h.run != nil && !h.run.State.Paused && slices.ContainsFunc(h.awaits, func(name string) bool { return last[name] > h.seen })
+	})
+	return nil
+}
+
+// waitOf reads what a step waits for from what it was given.
+func (l *Loop) waitOf(h *holding, entry int) (w factWait, err error) {
+	var text string
+	if err = l.db(func(ctx context.Context) (err error) {
+		text, err = l.Store.RunText(ctx, h.ID, entry, partGiven)
+		return err
+	}); err != nil {
+		return w, err
+	}
+	var given struct {
+		Fact  string          `json:"fact"`
+		Where json.RawMessage `json:"where"`
+	}
+	if err := json.Unmarshal([]byte(text), &given); err != nil {
+		return w, ownFault{err}
+	}
+	w.Fact = given.Fact
+	if len(given.Where) > 0 {
+		var where any
+		if err := decodeInto(string(given.Where), &where); err != nil {
+			return w, ownFault{err}
+		}
+		w.Where, _ = where.(map[string]any)
+	}
+	return w, nil
+}
