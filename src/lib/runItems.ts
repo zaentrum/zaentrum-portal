@@ -41,7 +41,7 @@ export function framesOf(d: Definition | null | undefined): Map<string, FrameInf
 }
 
 // The loops a frame stands in, from the inside out.
-function loopsAround(frames: Map<string, FrameInfo>, id: string): string[] {
+export function loopsAround(frames: Map<string, FrameInfo>, id: string): string[] {
   const out: string[] = [];
   for (let at = frames.get(id)?.parent; at !== undefined; at = frames.get(at)?.parent) {
     if (frames.get(at)?.kind === 'each') out.push(at);
@@ -123,8 +123,15 @@ export class Items {
       return 'again';
     }
     this.taken = ticket.seq;
-    this.kept = ticket.items;
-    this.wanted = new Map(ticket.items);
+    // What is shown is what is held: a loop that came back with fewer items
+    // shows another number than was asked for.
+    const held = new Map(ticket.items);
+    for (const frame of held.keys()) {
+      const n = after.find((m) => m.step === frame)?.shown;
+      if (n) held.set(frame, n);
+    }
+    this.kept = held;
+    this.wanted = new Map(held);
     return 'take';
   }
 

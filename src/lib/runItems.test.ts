@@ -111,6 +111,21 @@ test('R.C52 a read that failed leaves what is shown chosen', () => {
   assert.equal(itemQuery(items.chosen()), '&item=s1%3A6');
 });
 
+test('R.C52 a loop that came back with fewer items: the number held is the one shown', () => {
+  const items = new Items();
+  items.choose(frames, 's1', 4, 9, { to: 7 });
+  // The seventh is past the end of what the loop has now: the server shows the
+  // third, and that is held.
+  assert.equal(items.answered(items.ask(), frames, marks(4, 1), [{ ...of('s1', 's1:1', 3), total: 5 }]), 'take');
+  assert.equal(itemQuery(items.chosen()), '&item=s1%3A3');
+  // The next press goes on from the number that is read.
+  assert.equal(items.choose(frames, 's1', 3, 5, { by: -1 }), true);
+  assert.equal(itemQuery(items.chosen()), '&item=s1%3A2');
+  // A read that fails goes back to what was shown, not to what was asked.
+  assert.equal(items.failed(items.ask()), true);
+  assert.equal(itemQuery(items.chosen()), '&item=s1%3A3');
+});
+
 test('R.C52 a number typed into the field', () => {
   assert.equal(typedItem('12', 20), 12);
   assert.equal(typedItem(' item 17 of 20 ', 20), 17);
