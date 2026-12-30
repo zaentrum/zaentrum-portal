@@ -94,6 +94,8 @@ test('R.C46 a card reached by Tab lets go of a selected connection', async ({ pa
   await holds(page, THREE);
   await open(page);
   await expect.poll(() => allInside(page)).toBe(3);
+  // The connections are drawn after the cards: once their ends are measured.
+  await expect(canvas(page).locator('[data-nc-connection="look:next"] path').first()).toBeAttached();
   const middle = await page.evaluate(() => {
     const path = document.querySelector('[data-nc-connection="look:next"] path') as SVGPathElement;
     const p = path.getPointAtLength(path.getTotalLength() / 2);
