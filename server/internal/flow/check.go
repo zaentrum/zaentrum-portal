@@ -599,11 +599,16 @@ func (c *checker) typed(path string, p M) {
 }
 
 // held are the services of the data among from that stays with its service: of a
-// command that says nothing of its data, or holds a person.
+// command that says nothing of its data, or holds a person. Who answered an ask
+// is of none, "", and so goes into no service's command.
 func (c *checker) held(from map[origin]bool) []string {
 	out := []string{}
 	for o := range from {
 		if o.fact {
+			continue
+		}
+		if o.person {
+			out = append(out, "")
 			continue
 		}
 		if d := c.inst.Commands[o.name]; d.Data == nil || slices.Contains(d.Data, "person") {

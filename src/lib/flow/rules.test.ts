@@ -19,6 +19,14 @@ test('a secret is one through the list an each walks', () => {
   assert.deepStrictEqual(found(src, 'secret', { commands: { 'portal token': { secrets: ['list.token'] } } }), ['steps/e/steps/t/show/v']);
 });
 
+test('who answered an ask is a person’s name: it goes into no command, when goes', () => {
+  const call = (id: string, value: string, next: string) =>
+    `  - id: ${id}\n    kind: action\n    command: other do\n    with:\n      who: "${value}"\n    next: ${next}\n`;
+  const src = 'steps:\n  - id: a\n    kind: ask\n    show:\n      n: x\n    yes: b\n' + call('b', '{a.by}', 'c') + call('c', '{a}', 'd') + call('d', '{a.at}', 's')
+    + '  - id: s\n    kind: script\n    calls: [other do]\n    code: x\n    next: t\n  - id: t\n    kind: tell\n    show:\n      by: "{a.by}"\n';
+  assert.deepStrictEqual(found(src, 'other-service', { commands: { 'other do': { data: [] } } }), ['steps/b/with/who', 'steps/c/with/who', 'steps/s/calls']);
+});
+
 test('the progress of a step reads that step’s own answer', () => {
   const src = 'steps:\n  - id: a\n    kind: action\n    command: portal token\n    progress:\n      done: "{a.done}"\n      of: "{a.total}"\n';
   assert.deepStrictEqual(found(src, 'later'), []);

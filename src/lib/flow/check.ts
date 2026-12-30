@@ -4,7 +4,7 @@
 import {
   type Definition, type M, MOST_WRITTEN, bytes, entries, fieldsOf, hasHidden, isText, items, join, own, points, seg, sorted, str,
 } from './form.ts';
-import { ALONE, Graph, type Level, type Place, type Ref, Tracer, reached, service } from './graph.ts';
+import { ALONE, Graph, type Level, PERSON, type Place, type Ref, Tracer, reached, service } from './graph.ts';
 import { near, type Lines } from './read.ts';
 import { write } from './write.ts';
 
@@ -367,6 +367,10 @@ class Checker {
     const out: string[] = [];
     for (const name of from) {
       if (name === '') continue; // of a fact
+      if (name === PERSON) {
+        out.push(''); // of no service, and so it goes into no command
+        continue;
+      }
       const data = this.command(name)?.data;
       if (!data || data.includes('person')) out.push(service(name));
     }

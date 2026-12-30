@@ -7,7 +7,7 @@ import "github.com/zaentrum/zaentrum-portal/server/internal/flow"
 
 // NotYet are the kinds of start and of step the check says not-yet of, as it
 // does of a wait for a fact. The runner has code already for the start by a
-// fact, for that wait and for ask, and for the frames.
+// fact, for that wait and for ask.
 var NotYet = flow.NotYet{
 	Starts: []string{"fact", "measured", "point", "flow", "failed"},
 	Steps:  []string{"script", "flow", "model", "ask", "answer"},

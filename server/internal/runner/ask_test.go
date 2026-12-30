@@ -428,7 +428,10 @@ func TestQuestionsSideBySide(t *testing.T) {
 	}
 	l.Heed()
 	b.asks(id, 1)
-	if got := b.answer(id, "", true, "second"); got != "said" {
+	if got := b.answer(id, "", true, "second"); got != "several a:1/q:1" {
+		t.Errorf("the one left, without a step: %s", got)
+	}
+	if got := b.answer(id, "a:1/q:1", true, "second"); got != "said" {
 		t.Errorf("the one left: %s", got)
 	}
 	l.Heed()

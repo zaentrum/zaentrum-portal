@@ -174,10 +174,12 @@ func (g *graph) unread(y string, here []place) string {
 }
 
 // origin is where data comes from: a command's answer, or, with fact, something
-// that was said without being asked, by a fact or a decision point's question.
+// that was said without being asked, by a fact or a decision point's question,
+// or, with person, the name of the admin who answered.
 type origin struct {
-	fact bool
-	name string // of a command or a fact, "" for a point of the catalog
+	fact   bool
+	name   string // of a command or a fact, "" for a point of the catalog
+	person bool
 }
 
 // node is what a step answers: the whole, the items or the results of an each,
@@ -227,7 +229,7 @@ func (g *graph) tracer(known map[string]Command, wrote bool) *tracer {
 // fact: its data is what its service declares of it.
 func (t *tracer) fact(into map[origin]bool, name string) {
 	if name != "" {
-		into[origin{true, name}] = true
+		into[origin{fact: true, name: name}] = true
 	}
 }
 
@@ -235,13 +237,13 @@ func (t *tracer) fact(into map[origin]bool, name string) {
 // with a title and its file.
 func (t *tracer) point(into map[origin]bool, name string) {
 	if strings.HasPrefix(name, "catalog.") {
-		into[origin{true, ""}] = true
+		into[origin{fact: true}] = true
 	}
 }
 
 func (t *tracer) command(into map[origin]bool, name string) {
 	if _, ok := t.known[name]; ok {
-		into[origin{false, name}] = true
+		into[origin{name: name}] = true
 	}
 }
 
@@ -266,6 +268,9 @@ func (t *tracer) node(id string, rest []string) (node, bool) {
 			return node{id, "results"}, true
 		}
 		return node{}, false
+	case "ask":
+		// It says who answered, which is a person's, and when.
+		return node{id, ""}, first == "" || first == "by"
 	case "model":
 		// What a model wrote is its text parts; all it was asked is in each.
 		if t.wrote {
@@ -321,6 +326,8 @@ func (t *tracer) edges(n node) edges {
 		t.command(e.from, str(s.step["command"]))
 	case "wait":
 		t.fact(e.from, str(s.step["fact"]))
+	case "ask":
+		e.from[origin{person: true}] = true
 	case "each":
 		// The items are what its list is, the results what it keeps of them.
 		if n.part == "item" {

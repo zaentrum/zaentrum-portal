@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -12,7 +13,7 @@ import (
 // pass here.
 
 type answerBody struct {
-	// Step is the question's path, where the run asks more than one.
+	// Step is the question's path, needed where the run has asked more than one.
 	Step string `json:"step"`
 	// Yes is true or false; a terminal says yes or no.
 	Yes json.RawMessage `json:"yes"`
@@ -37,7 +38,7 @@ func (a *API) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	yes, ok := yesOf(body.Yes)
-	if !ok {
+	if !ok || strings.ContainsRune(body.Step, 0) { // the database keeps no such text
 		automationFailed(w, refusing(http.StatusBadRequest, "body"))
 		return
 	}

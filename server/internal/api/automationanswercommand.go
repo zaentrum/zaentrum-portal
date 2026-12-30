@@ -10,7 +10,7 @@ func answerCommand() Command {
 		Params: []Param{
 			{Name: "id", In: "path", Type: "string", Required: true, Positional: true, Summary: "the run's id, as automations runs lists it"},
 			{Name: "yes", In: "body", Type: "string", Required: true, Positional: true, Values: raw(`["yes", "no"]`), Summary: "the answer"},
-			{Name: "step", In: "body", Type: "string", Summary: "the step's path, where the run asks more than one"},
+			{Name: "step", In: "body", Type: "string", Summary: "the step's path, where the run has asked more than one"},
 		},
 		Body:    raw(`{"step": "{step}", "yes": "{yes}"}`),
 		Confirm: raw(`{}`),

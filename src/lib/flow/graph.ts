@@ -148,9 +148,10 @@ export class Graph {
   }
 }
 
-/** Where data comes from: a command's answer, or, as the empty name, something the catalog says. */
+/** Where data comes from: a command's answer, or, as the empty name, something the catalog says, or, as a space, who answered an ask. */
 export type Origin = string;
 const FACT: Origin = '';
+export const PERSON: Origin = ' ';
 
 export interface Node { id: string; part: string }
 /** What stands in a node itself: the data that comes in there, a text a model wrote there, and the nodes its values name. */
@@ -209,6 +210,9 @@ export class Tracer {
       case 'each':
         if (first === 'item') return this.one(id, 'item');
         return first === '' || first === 'results' ? this.one(id, 'results') : null;
+      case 'ask':
+        // It says who answered, which is a person's, and when.
+        return first === '' || first === 'by' ? this.one(id, '') : null;
       case 'model':
         // What a model wrote is its text parts; all it was asked is in each.
         if (this.wrote) return first === '' || this.g.texts.get(id)!.has(first) ? this.one(id, first) : null;
@@ -257,6 +261,9 @@ export class Tracer {
         break;
       case 'wait':
         this.fact(e.from, str(own(s.step, 'fact')));
+        break;
+      case 'ask':
+        e.from.add(PERSON);
         break;
       case 'each':
         // The items are what its list is, the results what it keeps of them.

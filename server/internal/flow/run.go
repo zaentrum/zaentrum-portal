@@ -76,7 +76,8 @@ func TimeOfDay(v any) (hour, minute int, ok bool) {
 }
 
 // Strays says that a value of the step holds data that stays with another
-// service than the one of the step's command (section Where a value comes from).
+// service than the one of the step's command, or is an admin's name who answered
+// (section Where a value comes from).
 // commands are the flow's as they were approved: one that is not among them is
 // held to as one that says nothing of its data.
 func Strays(d Definition, commands map[string]Command, step string, value any) bool {
@@ -92,6 +93,9 @@ func Strays(d Definition, commands map[string]Command, step string, value any) b
 		}
 	}
 	for from := range g.tracer(known, false).value(value, at.each).from {
+		if from.person {
+			return true
+		}
 		data := known[from.name].Data
 		if !from.fact && (data == nil || slices.Contains(data, "person")) && service(from.name) != service(str(at.step["command"])) {
 			return true

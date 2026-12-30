@@ -70,7 +70,8 @@ func keepQuestions(ctx context.Context, tx pgx.Tx, run string, waited, said []st
 }
 
 // logAnswers writes, before every run is ended at once, what was answered to a
-// run that goes on and is not in its log yet: said makes the entry. The runs
+// run that goes on and is not in its log yet: said makes the entry, which says
+// when it was answered and is written at its own time, as every entry. The runs
 // are locked first, so that no answer comes between.
 func logAnswers(ctx context.Context, tx pgx.Tx, said func(AskedQuestion) RunEntry) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM automation_runs WHERE ended_at IS NULL ORDER BY id FOR NO KEY UPDATE`); err != nil {
@@ -89,12 +90,13 @@ func logAnswers(ctx context.Context, tx pgx.Tx, said func(AskedQuestion) RunEntr
 		e := said(q)
 		var number int
 		var hold int64
-		if err := tx.QueryRow(ctx, `UPDATE automation_runs SET last_entry = last_entry + 1 WHERE id = $1 RETURNING last_entry, hold`,
-			q.Run).Scan(&number, &hold); err != nil {
+		var now time.Time
+		if err := tx.QueryRow(ctx, `UPDATE automation_runs SET last_entry = last_entry + 1 WHERE id = $1
+			RETURNING last_entry, hold, clock_timestamp()`, q.Run).Scan(&number, &hold, &now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry) VALUES ($1, $2, $3, $4, $5, $6)`,
-			q.Run, number, q.At, e.Kind, hold, e.Entry); err != nil {
+			q.Run, number, now, e.Kind, hold, e.Entry); err != nil {
 			return err
 		}
 		for part, body := range e.Texts {
@@ -160,20 +162,26 @@ type Answering struct {
 }
 
 // Answer keeps an admin's yes or no to the question of a run at a path, and ""
-// stands for the one there is: several then, and none is taken. It counts only
-// where nobody answered and the time is not over, under the lock of the run's
-// row, as a stop, the end and a late do.
+// stands for the one there is. A run that has asked more than one, answered ones
+// among them, takes none without its path, as an answer that is sent again would
+// meet the question behind the one it was for: several are then the paths of the
+// open ones, or of all where none is open. An answer counts only where nobody
+// answered and the time is not over, under the lock of the run's row, as a stop,
+// the end and a late do: what was written first counts.
 func (s *Store) Answer(ctx context.Context, run, path string, yes bool, by string) (out Answering, several []string, err error) {
 	answer := map[bool]string{true: "yes", false: "no"}[yes]
 	err = s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
 		out, several = Answering{}, nil
-		var ended bool
-		err := tx.QueryRow(ctx, `SELECT r.ended_at IS NOT NULL OR (`+overRuns+`) <> '' OR NOT `+atHome+`
-			FROM automation_runs r WHERE r.id = $1 FOR UPDATE`, run).Scan(&ended)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if tag, err := tx.Exec(ctx, `SELECT 1 FROM automation_runs WHERE id = $1 FOR UPDATE`, run); err != nil {
+			return err
+		} else if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		if err != nil {
+		// In a statement of its own: one that waited for the row looks at what
+		// stood before, and a stop that was written meanwhile came first.
+		var ended bool
+		if err := tx.QueryRow(ctx, `SELECT r.ended_at IS NOT NULL OR (`+overRuns+`) <> '' OR NOT `+atHome+`
+			FROM automation_runs r WHERE r.id = $1`, run).Scan(&ended); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT `+questionCols+` FROM automation_questions WHERE run = $1 AND ($2 = '' OR path = $2)
@@ -185,24 +193,22 @@ func (s *Store) Answer(ctx context.Context, run, path string, yes bool, by strin
 		if err != nil {
 			return err
 		}
-		if path == "" {
-			var open []AskedQuestion
+		if path == "" && len(asked) > 1 {
+			if ended {
+				out.Ended = true
+				return nil
+			}
 			for _, q := range asked {
 				if q.Answer == "" {
-					open = append(open, q)
-				}
-			}
-			switch {
-			case len(open) > 1:
-				for _, q := range open {
 					several = append(several, q.Path)
 				}
-				return nil
-			case len(open) == 1:
-				asked = open
-			case len(asked) > 1:
-				asked = asked[len(asked)-1:]
 			}
+			if several == nil {
+				for _, q := range asked {
+					several = append(several, q.Path)
+				}
+			}
+			return nil
 		}
 		if len(asked) == 1 {
 			q := asked[0]

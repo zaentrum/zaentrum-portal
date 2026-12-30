@@ -92,6 +92,7 @@ func TestAnAdminAnswersAQuestion(t *testing.T) {
 		}
 	}
 	e.refused(400, "body", "POST", target, map[string]any{"step": paths[0], "yes": "perhaps"})
+	e.refused(400, "body", "POST", target, map[string]any{"step": "a\x00", "yes": "yes"})
 	if v := e.refused(409, "step-needed", "POST", target, map[string]any{"yes": "yes"}); fmt.Sprint(v["steps"]) != fmt.Sprint(paths) {
 		t.Errorf("the steps to choose from are %v, want %v", v["steps"], paths)
 	}
@@ -108,9 +109,12 @@ func TestAnAdminAnswersAQuestion(t *testing.T) {
 	if v := e.refused(409, "answered", "POST", target, map[string]any{"step": paths[0], "yes": "no"}); v["answer"] != "yes" {
 		t.Errorf("another answer: %v", v)
 	}
-	// One is left, and needs no step.
+	// One is left, and an answer says still which it is for.
 	until("one question is open", func() bool { _, n := open(); return n == 1 })
-	e.must(200, "POST", target, map[string]any{"yes": "no"})
+	if v := e.refused(409, "step-needed", "POST", target, map[string]any{"yes": "no"}); fmt.Sprint(v["steps"]) != fmt.Sprint(paths[1:]) {
+		t.Errorf("the step to name is %v, want %v", v["steps"], paths[1:])
+	}
+	e.must(200, "POST", target, map[string]any{"step": paths[1], "yes": "no"})
 	until("the run ended", func() bool { return e.must(200, "GET", "/automation-runs/"+id, nil)["state"] == "done" })
 	if _, n := open(); n != 0 {
 		t.Errorf("%v questions are still open", n)

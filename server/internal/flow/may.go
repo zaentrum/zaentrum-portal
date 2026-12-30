@@ -99,7 +99,9 @@ func MayDo(d Definition, inst *Installation) May {
 	}
 	for o := range from {
 		var data []string
-		if o.fact {
+		if o.person {
+			data = []string{"person"}
+		} else if o.fact {
 			var declared Fact
 			var is bool
 			if inst != nil && o.name != "" {
