@@ -84,6 +84,7 @@ export function Palette({
               }
             >
               <Data text={listed.label} />
+              {listed.word && <span className="automations__label flow-palette__word">{listed.word}</span>}
             </Button>
           ))}
         </div>

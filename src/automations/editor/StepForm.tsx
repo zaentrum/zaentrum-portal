@@ -19,7 +19,8 @@ import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
 import { refusal, type Editor, type Form } from './form';
 import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken, WantsRun } from './fields';
-import { BranchFields, CaseFields, EndFields, FirstStep, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
+import { FactFields } from './factFields';
+import { BranchFields, CaseFields, EndFields, FirstStep, Limit, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 
 export function StepForm(form: Form) {
   const { definition, id, entry, start } = form;
@@ -58,10 +59,12 @@ export function StepForm(form: Form) {
       {run && kind === 'each' && <EachFields {...form} />}
       {run && kind === 'parallel' && <BranchFields {...form} />}
       {run && kind === 'wait' && <WaitFields {...form} />}
-      {run && kind === 'tell' && <TellFields {...form} />}
+      {run && (kind === 'tell' || kind === 'ask') && <TellFields {...form} />}
+      {run && kind === 'ask' && <Limit {...form} />}
       {run && kind === 'end' && <EndFields {...form} />}
       {run && kind === 'schedule' && <ScheduleFields {...form} />}
       {run && kind === 'hand' && <TakesFields {...form} />}
+      {run && kind === 'fact' && <FactFields form={form} before={false} />}
       {!action && left}
       {exitsOf(entry, start).length > 0 && <Exits {...form} />}
       {run && kind === 'each' && <Progress {...form} />}

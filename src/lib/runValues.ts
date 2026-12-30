@@ -15,13 +15,20 @@ export const answerKey = (step: string, command: string): string => `${step}\n${
 // The newest answer of each step and command of a run.
 export type Answers = Map<string, StepRow>;
 
+// The fact a wait was for, as its row says it was given; '' for any other.
+export function factOfRow(row: StepRow): string {
+  const given = row.given && !row.given.cut ? (read(row.given.text) as { fact?: unknown } | undefined) : undefined;
+  return typeof given?.fact === 'string' ? given.fact : '';
+}
+
 // Of each step and command the newest row with an answer: the rows are the
 // newest first, and a plan's call isn't the step's.
 export function lastAnswers(rows: StepRow[]): Answers {
   const out: Answers = new Map<string, StepRow>();
   for (const row of rows) {
-    if (!row.command || row.kind === 'plan' || !row.answer) continue;
-    const key = answerKey(row.step, row.command);
+    const of = row.kind === 'wait' ? factOfRow(row) : row.command;
+    if (!of || row.kind === 'plan' || !row.answer) continue;
+    const key = answerKey(row.step, of);
     if (!out.has(key)) out.set(key, row);
   }
   return out;

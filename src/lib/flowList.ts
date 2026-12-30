@@ -83,7 +83,11 @@ function callsOf(s: M, start: boolean, say?: Say): string[] {
   if (start) {
     if (kind === 'schedule') return lines(isText(own(s, 'cron')) ? scheduleText(str(own(s, 'cron'))) : '');
     if (kind === 'point') return lines(said('point'));
-    return lines(shown(own(s, kind === 'fact' ? 'fact' : 'of')));
+    if (kind === 'fact') {
+      const held = Object.keys((own(s, 'where') ?? {}) as M).length;
+      return lines(said('fact'), held ? `${words.fieldOf.where} ${held}` : '');
+    }
+    return lines(shown(own(s, 'of')));
   }
   switch (kind) {
     case 'action':

@@ -8,7 +8,7 @@ import { trial, type Installation } from './flow/check.ts';
 import { exitsOf } from './flow/drawing.ts';
 import { clone, entries, own, seg, str, type Definition, type M } from './flow/form.ts';
 import { Graph, reached, type Place } from './flow/graph.ts';
-import { installationOf, type Palette, type PaletteCommand, type PaletteOutput } from './palette.ts';
+import { installationOf, type Palette, type PaletteCommand, type PaletteFact, type PaletteOutput } from './palette.ts';
 import { answerKey, MOST_PATHS, pathsOf, type Answers } from './runValues.ts';
 
 export interface Given {
@@ -107,7 +107,8 @@ function partsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string, 
 // field may name what the step itself answers, as its progress does. inside: the
 // field is read at the end of the step's frame, as what an each keeps. answers:
 // what the last run answered, whose paths come after those a command declares.
-function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean, answers?: Answers, inside = false): Given[] {
+function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean, answers?: Answers, inside = false, facts: PaletteFact[] = []): Given[] {
+  const fieldsOfFact = (name: unknown) => facts.find((f) => f.name === name)?.fields ?? [];
   const out: Given[] = [];
   const given = (group: Given['group'], of: string, label: string, value: string) => out.push({ group, of, label, value: `{${value}}` });
 
@@ -119,6 +120,12 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
       if (!name || !path(name) || taken.has(name)) continue;
       taken.add(name);
       given('start', '', str(own(take, 'label')) || name, `start.${name}`);
+    }
+    // Of a fact its fields.
+    for (const field of own(start, 'kind') === 'fact' ? fieldsOfFact(own(start, 'fact')) : []) {
+      if (!path(field.path) || taken.has(field.path)) continue;
+      taken.add(field.path);
+      given('start', '', field.path, `start.${field.path}`);
     }
   }
 
@@ -168,6 +175,22 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
           if (!declared.has(p)) given('steps', title(y), p, `${y}.${p}`);
         }
       }
+    } else if (kind === 'wait' && Object.hasOwn(step, 'fact')) {
+      const fact = str(own(step, 'fact'));
+      const declared = new Set<string>();
+      for (const field of fieldsOfFact(fact)) {
+        declared.add(field.path);
+        if (path(field.path)) given('steps', title(y), field.path, `${y}.${field.path}`);
+      }
+      const answer = answers?.get(answerKey(y, fact))?.answer;
+      if (answer && !answer.cut) {
+        for (const p of pathsOf(answer.text, MOST_PATHS)) {
+          if (!declared.has(p)) given('steps', title(y), p, `${y}.${p}`);
+        }
+      }
+    } else if (kind === 'ask') {
+      given('steps', title(y), 'by', `${y}.by`);
+      given('steps', title(y), 'at', `${y}.at`);
     } else if (kind === 'each') {
       // Out of an each a value comes through these alone. While it goes on it
       // has counted, and has no results yet.
@@ -207,6 +230,7 @@ export const fieldAt = {
   input: inMap('with'),
   shown: inMap('show'),
   progress: inMap('progress'),
+  where: inMap('where'),
   own: (name: string): Field => ({ at: name, put: (step, value) => void (step[name] = value) }),
   // What a case is held against: is, or is not. Both are lists.
   held: (index: number, name: string, how: 'is' | 'not'): Field => ({
@@ -224,7 +248,7 @@ export function valuesFor(d: Definition, id: string, field: Field, palette: Pale
   const commands = new Map((palette?.services ?? []).flatMap((s) => s.commands).map((c) => [c.name, c]));
   const inst: Installation | null = palette ? installationOf(palette) : null;
   const says = trial(d, inst);
-  return candidates(d, id, g, commands, field.at.startsWith('progress/'), answers, field.at === 'gives').filter(({ value }) => {
+  return candidates(d, id, g, commands, field.at.startsWith('progress/'), answers, field.at === 'gives', palette?.facts).filter(({ value }) => {
     const step = clone(spot.step);
     field.put(step, value);
     return says(id, step, field.at).length === 0;
@@ -255,11 +279,16 @@ export function namer(d: Definition, palette: Palette | null): (id: string, valu
     points.set(name, title);
     if (service) points.set(`${service}.${name}`, title);
   }
+  const facts = new Map((palette?.facts ?? []).map((f) => [f.name, f.label || f.name]));
+  const starts = new Map(entries(own(d, 'starts')).map((s) => [str(own(s, 'id')), s]));
   return (id, value) => {
     if (typeof value !== 'string') return undefined;
+    // A start, or a wait, by a fact says the fact's label.
+    const entry = g.at.get(id)?.step ?? starts.get(id);
+    if (own(entry, 'fact') === value && facts.has(value)) return facts.get(value);
     if (!g.at.has(id)) return points.get(value);
     if (!/^\{[^{}]+\}$/.test(value)) return undefined;
-    const its = namedBy(candidates(d, id, g, commands, false), value);
+    const its = namedBy(candidates(d, id, g, commands, false, undefined, false, palette?.facts), value);
     return its && [its.of, its.label].filter(Boolean).join(' · ');
   };
 }

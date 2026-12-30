@@ -6,12 +6,14 @@ import { actionName } from './automations.ts';
 import { words } from './automationsWords.ts';
 import { CAPTION, drawing, exitsOf, sizeOf, type Card, type Point } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
+import { factGroups } from './factForm.ts';
 import { addAfter, addStart, addStep, connect, freeID, moveAll, onwardOf, placeOf, setFirst } from './flow/model.ts';
-import type { Palette, PaletteCommand, PaletteService } from './palette.ts';
+import type { Palette, PaletteCommand, PaletteFact, PaletteService } from './palette.ts';
 
 export type Item =
-  | { of: 'start'; kind: string }
-  | { of: 'step'; kind: string }
+  // fact: the one it starts by, or waits for.
+  | { of: 'start'; kind: string; fact?: PaletteFact }
+  | { of: 'step'; kind: string; fact?: PaletteFact }
   | { of: 'command'; command: PaletteCommand };
 
 export interface Listed {
@@ -20,6 +22,8 @@ export interface Listed {
   item: Item;
   label: string;
   summary?: string;
+  // Tells a fact's start from its wait, which stand under one label.
+  word?: string;
 }
 
 export interface Group {
@@ -42,28 +46,38 @@ const flowKinds = (palette: Palette) => palette.steps.filter((k) => k !== 'actio
 
 const serviceTitle = (s: PaletteService) => s.title || s.service;
 
+// Each fact on offer gives a start and a wait, where the platform runs them.
+function factItems(facts: PaletteFact[]): Listed[] {
+  return facts.flatMap((fact) => [
+    { key: `fact-start:${fact.name}`, item: { of: 'start' as const, kind: 'fact', fact }, label: fact.label || fact.name, word: words.edit.start },
+    { key: `fact-wait:${fact.name}`, item: { of: 'step' as const, kind: 'wait', fact }, label: fact.label || fact.name, word: words.kindOf.wait },
+  ]);
+}
+
 function all(palette: Palette): Group[] {
+  const offered = palette.starts.includes('fact') ? factGroups(palette) : [];
+  const commandsOf = (s: PaletteService): Listed[] =>
+    s.commands.map((command) => ({
+      key: `command:${command.name}`,
+      item: { of: 'command' as const, command },
+      label: actionName({ name: command.name, service: s.service }),
+      summary: command.summary || undefined,
+    }));
+  const facts = (service: string) => factItems(offered.find((g) => g.service === service)?.facts ?? []);
   return [
     {
       key: 'start',
       title: words.edit.start,
-      items: palette.starts.map((kind) => ({ key: `start:${kind}`, item: { of: 'start' as const, kind }, label: words.start[kind] ?? kind })),
+      // A start by a fact is listed by its fact.
+      items: palette.starts.filter((kind) => kind !== 'fact').map((kind) => ({ key: `start:${kind}`, item: { of: 'start' as const, kind }, label: words.start[kind] ?? kind })),
     },
     {
       key: 'flow',
       title: words.part.flow,
       items: flowKinds(palette).map((kind) => ({ key: `step:${kind}`, item: { of: 'step' as const, kind }, label: words.kindOf[kind] ?? kind })),
     },
-    ...palette.services.map((s) => ({
-      key: `service:${s.service}`,
-      title: serviceTitle(s),
-      items: s.commands.map((command) => ({
-        key: `command:${command.name}`,
-        item: { of: 'command' as const, command },
-        label: actionName({ name: command.name, service: s.service }),
-        summary: command.summary || undefined,
-      })),
-    })),
+    ...palette.services.map((s) => ({ key: `service:${s.service}`, title: serviceTitle(s), items: [...commandsOf(s), ...facts(s.service)] })),
+    ...offered.filter((g) => !palette.services.some((s) => s.service === g.service)).map((g) => ({ key: `service:${g.service}`, title: g.title, items: factItems(g.facts) })),
   ];
 }
 
@@ -76,8 +90,9 @@ export function groupsOf(palette: Palette, search = ''): Group[] {
     .map((group) => ({
       ...group,
       items: group.items.filter((listed) => {
-        const command = listed.item.of === 'command' ? listed.item.command.name : '';
-        const service = listed.item.of === 'command' ? group.title : '';
+        const fact = listed.item.of === 'command' ? undefined : listed.item.fact;
+        const command = listed.item.of === 'command' ? listed.item.command.name : (fact?.name ?? '');
+        const service = listed.item.of === 'command' || fact ? group.title : '';
         const text = [listed.label, command, listed.summary ?? '', service].join('\n').toLowerCase();
         return sought.every((word) => text.includes(word));
       }),
@@ -94,6 +109,7 @@ export function entryFor(d: Definition, item: Item): M {
   }
   const id = freeID(d, item.kind);
   // A loop begins empty, a side by side with two empty branches.
+  if (item.fact) return { id, kind: item.kind, fact: item.fact.name };
   if (item.kind === 'each') return { id, kind: item.kind, steps: [] };
   if (item.kind === 'parallel') return { id, kind: item.kind, branches: [newBranch([]), newBranch([BRANCH])] };
   return { id, kind: item.kind };

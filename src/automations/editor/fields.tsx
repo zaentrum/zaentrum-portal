@@ -392,11 +392,12 @@ export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOf
 const UNITS = ['s', 'm', 'h', 'd'];
 const WHOLE = /^\d{1,6}$/;
 
-// A duration as a definition writes it: its whole number and its unit.
-export function DurationValue(props: FieldProps) {
+// A duration as a definition writes it: its whole number and its unit. unset:
+// what holds where nothing is written; it stands there, and nothing is written.
+export function DurationValue({ unset, ...props }: FieldProps & { unset?: { n: number; unit: string } }) {
   const { value, onSet, onLeave, label } = props;
   const held = durationOf(value);
-  const [unit, setUnit] = useState(held?.unit ?? 'm');
+  const [unit, setUnit] = useState(held?.unit ?? unset?.unit ?? 'm');
   const is = held ? String(held.n) : '';
   const shownUnit = held?.unit ?? unit;
   const { typed, said, bad, keep } = useTyped(is, (t) => t.trim() !== '' && !WHOLE.test(t.trim()));
@@ -413,7 +414,7 @@ export function DurationValue(props: FieldProps) {
         value === undefined || held ? (
           <Beside
             className="flow-field__duration"
-            control={<Input inputMode="numeric" value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />}
+            control={<Input inputMode="numeric" placeholder={unset && String(unset.n)} value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />}
           >
             <Select
               aria-label={`${label}: ${words.unit[shownUnit]}`}

@@ -103,13 +103,15 @@ export const showScalar = (v: unknown): string => (typeof v === 'string' ? (read
 // The kinds with a form of their own: those this platform runs.
 export const runsNow = (entry: M, start: boolean): boolean => {
   const kind = str(own(entry, 'kind'));
-  return start ? kind === 'hand' || kind === 'schedule' : ['action', 'choose', 'each', 'parallel', 'tell', 'end'].includes(kind) || (kind === 'wait' && !Object.hasOwn(entry, 'fact'));
+  return start ? ['hand', 'schedule', 'fact'].includes(kind) : ['action', 'choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'end'].includes(kind);
 };
 
 // The fields of each kind's form, beside id, kind, title and the exits.
 const FORMS: Record<string, string[]> = {
   hand: ['takes'],
   schedule: ['cron'],
+  fact: ['fact', 'where'],
+  ask: ['show', 'limit'],
   action: ['command', 'with', 'progress', 'retry', 'limit'],
   choose: ['value', 'cases'],
   each: ['in', 'at-once', 'most', 'on-failure', 'gives', 'first', 'progress'],
@@ -131,7 +133,7 @@ export function controlsOf(entry: M, start: boolean, wait = false): { controls: 
     controls.push(...(FORMS[kind] ?? []));
     if (kind === 'action' && wait) controls.push('until-done');
     // One of the two: what the choice of waiting shows.
-    if (kind === 'wait') controls.push(Object.hasOwn(entry, 'until') ? 'until' : 'for');
+    if (kind === 'wait') controls.push(...(Object.hasOwn(entry, 'fact') ? ['fact', 'where', 'limit'] : [Object.hasOwn(entry, 'until') ? 'until' : 'for']));
     return { controls, code: [] };
   }
   const fields = fieldsOf(start ? 'start' : 'step');

@@ -21,6 +21,7 @@ import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList
 import { namer } from '../../lib/from';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
+import { factGroups } from '../../lib/factForm';
 import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
 import { addedAt, dropped } from '../../lib/drawn';
 import { CompareTheirs } from '../CompareTheirs';
@@ -633,7 +634,8 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
           {words.edit.start}
         </Heading>
         <div className="flow__kinds">
-          {palette.data.starts.map((of) => (
+          {/* A start by a fact where one is on offer. */}
+          {palette.data.starts.filter((of) => of !== 'fact' || factGroups(palette.data).length > 0).map((of) => (
             <Button key={of} variant="ghost" leading={<KindIcon kind={of} start />} onClick={() => add({ of: 'start', kind: of })}>
               {kindWord(of, true)}
             </Button>

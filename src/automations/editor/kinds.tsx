@@ -7,9 +7,11 @@ import { Button, Field, IconButton, Input, Select } from '@nalet/design-system';
 import { X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
 import { entries, own, seg, str, type M } from '../../lib/flow/form';
-import { addBranch, removeBranch, renameBranch, setField, setFirst, setFlowField, type RefusedCode } from '../../lib/flow/model';
+import { addBranch, connect, disconnect, removeBranch, renameBranch, setField, setFirst, setFlowField, type RefusedCode } from '../../lib/flow/model';
+import { factGroups } from '../../lib/factForm';
+import { FactFields } from './factFields';
 import { fieldAt } from '../../lib/from';
-import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, zonedText, type Every } from '../../lib/forms';
+import { cronOf, everyOf, leftOver, levelOf, lineControls, pathOf, renamed, zonedText, type Every } from '../../lib/forms';
 import { newBranch } from '../../lib/steps';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
@@ -19,7 +21,7 @@ import { Data } from '../parts';
 
 // A name of an entry of a list, or of a line: taken once the field is left, and
 // refused at the field where it can't be had.
-function NameField({ label, value, taken, onName, error }: { label: string; value: string; taken: string[]; onName: (name: string) => RefusedCode | undefined; error?: string }) {
+export function NameField({ label, value, taken, onName, error }: { label: string; value: string; taken: string[]; onName: (name: string) => RefusedCode | undefined; error?: string }) {
   const [typed, setTyped] = useState({ of: value, typed: value });
   const [said, setSaid] = useState<string | undefined>();
   const alone = useAlone();
@@ -56,14 +58,14 @@ function NameField({ label, value, taken, onName, error }: { label: string; valu
 }
 
 // Neither is there in a form that is read alone.
-const Remove = ({ of, onClick }: { of: string; onClick: () => void }) =>
+export const Remove = ({ of, onClick }: { of: string; onClick: () => void }) =>
   useAlone() ? null : (
     <IconButton label={`${of}: ${words.action.remove}`} size="sm" onClick={onClick}>
       <X aria-hidden size={14} />
     </IconButton>
   );
 
-const Add = ({ to, onClick }: { to: string; onClick: () => void }) =>
+export const Add = ({ to, onClick }: { to: string; onClick: () => void }) =>
   useAlone() ? null : (
     <Button variant="ghost" size="sm" data-add aria-label={`${to}: ${words.action.new}`} onClick={onClick}>
       {words.action.new}
@@ -337,25 +339,44 @@ export function BranchFields(form: Form) {
   );
 }
 
-// A wait: for a time, or until a time of day.
+// Until when a wait for a fact, or a question, is taken where nothing says it.
+export function Limit(form: Form) {
+  return <DurationValue {...form.field('limit', true)} label={words.fieldOf.limit} unset={{ n: 30, unit: 'd' }} />;
+}
+
+type Way = 'for' | 'until' | 'fact';
+// What a wait for a fact holds beside its exits.
+const OF_A_FACT = ['fact', 'where', 'limit'] as const;
+
+// A wait: for a time, until a time of day, or for a fact.
 export function WaitFields(form: Form) {
-  const { id, entry } = form;
-  const [chosen, setChosen] = useState<'for' | 'until'>('for');
-  const until = Object.hasOwn(entry, 'until') ? 'until' : Object.hasOwn(entry, 'for') ? 'for' : chosen;
-  const kept = useRef<{ for?: unknown; until?: unknown }>({});
+  const { id, entry, definition } = form;
+  const [chosen, setChosen] = useState<Way>('for');
+  const way: Way = Object.hasOwn(entry, 'fact') ? 'fact' : Object.hasOwn(entry, 'until') ? 'until' : Object.hasOwn(entry, 'for') ? 'for' : chosen;
+  // What each way held while the form is open; only the chosen one is in code.
+  const kept = useRef<{ for?: unknown; until?: unknown; fact?: M }>({});
   useForgets(form.taken, () => {
     setChosen('for');
     kept.current = {};
   });
   const alone = useAlone();
-  const choose = (to: 'for' | 'until') => {
+  const choose = (to: Way) => {
     setChosen(to);
-    if (to === until) return;
-    const had = Object.hasOwn(entry, until);
-    if (had) kept.current[until] = entry[until];
+    if (to === way) return;
+    if (way === 'fact') kept.current.fact = Object.fromEntries([...OF_A_FACT, 'late'].filter((k) => Object.hasOwn(entry, k)).map((k) => [k, entry[k]]));
+    else if (Object.hasOwn(entry, way)) kept.current[way] = entry[way];
     form.change((d) => {
-      const next = had ? setField(d, id, until, undefined) : d;
-      return Object.hasOwn(entry, to) || kept.current[to] === undefined ? next : setField(next, id, to, kept.current[to]);
+      let next = d;
+      if (way === 'fact') {
+        for (const k of OF_A_FACT) if (Object.hasOwn(entry, k)) next = setField(next, id, k, undefined);
+        if (Object.hasOwn(entry, 'late')) next = disconnect(next, id, 'late');
+      } else if (Object.hasOwn(entry, way)) next = setField(next, id, way, undefined);
+      if (to !== 'fact') return Object.hasOwn(entry, to) || kept.current[to] === undefined ? next : setField(next, id, to, kept.current[to]);
+      const had = kept.current.fact ?? {};
+      for (const k of OF_A_FACT) if (had[k] !== undefined) next = setField(next, id, k, had[k]);
+      // The way out comes back where the step it led to still stands there.
+      if (levelOf(definition, id).some((s) => s.id === had.late)) next = connect(next, id, 'late', str(had.late));
+      return next;
     });
   };
   return (
@@ -363,23 +384,27 @@ export function WaitFields(form: Form) {
       {!alone ? (
         <Field label={words.fieldOf.waits} error={form.error('')}>
           <Select
-            value={until}
+            value={way}
             options={[
               { value: 'for', label: words.fieldOf.for },
               { value: 'until', label: words.fieldOf.until },
+              // Where a fact is on offer, or stands there.
+              ...(way === 'fact' || factGroups(form.palette).length ? [{ value: 'fact', label: words.start.fact }] : []),
             ]}
-            onChange={(e) => choose(e.target.value as 'for' | 'until')}
+            onChange={(e) => choose(e.target.value as Way)}
           />
         </Field>
       ) : (
-        // The field under it is named by the way, or a fact stands among what
-        // the form has no control for.
+        // The field under it is named by the way.
         form.error('') && <span className="flow-form__problem">{form.error('')}</span>
       )}
-      {until === 'for' ? (
-        <DurationValue {...form.field('for', true)} label={words.fieldOf.for} />
-      ) : (
-        <TextValue {...form.field('until', true)} label={words.fieldOf.until} />
+      {way === 'for' && <DurationValue {...form.field('for', true)} label={words.fieldOf.for} />}
+      {way === 'until' && <TextValue {...form.field('until', true)} label={words.fieldOf.until} />}
+      {way === 'fact' && (
+        <>
+          <FactFields form={form} before />
+          <Limit {...form} />
+        </>
       )}
     </>
   );

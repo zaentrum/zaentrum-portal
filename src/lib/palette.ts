@@ -93,8 +93,20 @@ export function installationOf(palette: Palette): Installation {
   // A command left out is closed. The palette says nothing else of it, so its
   // inputs are not known and nothing is held to them.
   for (const { name, why } of palette.leftOut) commands[name] = { inputs: null, closed: why === 'not-a-read' ? 'not-a-read' : 'not-open' };
+  // A server from before facts ran them names no start by one: nothing is
+  // said of which facts are offered.
+  const facts = palette.starts.includes('fact')
+    ? Object.fromEntries(
+        palette.facts.map((f) => {
+          const fields = f.fields ?? [];
+          const open = fields.filter((x) => x.type === 'map' || x.type === 'any').map((x) => x.path);
+          return [f.name, fields.length ? { fields: Object.fromEntries(fields.map((x) => [x.path, true])), open } : { fields: null }];
+        }),
+      )
+    : undefined;
   return {
     commands,
+    ...(facts ? { facts, factsUnsure: items(palette.noAnswer).length > 0 } : null),
     // The platform has none yet; where the palette names some, their form is
     // not read and nothing is held to them.
     ...(palette.points.length === 0 ? { points: {} } : null),
@@ -115,7 +127,7 @@ export function valueAt(d: unknown, path: string): unknown {
   return v;
 }
 
-// A wait for a fact, which the platform doesn't run while it offers no fact.
+// A wait for a fact, which a server without a start by one doesn't run.
 function factWaits(steps: unknown, path: string): { path: string; code: 'not-yet' }[] {
   return entries(steps).flatMap((s) => {
     const here = `${path}/${str(own(s, 'id')).replaceAll('~', '~0').replaceAll('/', '~1')}`;
@@ -133,7 +145,7 @@ export interface Problem extends Omit<Found, 'code'> {
 
 // problemsOf is the server's list, made in the browser: the check's problems
 // against the installation the palette tells, a command of a service that
-// didn't answer as no-answer, and the waits the runner doesn't run yet. Without
+// didn't answer as no-answer, and the waits a server doesn't run yet. Without
 // a palette nothing is held to an installation.
 export function problemsOf(d: Definition, lines: Lines, palette: Palette | null): Problem[] {
   const found = check(d, palette ? installationOf(palette) : null) as { path: string; code: string }[];
@@ -144,6 +156,6 @@ export function problemsOf(d: Definition, lines: Lines, palette: Palette | null)
     const command = valueAt(d as M, p.path);
     return typeof command === 'string' && silent.has(command.split(' ', 1)[0]) ? { path: p.path, code: 'no-answer' } : p;
   });
-  if (palette.facts.length === 0) problems.push(...factWaits(own(d, 'steps'), 'steps'));
+  if (!palette.starts.includes('fact')) problems.push(...factWaits(own(d, 'steps'), 'steps'));
   return locate(problems as never, lines);
 }

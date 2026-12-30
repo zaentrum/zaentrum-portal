@@ -159,17 +159,17 @@ test('what a form has no control for is left over, in the order of the table', (
   assert.deepEqual(leftOver('flow', { flow: 1, title: 'x', titles: {}, campaign: true, layout: {} }, FLOW_CONTROLS), ['titles', 'campaign']);
 });
 
-test('a wait has a form for a time, none for a fact', () => {
+test('a wait has a form for a time, a time of day and a fact', () => {
   assert.equal(runsNow({ id: 'a', kind: 'wait', for: '1m' }, false), true);
   assert.equal(runsNow({ id: 'a', kind: 'wait', until: '06:00' }, false), true);
-  assert.equal(runsNow({ id: 'a', kind: 'wait', fact: 'catalog.added' }, false), false);
+  assert.equal(runsNow({ id: 'a', kind: 'wait', fact: 'catalog.added' }, false), true);
 });
 
 test('a kind the forms have no control for is read as the code has it', () => {
-  const entry = { id: 'ok', kind: 'ask', title: 'ask', yes: 'x', show: { what: 'go?' }, limit: '1d' };
+  const entry = { id: 'ok', kind: 'model', title: 'ask', next: 'x', question: 'go?', limit: '30s' };
   const lines = codeOf(entry, controlsOf(entry, false).code);
-  assert.ok(lines.includes('show:\n  what: "go?"'), lines);
-  assert.ok(lines.includes('limit: 1d'), lines);
-  assert.ok(!/\bid:|kind:|title:|yes:/.test(lines), lines);
+  assert.ok(lines.includes('question: '), lines);
+  assert.ok(lines.includes('limit: 30s'), lines);
+  assert.ok(!/\bid:|kind:|title:|next:/.test(lines), lines);
   assert.equal(codeOf({ id: 'x', kind: 'end' }, []), '');
 });

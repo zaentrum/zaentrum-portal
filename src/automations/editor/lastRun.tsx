@@ -9,7 +9,7 @@ import { own, str, type Definition } from '../../lib/flow/form';
 import { pathOf } from '../../lib/forms';
 import { stepsBefore } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
-import { lastAnswers, type Answers } from '../../lib/runValues';
+import { factOfRow, lastAnswers, type Answers } from '../../lib/runValues';
 import { entryOfID } from '../../lib/steps';
 import { useSend } from '../parts';
 import { WantsRun } from './fields';
@@ -23,7 +23,7 @@ export function neededBy(d: Definition, id: string, palette: Palette | null): (r
   const frame = `${pathOf(d, id)}/steps/`;
   return (row) => {
     const step = entryOfID(d, row.step);
-    if (!step || str(own(step.entry, 'command')) !== row.command) return false;
+    if (!step || str(own(step.entry, row.kind === 'wait' ? 'fact' : 'command')) !== (row.kind === 'wait' ? factOfRow(row) : row.command)) return false;
     if (before.has(row.step) || pathOf(d, row.step).startsWith(frame)) return true;
     const paged = palette?.services.some((s) => s.commands.some((c) => c.name === row.command && c.page));
     return row.step === id && !!paged && !row.page;

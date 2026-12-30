@@ -30,11 +30,15 @@ export interface Command {
 }
 /** What a flow that runs another is held to. */
 export interface Automation { takes?: Record<string, boolean>; letsGo?: boolean }
+/** A fact's fields: null where they are not known, and nothing is said of them; open are the paths under which any name may stand. */
+export interface Fact { fields?: Record<string, boolean> | null; open?: string[] | null }
 /** What an installation offers. A list that is not there is not known, and nothing is held to it. */
 export interface Installation {
   commands?: Record<string, Command>;
   automations?: Record<string, Automation>;
   points?: Record<string, string[]>; // the decision points, each with its outcomes
+  facts?: Record<string, Fact>;
+  factsUnsure?: boolean; // a service that may offer facts didn't answer
   notYet?: { starts?: string[] | null; steps?: string[] | null }; // the kinds the platform does not run yet
 }
 
@@ -317,6 +321,20 @@ class Checker {
     else if (d.letsGo && this.g.models) this.say(path, 'lets-go');
   }
 
+  /** Holds a fact to one the installation offers. */
+  private published(path: string, v: unknown): void {
+    const { facts, factsUnsure } = this.inst ?? {};
+    if (isText(v) && FACT.test(v) && facts && !factsUnsure && !Object.hasOwn(facts, v)) this.say(path, 'not-offered');
+  }
+
+  /** Holds a key of where to a path of names with dots, and to one the fact's schema has. */
+  private field(path: string, fact: string, key: string): void {
+    if (key.split('.').includes('')) return this.say(path, 'form');
+    const f = this.inst?.facts && Object.hasOwn(this.inst.facts, fact) ? this.inst.facts[fact] : undefined;
+    if (!f?.fields || Object.hasOwn(f.fields, key)) return;
+    if (!(f.open ?? []).some((open) => open === '' || key === open || key.startsWith(`${open}.`))) this.say(path, 'not-offered');
+  }
+
   /** Holds a parameter's or an input's limits and default to its type. */
   private typed(path: string, p: M): void {
     const type = str(own(p, 'type'));
@@ -527,6 +545,7 @@ class Checker {
             if (type === 'start' && key === 'point' && inst.points && !Object.hasOwn(inst.points, str(v))
               && FACT.test(str(v)) && !str(v).startsWith('*.')) this.say(at, 'no-point');
             if (type === 'step' && key === 'command') this.called(at, v);
+            if (key === 'fact') this.published(at, v);
             if (type === 'step' && key === 'flow' && inst.automations && AUTOMATION.test(str(v))) {
               const a = own(inst.automations, str(v)) as Automation | undefined;
               if (!a) this.say(at, 'no-automation');
@@ -575,6 +594,7 @@ class Checker {
               for (const y of e) this.form(p, one, y, here, '');
             } else this.form(p, one, e, here, '');
             if (type === 'step' && key === 'with') this.input(p, o, e);
+            if (key === 'where') this.field(p, str(o.fact), x);
             // What is shown to admins holds no text of a model.
             if (type === 'step' && key === 'show' && this.wroteIn(o, e)) this.say(p, 'model-text');
           }

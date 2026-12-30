@@ -636,6 +636,10 @@ button.flow__title:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.flow-palette__word {
+  margin-inline-start: auto;
+}
+
 /* a form */
 .flow-form {
   display: flex;
