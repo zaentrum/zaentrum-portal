@@ -40,6 +40,20 @@ func (a *API) newFactBus(wrote func()) *factbus.Bus {
 			})
 			return n, errors.Join(gated, err)
 		},
+		Topics: func(ctx context.Context) (ids map[string]string, err error) {
+			gated := a.runGate.Do(ctx, func(ctx context.Context) error {
+				ids, err = a.autos.FactTopics(ctx)
+				return nil
+			})
+			return ids, errors.Join(gated, err)
+		},
+		KeepTopic: func(ctx context.Context, topic, id string) (err error) {
+			gated := a.runGate.Do(ctx, func(ctx context.Context) error {
+				err = a.autos.KeepFactTopic(ctx, topic, id)
+				return nil
+			})
+			return errors.Join(gated, err)
+		},
 		Wrote: wrote, Look: factLook, Again: factAgain,
 	})
 }

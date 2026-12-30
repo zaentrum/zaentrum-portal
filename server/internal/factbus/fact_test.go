@@ -1,6 +1,8 @@
 package factbus
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -23,13 +25,17 @@ func TestWhatOfAMessageIsAFact(t *testing.T) {
 		{"a comma for the fraction", `{"eventId":"e1","occurredAt":"2030-04-05T06:07:08,000Z"}`,
 			store.Fact{Event: "e1", Occurred: at}},
 		{"no event id: where it stood", `{"occurredAt":"2030-04-05T06:07:08Z"}`,
-			store.Fact{Event: "@p.a.b/3/41", Occurred: at, Coarse: true}},
+			store.Fact{Event: "@p.a.b/3/41/", Occurred: at, Coarse: true}},
 		{"names are exact", `{"EventId":"no","occurredAt":"2030-04-05T06:07:08Z","ItemID":"no"}`,
-			store.Fact{Event: "@p.a.b/3/41", Occurred: at, Coarse: true}},
+			store.Fact{Event: "@p.a.b/3/41/", Occurred: at, Coarse: true}},
 		{"words that are none", `{"eventId":7,"occurredAt":"2030-04-05T06:07:08Z","itemId":{},"runId":null}`,
-			store.Fact{Event: "@p.a.b/3/41", Occurred: at, Coarse: true}},
+			store.Fact{Event: "@p.a.b/3/41/", Occurred: at, Coarse: true}},
 	} {
 		got, ok := read(c.value)
+		if strings.HasSuffix(c.want.Event, "/") { // and what it says
+			sum := sha256.Sum256([]byte(c.value))
+			c.want.Event += hex.EncodeToString(sum[:8])
+		}
 		c.want.Name, c.want.Body = "a.b", c.value
 		if !ok || got != c.want {
 			t.Errorf("%s: %v %+v", c.name, ok, got)

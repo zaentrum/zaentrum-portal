@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -74,6 +75,12 @@ func TestAFactIsWrittenOnceAndNumberedInItsOrder(t *testing.T) {
 			t.Errorf("%d: %+v, want %s", i, r, want[i])
 		}
 	}
+	// One that came late is kept from when it happened.
+	var late bool
+	if err := st.pool.QueryRow(ctx, `SELECT keep_from = occurred_at AND keep_from < came_at - interval '59 minutes' FROM automation_facts
+		WHERE name = 'a.b' AND event = '2'`).Scan(&late); err != nil || !late {
+		t.Errorf("one that came late is not kept from when it happened: %v", err)
+	}
 	var (
 		occurred, came, keep time.Time
 		coarse               bool
@@ -86,6 +93,24 @@ func TestAFactIsWrittenOnceAndNumberedInItsOrder(t *testing.T) {
 	// One that says it happens later is kept from when it came.
 	if !occurred.Equal(now.Add(time.Hour).Truncate(time.Microsecond)) || !keep.Equal(came) || coarse || subject != "item:i" || run != "r" || body != `{"a":"b"}` {
 		t.Errorf("%v %v %v %v %q %q %q", occurred, came, keep, coarse, subject, run, body)
+	}
+}
+
+func TestTheIdsOfTheTopicsAreKept(t *testing.T) {
+	st, ctx := factStore(t), context.Background()
+	if _, err := st.pool.Exec(ctx, `TRUNCATE automation_fact_topics`); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := st.FactTopics(ctx); err != nil || ids == nil || len(ids) != 0 {
+		t.Fatalf("%v %v", ids, err)
+	}
+	for _, id := range []string{"1", "2"} {
+		if err := errors.Join(st.KeepFactTopic(ctx, "p.a.b", id), st.KeepFactTopic(ctx, "p.c.d", "3")); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := st.FactTopics(ctx); err != nil || len(ids) != 2 || ids["p.a.b"] != id || ids["p.c.d"] != "3" {
+			t.Errorf("%v %v", ids, err)
+		}
 	}
 }
 

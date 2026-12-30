@@ -69,6 +69,28 @@ func (s *Store) AddFacts(ctx context.Context, facts []Fact) (written int, err er
 	return written, nil
 }
 
+// FactTopics are the ids the bus gave the topics that are read, by topic.
+func (s *Store) FactTopics(ctx context.Context) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT topic, id FROM automation_fact_topics`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	var topic, id string
+	_, err = pgx.ForEachRow(rows, []any{&topic, &id}, func() error {
+		out[topic] = id
+		return nil
+	})
+	return out, err
+}
+
+// KeepFactTopic keeps the id of a topic.
+func (s *Store) KeepFactTopic(ctx context.Context, topic, id string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO automation_fact_topics (topic, id) VALUES ($1, $2)
+		ON CONFLICT (topic) DO UPDATE SET id = EXCLUDED.id`, topic, id)
+	return err
+}
+
 // OpenRunFlows are what the runs that go on run, each once, by their sums.
 func (s *Store) OpenRunFlows(ctx context.Context) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT flow FROM automation_runs WHERE ended_at IS NULL`)

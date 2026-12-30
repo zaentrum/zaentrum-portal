@@ -28,7 +28,8 @@ const (
 )
 
 // Read reads a message as the fact of that name, and answers false where it is
-// none. A message without an eventId is named by where it stood.
+// none. A message without an eventId is named by where it stood and what it
+// says: a topic that was made again counts from 0 again.
 func Read(name, topic string, partition int, offset int64, value []byte) (store.Fact, bool) {
 	var none store.Fact
 	if len(value) > MostBody || !utf8.Valid(value) || bytes.IndexByte(value, 0) >= 0 {
@@ -62,7 +63,8 @@ func Read(name, topic string, partition int, offset int64, value []byte) (store.
 	f := store.Fact{Name: name, Event: text("eventId"), Occurred: at.UTC(), Coarse: !strings.ContainsAny(occurred, ".,"),
 		Run: text("runId"), Body: string(value)}
 	if f.Event == "" {
-		f.Event = "@" + topic + "/" + strconv.Itoa(partition) + "/" + strconv.FormatInt(offset, 10)
+		sum := sha256.Sum256(value)
+		f.Event = "@" + topic + "/" + strconv.Itoa(partition) + "/" + strconv.FormatInt(offset, 10) + "/" + hex.EncodeToString(sum[:8])
 	}
 	switch item, extra := text("itemId"), text("extraId"); {
 	case item != "":

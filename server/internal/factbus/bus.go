@@ -6,13 +6,19 @@
 // reads the topics of the facts that are named now and are there; a topic that
 // isn't holds up no other, and is not created. Where none is named, nothing is
 // connected to.
+//
+// A topic that was deleted and made again begins anew, and what the group knows
+// of it is of the one before. It is told by the id the bus gives a topic, and
+// read from its beginning then, beside the group.
 package factbus
 
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"runtime/debug"
 	"slices"
@@ -40,6 +46,11 @@ type Config struct {
 	Write func(ctx context.Context, facts []store.Fact) (int, error)
 	// Wrote is told where new facts were written.
 	Wrote func()
+	// Topics are the ids the topics had when they were read last, by topic, and
+	// KeepTopic keeps one; nil where they are known for as long as the bus is
+	// read alone.
+	Topics    func(ctx context.Context) (map[string]string, error)
+	KeepTopic func(ctx context.Context, topic, id string) error
 	// Look is how often the names are asked, Again how often the bus is asked
 	// which topics it has, and Retry how long after a failure the next try is.
 	Look, Again, Retry time.Duration
@@ -69,6 +80,13 @@ type Bus struct {
 	// left counts the messages that were no fact since the log last said so.
 	left     int
 	leftSaid time.Time
+	// behind are the topics that were made again and aren't read from their
+	// beginning to where the group reads yet, each with its id.
+	behind map[string]string
+
+	// ids are the topics' ids as they are known, nil until they were asked
+	// for. Run alone uses it.
+	ids map[string]string
 }
 
 // New is a bus that is not read yet.
@@ -82,7 +100,7 @@ func New(cfg Config) *Bus {
 	if cfg.Retry <= 0 {
 		cfg.Retry = 2 * time.Second
 	}
-	return &Bus{cfg: cfg, away: []string{}}
+	return &Bus{cfg: cfg, away: []string{}, behind: map[string]string{}}
 }
 
 // Away are the facts that are named and whose topic is not there, by name.
@@ -142,7 +160,7 @@ func (b *Bus) Run(ctx context.Context) {
 				named, asked = nil, time.Time{}
 				b.missing(nil)
 			case !slices.Equal(names, named) || time.Since(asked) >= b.cfg.Again:
-				there, away, err := b.topics(ctx, names)
+				there, away, ids, err := b.topics(ctx, names)
 				named, asked = names, time.Now()
 				if err != nil {
 					// Who reads goes on trying by itself.
@@ -152,8 +170,10 @@ func (b *Bus) Run(ctx context.Context) {
 					return
 				}
 				b.missing(away)
-				// The group is joined anew only where what it reads changes.
-				if cur != nil && slices.Equal(cur.topics, there) {
+				// The group is joined anew only where what it reads changes: a
+				// topic made again is another one.
+				remade := b.remade(ctx, there, ids)
+				if cur != nil && slices.Equal(cur.topics, there) && !remade {
 					return
 				}
 				end()
@@ -196,21 +216,81 @@ func (b *Bus) missing(away []string) {
 	}
 }
 
-// topics asks the bus which topics of the names it has. It asks for all of
-// them, which creates none.
-func (b *Bus) topics(ctx context.Context, names []string) (there, away []string, err error) {
-	if len(b.cfg.Brokers) == 0 {
-		return nil, names, nil
+// remade holds the ids of the topics against those they had, and says whether
+// one was made again. Those are read from their beginning with the next reading.
+func (b *Bus) remade(ctx context.Context, there []string, ids map[string]string) bool {
+	if b.ids == nil {
+		known := map[string]string{}
+		if b.cfg.Topics != nil {
+			var err error
+			if known, err = b.cfg.Topics(ctx); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("automations: the ids of the topics could not be read, and are asked for again: %v", err)
+				}
+				return false
+			}
+		}
+		b.ids = maps.Clone(known)
+		if b.ids == nil {
+			b.ids = map[string]string{}
+		}
 	}
-	client := &kafka.Client{Addr: kafka.TCP(b.cfg.Brokers...), Timeout: 10 * time.Second}
+	again := false
+	for _, topic := range there {
+		id, was := ids[topic], b.ids[topic]
+		switch {
+		case id == "" || id == was:
+		case was == "":
+			if err := b.keepTopic(ctx, topic, id); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("automations: the id of the topic %q could not be kept, and is kept later: %v", topic, err)
+				}
+				continue
+			}
+			b.ids[topic] = id
+		default:
+			log.Printf("automations: the topic %q was made again, and is read from its beginning", topic)
+			b.ids[topic] = id
+			b.mu.Lock()
+			b.behind[topic] = id
+			b.mu.Unlock()
+			again = true
+		}
+	}
+	return again
+}
+
+func (b *Bus) keepTopic(ctx context.Context, topic, id string) error {
+	if b.cfg.KeepTopic == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	return b.cfg.KeepTopic(ctx, topic, id)
+}
+
+// client asks the bus single questions; done closes its connections.
+func (b *Bus) client() (client *kafka.Client, done func()) {
 	transport := &kafka.Transport{TLS: b.cfg.TLS, Dial: b.cfg.Dial}
-	defer transport.CloseIdleConnections()
-	client.Transport = transport
+	return &kafka.Client{Addr: kafka.TCP(b.cfg.Brokers...), Timeout: 10 * time.Second, Transport: transport}, transport.CloseIdleConnections
+}
+
+// topics asks the bus which topics of the names it has, and their ids. It asks
+// for all of them, which creates none.
+func (b *Bus) topics(ctx context.Context, names []string) (there, away []string, ids map[string]string, err error) {
+	if len(b.cfg.Brokers) == 0 {
+		return nil, names, nil, nil
+	}
+	client, done := b.client()
+	defer done()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	md, err := client.Metadata(ctx, &kafka.MetadataRequest{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	if ids, err = topicIDs(ctx, client); err != nil {
+		return nil, nil, nil, err
 	}
 	has := map[string]bool{}
 	for _, t := range md.Topics {
@@ -226,7 +306,7 @@ func (b *Bus) topics(ctx context.Context, names []string) (there, away []string,
 			away = append(away, name)
 		}
 	}
-	return there, away, nil
+	return there, away, ids, nil
 }
 
 // read joins the group and reads those topics, until it is stopped.
@@ -250,8 +330,25 @@ func (b *Bus) read(ctx context.Context, topics []string) *reading {
 		CommitInterval: 0,
 	})
 	log.Printf("automations: reading the facts of %d topics in the group %q", len(topics), b.cfg.Group)
+	var parts sync.WaitGroup
+	b.mu.Lock()
+	for _, topic := range topics {
+		if id, is := b.behind[topic]; is {
+			parts.Add(1)
+			go func() {
+				defer parts.Done()
+				b.fromTheBeginning(ctx, dialer, topic, id)
+			}()
+		}
+	}
+	b.mu.Unlock()
+	parts.Add(1)
 	go func() {
-		defer close(r.done)
+		parts.Wait()
+		close(r.done)
+	}()
+	go func() {
+		defer parts.Done()
 		defer func() {
 			if err := reader.Close(); err != nil && ctx.Err() == nil {
 				log.Printf("automations: the reading of the facts did not end well: %v", err)
@@ -264,16 +361,115 @@ func (b *Bus) read(ctx context.Context, topics []string) *reading {
 	return r
 }
 
-// portion reads some messages, writes the facts among them, and then commits
-// their offsets. What is not written is not committed.
-func (b *Bus) portion(ctx context.Context, reader *kafka.Reader) {
-	first, err := reader.FetchMessage(ctx)
-	if err != nil {
+// fromTheBeginning reads a topic that was made again up to where the group
+// reads it, until it is done or ctx ends. The group knows of the topic before
+// alone, or of what was read in the new one at the old one's place. A fact that
+// is there already is not written twice.
+func (b *Bus) fromTheBeginning(ctx context.Context, dialer *kafka.Dialer, topic, id string) {
+	for ctx.Err() == nil {
+		var err error
+		b.guard(func() {
+			err = errors.New("it stopped on a fault")
+			if err = b.besideTheGroup(ctx, dialer, topic); err == nil {
+				err = b.keepTopic(ctx, topic, id)
+			}
+		})
+		if err == nil {
+			b.mu.Lock()
+			if b.behind[topic] == id {
+				delete(b.behind, topic)
+			}
+			b.mu.Unlock()
+			return
+		}
 		if ctx.Err() == nil {
-			log.Printf("automations: the facts could not be read, and are asked for again: %v", err)
+			log.Printf("automations: the topic %q could not be read from its beginning, and is read again: %v", topic, err)
 			b.pause(ctx)
 		}
-		return
+	}
+}
+
+// besideTheGroup reads each partition of a topic from its first message to its
+// last, and at least to the offset the group has committed.
+func (b *Bus) besideTheGroup(ctx context.Context, dialer *kafka.Dialer, topic string) error {
+	client, done := b.client()
+	defer done()
+	md, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{topic}})
+	if err != nil {
+		return err
+	}
+	var partitions []int
+	var ends []kafka.OffsetRequest
+	for _, t := range md.Topics {
+		if t.Name != topic {
+			continue
+		}
+		if t.Error != nil {
+			return t.Error
+		}
+		for _, p := range t.Partitions {
+			partitions = append(partitions, p.ID)
+			ends = append(ends, kafka.FirstOffsetOf(p.ID), kafka.LastOffsetOf(p.ID))
+		}
+	}
+	offsets, err := client.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{topic: ends}})
+	if err != nil {
+		return err
+	}
+	group, err := client.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: b.cfg.Group, Topics: map[string][]int{topic: partitions}})
+	if err == nil {
+		err = group.Error
+	}
+	if err != nil {
+		return err
+	}
+	committed := map[int]int64{}
+	for _, p := range group.Topics[topic] {
+		if p.Error != nil {
+			return p.Error
+		}
+		committed[p.Partition] = p.CommittedOffset
+	}
+	for _, p := range offsets.Topics[topic] {
+		if p.Error != nil {
+			return p.Error
+		}
+		if end := max(p.LastOffset, committed[p.Partition]); p.FirstOffset < end {
+			if err := b.partition(ctx, dialer, topic, p.Partition, p.FirstOffset, end); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// partition reads one partition from an offset to before another, and writes
+// its facts.
+func (b *Bus) partition(ctx context.Context, dialer *kafka.Dialer, topic string, number int, from, to int64) error {
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: b.cfg.Brokers, Topic: topic, Partition: number, Dialer: dialer,
+		QueueCapacity: held, MinBytes: 1, MaxBytes: mostBytes, MaxWait: time.Second})
+	defer reader.Close()
+	if err := reader.SetOffset(from); err != nil {
+		return err
+	}
+	for from < to {
+		messages, err := gathered(ctx, reader)
+		if err != nil {
+			return err
+		}
+		if !b.write(ctx, messages) {
+			return ctx.Err()
+		}
+		from = messages[len(messages)-1].Offset + 1
+	}
+	return nil
+}
+
+// gathered are some messages, one at least.
+func gathered(ctx context.Context, reader *kafka.Reader) ([]kafka.Message, error) {
+	first, err := reader.FetchMessage(ctx)
+	if err != nil {
+		return nil, err
 	}
 	messages, size := []kafka.Message{first}, len(first.Value)
 	more, cancel := context.WithTimeout(ctx, gather)
@@ -285,6 +481,34 @@ func (b *Bus) portion(ctx context.Context, reader *kafka.Reader) {
 		messages, size = append(messages, m), size+len(m.Value)
 	}
 	cancel()
+	return messages, nil
+}
+
+// portion reads some messages, writes the facts among them, and then commits
+// their offsets. What is not written is not committed.
+func (b *Bus) portion(ctx context.Context, reader *kafka.Reader) {
+	messages, err := gathered(ctx, reader)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("automations: the facts could not be read, and are asked for again: %v", err)
+			b.pause(ctx)
+		}
+		return
+	}
+	if !b.write(ctx, messages) {
+		return
+	}
+	commit, done := context.WithTimeout(ctx, within)
+	defer done()
+	if err := reader.CommitMessages(commit, messages...); err != nil && ctx.Err() == nil {
+		// They are read again some time, and written once all the same.
+		log.Printf("automations: the offsets of %d facts could not be committed: %v", len(messages), err)
+	}
+}
+
+// write writes the facts among messages, again until it is done. It is false
+// where ctx ended before.
+func (b *Bus) write(ctx context.Context, messages []kafka.Message) bool {
 	facts := make([]store.Fact, 0, len(messages))
 	for _, m := range messages {
 		name := m.Topic[min(len(b.cfg.Prefix), len(m.Topic)):]
@@ -302,21 +526,15 @@ func (b *Bus) portion(ctx context.Context, reader *kafka.Reader) {
 			if n > 0 && b.cfg.Wrote != nil {
 				b.cfg.Wrote()
 			}
-			break
+			return true
 		}
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		log.Printf("automations: %d facts could not be written, and are written again: %v", len(facts), err)
 		if !b.pause(ctx) {
-			return
+			return false
 		}
-	}
-	commit, done := context.WithTimeout(ctx, within)
-	defer done()
-	if err := reader.CommitMessages(commit, messages...); err != nil && ctx.Err() == nil {
-		// They are read again some time, and written once all the same.
-		log.Printf("automations: the offsets of %d facts could not be committed: %v", len(messages), err)
 	}
 }
 

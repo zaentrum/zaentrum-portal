@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS automation_facts (
     UNIQUE (name, event)
 );
 
+-- The id the bus gave each topic that is read, as it was when the topic was
+-- last read from its beginning or first seen. One that was deleted and made
+-- again has another.
+CREATE TABLE IF NOT EXISTS automation_fact_topics (
+    topic text PRIMARY KEY,
+    id    text NOT NULL
+);
+
 -- Indexes are made only where they are missing, as in migration 025: a start
 -- takes no lock on a table that is written.
 DO $$
