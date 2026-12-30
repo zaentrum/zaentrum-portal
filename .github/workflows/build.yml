@@ -50,7 +50,8 @@ jobs:
         working-directory: server
     # The store's tests run the real migrations and statements against
     # Postgres, and skip without one — so CI gives them a database, a
-    # throwaway one: they drop the registry's tables first.
+    # throwaway one: they drop the registry's tables first. The tests of the
+    # reading of the facts need a broker, and skip without one too.
     services:
       postgres:
         image: postgres:16-alpine
@@ -65,8 +66,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      # One broker that makes a topic it is asked about, as a broker may.
+      kafka:
+        image: apache/kafka:3.9.1
+        ports:
+          - 9092:9092
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 24
     env:
       PORTAL_TEST_DATABASE_URL: postgres://portal:portal@localhost:5432/portal_test?sslmode=disable
+      PORTAL_TEST_KAFKA_BROKERS: localhost:9092
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
