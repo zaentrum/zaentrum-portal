@@ -440,6 +440,11 @@ button.flow-list__row {
   margin-inline-start: var(--s-4, 16px);
   padding: 4px var(--s-3, 12px);
 }
+/* The step a branch begins with, under its name. */
+.flow-list__branch > .flow-list__exit {
+  margin-inline-start: var(--s-4, 16px);
+  padding-inline: var(--s-3, 12px);
+}
 .flow-list--grey {
   filter: grayscale(1);
   opacity: 0.6;

@@ -17,9 +17,11 @@ export interface Entry {
   // What it calls, asks or is held to, as the definition has it, a line each.
   calls: string[];
   exits: Exit[];
-  // A frame's steps, and of one side by side each branch's.
+  // A frame's steps, and of one side by side each branch's, each with the step
+  // it begins with where one is written.
+  first?: string;
   steps?: Entry[];
-  branches?: { name: string; steps: Entry[] }[];
+  branches?: { name: string; first?: string; steps: Entry[] }[];
 }
 
 // ordered are the steps of a level: those the flow reaches from `from`, each
@@ -126,8 +128,9 @@ export function listOf(d: Definition, say?: Say): Entry[] {
     };
     if (start || !isFrame(s)) return out;
     const inside = (holder: M) => ordered(entries(own(holder, 'steps')), [str(own(holder, 'first'))]).map((x) => entry(x, false));
-    if (Object.hasOwn(s, 'branches')) out.branches = entries(own(s, 'branches')).map((b) => ({ name: str(own(b, 'name')), steps: inside(b) }));
-    else out.steps = inside(s);
+    const first = (holder: M) => (isText(own(holder, 'first')) ? { first: str(own(holder, 'first')) } : null);
+    if (Object.hasOwn(s, 'branches')) out.branches = entries(own(s, 'branches')).map((b) => ({ name: str(own(b, 'name')), ...first(b), steps: inside(b) }));
+    else Object.assign(out, first(s), { steps: inside(s) });
     return out;
   };
   const starts = entries(own(d, 'starts'));

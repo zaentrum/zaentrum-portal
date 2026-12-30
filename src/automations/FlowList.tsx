@@ -101,6 +101,21 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
     }
   };
 
+  // Where one leads, or where a frame begins: the step with its number.
+  const way = (key: string, label: ReactNode, id: string | undefined, named = 'flow-list__field') => {
+    const to = id === undefined ? undefined : entriesById.get(id);
+    return (
+      <span key={key} className="flow-list__exit">
+        <span className={named}>{label}</span>
+        <ArrowRight aria-hidden size={12} />
+        <span className="flow-list__to">
+          {to?.number !== undefined && `${to.number} `}
+          {id === undefined ? '—' : <Data text={to?.title ?? id} />}
+        </span>
+      </span>
+    );
+  };
+
   const inside = (e: Entry, came?: Came): ReactNode => (
     <>
       <span className="flow-list__number">{e.number}</span>
@@ -146,21 +161,10 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
               <Status state={m.hint ? 'warning' : 'error'}>{m.word}</Status>
             </span>
           ))}
-        {(came ? came.exits : e.exits).map((x) => {
-          const to = x.to === undefined ? undefined : entriesById.get(x.to);
-          return (
-            <span key={x.id} className="flow-list__exit">
-              <span className={x.id.startsWith('case:') ? 'flow-list__case' : 'flow-list__field'}>
-                {x.id.startsWith('case:') ? <Data text={x.name} /> : (words.exit[x.name] ?? x.name)}
-              </span>
-              <ArrowRight aria-hidden size={12} />
-              <span className="flow-list__to">
-                {to?.number !== undefined && `${to.number} `}
-                {x.to === undefined ? '—' : <Data text={to?.title ?? x.to} />}
-              </span>
-            </span>
-          );
-        })}
+        {e.steps && way('first', words.fieldOf.first, e.first)}
+        {(came ? came.exits : e.exits).map((x) =>
+          x.id.startsWith('case:') ? way(x.id, <Data text={x.name} />, x.to, 'flow-list__case') : way(x.id, words.exit[x.name] ?? x.name, x.to),
+        )}
       </span>
     </>
   );
@@ -228,7 +232,8 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
               <span className="flow-list__case">
                 <Data text={b.name} />
               </span>
-              {level(b.steps, b.name)}
+              {way('first', words.fieldOf.first, b.first)}
+              {b.steps.length > 0 && level(b.steps, b.name)}
             </div>
           ))}
         </li>
