@@ -243,6 +243,28 @@ test('R.C38 a page opened in a hidden tab reads nothing of what was told until i
   await expect(bell(page)).toHaveAccessibleName('Notices, 2 unread');
 });
 
+test('R.C38 a value that is a time is drawn as a date with its time, each entry of a list by itself, and nothing else is', async ({ page }) => {
+  await evening(page);
+  await changed(page, '**/api/portal/automation-notices', (body) => {
+    const [, one] = body.notices;
+    one.shows = [
+      { name: 'since', value: '2026-03-01T09:45:03Z' },
+      { name: 'both', value: ['2026-03-01T08:00:00.5+01:00', 'by hand', 7] },
+      { name: 'day', value: '2026-03-01' },
+      { name: 'said', value: 'at 2026-03-01T09:45:03Z' },
+    ];
+    body.notices = [one];
+    body.unseen = 1;
+  });
+  await open(page, '/', QUIET);
+  await bell(page).click();
+  const values = told(page).locator('.nb__value');
+  await expect(values).toHaveText(['since 1 March 2026, 09:45', 'both 1 March 2026, 07:00 by hand 7', 'day 2026-03-01', 'said at 2026-03-01T09:45:03Z']);
+  await expect(told(page).locator('.nb__value time')).toHaveCount(2);
+  await expect(values.nth(0).locator('time')).toHaveAttribute('datetime', '2026-03-01T09:45:03Z');
+  await expect(values.nth(1).locator('time')).toHaveAttribute('datetime', '2026-03-01T08:00:00.5+01:00');
+});
+
 test('R.C38 an entry is text in four lines at most, whatever its titles and values hold', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await changed(page, '**/api/portal/automation-notices', (body) => {

@@ -3,6 +3,7 @@
 // under node.
 import { refusalOf, shown, type Parameter } from './automations.ts';
 import { words } from './automationsWords.ts';
+import { isTime } from './date.ts';
 import { entries, own, str, type Definition } from './flow/form.ts';
 import type { PaletteOutput } from './palette.ts';
 
@@ -311,12 +312,35 @@ const onALine = (s: string) => shown(s.includes('\n') ? JSON.stringify(s) : s);
 // what lies deeper written out. A text that is cut, or holds a number past what
 // is exact, stands as it came.
 export function asText(t: ShownText): string {
-  const read = t.cut || /[:[,]\s*-?\d{16}/.test(t.text) ? null : parsed(t.text);
+  const read = readWhole(t);
   if (!read || typeof read.v !== 'object' || read.v === null) return shown(t.text);
   if (Array.isArray(read.v)) return shown(JSON.stringify(read.v, null, 2));
   return Object.entries(read.v)
     .map(([name, v]) => `${onALine(name)}: ${typeof v === 'string' ? onALine(v) : shown(JSON.stringify(v))}`)
     .join('\n');
+}
+
+const readWhole = (t: ShownText) => (t.cut || /[:[,]\s*-?\d{16}/.test(t.text) ? null : parsed(t.text));
+
+// What a tell step shows, its given, as asText writes it, with each time apart,
+// to be drawn as a date: a value that is one, or an entry of a list.
+export function toldParts(t: ShownText): (string | { at: string })[] {
+  const read = readWhole(t);
+  if (!read || typeof read.v !== 'object' || read.v === null || Array.isArray(read.v)) return [asText(t)];
+  const time = (v: unknown): v is string => typeof v === 'string' && isTime(v);
+  return Object.entries(read.v).flatMap(([name, v], i) => {
+    const head = `${i > 0 ? '\n' : ''}${onALine(name)}: `;
+    if (typeof v === 'string') return time(v) ? [head, { at: v }] : [head + onALine(v)];
+    if (!Array.isArray(v) || !v.some(time)) return [head + shown(JSON.stringify(v))];
+    return [
+      `${head}[`,
+      ...v.flatMap((x, n) => {
+        const comma = n > 0 ? ',' : '';
+        return time(x) ? [`${comma}"`, { at: x }, '"'] : [comma + shown(JSON.stringify(x))];
+      }),
+      ']',
+    ];
+  });
 }
 
 // The word of one try of a call: what came back.

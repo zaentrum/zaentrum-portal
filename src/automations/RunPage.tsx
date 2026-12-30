@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Tabs } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useParams } from 'react-router-dom';
@@ -17,6 +18,7 @@ import {
   reasonOf,
   reasonWord,
   stepTime,
+  toldParts,
   tookText,
   tryWord,
   visitsOf,
@@ -569,7 +571,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const sentence = details && <Box heading={words.details} text={details} />;
   const passed = (
     <>
-      {given && <Text heading={words.run.given} of={given} />}
+      {given && <Text heading={words.run.given} of={given} told={row.kind === 'tell'} />}
       {answer && <Text heading={words.run.answer} of={answer} />}
     </>
   );
@@ -609,7 +611,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   );
 }
 
-function Box({ heading, text, after }: { heading: string; text: string; after?: string }) {
+function Box({ heading, text, after }: { heading: string; text: ReactNode; after?: string }) {
   return (
     <div className="automations__box">
       <span className="automations__label">{heading}</span>
@@ -621,6 +623,18 @@ function Box({ heading, text, after }: { heading: string; text: string; after?: 
   );
 }
 
-function Text({ heading, of }: { heading: string; of: ShownText }) {
-  return <Box heading={heading} text={asText(of)} after={of.cut ? words.run.cut(logSize(of.size)) : undefined} />;
+// told: what a tell step shows, whose times are drawn as dates.
+function Text({ heading, of, told }: { heading: string; of: ShownText; told?: boolean }) {
+  const text = told
+    ? toldParts(of).map((part, i) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <time key={i} dateTime={part.at}>
+            {dateText(part.at)}
+          </time>
+        ),
+      )
+    : asText(of);
+  return <Box heading={heading} text={text} after={of.cut ? words.run.cut(logSize(of.size)) : undefined} />;
 }

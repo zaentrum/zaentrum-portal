@@ -699,6 +699,20 @@ test('R.C33 run now asks what the start takes, opens the run’s page, and the r
   expect(reads.length).toBe(base + 2);
 });
 
+test('R.C38 what a notice step shows has its times drawn as dates, and nothing else that looks like one', async ({ page }) => {
+  await changed(page, RUN, (body) => {
+    const step = body.steps.find((s: { step: string }) => s.step === 's2');
+    const text = '{"since":"2026-03-01T09:45:03Z","both":["2026-03-01T08:00:00+01:00","x"],"day":"2026-03-01"}';
+    Object.assign(step, { kind: 'tell', given: { text, size: text.length, cut: false } });
+  });
+  await openRun(page, 'own.done', 1);
+  await toggle(page, steps(page).nth(1)).click();
+  const given = opened(page).locator('pre');
+  await expect(given).toHaveText('since: 1 March 2026, 09:45\nboth: ["1 March 2026, 07:00","x"]\nday: 2026-03-01', { useInnerText: true });
+  await expect(given.locator('time')).toHaveCount(2);
+  await expect(given.locator('time').first()).toHaveAttribute('datetime', '2026-03-01T09:45:03Z');
+});
+
 test('R.C33 one start that takes nothing runs at the press; where several start by hand, which is asked', async ({ page }) => {
   const { sent } = calls(page);
   await open(page, 'own.long');
