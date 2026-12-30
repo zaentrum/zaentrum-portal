@@ -77,24 +77,31 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		h.run.Values = l.values(h)
 	}
 	ctx, cancel := context.WithCancel(l.calls)
-	h.ctx, h.word = ctx, store.RunWord{}
+	h.ctx = ctx
+	h.light, h.cut = context.WithCancel(l.stopped)
 	defer func() {
 		cancel()
+		h.cut()
 		l.leave(h)
 		h.asks.Store(false)
 	}()
 	s := &h.run.State
 	for {
 		// What came back is written first, and nothing long of it is held then.
-		for c, ok := h.mail.next(); ok; c, ok = h.mail.next() {
-			if err := l.takes(h, c); err != nil {
-				return false, err
+		for more := true; more; {
+			var c came
+			if c, more = h.mail.next(); more {
+				if err := l.takes(h, c); err != nil {
+					return false, err
+				}
+			}
+			if !more || h.full() {
+				if _, err := l.flush(h); err != nil {
+					return false, err
+				}
+				l.quiet(h, false)
 			}
 		}
-		if _, err := l.flush(h); err != nil {
-			return false, err
-		}
-		l.quiet(h, false)
 		switch stopped := l.stopped.Err() != nil; {
 		case s.Ended != "":
 			return false, nil
@@ -104,10 +111,11 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			l.halt(h)
 			l.idle(h, time.Time{})
 			continue
-		case h.under > 0 && !h.free():
-			// No line is asked now. One that got its turn to be asked with it may
-			// have nothing to do any more, as another failed meanwhile, and what is
-			// under way may wait for that turn.
+		case h.under > 0 && !h.free() && (h.under == h.sent() || !h.heeds.Load()):
+			// No line is asked now, and a word about the run changes nothing for
+			// calls. One that got its turn to be asked with it may have nothing to do
+			// any more, as another failed meanwhile, and what is under way may wait
+			// for that turn.
 			l.quiet(h, true)
 			l.idle(h, time.Time{})
 			continue
@@ -116,6 +124,7 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		if err := l.point("look"); err != nil {
 			return false, sorted(err)
 		}
+		h.heeds.Store(false)
 		var words map[string]store.RunWord
 		var now time.Time
 		if err := l.db(func(ctx context.Context) (err error) {
@@ -129,10 +138,12 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			return false, nil
 		}
 		l.hear(now)
-		h.word = word
+		if word.Over != "" || word.Paused {
+			h.cut()
+		}
 		switch {
-		case (word.Over != "" || word.Paused) && h.under > 0:
-			// Nothing begins, and what is under way is written first.
+		case (word.Over != "" || word.Paused) && h.sent() > 0:
+			// Nothing begins, and what came of a call is written first.
 			l.halt(h)
 			l.idle(h, time.Time{})
 			continue
@@ -151,9 +162,16 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			}
 			continue
 		}
+		if h.light.Err() != nil {
+			// It goes on after all, before its calls were over.
+			h.light, h.cut = context.WithCancel(l.stopped)
+		}
 		h.asks.Store(false)
 		h.next = time.Time{}
 		for _, key := range s.keys() {
+			if h.full() {
+				break // the others in the next round
+			}
 			if ln := l.lane(h, key); !ln.job && s.line(key) != nil && s.Ended == "" {
 				if err := l.ask(h, key, ln, now); err != nil {
 					return false, err
@@ -180,8 +198,6 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 				continue
 			}
 			h.until(now.Add(l.pace.look))
-		case wants:
-			h.until(now.Add(l.pace.look)) // it may be stopped or paused meanwhile
 		}
 		l.idle(h, h.next)
 	}
@@ -236,6 +252,22 @@ func (h *holding) free() bool {
 	return false
 }
 
+// calls says that a line made a call of which nothing is written yet.
+func (h *holding) calls(key string) bool {
+	li := h.run.State.line(key)
+	return li != nil && li.Cur != nil && li.Cur.Flying
+}
+
+// sent is how many calls are under way, or wait for the turn to be written.
+func (h *holding) sent() (n int) {
+	for key, ln := range h.lanes {
+		if ln.job && h.calls(key) {
+			n++
+		}
+	}
+	return n
+}
+
 // wants says that a line waits for a call to be over, before its own.
 func (h *holding) wants() bool {
 	for _, ln := range h.lanes {
@@ -255,8 +287,13 @@ func (h *holding) until(at time.Time) {
 
 // ─── writing ─────────────────────────────────────────────────────────────────
 
+// full says that what is staged is written before anything more is: its texts are
+// long together.
+func (h *holding) full() bool { return h.size > Long }
+
 // stage takes entries as the log will have them. They are written together with
-// the others of this round (flush), and nothing is done for them before.
+// the others of this round (flush), until that is full, and nothing is done for
+// them before.
 func (l *Loop) stage(h *holding, now time.Time, entries ...Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -266,6 +303,9 @@ func (l *Loop) stage(h *holding, now time.Time, entries ...Entry) error {
 	}
 	stored, _, err := h.run.add(entries, now)
 	h.staged = append(h.staged, stored...)
+	for _, e := range entries {
+		h.size += e.Size
+	}
 	return own(err)
 }
 
@@ -273,7 +313,7 @@ func (l *Loop) stage(h *holding, now time.Time, entries ...Entry) error {
 // After an error the run is not gone on with.
 func (l *Loop) flush(h *holding) (wrote bool, err error) {
 	if entries := h.staged; len(entries) > 0 {
-		h.staged = nil
+		h.staged, h.size = nil, 0
 		if err := l.point("write"); err != nil {
 			return false, err
 		}
@@ -426,9 +466,9 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 				return err
 			}
 			// An end needs no look before it, and what a frame begins at once
-			// begins together.
+			// begins together, as far as one write takes it.
 			li := s.line(key)
-			if s.Ended != "" || li == nil || !li.over() && (li.Cur == nil || li.Cur.Frame == nil || !r.more(li)) {
+			if s.Ended != "" || li == nil || h.full() || !li.over() && (li.Cur == nil || li.Cur.Frame == nil || !r.more(li)) {
 				return nil
 			}
 		case AskPlace:
@@ -480,7 +520,8 @@ func (l *Loop) noCall(ln *lane) {
 	ln.gives = ln.slot
 }
 
-// takes does what came back is for.
+// takes does what came back is for. What a stop, a pause or the run's own end came
+// before is dropped: it is no error, and nothing of it is written.
 func (l *Loop) takes(h *holding, c came) error {
 	ln := h.lanes[c.key]
 	if c.want != nil {
@@ -493,16 +534,20 @@ func (l *Loop) takes(h *holding, c came) error {
 	}
 	h.under--
 	ln.job = false
-	if c.err != nil {
+	switch {
+	case c.on.Err() != nil, h.run.State.Ended != "":
+		return nil
+	case c.err != nil:
 		return c.err
 	}
 	h.asked = ln
 	return c.do()
 }
 
-// ends writes the end of an item or a branch together with its last step's.
+// ends writes the end of an item or a branch together with its last step's, where
+// one write takes both.
 func (l *Loop) ends(h *holding, key string, ln *lane, now time.Time) error {
-	if li := h.run.State.line(key); li == nil || !li.over() {
+	if li := h.run.State.line(key); li == nil || !li.over() || h.full() {
 		return nil
 	}
 	return l.ask(h, key, ln, now)
@@ -516,7 +561,7 @@ func (h *holding) calling(a Action) Calling {
 
 // within is the time a plan or a call has: to the end of the step's limit, and
 // for as long as ctx lasts. For a call that is the process. A plan and a read
-// change nothing, and end with the work on the run.
+// change nothing, and end with the work on the run, a stop and a pause.
 func (l *Loop) within(ctx context.Context, late time.Time) (context.Context, context.CancelFunc) {
 	if late.IsZero() {
 		return context.WithCancel(ctx)
@@ -526,8 +571,8 @@ func (l *Loop) within(ctx context.Context, late time.Time) (context.Context, con
 
 // prepare makes a new call ready beside the run's goroutine.
 func (l *Loop) prepare(h *holding, key string, ln *lane, a Action) {
-	c, on := h.calling(a), ln.turn.in(h.ctx)
-	l.beside(h, key, ln, func() (func() error, error) {
+	c, on := h.calling(a), ln.turn.in(h.light)
+	l.beside(h, key, ln, on, func() (func() error, error) {
 		ctx, cancel := l.within(on, a.Late)
 		defer cancel()
 		asked := l.now()
@@ -557,7 +602,7 @@ func (l *Loop) prepare(h *holding, key string, ln *lane, a Action) {
 // begin any more it is dropped, and the line asked again what it does.
 func (l *Loop) prepared(h *holding, key string, ln *lane, a Action, p *Prepared, wait time.Duration) error {
 	li := h.run.State.line(key)
-	if l.stopped.Err() != nil || h.word.Over != "" || h.word.Paused || h.run.stops(li) || h.run.Ending() != "" {
+	if h.run.stops(li) || h.run.Ending() != "" {
 		l.noCall(ln)
 		return nil
 	}
@@ -588,7 +633,8 @@ func (l *Loop) prepared(h *holding, key string, ln *lane, a Action, p *Prepared,
 // send sends a request that is in the log, beside the run's goroutine.
 func (l *Loop) send(h *holding, key string, ln *lane, a Action, request string) {
 	c, on := h.calling(a), ln.turn.in(l.calls)
-	l.beside(h, key, ln, func() (func() error, error) {
+	// Whatever comes of it counts, also where the process's end cut it.
+	l.beside(h, key, ln, context.Background(), func() (func() error, error) {
 		if err := l.point("send"); err != nil {
 			return nil, sorted(err)
 		}
@@ -651,9 +697,9 @@ func (l *Loop) follow(h *holding, key string, ln *lane, a Action, now time.Time)
 		h.until(ln.again)
 		return nil
 	}
-	c, on, entry, answer := h.calling(a), ln.turn.in(h.ctx), li.Cur.Entry, li.Answers[li.Cur.Step]
+	c, on, entry, answer := h.calling(a), ln.turn.in(h.light), li.Cur.Entry, li.Answers[li.Cur.Step]
 	given, _ := h.run.Flow.steps[li.Cur.Step]["with"].(flow.M)
-	l.beside(h, key, ln, func() (func() error, error) {
+	l.beside(h, key, ln, on, func() (func() error, error) {
 		defer func() { <-l.looks }()
 		return l.look(on, h, key, ln, a, c, now, len(given) > 0, entry, answer, again)
 	})
@@ -715,9 +761,6 @@ func (l *Loop) look(on context.Context, h *holding, key string, ln *lane, a Acti
 	return func() error {
 		if more || o.Kind == NoAnswer || o.Kind == Silent || o.Kind == Held {
 			now := l.now()
-			if l.stopped.Err() != nil {
-				return nil
-			}
 			if now.Before(a.Until) {
 				again(now)
 				return nil

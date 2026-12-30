@@ -26,7 +26,9 @@ type lane struct {
 	turn *turn
 	// keeps: it has just got its turn, and is asked with it.
 	keeps bool
-	job   bool // something of it is under way
+	// loaded is how much it loaded for the one step it is asked about.
+	loaded int64
+	job    bool // something of it is under way
 
 	slot  bool  // it has one of the calls there may be
 	gives bool  // and gives it back once what is staged is written
@@ -65,6 +67,7 @@ func (l *Loop) short(ln *lane) {
 type came struct {
 	key  string
 	want *want
+	on   context.Context // where that has ended, nothing came
 	do   func() error
 	err  error
 }
@@ -112,12 +115,12 @@ func (m *mail) take() []came {
 }
 
 // beside does something of a line beside the run's goroutine, which then does
-// what that answers.
-func (l *Loop) beside(h *holding, key string, ln *lane, job func() (func() error, error)) {
+// what that answers, unless on ended before.
+func (l *Loop) beside(h *holding, key string, ln *lane, on context.Context, job func() (func() error, error)) {
 	ln.job = true
 	h.under++
 	go func() {
-		c := came{key: key}
+		c := came{key: key, on: on}
 		defer func() {
 			if fault := recover(); fault != nil {
 				c.do, c.err = nil, ownFault{fmt.Errorf("a fault: %q at %q", fmt.Sprint(fault), string(debug.Stack()))}
@@ -186,7 +189,7 @@ func (l *Loop) leave(h *holding) {
 	for range h.mail.take() {
 		l.slots.give(h)
 	}
-	h.staged, h.thens = nil, nil
+	h.staged, h.size, h.thens = nil, 0, nil
 }
 
 // ─── the turn of a line ──────────────────────────────────────────────────────
@@ -197,10 +200,15 @@ func (l *Loop) leave(h *holding) {
 var errTurn = errors.New("another has the turn")
 
 // waitTurn waits for a line's turn beside the run's goroutine; then is what it
-// is for, or nothing where the line is to be asked again.
+// is for, or nothing where the line is to be asked again. A stop doesn't end it
+// where it is for the answer of a call.
 func (l *Loop) waitTurn(h *holding, key string, ln *lane, then func() error) {
-	ctx := ln.turn.in(h.ctx)
-	l.beside(h, key, ln, func() (func() error, error) {
+	on := h.light
+	if h.calls(key) {
+		on = h.ctx
+	}
+	ctx := ln.turn.in(on)
+	l.beside(h, key, ln, on, func() (func() error, error) {
 		if err := TakeTurn(ctx); err != nil {
 			return nil, away{err}
 		}
@@ -214,18 +222,19 @@ func (l *Loop) waitTurn(h *holding, key string, ln *lane, then func() error) {
 	})
 }
 
-// texts loads a run's texts for a line, a long one in the line's turn. What is
-// staged is not at the database yet.
+// texts loads a run's texts for one step of a line, in the line's turn once they
+// are long together. What is staged is not at the database yet.
 func (l *Loop) texts(h *holding, ln *lane) Load {
+	ln.loaded = 0
 	return func(entry int, part string) (string, error) {
 		if len(h.staged) > 0 && entry >= h.staged[0].Number {
 			text := h.staged[entry-h.staged[0].Number].Texts[part]
-			if len(text) > Long && !ln.turn.try() {
+			if ln.loaded += int64(len(text)); ln.loaded > Long && !ln.turn.try() {
 				return "", errTurn
 			}
 			return text, nil
 		}
-		return l.text(h.ID, entry, part, func() error {
+		return l.text(h.ID, entry, part, &ln.loaded, func() error {
 			if !ln.turn.try() {
 				return errTurn
 			}
@@ -236,8 +245,9 @@ func (l *Loop) texts(h *holding, ln *lane) Load {
 
 // textsBeside loads them beside the run's goroutine, and waits for the turn.
 func (l *Loop) textsBeside(run string, ctx context.Context) Load {
+	var loaded int64
 	return func(entry int, part string) (string, error) {
-		return l.text(run, entry, part, func() error {
+		return l.text(run, entry, part, &loaded, func() error {
 			if err := TakeTurn(ctx); err != nil {
 				return away{err}
 			}
@@ -246,10 +256,13 @@ func (l *Loop) textsBeside(run string, ctx context.Context) Load {
 	}
 }
 
-func (l *Loop) text(run string, entry int, part string, long func() error) (text string, err error) {
+// text loads one, after others of loaded bytes in all, and asks for the turn where
+// it makes them long.
+func (l *Loop) text(run string, entry int, part string, loaded *int64, long func() error) (text string, err error) {
+	defer func() { *loaded += int64(len(text)) }()
 	all := false
 	if err = l.db(func(ctx context.Context) (err error) {
-		text, all, err = l.Store.RunTextUpTo(ctx, run, entry, part, Long)
+		text, all, err = l.Store.RunTextUpTo(ctx, run, entry, part, Long-*loaded)
 		return err
 	}); err != nil || all {
 		return text, err
@@ -267,7 +280,7 @@ func (l *Loop) text(run string, entry int, part string, long func() error) (text
 // values reads what the items of a frame gave, for the line that is asked.
 func (l *Loop) values(h *holding) func([]int, int64, func(int, string)) error {
 	return func(entries []int, size int64, fn func(int, string)) error {
-		if size > Long && !h.asked.turn.try() {
+		if h.asked.loaded += size; h.asked.loaded > Long && !h.asked.turn.try() {
 			return errTurn
 		}
 		if len(h.staged) > 0 {

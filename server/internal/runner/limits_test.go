@@ -163,6 +163,9 @@ func TestTheTurnIsLetGo(t *testing.T) {
 	}
 	var after atomic.Int64 // writes since something long came
 	after.Store(-1)
+	// A plan or a read has the turn since the last write: what was said about the
+	// run is looked at meanwhile.
+	var beside atomic.Bool
 	b.svc.send = func(ctx context.Context, c Calling) *Outcome {
 		is("a call that is sent", 0)
 		if err := TakeTurn(ctx); err != nil {
@@ -176,6 +179,7 @@ func TestTheTurnIsLetGo(t *testing.T) {
 		if reads++; reads > 1 {
 			is("another read", 0) // the call's long answer is not read again
 		}
+		beside.Store(true)
 		if n, err := answered("n"); string(n) != "1" || err != nil {
 			t.Errorf("the call's answer has n %s, %v", n, err)
 		}
@@ -188,6 +192,7 @@ func TestTheTurnIsLetGo(t *testing.T) {
 		return Outcome{Kind: Answered, Answer: long(Long)}, reads < 3
 	}
 	b.svc.long = func(ctx context.Context) string {
+		beside.Store(true)
 		if err := TakeTurn(ctx); err != nil {
 			t.Error(err)
 		}
@@ -198,9 +203,12 @@ func TestTheTurnIsLetGo(t *testing.T) {
 		<-ready
 		switch point {
 		case "look":
-			is("before the next step", 0)
+			if !beside.Load() {
+				is("before the next step", 0)
+			}
 			after.Store(-1)
 		case "write":
+			beside.Store(false)
 			if after.Load() == 0 {
 				is("the answer is written", 1)
 			}

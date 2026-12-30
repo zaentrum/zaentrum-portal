@@ -29,6 +29,7 @@ type lab struct {
 	svc *services
 	// changed are the commands declared otherwise than an approval kept them.
 	changed func(declared string, d flow.Definition) []string
+	waited  atomic.Int64 // how often a run's goroutine waited
 }
 
 // labDSN names the test's database, through address where one is given. The
@@ -73,6 +74,7 @@ func newLab(t *testing.T) *lab {
 // waits holds each wait of a run's goroutine to what it promises: a line of which
 // nothing is under way has neither the turn nor a call.
 func (b *lab) waits(h *holding) {
+	b.waited.Add(1)
 	for key, ln := range h.lanes {
 		ln.turn.mu.Lock()
 		if !ln.job && (ln.turn.mine || ln.slot) {

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -19,6 +20,9 @@ const Long = 256 << 10
 // turn is a run's, taken once at most, and then given back.
 type turn struct {
 	long chan struct{} // the one there is, of all runs
+	// known ends the waiting of whoever else asks for the same one: it is had, or
+	// over without that.
+	known chan struct{}
 
 	mu     sync.Mutex
 	mine   bool
@@ -36,7 +40,9 @@ type turnKey struct{}
 
 var errTurnOver = errors.New("the run's turn is over")
 
-func newTurn(long chan struct{}) *turn { return &turn{long: long, limits: map[*limit]bool{}} }
+func newTurn(long chan struct{}) *turn {
+	return &turn{long: long, known: make(chan struct{}), limits: map[*limit]bool{}}
+}
 
 func (t *turn) in(ctx context.Context) context.Context {
 	return context.WithValue(ctx, turnKey{}, t)
@@ -55,8 +61,9 @@ func turnOf(ctx context.Context) *turn {
 }
 
 // TakeTurn waits until the run may work with something long, or for the end of
-// ctx. One that has its turn keeps it, and a context of no run asks for none.
-// Nobody waits for it at the database's gate.
+// ctx. One that has its turn keeps it, also where another asked for it at the same
+// time, and a context of no run asks for none. Nobody waits for it at the
+// database's gate.
 func TakeTurn(ctx context.Context) error {
 	t := turnOf(ctx)
 	if t == nil {
@@ -74,6 +81,9 @@ func TakeTurn(ctx context.Context) error {
 	select {
 	case t.long <- struct{}{}:
 		return t.got()
+	case <-t.known:
+		_, err := t.has()
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -113,6 +123,7 @@ func (t *turn) got() error {
 		return nil
 	}
 	t.mine = true
+	close(t.known)
 	return nil
 }
 
@@ -134,13 +145,21 @@ func (t *turn) wait() func() {
 	}
 }
 
-// done gives the turn back; what was long is dropped by then.
+// done gives the turn back. What was long is dropped by then, and collected before
+// the next one works with something long: a text is there several times while it
+// is read and written, and left to itself the collector lets that double.
 func (t *turn) done() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.over {
+		return
+	}
 	if t.over = true; t.mine {
 		t.mine = false
+		runtime.GC()
 		<-t.long
+	} else {
+		close(t.known)
 	}
 }
 

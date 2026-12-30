@@ -823,12 +823,18 @@ func TestHeldHoldsUpNoOther(t *testing.T) {
 	}
 }
 
-// A changed command ends the run from inside, after what is under way beside it.
+// A changed command ends the run from inside, after what is under way beside it;
+// one whose plan comes after that is not called.
 func TestACommandChangedBesideOthers(t *testing.T) {
 	b := newLab(t)
 	on, sent := make(chan bool), make(chan bool, 9)
 	free := sync.OnceFunc(func() { close(on) })
-	b.svc.before = func(_ context.Context, c Calling, plan bool) *Outcome {
+	var prepared atomic.Int64
+	b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+		if c.Step == "a:1[4]/x:1" && plan {
+			b.svc.said(ctx, c.Run, `SELECT bool_or(kind = 'exit')`)
+			return nil
+		}
 		if c.Step == "a:1[2]/x:1" && plan {
 			// Once the two beside it are under way.
 			for range 2 {
@@ -845,12 +851,18 @@ func TestACommandChangedBesideOthers(t *testing.T) {
 		}
 		return nil
 	}
-	b.start(b.st, nil)
+	b.start(b.st, func(point string) error {
+		if point == "prepared" {
+			prepared.Add(1)
+		}
+		return nil
+	})
 	t.Cleanup(free)
-	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 3\n    on-failure: go-on\n")))
+	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 4\n    on-failure: go-on\n")))
 	a.Input = listed(9)
 	id := begin(t, b.st, a)
-	b.is("two are under way", `SELECT count(*) FILTER (WHERE kind = 'call') = 2 AND count(*) FILTER (WHERE kind = 'exit') = 1 FROM automation_run_log WHERE run = $1`, id)
+	b.is("two are under way", `SELECT count(*) FILTER (WHERE kind = 'call') >= 2 AND count(*) FILTER (WHERE kind = 'exit') = 1 FROM automation_run_log WHERE run = $1`, id)
+	b.until("the fourth's plan came", func() bool { return prepared.Load() == 4 })
 	time.Sleep(50 * time.Millisecond)
 	free()
 	if got := b.ends(id); got != "failed command-changed" || len(b.svc.took()) != 2 {
@@ -918,6 +930,7 @@ func TestAStagedTextTakesTheTurn(t *testing.T) {
 	if _, err := load(7, partGiven); !errors.Is(err, errTurn) {
 		t.Errorf("while another has the turn: %v", err)
 	}
+	load = l.texts(h, mine) // the next step's
 	if text, err := load(8, partGiven); err != nil || text != "{}" {
 		t.Errorf("a short one is %q: %v", text, err)
 	}

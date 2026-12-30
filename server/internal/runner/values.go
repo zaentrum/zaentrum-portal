@@ -188,8 +188,14 @@ func pick(text string, path []string) json.RawMessage {
 	return bytes.Clone(at) // and the text can go
 }
 
-// decode reads JSON with the digits of its numbers kept.
+// decode reads JSON with the digits of its numbers kept. A text, which may be
+// long, needs no Decoder, whose buffers come to four times as much.
 func decode(raw []byte) (any, error) {
+	if len(raw) > 0 && raw[0] == '"' {
+		var s string
+		err := json.Unmarshal(raw, &s)
+		return s, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any

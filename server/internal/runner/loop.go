@@ -171,17 +171,23 @@ type holding struct {
 	due time.Time
 
 	// The rest is the goroutine's that works on it (work.go), but for mail, where
-	// others put what came back, and asks: it asks for a place itself.
+	// others put what came back, asks: it asks for a place itself, and heeds: what
+	// was said about the run is to be looked at, though calls are under way.
 	mail   mail
 	asks   atomic.Bool
+	heeds  atomic.Bool
 	lanes  map[string]*lane // by the lines' keys
 	under  int              // how many of them have something under way
 	asked  *lane            // the one that is asked
 	staged []store.RunEntry // in the state, and not written yet
+	size   int64            // of their texts
 	thens  []func()         // what begins once they are
-	word   store.RunWord    // what was said about the run last
 	next   time.Time        // when a line has something to do though nothing comes back
-	ctx    context.Context  // of the work on it: ends where that fails
+	// ctx is that of the work on it, and ends with that. light is of what changes
+	// nothing, a plan, a read and the wait for the turn before one: a stop, a pause
+	// and the end of the process end it too, by cut.
+	ctx, light context.Context
+	cut        context.CancelFunc
 }
 
 // New is a loop that doesn't run yet.
@@ -493,8 +499,16 @@ func (l *Loop) waiting(is func(*holding) bool) (all []*holding, runs []store.Hel
 }
 
 // words looks at what was said about the runs that wait: whether they are over,
-// or paused, or go on again.
+// or paused, or go on again. Those that are worked on look themselves.
 func (l *Loop) words() error {
+	l.mu.Lock()
+	for h := range l.runs {
+		if h.busy {
+			h.heeds.Store(true)
+			h.mail.poke()
+		}
+	}
+	l.mu.Unlock()
 	all, runs := l.waiting(func(*holding) bool { return true })
 	if len(all) == 0 {
 		return nil
