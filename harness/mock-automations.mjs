@@ -14,6 +14,7 @@
 //   runs      automations with runs (see “runs” below)
 //   drawing   runs with what their drawing is made from (see below)
 //   frames    runs with loops and branches, item=<frame>:<n> answered as asked
+//   ask       runs that ask, wait for a fact or were started by one (mock-questions.mjs)
 //
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
@@ -26,6 +27,7 @@
 // check, which its tests hold to the server's answers. ?palette=unanswered|
 // leftout picks what the palette says.
 import { readFileSync } from 'node:fs';
+import { questionsMock } from './mock-questions.mjs';
 import { parse } from '../src/lib/flow/read.ts';
 import { everyOf } from '../src/lib/forms.ts';
 import { write } from '../src/lib/flow/write.ts';
@@ -37,7 +39,15 @@ const answer = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, DIR), '
 const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)${name}=([a-z0-9-]*)`))?.[1] ?? '';
 
 const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
-const paletteOf = (req) => answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
+// The facts two services declare, as the palette holds them (R.C47).
+const FACTS = [
+  { name: 'catalog.original.settled', label: 'original settled', service: 'catalog', data: ['title'], fields: [{ path: 'outcome', type: 'string', values: ['kept', 'retired'] }, { path: 'bytes', type: 'int' }] },
+  { name: 'catalog.package.ready', label: 'package ready', service: 'catalog', data: ['title'], fields: [{ path: 'itemId', type: 'string' }, { path: 'rungs', type: 'int' }, { path: 'hdr', type: 'bool' }] },
+];
+const paletteOf = (req) => {
+  const body = answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
+  return cookie(req, 'mock-automations') === 'ask' ? { ...body, facts: FACTS } : body;
+};
 
 // The next three times of each start by a schedule that has no problem, as the
 // server writes them: by the clock of its zone, which here is an hour ahead all
@@ -335,7 +345,7 @@ const SWITCH_REFUSALS = {
   cluster: 'settings-cluster-failed',
 };
 
-function toldMock() {
+function toldMock(asking) {
   const states = new Map();
   return (req, pathname, send) => {
     const at = /^\/api\/portal\/automation-notices(?:\/([^/]+))?(?:\/(read))?$/.exec(pathname);
@@ -346,7 +356,10 @@ function toldMock() {
     if (!states.has(mode)) states.set(mode, answer(mode === 'some' ? 'notices' : 'notices-none').body);
     const held = states.get(mode);
     const unseen = () => held.notices.filter((n) => !n.seen).length;
-    if (req.method === 'GET') return send(200, { ...held, unseen: unseen() });
+    if (req.method === 'GET') {
+      const open = cookie(req, 'mock-automations') === 'ask' ? asking.list(Number(cookie(req, 'mock-questions') || 0)) : null;
+      return send(200, { ...held, ...open, unseen: unseen() });
+    }
     if (at[1] === 'read-all') {
       const read = unseen();
       for (const n of held.notices) n.seen = true;
@@ -372,7 +385,8 @@ function resumeRestored(list) {
 
 export function automationsMock() {
   const states = new Map();
-  const serveTold = toldMock();
+  const asking = questionsMock();
+  const serveTold = toldMock(asking);
   // What the switch was last set to, by what stands.
   const switched = new Map();
   // The runs that were stopped here.
@@ -408,11 +422,13 @@ export function automationsMock() {
   }
 
   return async function serveAutomations(req, res, pathname, searchParams, readBody) {
+    // An answer's route stands beside a run's.
+    const answers = /^\/api\/portal\/automation-runs\/[^/]+\/answer$/.test(pathname);
     const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?(?:\/(\d+))?$/.exec(pathname);
     const run = /^\/api\/portal\/automation-runs\/([^/]+)(\/stop)?$/.exec(pathname);
     const palette = pathname === '/api/portal/automation-steps';
     const told = pathname.startsWith('/api/portal/automation-notices');
-    if (!at && !palette && !run && !told) return false;
+    if (!at && !palette && !run && !told && !answers) return false;
     const mode = cookie(req, 'mock-automations');
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -437,6 +453,10 @@ export function automationsMock() {
     }
     if (mode === 'slow') return true;
     if (palette) return send(200, paletteOf(req));
+    if ((run || answers) && mode === 'ask') {
+      const served = await asking.serve(req, res, pathname, searchParams, readBody, send, cookie(req, 'mock-answer') === 'taken');
+      return served || file('run-none');
+    }
     if (run && mode === 'drawing') {
       const found = DRAWING_FILES.map((f) => answer(f).body).find((b) => b.id === decodeURIComponent(run[1]));
       return found ? send(200, drawnPage(found, searchParams)) : file('run-none');

@@ -160,6 +160,8 @@ document.cookie = `mock-automations=${params.get('automations') ?? ''}; path=/; 
 document.cookie = `mock-automations-on=${params.get('automations-on') ?? ''}; path=/; SameSite=Lax`;
 // ?told=some|old|down: what automations told an admin; ?switch=unrun|forbidden|
 // refused|cluster: the automations' switch is refused (mock-automations.mjs).
+document.cookie = `mock-questions=${params.get('questions') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-answer=${params.get('answer') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-told=${params.get('told') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-switch=${params.get('switch') ?? ''}; path=/; SameSite=Lax`;
 // ?palette=unanswered|leftout: what the editor's palette says.
