@@ -371,6 +371,10 @@ func (a *API) readInstance(ctx context.Context, notes *discoveryNotes) (found *d
 		d:                ownDescriptor(), version: capabilityVersion,
 	})
 	v1, v2 := assembleDocuments(read, notes, unread)
+	readFactSchemas(ctx, v2, read, notes)
+	if _, twice := offeredFacts(v2); len(twice) > 0 {
+		notes.addf("facts that two services declare are offered by neither: %s", strings.Join(twice, ", "))
+	}
 
 	found = &discovered{descs: []Descriptor{}, services: v2, unread: unread, addons: map[string]addonServed{}}
 	for _, rd := range read {
@@ -1104,6 +1108,7 @@ func getDescriptor(ctx context.Context, client *http.Client, address string, lim
 		return Descriptor{}, &descriptorRefused{msg: "it is no descriptor: a field of it is not what a descriptor declares"}
 	}
 	readAutomationDecls(raw, &d)
+	readFactDecls(raw, &d)
 	return d, nil
 }
 

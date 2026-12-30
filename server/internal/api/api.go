@@ -27,6 +27,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/config"
 	"github.com/zaentrum/zaentrum-portal/server/internal/dbbrowse"
 	"github.com/zaentrum/zaentrum-portal/server/internal/eventtap"
+	"github.com/zaentrum/zaentrum-portal/server/internal/factbus"
 	"github.com/zaentrum/zaentrum-portal/server/internal/k8s"
 	"github.com/zaentrum/zaentrum-portal/server/internal/katalog"
 	"github.com/zaentrum/zaentrum-portal/server/internal/keycloak"
@@ -112,6 +113,8 @@ type API struct {
 	runGate runner.Gate
 	// loop is the runner while it runs, to wake it at a start or a stop.
 	loop atomic.Pointer[runner.Loop]
+	// bus is the reading of the facts while the runner runs.
+	bus atomic.Pointer[factbus.Bus]
 	// autos are the automations' tables, nil where the API has no database;
 	// loads is what their loading keeps (automationloader.go).
 	autos *store.Store

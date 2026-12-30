@@ -165,6 +165,9 @@ type Config struct {
 	// RunsKeptDays is how long the automations' runs are kept after their end
 	// (spec.automations.runsKeptDays): 7 to 365, 90 without the variable.
 	RunsKeptDays int // PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS
+	// AutomationsGroup is the consumer group the runner reads the facts of the
+	// bus in, one for all portal-apis of an installation.
+	AutomationsGroup string // PORTAL_AUTOMATIONS_GROUP
 }
 
 // The least, the most and the usual of RunsKeptDays.
@@ -289,6 +292,7 @@ func Load() Config {
 		AutomationsEnabled: envBool(false, "PORTAL_AUTOMATIONS_ENABLED"),
 		TimeZone:           env("PORTAL_TIME_ZONE"),
 		RunsKeptDays:       runsKeptDays(env("PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS")),
+		AutomationsGroup:   envDefault("portal-automations", "PORTAL_AUTOMATIONS_GROUP"),
 	}
 }
 

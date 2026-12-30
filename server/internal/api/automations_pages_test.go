@@ -215,7 +215,11 @@ func TestAutomationsPages(t *testing.T) {
 	save("draft-fault", 200, jsonMap{"code": "flow: 1\ntitle: my sweep\n\nstarts: nonsense\n"})
 	save("draft-command-gone", 200, jsonMap{"code": flowOf("my sweep", "catalog gone")})
 	save("draft-command-closed", 200, jsonMap{"code": flowOf("my sweep", "catalog rules")})
+	// The fact it waits for is one the catalog offers: what is left of it is that
+	// the runner doesn't run it yet.
+	e.catalog.serve(factsDescriptor(jsonMap{"name": "catalog.title.added", "label": "title added", "data": []string{"title"}}))
 	save("draft-kind-not-yet", 200, jsonMap{"code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n"})
+	e.catalog.serve(catalogDescriptor())
 	old := rev
 	save("draft-drawn", 200, jsonMap{"definition": jsonMap{"flow": 1, "title": "my sweep",
 		"starts": []any{jsonMap{"id": "by-hand", "kind": "hand", "next": "only"}},

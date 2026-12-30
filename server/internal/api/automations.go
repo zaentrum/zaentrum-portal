@@ -336,12 +336,16 @@ type automationList struct {
 	// name that was set and is no zone, so that UTC is used.
 	TimeZone        string `json:"timeZone"`
 	TimeZoneRefused string `json:"timeZoneRefused,omitempty"`
+	// FactsAway are the facts that automations name and whose topic is not
+	// there, by name.
+	FactsAway []string `json:"factsAway"`
 }
 
 func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 	world := a.automationInstallation(r.Context())
 	apps := a.appTitles(r)
-	out := automationList{Enabled: a.cfg.AutomationsEnabled, Automations: []automationRow{}, LeftOut: []leftOutRow{}}
+	out := automationList{Enabled: a.cfg.AutomationsEnabled, Automations: []automationRow{}, LeftOut: []leftOutRow{},
+		FactsAway: a.bus.Load().Away()}
 	zone, known := runner.Zone(a.cfg.TimeZone)
 	out.TimeZone = zone.String()
 	if !known {

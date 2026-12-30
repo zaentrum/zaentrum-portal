@@ -27,7 +27,16 @@ func (a *API) RunRuns(ctx context.Context) {
 		loop := a.newRunner()
 		a.loop.Store(loop)
 		defer a.loop.Store(nil)
+		bus := a.newFactBus(loop.Wake)
+		a.bus.Store(bus)
+		defer a.bus.Store(nil)
+		read := make(chan struct{})
+		go func() {
+			defer close(read)
+			bus.Run(ctx)
+		}()
 		loop.Run(ctx)
+		<-read
 	default:
 		a.endRuns(ctx, endEvery, endAgain)
 	}

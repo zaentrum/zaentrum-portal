@@ -21,12 +21,12 @@ type paletteAnswer struct {
 	// now.
 	Starts []string `json:"starts"`
 	Steps  []string `json:"steps"`
-	// The automations that start by flow, the decision points, the facts and
-	// the model adapters come with their slices.
-	Automations []any `json:"automations"`
-	Points      []any `json:"points"`
-	Facts       []any `json:"facts"`
-	Adapters    []any `json:"adapters"`
+	// The automations that start by flow, the decision points and the model
+	// adapters come with their slices.
+	Automations []any         `json:"automations"`
+	Points      []any         `json:"points"`
+	Facts       []paletteFact `json:"facts"`
+	Adapters    []any         `json:"adapters"`
 	// LeftOut are the commands that say automation and are closed all the
 	// same; NoAnswer the services that didn't answer.
 	LeftOut  []paletteLeftOut `json:"leftOut"`
@@ -99,7 +99,7 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 	starts, steps := flow.Kinds(runner.NotYet)
 	out := paletteAnswer{
 		Services: []paletteService{}, Starts: starts, Steps: steps,
-		Automations: []any{}, Points: []any{}, Facts: []any{}, Adapters: []any{},
+		Automations: []any{}, Points: []any{}, Facts: paletteFacts(world, titles), Adapters: []any{},
 		LeftOut: []paletteLeftOut{}, NoAnswer: append([]string{}, world.missing...),
 	}
 	if world.unread {

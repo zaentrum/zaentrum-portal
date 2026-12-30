@@ -125,7 +125,11 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 			if older, err = definitionOf(tx, name, approval.Number); err != nil && !errors.Is(err, errUnreadable) {
 				return err
 			}
-			before := flow.MayDo(older, keptInstallation(approval.Declared))
+			// What a fact holds is as it is declared now: an approval keeps
+			// commands alone.
+			kept := keptInstallation(approval.Declared)
+			kept.Facts = world.inst.Facts
+			before := flow.MayDo(older, kept)
 			out.Before = &before
 		}
 		for _, c := range flow.Changes(older, d) {
