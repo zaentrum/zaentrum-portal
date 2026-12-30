@@ -420,9 +420,8 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 		}
 		switch a.Do {
 		case Write:
-			if h.under > 0 && a.Entries[0].Kind == kindEnd {
-				return nil // a plan or a read is under way
-			}
+			// An end comes only where no call is under way; a plan and a read that
+			// are end with it.
 			if err := l.stage(h, now, a.Entries...); err != nil {
 				return err
 			}

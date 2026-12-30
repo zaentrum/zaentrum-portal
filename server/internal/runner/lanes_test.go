@@ -634,6 +634,35 @@ func TestWaitingForACallToBeOver(t *testing.T) {
 	}
 }
 
+// A run of which nothing is under way, and whose one line waits for calls of
+// other runs to be over, goes on as one of them is.
+func TestARunThatOnlyWaitsForACall(t *testing.T) {
+	b := newLab(t)
+	on := make(chan bool)
+	free := sync.OnceFunc(func() { close(on) })
+	b.svc.before = func(_ context.Context, _ Calling, plan bool) *Outcome {
+		if !plan {
+			<-on
+		}
+		return nil
+	}
+	b.start(b.st, nil)
+	t.Cleanup(free) // before the runner is stopped, which waits for them
+	many := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 20\n"), "runs:\n  at-once: 2\n"))
+	many.Input = listed(mostCalls)
+	ids := []string{begin(t, b.st, many), begin(t, b.st, many)}
+	b.is("no further call may be", `SELECT count(*) = $1 FROM automation_run_log WHERE kind = 'call'`, mostAllCalls)
+	id := begin(t, b.st, approved(t, b.st, "own.b", flowText("  - id: a\n    kind: action\n    command: catalog do\n")))
+	b.is("the third's step began", `SELECT count(*) = 1 FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id)
+	time.Sleep(50 * time.Millisecond)
+	free()
+	for _, id := range append(ids, id) {
+		if got := b.ends(id); got != "done" {
+			t.Errorf("%s:\n%s", got, b.log(id))
+		}
+	}
+}
+
 // ─── a place ─────────────────────────────────────────────────────────────────
 
 // A run gives its place back when all of its lines wait, says what goes on first
@@ -770,8 +799,10 @@ func TestStoppedWithCallsUnderWay(t *testing.T) {
 func TestHeldHoldsUpNoOther(t *testing.T) {
 	b := newLab(t)
 	var free atomic.Bool
+	var asked atomic.Int64
 	b.svc.before = func(_ context.Context, c Calling, plan bool) *Outcome {
 		if c.Step == "a:1[1]/x:1" && !free.Load() {
+			asked.Add(1)
 			return &Outcome{Kind: Held}
 		}
 		return nil
@@ -779,8 +810,12 @@ func TestHeldHoldsUpNoOther(t *testing.T) {
 	b.start(b.st, nil)
 	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 2\n")))
 	a.Input = listed(8)
+	began := time.Now()
 	id := begin(t, b.st, a)
 	b.is("the others are done", `SELECT count(*) = 7 FROM automation_run_log WHERE run = $1 AND kind = 'item'`, id)
+	if n, most := asked.Load(), 2+int64(time.Since(began)/quick.read); n > most {
+		t.Errorf("what is held back was asked for %d times, at most %d", n, most)
+	}
 	free.Store(true)
 	b.later(6 * time.Second)
 	if got := b.ends(id); got != "done" || len(b.svc.took()) != 8 {
@@ -791,29 +826,106 @@ func TestHeldHoldsUpNoOther(t *testing.T) {
 // A changed command ends the run from inside, after what is under way beside it.
 func TestACommandChangedBesideOthers(t *testing.T) {
 	b := newLab(t)
-	on := make(chan bool)
+	on, sent := make(chan bool), make(chan bool, 9)
+	free := sync.OnceFunc(func() { close(on) })
 	b.svc.before = func(_ context.Context, c Calling, plan bool) *Outcome {
 		if c.Step == "a:1[2]/x:1" && plan {
+			// Once the two beside it are under way.
+			for range 2 {
+				select {
+				case <-sent:
+				case <-time.After(20 * time.Second):
+				}
+			}
 			return &Outcome{Kind: Never, Reason: commandChanged}
 		}
 		if !plan {
+			sent <- true
 			<-on
 		}
 		return nil
 	}
 	b.start(b.st, nil)
+	t.Cleanup(free)
 	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 3\n    on-failure: go-on\n")))
 	a.Input = listed(9)
 	id := begin(t, b.st, a)
 	b.is("two are under way", `SELECT count(*) FILTER (WHERE kind = 'call') = 2 AND count(*) FILTER (WHERE kind = 'exit') = 1 FROM automation_run_log WHERE run = $1`, id)
 	time.Sleep(50 * time.Millisecond)
-	close(on)
+	free()
 	if got := b.ends(id); got != "failed command-changed" || len(b.svc.took()) != 2 {
 		t.Errorf("%s, done %v:\n%s", got, b.svc.took(), b.log(id))
 	}
 }
 
+// That end waits for no plan: it changes nothing, and ends with the run.
+func TestACommandChangedBesideAPlan(t *testing.T) {
+	b := newLab(t)
+	hangs, over := make(chan bool), make(chan bool)
+	b.svc.before = func(ctx context.Context, c Calling, plan bool) *Outcome {
+		if c.Step == "a:1[1]/x:1" {
+			close(hangs)
+			select {
+			case <-ctx.Done():
+			case <-time.After(50 * time.Second):
+				t.Error("the plan went on")
+			}
+			close(over)
+			return nil
+		}
+		<-hangs
+		return &Outcome{Kind: Never, Reason: commandChanged}
+	}
+	b.start(b.st, nil)
+	a := approved(t, b.st, "own.a", flowText(eachCalls("    at-once: 2\n    on-failure: go-on\n")))
+	a.Input = listed(3)
+	id := begin(t, b.st, a)
+	if got := b.ends(id); got != "failed command-changed" || len(b.svc.took()) != 0 {
+		t.Errorf("%s, done %v:\n%s", got, b.svc.took(), b.log(id))
+	}
+	<-over
+}
+
+// A run that is worked on, and asks for a place itself, is told when there may be
+// one, and one that asks for none is not.
+func TestARunAtWorkIsToldOfAPlace(t *testing.T) {
+	b := newLab(t)
+	l := New(Config{Store: b.st})
+	for _, asks := range []bool{true, false} {
+		h := &holding{busy: true, mail: mail{there: make(chan struct{}, 1)}}
+		h.asks.Store(asks)
+		l.runs = map[*holding]bool{h: true}
+		if err := l.places(); err != nil {
+			t.Fatal(err)
+		}
+		if told := len(h.mail.there) == 1; told != asks {
+			t.Errorf("one that asks (%v) is told: %v", asks, told)
+		}
+	}
+}
+
 // ─── long texts ──────────────────────────────────────────────────────────────
+
+// What is staged and long takes the turn as what the database has.
+func TestAStagedTextTakesTheTurn(t *testing.T) {
+	l := New(Config{})
+	h := &holding{staged: []store.RunEntry{{Number: 7, Texts: map[string]string{partGiven: long(Long)}}, {Number: 8, Texts: map[string]string{partGiven: "{}"}}}}
+	mine, other := &lane{turn: newTurn(l.long)}, newTurn(l.long)
+	if !other.try() {
+		t.Fatal("nobody has the turn")
+	}
+	load := l.texts(h, mine)
+	if _, err := load(7, partGiven); !errors.Is(err, errTurn) {
+		t.Errorf("while another has the turn: %v", err)
+	}
+	if text, err := load(8, partGiven); err != nil || text != "{}" {
+		t.Errorf("a short one is %q: %v", text, err)
+	}
+	other.done()
+	if text, err := load(7, partGiven); err != nil || len(text) <= Long || !mine.turn.mine {
+		t.Errorf("once it is free: %d bytes, %v", len(text), err)
+	}
+}
 
 // The turn for what is long is the line's: one line in the process works with
 // something long, whatever it is, and none waits for another for ever.
