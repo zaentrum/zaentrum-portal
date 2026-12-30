@@ -12,6 +12,8 @@ export interface Sight {
   // Gives the card the focus: brought into sight first, or with move off
   // without anything moving.
   focus(id: string, move?: boolean): void;
+  // Brings something on a card into sight, such as a field that has the focus.
+  bring(element: HTMLElement): void;
 }
 
 // Of the canvas's own room at its edges for "all in view".
@@ -142,6 +144,14 @@ export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight
 
   useImperativeHandle(sight, () => ({
     show: (id) => when('show', id, move),
+    // Once the canvas has put back what the browser scrolled for the focus.
+    bring: (node) => {
+      cancelAnimationFrame(frame.current.show);
+      frame.current.show = requestAnimationFrame(() => {
+        const element = canvas();
+        if (element && node.isConnected && !down.current) move(element, node);
+      });
+    },
     focus: (id, moving = true) => {
       if (moving) {
         return when('focus', id, (element, node) => {

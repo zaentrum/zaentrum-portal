@@ -444,6 +444,68 @@ button.flow-list__row {
   filter: grayscale(1);
   opacity: 0.6;
 }
+/* a loop's number field (R.C52): on a frame's head in the drawing's units, under
+   its row in the list with places a finger finds */
+.item-field {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.item-field__step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.item-field__step:disabled {
+  color: var(--fg-dim);
+  cursor: default;
+  opacity: 0.5;
+}
+.item-field__number {
+  box-sizing: content-box;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--ff-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+.item-field__number:hover {
+  border-color: var(--border-control);
+}
+.item-field__number:focus-visible,
+.item-field__step:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.flow-list__items {
+  padding: 2px var(--s-3, 12px);
+  border-bottom: 1px solid var(--border);
+}
+.flow-list .item-field__step {
+  width: 44px;
+  height: 44px;
+}
+.flow-list .item-field__number {
+  height: 42px;
+  border-color: var(--border-control);
+  font-size: 0.8125rem;
+}
 .flow-list__unseen {
   position: absolute;
   inline-size: 1px;

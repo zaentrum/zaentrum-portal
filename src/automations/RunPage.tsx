@@ -37,9 +37,11 @@ import { namer } from '../lib/from';
 import { loadedAnew } from '../lib/loadedAnew';
 import type { Palette, PaletteCommand } from '../lib/palette';
 import { cameOf, openingStep, sightOf } from '../lib/runDrawing';
+import { framesOf, itemLines, type FrameInfo } from '../lib/runItems';
 import { LoadBoundary } from '../shell/LoadBoundary';
 import { Dialog } from './Dialogs';
 import { FlowList } from './FlowList';
+import { ItemField } from './ItemField';
 import { Card, FullName, Loading, Rows, useHeadingFocus, useLoad, useSend } from './parts';
 import { RunStatus, Shown, StartedBy, Under, wait } from './runParts';
 import { KeptPlace } from './useKeptPlace';
@@ -67,7 +69,7 @@ function Run({ id }: { id: string }) {
   // Below 768 pixels the flow is listed, not drawn, and nothing loads the
   // canvas.
   const narrow = useNarrow();
-  const { data, problem, gone, reading, read, more } = useRun(id);
+  const { data, problem, gone, reading, read, more, choose } = useRun(id);
   // For the paths each command names of its answer, and their labels.
   const palette = useLoad<Palette>('/automation-steps');
   const [stopping, setStopping] = useState(false);
@@ -89,6 +91,8 @@ function Run({ id }: { id: string }) {
   const listed = narrow && definition !== null;
   const [view, setView] = useState<View>('flow');
   const shape = useMemo(() => (definition ? drawing(definition) : null), [definition]);
+  // The loops and branches of the flow, which the rows of the steps name.
+  const frames = useMemo(() => framesOf(definition), [definition]);
   // An elapsed time counts from when the step began to the newest read.
   const sight = useMemo(
     () => (shape && data ? sightOf(shape, data.marks ?? [], { start: data.facts.start, began: data.facts.began }, Date.now()) : null),
@@ -214,6 +218,10 @@ function Run({ id }: { id: string }) {
             came: (entry) => cameOf(entry, sight!, data.marks ?? [], { start: run.start, began: run.began }),
             open: opened,
             onOpen: setPressed,
+            field: (entry) => {
+              const item = sight!.items.get(entry.id);
+              return item && <ItemField n={item.n} total={item.total} name={shown(entry.title ?? entry.id)} onChoose={(how) => choose(entry.id, how)} />;
+            },
             under: mark && <StepTexts listed={data.visits.filter((v) => v.path === mark.path)} read={step.rows} problem={step.problem} began={run.began} onRetry={step.retry} />,
           }}
         />
@@ -237,7 +245,7 @@ function Run({ id }: { id: string }) {
             }
           >
             <Suspense fallback={<Loading blocks={[6]} />}>
-              <RunDrawing definition={definition!} palette={palette.data ?? null} run={sight!} selected={selected} middle={selected} onSelect={setChosen} />
+              <RunDrawing definition={definition!} palette={palette.data ?? null} run={sight!} selected={selected} middle={selected} onSelect={setChosen} onItem={choose} />
             </Suspense>
           </LoadBoundary>
           {selected !== null && (
@@ -270,7 +278,7 @@ function Run({ id }: { id: string }) {
                 <DataTable
                   className="automations__worklist"
                   aria-label={words.run.steps}
-                  columns={columnsOf(commands, run.began, wholeOf)}
+                  columns={columnsOf(commands, run.began, wholeOf, frames)}
                   rows={rows}
                   rowKey={(r) => r.key}
                   rowLabel={(r) => r.row.title || r.row.name}
@@ -441,7 +449,24 @@ function Progress({ progress, state }: { progress: NonNullable<Answer['progress'
   );
 }
 
-function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf: WholeOf): DataTableColumn<Keyed>[] {
+// A step's name, and under it in which items and branches it was.
+function StepName({ row, frames }: { row: StepRow; frames: Map<string, FrameInfo> }) {
+  const lines = itemLines(row.items, frames);
+  const name = <span className="automations__data">{row.title || row.name}</span>;
+  if (lines.length === 0) return name;
+  return (
+    <span className="automations__titled">
+      {name}
+      {lines.map((line, i) => (
+        <span key={i} className="automations__label">
+          {line.of !== undefined && <bdi className="automations__data">{line.of}</bdi>} {line.name ? <bdi className="automations__data">{line.text}</bdi> : line.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf: WholeOf, frames: Map<string, FrameInfo>): DataTableColumn<Keyed>[] {
   return [
     {
       id: 'time',
@@ -454,7 +479,7 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
         </time>
       ),
     },
-    { id: 'step', header: words.run.step, importance: 'high', rowHeader: true, cell: ({ row }) => <span className="automations__data">{row.title || row.name}</span> },
+    { id: 'step', header: words.run.step, importance: 'high', rowHeader: true, cell: ({ row }) => <StepName row={row} frames={frames} /> },
     { id: 'kind', header: words.run.kind, importance: 'low', cell: ({ row }) => <span className="automations__word">{kindWordOf(row.kind)}</span> },
     { id: 'state', header: words.field.state, importance: 'medium', cell: ({ row }) => <RunStatus state={row.state} /> },
     {

@@ -3,19 +3,25 @@
 // opens. Pure, so npm test runs it under node.
 import { failedRows, stateWord, stepTime, tookText, type Keyed, type RunMark } from './automationRuns.ts';
 import type { Drawing, Exit } from './flow/drawing.ts';
+import { countsText } from './runItems.ts';
 
 export interface Seen {
   // A step's state, or unreached.
   state: string;
   // How long it took, how long it goes on, until when it waits, when the start
-  // began; left out where the state's word is all there is.
+  // began, of a loop how many of its items are done and failed; left out where
+  // the state's word is all there is.
   value?: string;
+  // The value counts a loop's items.
+  counted?: boolean;
 }
 
 export interface Sight {
   cards: Map<string, Seen>;
   // The ids of the connections the run took, at any time.
   taken: Set<string>;
+  // The loops the run came to that have an item to show, and which one.
+  items: Map<string, { n: number; total: number }>;
 }
 
 export interface Began {
@@ -39,13 +45,26 @@ function seenOf(mark: RunMark, run: Began, now: number): Seen {
   return value === null ? { state } : { state, value };
 }
 
+// A frame's mark: a loop's counts its items, a side by side has its time. One
+// without counts is the state's sign alone.
+function frameSeen(kind: string, mark: RunMark, run: Began, now: number): Seen {
+  if (mark.total === undefined) return { state: mark.state };
+  if (kind === 'parallel') return seenOf(mark, run, now);
+  return { state: mark.state, value: countsText({ done: mark.done ?? 0, failed: mark.failed ?? 0 }), counted: true };
+}
+
 // done, failed and a step not come to are the canvas's own marks, the sign with
 // the value and the word read out. Every other state shows its word on the card,
 // before its value: their signs are alike. It is read out once.
-export function ownWords({ state, value }: Seen): { shown: string; heard: string } | null {
+//
+// A loop's mark is its sign with the counts, the word read out: the canvas's own
+// where it has the state.
+export function ownWords({ state, value, counted }: Seen): { shown: string; heard: string } | null {
   if (state === 'done' || state === 'failed' || state === 'unreached') return null;
+  if (counted && (state === 'running' || state === 'waiting')) return null;
   const word = stateWord(state);
-  return value === undefined ? { shown: word, heard: word } : { shown: `${word} ${value}`, heard: `${word}, ${value}` };
+  if (value === undefined) return { shown: word, heard: word };
+  return { shown: counted ? value : `${word} ${value}`, heard: `${word}, ${value}` };
 }
 
 // A mark of a step the flow doesn't have, and an exit a step doesn't have, draw
@@ -54,10 +73,12 @@ export function sightOf(drawn: Drawing, marks: RunMark[], run: Began, now: numbe
   const byStep = new Map(marks.map((m) => [m.step, m]));
   const cards = new Map<string, Seen>();
   const exits = new Map<string, string>();
+  const items = new Map<string, { n: number; total: number }>();
   for (const card of [...drawn.cards, ...drawn.frames]) {
     const mark = card.start ? undefined : byStep.get(card.id);
     if (card.start) cards.set(card.id, card.id === run.start ? { state: 'done', value: stepTime(run.began, run.began) } : UNREACHED);
-    else cards.set(card.id, mark ? seenOf(mark, run, now) : UNREACHED);
+    else cards.set(card.id, mark ? (card.kind === 'each' || card.kind === 'parallel' ? frameSeen(card.kind, mark, run, now) : seenOf(mark, run, now)) : UNREACHED);
+    if (card.kind === 'each' && mark?.shown && mark.total) items.set(card.id, { n: mark.shown, total: mark.total });
     for (const exit of card.exits) exits.set(`${card.id}:${exit.id}`, exit.name);
   }
   const starts = new Set(drawn.cards.filter((c) => c.start).map((c) => c.id));
@@ -67,7 +88,7 @@ export function sightOf(drawn: Drawing, marks: RunMark[], run: Began, now: numbe
     const went = starts.has(c.from) ? c.from === run.start && marks.length > 0 : !!byStep.get(c.from)?.exits.includes(exits.get(c.id)!);
     if (went) taken.add(c.id);
   }
-  return { cards, taken };
+  return { cards, taken, items };
 }
 
 // What a row of the flow's list shows of a run: what its card shows, how often

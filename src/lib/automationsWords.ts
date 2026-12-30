@@ -388,6 +388,8 @@ export const words = {
     took: 'took',
     progress: 'progress',
     of: (n: string, total: string) => `${n} of ${total}`,
+    // automations.run.item.
+    item: (n: string, total: string) => `item ${n} of ${total}`,
     reason: 'reason',
     waitsFor: 'waits for',
     until: 'until',

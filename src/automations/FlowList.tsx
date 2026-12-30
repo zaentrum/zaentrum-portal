@@ -22,6 +22,7 @@ import {
   Square,
   StickyNote,
 } from 'lucide-react';
+import { stateWord } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
 import { allOf, type Entry, type Mark } from '../lib/flowList';
 import type { Came } from '../lib/runDrawing';
@@ -79,6 +80,8 @@ export interface ListedRun {
   open: string | null;
   onOpen: (id: string | null) => void;
   under: ReactNode;
+  // The number field of a loop the run came to, under its row.
+  field: (entry: Entry) => ReactNode;
 }
 
 // The view list (R.C46): each start and step with its number, its kind, its
@@ -120,10 +123,13 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
               <Status state="neutral" appearance="text">
                 {words.problem['not-reached']}
               </Status>
+            ) : came.counted ? (
+              // A loop's sign with its counts; the word is read out.
+              <RunStatus state={came.state} appearance="text" text={came.value} heard={came.state === 'done' ? undefined : stateWord(came.state)} />
             ) : (
               <RunStatus state={came.state} appearance="text" />
             )}
-            {came.value !== undefined && <bdi dir="ltr">{came.value}</bdi>}
+            {came.value !== undefined && !came.counted && <bdi dir="ltr">{came.value}</bdi>}
             {came.times !== undefined && <span className="flow-list__field">{`${words.fieldOf.times} ${came.times}`}</span>}
           </span>
         )}
@@ -171,6 +177,7 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
         </div>
       );
     }
+    const field = of.field(e);
     return (
       <>
         <button
@@ -183,6 +190,7 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
         >
           {inside(e, came)}
         </button>
+        {field && <div className="flow-list__items">{field}</div>}
         {open && (
           <div id={under} className="flow-list__under" role="region" aria-label={e.title ?? e.id}>
             {of.under}

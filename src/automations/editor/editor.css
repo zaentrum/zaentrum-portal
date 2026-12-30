@@ -253,6 +253,47 @@ button.flow__title:focus-visible {
   flex: none;
   max-width: 50%;
 }
+/* a run's frame (R.C52): its head gives way by what there is room for, and what
+   is left out takes no room but can still be measured */
+.frame-head {
+  display: block;
+  min-width: 0;
+}
+.frame-head .nc-canvas-text {
+  position: relative;
+}
+.flow__drawing .frame-head .nc-canvas-text--inline .nc-canvas-text__detail {
+  max-width: none;
+}
+.frame-head[data-level='1'] .nc-canvas-text__detail,
+.frame-head[data-level='2'] .nc-canvas-text__detail,
+.frame-head[data-level='2'] .nc-canvas-text__name {
+  position: absolute;
+  visibility: hidden;
+}
+/* the number field in a row of its own: the head is then as high as the room
+   above a frame's first card */
+.flow__drawing .nc-canvas__framehead:has(.frame-head[data-field='below']) {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 0;
+  height: 48px;
+}
+.flow__drawing .nc-canvas__framehead:has(.frame-head[data-field='below']) > .nc-canvas__content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 24px;
+}
+.flow__drawing .nc-canvas__framehead:has(.frame-head[data-field='below']) > .nc-canvas__mark {
+  margin-block: 5px;
+}
+.flow__drawing .nc-canvas__framehead:has(.frame-head[data-field='below']) > .nc-canvas__frametools {
+  order: 1;
+  justify-content: center;
+  flex: 0 0 100%;
+  height: 24px;
+}
 /* In the fill, the drawing is the flow's whole place: no margin, no line of its
    own, never a height that makes the page longer. */
 .flow--fill .flow__list--drawing {

@@ -5,6 +5,7 @@ import type { Definition } from '../lib/flow/form';
 import type { Mark } from '../lib/flowList';
 import type { Palette } from '../lib/palette';
 import type { Sight } from '../lib/runDrawing';
+import type { Choice } from '../lib/runItems';
 import Drawing from './editor/Drawing';
 import type { Sight as Reach } from './editor/reach';
 import './editor/editor.css';
@@ -21,9 +22,10 @@ export interface RunDrawingProps {
   // The step that stands in the middle as the drawing comes: the one selected.
   middle: string | null;
   onSelect: (id: string) => void;
+  onItem: (frame: string, how: Choice) => void;
 }
 
-export default function RunDrawing({ definition, palette, run, selected, middle, onSelect }: RunDrawingProps) {
+export default function RunDrawing({ definition, palette, run, selected, middle, onSelect, onItem }: RunDrawingProps) {
   const reach = useRef<Reach>(null);
   return (
     // A press selects, as the space key and enter do. One step is always
@@ -32,6 +34,8 @@ export default function RunDrawing({ definition, palette, run, selected, middle,
     <div
       className="automations__drawing"
       onKeyDownCapture={(event) => {
+        // A field on a frame's head has its keys to itself.
+        if ((event.target as HTMLElement).closest('.item-field')) return;
         const id = (event.target as HTMLElement).closest<HTMLElement>('[data-nc-card]')?.dataset.ncCard;
         if (event.key !== 'Escape' && !(event.key === ' ' && id !== undefined && id === selected)) return;
         event.preventDefault();
@@ -61,6 +65,8 @@ export default function RunDrawing({ definition, palette, run, selected, middle,
         onAdd={nothing}
         onDrop={nothing}
         onOpenEnd={nothing}
+        onItem={onItem}
+        onReach={(field) => reach.current?.bring(field)}
       />
     </div>
   );

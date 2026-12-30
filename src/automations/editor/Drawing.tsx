@@ -25,8 +25,11 @@ import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { namer } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
 import { ownWords, redExit, type Sight as RunSight } from '../../lib/runDrawing';
+import type { Choice } from '../../lib/runItems';
 import { KindIcon, kindWord } from '../FlowList';
+import { ItemField } from '../ItemField';
 import { RunStatus } from '../runParts';
+import { FrameHead } from './FrameHead';
 import Reach, { type Sight } from './reach';
 
 // One object for good: the canvas draws every card anew for other words.
@@ -67,6 +70,10 @@ export interface DrawingProps {
   // A run drawn on the flow, to read: what each card and connection shows of
   // it. It comes with readOnly.
   run?: RunSight;
+  // Another item of one of the run's loops is asked for.
+  onItem?: (frame: string, how: Choice) => void;
+  // A field on a frame's head has the focus: brought into sight.
+  onReach?: (field: HTMLElement) => void;
   // The card that stands in the middle where all in view would be too small.
   middle?: string | null;
 }
@@ -74,12 +81,15 @@ export interface DrawingProps {
 export default function Drawing(props: DrawingProps) {
   const { definition, palette, marks, selected, connection, readOnly, onChange, onSelect, onLetGo, onSelectConnection, onLetGoConnection } = props;
   const { onOpen, onAdd, onDrop, onOpenEnd, sight, empty, grey, run, middle, differs } = props;
+  // The newest of the callbacks, for the fields that are kept with their cards.
+  const asks = useRef(props);
+  asks.current = props;
   // In a run a card stays the same object while nothing of it changes: the
   // marks are read anew every 5 seconds.
   const kept = useRef(new WeakMap<Card, { as: string; drawn: unknown }>());
   function once<T>(card: Card, make: () => T): T {
     if (!run) return make();
-    const as = JSON.stringify([calls.get(card.id), over(card.id)?.props.title, selected === card.id, run.cards.get(card.id)]);
+    const as = JSON.stringify([calls.get(card.id), over(card.id)?.props.title, selected === card.id, run.cards.get(card.id), run.items.get(card.id)]);
     const held = kept.current.get(card);
     if (held?.as === as) return held.drawn as T;
     const drawn = make();
@@ -93,7 +103,7 @@ export default function Drawing(props: DrawingProps) {
     const seen = run?.cards.get(id);
     if (!seen) return { notes: [] };
     const own = ownWords(seen);
-    if (!own) return { notes: [], mark: seen.state as 'done' | 'failed' | 'unreached', markText: seen.value };
+    if (!own) return { notes: [], mark: seen.state as 'done' | 'failed' | 'running' | 'waiting' | 'unreached', markText: seen.value };
     return { notes: [{ label: own.heard, icon: <RunStatus state={seen.state} appearance="text" text={own.shown} className="nc-canvas__mark" /> }] };
   }
   const handle = useRef<CanvasHandle>(null);
@@ -159,6 +169,32 @@ export default function Drawing(props: DrawingProps) {
     return line(calls.has(from) ? from : list, list);
   }
 
+  // A frame's head: in a run it gives way where the frame is narrow.
+  function headOf(frame: Card) {
+    const parts = {
+      icon: <KindIcon kind={frame.kind} start={false} />,
+      kind: kindWord(frame.kind, false),
+      title: line(frame.title ?? frame.id),
+      detail: over(frame.id),
+    };
+    return run ? <FrameHead {...parts} /> : <CanvasText inline {...parts} />;
+  }
+
+  // The number field of a loop the run came to.
+  function fieldOf(frame: Card) {
+    const item = run?.items.get(frame.id);
+    if (!item) return undefined;
+    return (
+      <ItemField
+        n={item.n}
+        total={item.total}
+        name={shown(frame.title ?? frame.id)}
+        onChoose={(how) => asks.current.onItem?.(frame.id, how)}
+        onReach={(field) => asks.current.onReach?.(field)}
+      />
+    );
+  }
+
   // The canvas draws anew what is another object than before, so a card stays
   // the same one until something of it changes: a drag redraws what is dragged.
   const still = useMemo(() => {
@@ -182,15 +218,8 @@ export default function Drawing(props: DrawingProps) {
     const frames: CanvasFrame[] = shownAt.frames.map((frame) => once(frame, () => ({
       ...item(frame),
       size: frame.size,
-      head: (
-        <CanvasText
-          inline
-          icon={<KindIcon kind={frame.kind} start={false} />}
-          kind={kindWord(frame.kind, false)}
-          title={line(frame.title ?? frame.id)}
-          detail={over(frame.id)}
-        />
-      ),
+      head: headOf(frame),
+      tools: fieldOf(frame),
       // Each branch is named above the first of what stands in it.
       captions: (frame.branches ?? []).flatMap((branch) => {
         const its = [...shownAt.cards, ...shownAt.frames].filter((c) => c.frame === frame.id && c.branch === branch);

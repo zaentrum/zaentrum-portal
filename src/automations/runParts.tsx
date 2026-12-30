@@ -6,10 +6,11 @@ import { words } from '../lib/automationsWords';
 export const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
 // The sign and its word, of a row of steps and of a card of the drawing
-// (R.C52). On a card text is the word with its value.
-export function RunStatus({ state, appearance, text, className }: { state: string; appearance?: 'chip' | 'text'; text?: string; className?: string }) {
+// (R.C52). On a card text is the word with its value. heard is read out before
+// a text that doesn't name its state.
+export function RunStatus({ state, appearance, text, className, heard }: { state: string; appearance?: 'chip' | 'text'; text?: string; className?: string; heard?: string }) {
   return (
-    <Status state={STATE_STATUS[state] ?? 'neutral'} appearance={appearance} className={className}>
+    <Status state={STATE_STATUS[state] ?? 'neutral'} appearance={appearance} className={className} stateLabel={heard}>
       {text ?? stateWord(state)}
     </Status>
   );

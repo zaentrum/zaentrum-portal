@@ -83,6 +83,10 @@ test('R.C52 a row of the flow’s list: its card’s mark, how often past once, 
   assert.deepEqual(of('b'), { state: 'failed', value: '2 s', times: 3, exits: [] });
   assert.deepEqual(of('c'), { state: 'unreached', exits: [] });
   assert.equal(of('by-hand').state, 'done');
+  // A loop's row has its counts.
+  const body = answer('run-each-stopped');
+  const listed = cameOf(allOf(listOf(body.definition)).find((e) => e.id === 's1')!, sightOf(drawing(body.definition), body.marks, run, AT), body.marks, run);
+  assert.deepEqual([listed.value, listed.counted], ['1 done · 1 failed', true]);
   assert.deepEqual(of('by-hand').exits, ['next']);
   assert.deepEqual(of('nightly'), { state: 'unreached', exits: [] });
   // Before the first step the start's exit isn't taken.

@@ -29,6 +29,9 @@ const ALLOWED: [file: string, line: string][] = [
   // The outcome and the reason under an answer's and an end's title, as figure
   // 6 of portal/operations.md draws them.
   ['automations/editor/Drawing.tsx', "lines.join(' · ')"],
+  // A loop's counts at its head, written so in the figure of a run's page
+  // (portal/operations.md, R.C52).
+  ['lib/runItems.ts', '`${done} · ${countText(of.failed)} ${words.run.state.failed}`'],
   // The same value from before on its card (figure 6).
   ['lib/from.ts', "[its.of, its.label].filter(Boolean).join(' · ')"],
   // A dash within a sentence of the setup steps and of the dialogs.

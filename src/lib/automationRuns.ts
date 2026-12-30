@@ -55,11 +55,21 @@ export interface Try {
   details?: string;
 }
 
+// One item of a loop, or one branch of a side by side: which one, from 1, and how
+// many there are. n is not there of a branch where the run's code can't be read.
+export interface Item {
+  frame: string;
+  n?: number;
+  of: number;
+}
+
 export interface StepRow {
   path: string;
   step: string;
   visit: number;
   kind: string;
+  // The items and branches it stands in, from the outside in.
+  items?: Item[];
   name: string;
   title?: string;
   command?: string;
@@ -114,6 +124,15 @@ export interface RunMark {
   until?: string;
   reason?: string;
   exits: string[];
+  // Of a frame, of the last time it began: its items or branches, which add up
+  // to total, and of a loop the item the marks of the steps in it are of. A side
+  // by side that goes on in a run whose code can't be read has none of them.
+  total?: number;
+  done?: number;
+  failed?: number;
+  left?: number;
+  running?: number;
+  shown?: number;
 }
 
 // ─── states and words ────────────────────────────────────────────────────────

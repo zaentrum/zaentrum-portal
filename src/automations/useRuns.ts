@@ -23,6 +23,7 @@ import {
 import type { Definition } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
 import { readAs } from '../lib/runDrawing';
+import { Items, framesOf, itemQuery, type Choice, type FrameInfo } from '../lib/runItems';
 import { useSend } from './parts';
 
 // Reads are made one after another, with the newest of the sign-in's tokens;
@@ -116,25 +117,27 @@ export function useRun(id: string) {
   // over: nothing is read by itself; last: one read more.
   const phase = useRef<'going' | 'last' | 'over'>('going');
   const { schedule, watch } = useAgain(() => !!held.current && phase.current !== 'over');
+  // The items chosen in the loops, and the frames of the flow they are of.
+  const items = useRef(new Items());
+  const frames = useRef(new Map<string, FrameInfo>());
 
-  const { get, inTurn, alive } = useReads(
-    (e) => {
-      if (refusalOf(e)?.code === 'no-run') {
-        phase.current = 'over';
-        held.current = null;
-        setData(null);
-        setGone(true);
-      } else setProblem(problemOf(e));
-    },
-    () => {
-      setReading(false);
-      schedule();
-    },
-  );
+  const failed = useCallback((e: unknown) => {
+    if (refusalOf(e)?.code === 'no-run') {
+      phase.current = 'over';
+      held.current = null;
+      setData(null);
+      setGone(true);
+    } else setProblem(problemOf(e));
+  }, []);
+
+  const { get, inTurn, alive } = useReads(failed, () => {
+    setReading(false);
+    schedule();
+  });
 
   const page = useCallback(
-    (limit: number, offset: number, drawn?: '1' | 'marks') =>
-      get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}${drawn ? `&drawing=${drawn}` : ''}`),
+    (limit: number, offset: number, drawn?: '1' | 'marks', chosen = '') =>
+      get<RunPage>(`/automation-runs/${encodeURIComponent(id)}?limit=${limit}&offset=${offset}${drawn ? `&drawing=${drawn}${chosen}` : ''}`),
     [get, id],
   );
 
@@ -144,15 +147,42 @@ export function useRun(id: string) {
     setProblem(null);
   }, []);
 
+  // The marks of what is chosen now, sent at once: a press doesn't wait for a
+  // read under way, and only the last press's answer is taken. The number and
+  // the marks change together, with that answer.
+  const readItems = useCallback(async () => {
+    const ticket = items.current.ask();
+    try {
+      const answer = await page(1, 0, 'marks', itemQuery(ticket.items));
+      const now = held.current;
+      if (!alive.current || !now || !answer.marks) return;
+      const what = items.current.answered(ticket, frames.current, now.marks ?? [], answer.marks);
+      if (what === 'take') commit({ ...now, marks: answer.marks });
+      else if (what === 'again') void readItems();
+    } catch (e) {
+      if (alive.current && held.current && items.current.failed(ticket)) failed(e);
+    }
+  }, [page, commit, alive, failed]);
+
+  const choose = useCallback(
+    (frame: string, how: Choice) => {
+      const mark = held.current?.marks?.find((m) => m.step === frame);
+      if (!mark?.shown || !mark.total) return;
+      if (items.current.choose(frames.current, frame, mark.shown, mark.total, how)) void readItems();
+    },
+    [readItems],
+  );
+
   const newest = useCallback(async () => {
     const before = held.current;
     // As far as was read before, as one read can.
     const size = Math.min(MOST_STEPS, Math.max(PAGE, before ? (before.next ?? before.total) : 0));
     // A flow that can't be read has no marks to ask for.
     const drawn = before?.definition === null ? undefined : before?.definition ? 'marks' : '1';
-    const first = await page(size, 0, drawn);
+    const ticket = items.current.ask();
+    const first = await page(size, 0, drawn, itemQuery(ticket.items));
     const flow = drawn === '1' ? (first.definition ?? null) : before?.definition;
-    const marks = first.marks ?? before?.marks;
+    if (drawn === '1') frames.current = framesOf(flow);
     let read = visitsOf(first.steps);
     let next = first.next;
     // More steps began than a page holds: read on until what is held is met.
@@ -169,8 +199,13 @@ export function useRun(id: string) {
     // the steps begun since have moved.
     let cursor: number | null = next ?? null;
     if (before && top) cursor = before.next === null || next === undefined ? null : Math.max(before.next + first.total - before.total, next);
+    // What a press brought meanwhile stays: these marks may be of another item.
+    const now = held.current?.marks;
+    const what = first.marks ? items.current.answered(ticket, frames.current, now ?? [], first.marks) : 'drop';
+    const marks = what === 'take' || !now ? first.marks : now;
     commit({ facts: first, visits: mergeNewest(read, before?.visits ?? [], visitKey), total: first.total, next: cursor, definition: flow, marks });
-  }, [page, commit, alive]);
+    if (what === 'again') void readItems();
+  }, [page, commit, alive, readItems]);
 
   const read = useCallback(() => {
     setReading(true);
@@ -194,7 +229,7 @@ export function useRun(id: string) {
     return watch(read);
   }, [read, watch]);
 
-  return { data, problem, gone, reading, read, more };
+  return { data, problem, gone, reading, read, more, choose };
 }
 
 // useStep is the one step selected below the drawing, with its texts as far as
