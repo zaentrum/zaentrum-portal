@@ -13,6 +13,7 @@
 //   slow      nothing is answered
 //   runs      automations with runs (see “runs” below)
 //   drawing   runs with what their drawing is made from (see below)
+//   frames    runs with loops and branches, item=<frame>:<n> answered as asked
 //
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
@@ -175,6 +176,59 @@ function drawnPage(body, searchParams) {
   if (drawing !== '1') delete page.definition;
   if (!drawing) delete page.marks;
   return page;
+}
+
+// ?automations=frames: the runs with loops and branches, by the ids their files
+// hold: …01 three items at once, …02 stopped at a failed item, …03 gone on
+// past one, …04 a loop in a loop, …05 side by side, …06 all waiting, …07 10,000
+// items.
+const FRAME_FILES = ['each-going', 'each-stopped', 'each-went-on', 'each-in-each', 'parallel-failed', 'each-waiting', 'each-many'].map((f) => `run-${f}`);
+// The server's answers for items that were asked for.
+const ITEM_FILES = ['each-item', 'each-not-begun', 'each-in-each-item'].map((f) => `run-${f}`);
+
+// item=<frame's id>:<n>, once for each loop.
+const itemsOf = (list) => new Map(list.map((x) => [x.slice(0, x.lastIndexOf(':')), Number(x.slice(x.lastIndexOf(':') + 1))]));
+const sameItems = (a, b) => a.size === b.size && [...a].every(([frame, n]) => b.get(frame) === n);
+
+// The marks of the items asked for: a file's where one holds them, else made as
+// the server makes them, from the rows of the run's log.
+function itemMarks(body, searchParams) {
+  const asked = itemsOf(searchParams.getAll('item'));
+  if (asked.size === 0) return body.marks;
+  for (const name of ITEM_FILES) {
+    const held = answer(name);
+    const at = new URL(held.path, 'http://mock');
+    if (at.pathname.endsWith(body.id) && sameItems(itemsOf(at.searchParams.getAll('item')), asked)) return held.body.marks;
+  }
+  const out = [];
+  const add = (mark) => {
+    if (!mark.total) return out.push(mark);
+    // A side by side has no items: the marks of all its branches.
+    if (!mark.shown) {
+      out.push(mark);
+      return level(`${mark.path}/`);
+    }
+    const n = asked.get(mark.step) >= 1 && asked.get(mark.step) <= mark.total ? asked.get(mark.step) : mark.shown;
+    out.push({ ...mark, shown: n });
+    return level(`${mark.path}[${n}]/`, n);
+  };
+  const level = (prefix, n) => {
+    const rows = body.steps.filter((r) => r.path.startsWith(prefix) && !r.path.slice(prefix.length).includes('/'));
+    const inner = [...new Map(rows.map((r) => [r.step, r])).values()].reverse();
+    // Of 10,000 items the file has the rows of the last alone: the others are
+    // done.
+    if (!inner.length && body.total > 1000 && n <= (body.marks.find((m) => m.total)?.done ?? 0)) {
+      for (const m of body.marks.filter((x) => x.path.includes('/'))) out.push({ ...m, path: `${prefix}${m.step}:1`, state: 'done', exits: m.exits.length ? m.exits : ['next'] });
+      return;
+    }
+    for (const r of inner) {
+      const held = body.marks.find((m) => m.step === r.step);
+      const mark = { step: r.step, times: 1, path: r.path, state: r.state, began: r.began, ended: r.ended, until: r.until, reason: r.reason, exits: r.exit ? [r.exit] : [] };
+      add(held?.total ? { ...held, path: r.path } : mark);
+    }
+  };
+  for (const mark of body.marks.filter((m) => !m.path.includes('/'))) add(mark);
+  return out;
 }
 
 // ─── publishing ──────────────────────────────────────────────────────────────
@@ -386,6 +440,10 @@ export function automationsMock() {
     if (run && mode === 'drawing') {
       const found = DRAWING_FILES.map((f) => answer(f).body).find((b) => b.id === decodeURIComponent(run[1]));
       return found ? send(200, drawnPage(found, searchParams)) : file('run-none');
+    }
+    if (run && mode === 'frames') {
+      const found = FRAME_FILES.map((f) => answer(f).body).find((b) => b.id === decodeURIComponent(run[1]));
+      return found ? send(200, drawnPage({ ...found, marks: itemMarks(found, searchParams) }, searchParams)) : file('run-none');
     }
     if (run) return serveRun(searchParams, send, file, decodeURIComponent(run[1]), !!run[2]);
 

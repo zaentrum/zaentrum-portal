@@ -268,6 +268,12 @@ be read:
 
     http://localhost:8792/?view=shell&at=/automations/own.round/runs/00000000000000000000000000000002&automations-on=1&automations=drawing
 
+`automations=frames` holds the runs with loops and branches, at the same
+addresses: `…01` three items at once, `…02` stopped at a failed item, `…03`
+gone on past one, `…04` a loop in a loop, `…05` side by side, `…06` all
+waiting, `…07` 10,000 items. An `item=<frame>:<n>` is answered with that item's
+marks.
+
 The editor is at `at=/automations/<full name>/edit`; any other automation's
 flow is read there. The mock holds each draft with its revision, as the server
 does, and lists a saved draft's problems with the front end's own check. The
