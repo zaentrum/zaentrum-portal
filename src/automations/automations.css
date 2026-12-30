@@ -472,6 +472,22 @@ button.flow-list__row {
   opacity: 0.5;
   pointer-events: none;
 }
+/* back and on point the way the text runs */
+.item-field__step:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+/* in forced colours the system's button pair: a frame's ground may stay dark,
+   and a drawn sign gets no ground of its own as text does */
+@media (forced-colors: active) {
+  .item-field__step {
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .item-field__step:disabled {
+    color: GrayText;
+    opacity: 1;
+  }
+}
 .item-field__number {
   box-sizing: content-box;
   min-width: 0;
