@@ -102,6 +102,11 @@ func TestAQuestionIsAnsweredOnce(t *testing.T) {
 	if log := b.log(id); strings.Count(log, "answered a:1") != 1 || !strings.Contains(log, "exit a:1 0 yes y") {
 		t.Errorf("the log is\n%s", log)
 	}
+	var entry string
+	scan(t, b.st, &entry, `SELECT entry FROM automation_run_log WHERE run = $1 AND kind = 'answered'`, id)
+	if !strings.Contains(entry, `"by":"first"`) {
+		t.Errorf("the log's entry doesn't say who answered: %s", entry)
+	}
 	// After its end the same answer is as the first time, another is not.
 	if got := b.answer(id, "", true, "first"); got != "said" {
 		t.Errorf("the same again: %s", got)
@@ -378,9 +383,23 @@ func TestAPausedQuestionMayBeAnswered(t *testing.T) {
 	if got := b.answer(id, "", true, "first"); got != "said" {
 		t.Errorf("while paused: %s", got)
 	}
-	l.Heed()
-	b.later(10 * time.Second)
-	if log := b.log(id); strings.Contains(log, "answered") {
+	// Nor does it go on where it is taken up afresh, as after an update.
+	l.stop()
+	b.later(2 * time.Minute)
+	var looked atomic.Bool
+	l = b.start(b.st, func(point string) error {
+		if point == "look" {
+			looked.Store(true)
+		}
+		return nil
+	})
+	for began := time.Now(); !looked.Load(); time.Sleep(2 * time.Millisecond) {
+		if time.Since(began) > 30*time.Second {
+			t.Fatal("the paused run was not taken up")
+		}
+	}
+	time.Sleep(200 * time.Millisecond) // for what it would write after its look
+	if log := b.log(id); strings.Contains(log, "answered") || strings.Contains(log, "resumed") {
 		t.Errorf("a paused run went on:\n%s", log)
 	}
 	exec(t, b.st, `DELETE FROM automation_pauses WHERE name = 'own.a'`)
