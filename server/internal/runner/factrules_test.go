@@ -70,6 +70,41 @@ func TestAPauseTakesNothingThatCameBeforeIt(t *testing.T) {
 	b.runsAre("own.a", doneOf(append(before, after), 0, 1, 2))
 }
 
+// The same where the pause came after the loop had read what stands: the change
+// sees it, starts nothing and leaves the place where it is.
+func TestAPauseTheLoopHasNotReadYet(t *testing.T) {
+	b := newLab(t)
+	approved(t, b.st, "own.a", byFacts(onFact("any", added)))
+	l := b.dealer(context.Background())
+	deal := func() {
+		t.Helper()
+		if _, err := l.deal(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := func() (out string) {
+		t.Helper()
+		scan(t, b.st, &out, `SELECT coalesce(string_agg(fact_event, ', ' ORDER BY number), '') FROM automation_runs`)
+		return out
+	}
+	deal()
+	before := fact(added, "item:1", "", `{"title":"before"}`)
+	b.publish(before)
+	b.later(time.Minute)
+	b.pauseBy("own.a", "admin", "first")
+	b.publish(fact(added, "item:2", "", `{"title":"in the pause"}`))
+	deal()
+	if got := events(); got != "" {
+		t.Errorf("in the pause it started by %s", got)
+	}
+	b.later(time.Minute)
+	b.resumeBy("own.a", "admin")
+	deal()
+	if got := events(); got != before.Event {
+		t.Errorf("after the pause it started by %q, want %q", got, before.Event)
+	}
+}
+
 // Two pauses, lifted one by one: it is paused until the last one is.
 func TestTwoPausesLiftedOneByOne(t *testing.T) {
 	b := newLab(t)
@@ -325,7 +360,7 @@ func TestOnlyWhatWouldHaveStartedIsLost(t *testing.T) {
 			l := b.start(b.st, nil)
 			young, old := fact(added, "item:1", "", `{"title":"x","kind":"film"}`), fact(added, "item:2", "", `{"title":"x","kind":"`+c.kind+`"}`)
 			first := []store.Fact{old, young}
-			if c.sweep {
+			if c.sweep || !c.lost {
 				first = []store.Fact{young, old} // the one it stands at is before it
 			}
 			b.publish(first[0])
