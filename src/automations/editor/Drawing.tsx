@@ -25,7 +25,7 @@ import { allOf, listOf, remarksOf, type Mark } from '../../lib/flowList';
 import { namer } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
 import { ownWords, redExit, type Sight as RunSight } from '../../lib/runDrawing';
-import type { Choice } from '../../lib/runItems';
+import { framesOf, loopsAround, type Choice } from '../../lib/runItems';
 import { KindIcon, kindWord } from '../FlowList';
 import { ItemField } from '../ItemField';
 import { RunStatus } from '../runParts';
@@ -191,6 +191,12 @@ export default function Drawing(props: DrawingProps) {
         name={shown(frame.title ?? frame.id)}
         onChoose={(how) => asks.current.onItem?.(frame.id, how)}
         onReach={(field) => asks.current.onReach?.(field)}
+        onGone={(within) => {
+          const at = (id: string) => within.querySelector<HTMLElement>(`[data-nc-card="${CSS.escape(id)}"]`);
+          // The next loop further out that has a field, else the loop's frame.
+          const outer = loopsAround(framesOf(asks.current.definition), frame.id).map((id) => at(id)?.querySelector<HTMLElement>('.item-field__number'));
+          (outer.find(Boolean) ?? at(frame.id) ?? within).focus({ preventScroll: true });
+        }}
       />
     );
   }

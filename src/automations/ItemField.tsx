@@ -16,6 +16,9 @@ export interface ItemFieldProps {
   onChoose: (how: Choice) => void;
   // A field of the drawing is brought into sight by the drawing.
   onReach?: (field: HTMLElement) => void;
+  // The field was taken away while it had the focus: a read brought marks
+  // without this loop's item. within is the drawing or the list that held it.
+  onGone: (within: HTMLElement) => void;
 }
 
 // A press in the field is not one on the frame or the row around it.
@@ -23,7 +26,7 @@ const kept = (event: SyntheticEvent) => event.stopPropagation();
 // A press on a button leaves the focus where it is.
 const stays = (event: SyntheticEvent) => event.preventDefault();
 
-export function ItemField({ n, total, name, onChoose, onReach }: ItemFieldProps) {
+export function ItemField({ n, total, name, onChoose, onReach, onGone }: ItemFieldProps) {
   const text = words.run.item(countText(n), countText(total));
   const [typed, setTyped] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -33,6 +36,21 @@ export function ItemField({ n, total, name, onChoose, onReach }: ItemFieldProps)
   useLayoutEffect(() => {
     if (typed === null && document.activeElement === field.current) field.current?.select();
   }, [text, typed]);
+
+  // Taken away with the focus, the field hands it on: it never falls to the page.
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  useLayoutEffect(() => {
+    const input = field.current!;
+    const within = input.closest<HTMLElement>('.nc-canvas, .flow-list');
+    return () => {
+      if (document.activeElement !== input) return;
+      // Once the page is as it will be.
+      queueMicrotask(() => {
+        if (!input.isConnected && within?.isConnected) gone.current(within);
+      });
+    };
+  }, []);
 
   function take() {
     if (typed === null) return;

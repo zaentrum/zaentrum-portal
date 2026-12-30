@@ -37,7 +37,7 @@ import { namer } from '../lib/from';
 import { loadedAnew } from '../lib/loadedAnew';
 import type { Palette, PaletteCommand } from '../lib/palette';
 import { cameOf, openingStep, sightOf } from '../lib/runDrawing';
-import { framesOf, itemLines, type FrameInfo } from '../lib/runItems';
+import { framesOf, itemLines, loopsAround, type FrameInfo } from '../lib/runItems';
 import { LoadBoundary } from '../shell/LoadBoundary';
 import { Dialog } from './Dialogs';
 import { FlowList } from './FlowList';
@@ -220,7 +220,25 @@ function Run({ id }: { id: string }) {
             onOpen: setPressed,
             field: (entry) => {
               const item = sight!.items.get(entry.id);
-              return item && <ItemField n={item.n} total={item.total} name={shown(entry.title ?? entry.id)} onChoose={(how) => choose(entry.id, how)} />;
+              return (
+                item && (
+                  <ItemField
+                    n={item.n}
+                    total={item.total}
+                    name={shown(entry.title ?? entry.id)}
+                    onChoose={(how) => choose(entry.id, how)}
+                    onGone={(within) => {
+                      const row = (id: string) => within.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
+                      // The next loop further out that has a field, else the
+                      // loop's row, which is no button where it wasn't reached.
+                      const outer = loopsAround(frames, entry.id).map((id) => row(id)?.parentElement?.querySelector<HTMLElement>(':scope > .flow-list__items .item-field__number'));
+                      const own = row(entry.id);
+                      if (own && own.tagName !== 'BUTTON') own.tabIndex = -1;
+                      (outer.find(Boolean) ?? own)?.focus();
+                    }}
+                  />
+                )
+              );
             },
             under: mark && <StepTexts listed={data.visits.filter((v) => v.path === mark.path)} read={step.rows} problem={step.problem} began={run.began} onRetry={step.retry} />,
           }}
