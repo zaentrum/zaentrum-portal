@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -195,11 +196,22 @@ type tryView struct {
 	Details string `json:"details,omitempty"`
 }
 
+// itemView is one item of an each, or one branch of a parallel: the frame's id,
+// which one, from 1, and how many there are. n is not there of a branch where
+// the run's code can't be read any more.
+type itemView struct {
+	Frame string `json:"frame"`
+	N     int    `json:"n,omitempty"`
+	Of    int    `json:"of"`
+}
+
 type stepRow struct {
 	Path  string `json:"path"`
 	Step  string `json:"step"`
 	Visit int    `json:"visit"`
 	Kind  string `json:"kind"`
+	// Items are the items and the branches it stands in, from the outside in.
+	Items []itemView `json:"items,omitempty"`
 	// Name is the step's title, else its command, else its id.
 	Name    string     `json:"name"`
 	Title   string     `json:"title,omitempty"`
@@ -258,6 +270,10 @@ func (a *API) getRun(w http.ResponseWriter, r *http.Request) {
 			automationFailed(w, refusing(http.StatusBadRequest, "body"))
 			return
 		}
+	}
+	if _, ok := itemsAsked(q["item"]); !ok || q.Has("item") && drawing == "" {
+		automationFailed(w, refusing(http.StatusBadRequest, "body"))
+		return
 	}
 	out, err := a.runOf(r, chi.URLParam(r, "id"), drawing, true)
 	if err != nil {
@@ -346,11 +362,12 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	}
 	var run store.ShownRun
 	var code string
-	var entries []store.RunEntry
-	var total int
+	var part store.ShownSteps
 	var texts []store.ShownText
-	var marks []store.RunMark
-	var lasts []store.RunEntry
+	var marks marksRead
+	var changed []store.RunEntry // the exit that ended the run as its command was changed
+	var d flow.Definition        // nil where it can't be read any more
+	var f *runner.Flow
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
 		if run, err = tx.ShownRun(id); err != nil {
 			return noRun(err)
@@ -358,30 +375,41 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		if code, err = tx.RunFlow(run.Flow); err != nil {
 			return err
 		}
+		d, _, _ = flow.Parse(code)
+		f = runner.NewFlow(d, nil)
 		if step != "" {
-			entries, total, err = tx.RunStep(id, step)
+			part, err = tx.RunStep(id, step)
 		} else {
-			entries, total, err = tx.RunSteps(id, limit, offset)
+			part, err = tx.RunSteps(id, limit, offset)
 		}
 		if err != nil {
 			return err
 		}
+		if run.Reason == "command-changed" {
+			if changed, err = tx.RunChanged(id); err != nil {
+				return err
+			}
+		}
 		numbers := []int{1} // the start, with the input
-		for _, e := range entries {
+		for _, e := range part.Entries {
 			numbers = append(numbers, e.Number)
 		}
 		if texts, err = tx.RunTexts(id, numbers, most, mostShown); err != nil || drawing == "" {
 			return err
 		}
-		marks, lasts, err = tx.RunMarks(id)
+		asked, _ := itemsAsked(q["item"])
+		at, err := runner.ChangedAt(changed)
+		if err != nil {
+			return err
+		}
+		marks, err = readMarks(tx, id, f, asked, at)
 		return err
 	})
 	if err != nil {
 		return runPage{}, err
 	}
-	d, _, _ := flow.Parse(code) // nil where it can't be read any more
-	out := runPage{Automation: run.Automation, Title: titleOf(d), runFacts: factsOf(run, d, person), Steps: []stepRow{}, Total: total}
-	if step == "" && offset+limit < total {
+	out := runPage{Automation: run.Automation, Title: titleOf(d), runFacts: factsOf(run, d, person), Steps: []stepRow{}, Total: part.Total}
+	if step == "" && offset+limit < part.Total {
 		out.Next = offset + limit
 	}
 	held := map[runner.TextAt]store.ShownText{}
@@ -391,7 +419,8 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok {
 		out.Input = cutText(t)
 	}
-	rows, err := runner.Rows(entries, runner.NewFlow(d, nil), run.RunRow, func(at runner.TextAt) bool { _, ok := held[at]; return ok })
+	rows, err := runner.Rows(part.Entries, f, run.RunRow, func(at runner.TextAt) bool { _, ok := held[at]; return ok },
+		slices.Concat(part.Around, changed)...)
 	if err != nil {
 		return runPage{}, fmt.Errorf("run %s: %w", id, err)
 	}
@@ -406,6 +435,9 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
 			Field: x.Field, Code: x.Code, Details: x.Details, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
+		for _, in := range x.Items {
+			row.Items = append(row.Items, itemView(in))
+		}
 		if row.Name == "" {
 			row.Name = x.Command
 		}
@@ -426,7 +458,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		out.Steps = append(out.Steps, row)
 	}
 	if drawing != "" {
-		of, err := marksOf(marks, lasts, run.RunRow)
+		of, err := marksOf(marks, f, run.RunRow, changed)
 		if err != nil {
 			return runPage{}, fmt.Errorf("run %s: %w", id, err)
 		}

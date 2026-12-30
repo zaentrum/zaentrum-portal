@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
 // What a run's drawing is made from (section A run's page): drawing beside a
@@ -74,6 +76,24 @@ func marksHold(t *testing.T, of string, page jsonMap) {
 	}
 }
 
+// asWritten is an entry as the runner writes one: its members in their order,
+// the path first.
+func asWritten(t *testing.T, entry jsonMap) string {
+	t.Helper()
+	b, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e runner.Entry
+	if err := json.Unmarshal(b, &e); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 // randomLog writes a run of its own, like the run base but with a log made by
 // chance, and answers its id: four steps begun over and over, each time with
 // what a step's log may hold, in any order.
@@ -90,12 +110,8 @@ func (e *callEnv) randomLog(base string, seed uint64) (id string) {
 	base0, number := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), 0
 	add := func(kind string, entry jsonMap) {
 		number++
-		b, err := json.Marshal(entry)
-		if err != nil {
-			e.t.Fatal(err)
-		}
 		e.exec(`INSERT INTO automation_run_log (run, number, at, kind, hold, entry) VALUES ($1, $2, $3, $4, 0, $5)`,
-			id, number, base0.Add(time.Duration(number)*time.Second), kind, string(b))
+			id, number, base0.Add(time.Duration(number)*time.Second), kind, asWritten(e.t, entry))
 	}
 	until := func(entry jsonMap) jsonMap {
 		if r.IntN(3) == 0 {
@@ -226,8 +242,8 @@ func TestRC33AMarkIsOfTheWholeLog(t *testing.T) {
 	// left by late at its first time.
 	e.exec(`INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
 		SELECT $1, 1 + (v - 1) * 2 + k, now(), (ARRAY['step', 'exit'])[k], 0,
-			json_build_object('path', step || ':' || v, 'step', CASE k WHEN 1 THEN step END,
-				'exit', CASE WHEN k = 2 THEN CASE v WHEN 1 THEN 'failed' WHEN 2 THEN 'late' ELSE 'next' END END)::text
+			CASE k WHEN 1 THEN format('{"path":"%s:%s","step":"%s"}', step, v, step)
+				ELSE format('{"path":"%s:%s","exit":"%s"}', step, v, CASE v WHEN 1 THEN 'failed' WHEN 2 THEN 'late' ELSE 'next' END) END
 		FROM generate_series(1, 150) v, generate_series(1, 2) k,
 			LATERAL (SELECT CASE WHEN v = 1 THEN 'once' WHEN v % 2 = 0 THEN 'even' ELSE 'odd' END AS step) s`, id)
 	got := []string{}

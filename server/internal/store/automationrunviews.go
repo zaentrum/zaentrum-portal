@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -90,58 +91,185 @@ func (t *AutomationTx) RunFlow(sum string) (code string, err error) {
 	return code, err
 }
 
-// RunSteps are the entries of a page of a run's log, by the times a step
-// began, newest first: from the entry the last of the page began with to the one
-// before the step that began after the first of it. total is how often a step
-// began in the run. Entries are answered in the log's order, without their texts.
-func (t *AutomationTx) RunSteps(id string, limit, offset int) (entries []RunEntry, total int, err error) {
-	if err := t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id).Scan(&total); err != nil {
-		return nil, 0, err
+// ShownSteps is a part of a run's log, in the log's order and without texts.
+type ShownSteps struct {
+	Entries []RunEntry
+	// Around are the entries with which the frames began that the steps stand in.
+	Around []RunEntry
+	// Total is how often a step began in the run.
+	Total int
+}
+
+// RunSteps are the entries of a page of a run's log, by the times a step began,
+// newest first. While a frame goes on the entries of its steps stand between one
+// another's, so those of such a page are found by their paths; of any other they
+// are the ones from the entry the last of the page began with to the one before
+// the step that began after the first of it.
+func (t *AutomationTx) RunSteps(id string, limit, offset int) (out ShownSteps, err error) {
+	if out.Total, err = t.stepsBegun(id); err != nil {
+		return out, err
 	}
 	// With the step before the page, where there is one: the page ends there.
 	before := min(offset, 1)
-	rows, err := t.tx.Query(t.ctx, `SELECT number FROM automation_run_log WHERE run = $1 AND kind = 'step'
-		ORDER BY number DESC LIMIT $2 OFFSET $3`, id, limit+before, offset-before)
+	// The inner query passes over the steps before the page without reading them.
+	rows, err := t.tx.Query(t.ctx, `SELECT number, coalesce(`+pathOf+`, '') AS path, `+isFrame+` AS frame
+		FROM (SELECT number, entry FROM automation_run_log WHERE run = $1 AND kind = 'step' ORDER BY number DESC LIMIT $2 OFFSET $3) l
+		ORDER BY number DESC`, id, limit+before, offset-before)
 	if err != nil {
-		return nil, 0, err
+		return out, err
 	}
-	began, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	began, err := pgx.CollectRows(rows, pgx.RowToStructByPos[beganAt])
 	if err != nil || len(began) <= before {
-		return nil, total, err
+		return out, err
 	}
 	until := math.MaxInt32
 	if before == 1 {
-		until = began[0]
+		until = began[0].Number
 	}
-	entries, err = t.runPart(id, began[len(began)-1], until)
-	return entries, total, err
+	err = t.stepsOf(id, began[before:], until, &out)
+	return out, err
 }
 
 // RunStep are the entries of the one time a step began at path, as RunSteps
-// answers them: none where the run has no such path. total is RunSteps'.
-func (t *AutomationTx) RunStep(id, path string) (entries []RunEntry, total int, err error) {
-	if err := t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id).Scan(&total); err != nil {
-		return nil, 0, err
+// answers them: none where the run has no such path.
+func (t *AutomationTx) RunStep(id, path string) (out ShownSteps, err error) {
+	if out.Total, err = t.stepsBegun(id); err != nil {
+		return out, err
 	}
 	// The database takes no other text, and no path is one.
 	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
-		return nil, total, nil
+		return out, nil
 	}
-	var from int
-	err = t.tx.QueryRow(t.ctx, `SELECT number FROM automation_run_log
-		WHERE run = $1 AND kind = 'step' AND entry::jsonb ->> 'path' = $2 ORDER BY number LIMIT 1`, id, path).Scan(&from)
+	began := beganAt{Path: path}
+	err = t.tx.QueryRow(t.ctx, `SELECT number, `+isFrame+` FROM automation_run_log
+		WHERE run = $1 AND kind = 'step' AND `+levelOf+` = $2 AND `+pathOf+` = $3 ORDER BY number LIMIT 1`,
+		id, level(path), path).Scan(&began.Number, &began.Frame)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, total, nil
+		return out, nil
 	} else if err != nil {
-		return nil, 0, err
+		return out, err
 	}
 	var until int
 	if err := t.tx.QueryRow(t.ctx, `SELECT coalesce(min(number), $3) FROM automation_run_log
-		WHERE run = $1 AND kind = 'step' AND number > $2`, id, from, math.MaxInt32).Scan(&until); err != nil {
-		return nil, 0, err
+		WHERE run = $1 AND kind = 'step' AND number > $2`, id, began.Number, math.MaxInt32).Scan(&until); err != nil {
+		return out, err
 	}
-	entries, err = t.runPart(id, from, until)
-	return entries, total, err
+	err = t.stepsOf(id, []beganAt{began}, until, &out)
+	return out, err
+}
+
+// isFrame says of a step's entry that it is that of an each or a parallel: a
+// step's entry holds no value, so nothing else in it reads like this.
+const isFrame = `strpos(entry, '"atOnce":') > 0`
+
+// beganAt is one time a step began. Frame says that it is an each or a parallel.
+type beganAt struct {
+	Number int
+	Path   string
+	Frame  bool
+}
+
+func (t *AutomationTx) stepsBegun(id string) (n int, err error) {
+	err = t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id).Scan(&n)
+	return n, err
+}
+
+// stepsOf reads the entries of steps that began one after another, the newest
+// first, the next one after them with the entry until.
+func (t *AutomationTx) stepsOf(id string, began []beganAt, until int, out *ShownSteps) (err error) {
+	from := began[len(began)-1].Number
+	paths, frames := []string{}, []string{}
+	for _, b := range began {
+		if paths = append(paths, b.Path); b.Frame || strings.Contains(b.Path, "/") {
+			frames = append(frames, framesOf(b.Path)...)
+			until = 0
+		}
+	}
+	if until > 0 {
+		out.Entries, err = t.runPart(id, from, until)
+		return err
+	}
+	if out.Entries, err = t.runPaths(id, paths, from); err != nil || len(frames) == 0 {
+		return err
+	}
+	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
+		WHERE run = $1 AND kind = 'step' AND `+levelOf+` = ANY($2) AND `+pathOf+` = ANY($3) ORDER BY number`,
+		id, levels(frames), frames)
+	if err != nil {
+		return err
+	}
+	out.Around, err = pgx.CollectRows(rows, scanEntry)
+	return err
+}
+
+// RunChanged are the exits of a run that may have found their command changed,
+// by which such a run ends, in the log's order: whoever reads one holds it to
+// its own reason, as the progress of a step holds what a service answered.
+func (t *AutomationTx) RunChanged(id string) ([]RunEntry, error) {
+	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
+		WHERE run = $1 AND kind = 'exit' AND strpos(entry, '"exit":"failed","reason":"command-changed"') > 0 ORDER BY number`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanEntry)
+}
+
+// level is what a path begins with, as levelOf has it.
+func level(path string) string { return path[:strings.LastIndexByte(path, '/')+1] }
+
+func levels(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = level(p)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// framesOf are the paths of the frames' steps a path stands in, linesOf those of
+// the items and, with their frame's path, the branches.
+func framesOf(path string) []string {
+	out := linesOf(path)
+	for i, line := range out {
+		if last, _, each := strings.Cut(line[len(level(line)):], "["); each {
+			out[i] = level(line) + last
+		}
+	}
+	return out
+}
+
+func linesOf(path string) (out []string) {
+	for i, r := range path {
+		if r == '/' {
+			out = append(out, path[:i])
+		}
+	}
+	return out
+}
+
+// linesAbout are the lines of all those paths, each once.
+func linesAbout(paths []string) []string {
+	lines := []string{}
+	for _, p := range paths {
+		lines = append(lines, linesOf(p)...)
+	}
+	slices.Sort(lines)
+	return slices.Compact(lines)
+}
+
+// runPaths are the entries of the steps with those paths, none of which began
+// before the entry from, with the ends of the items and branches they stand in
+// and of the run.
+func (t *AutomationTx) runPaths(id string, paths []string, from int) ([]RunEntry, error) {
+	lines := linesAbout(paths)
+	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
+		WHERE run = $1 AND number >= $2 AND `+levelOf+` = ANY($5) AND `+pathOf+` = ANY($6) AND kind <> 'item'
+		UNION ALL `+linesAndEnd+`
+		ORDER BY number`, id, from, levels(lines), lines, levels(paths), paths)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanEntry)
 }
 
 // runPart are the entries of a run's log from one number to before another.
@@ -170,11 +298,11 @@ type ShownText struct {
 }
 
 // RunTexts are the texts of those entries, each cut in the database to most
-// characters, the run's input to input: a long one is not read. The
-// parameters' values, which no page shows, are left.
+// characters, the run's input to input: a long one is not read. What no page
+// shows is left: the parameters' values, and the texts of a frame's items.
 func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]ShownText, error) {
 	rows, err := t.tx.Query(t.ctx, `SELECT number, part, size, left(body, CASE WHEN part = 'input' THEN $4::int ELSE $3::int END)
-		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part <> 'settings'`, id, numbers, most, input)
+		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part NOT IN ('settings', 'value') AND part NOT LIKE 'item/%'`, id, numbers, most, input)
 	if err != nil {
 		return nil, err
 	}

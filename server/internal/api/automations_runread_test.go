@@ -124,8 +124,8 @@ func (e *callEnv) stepsOf(id string, n int, text string) {
 	e.t.Helper()
 	e.exec(`INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
 		SELECT $1, 1 + (v - 1) * 4 + k, now(), (ARRAY['step', 'call', 'answer', 'exit'])[k], 0,
-			json_build_object('path', 's0:' || v, 'step', CASE k WHEN 1 THEN 's0' END, 'call', CASE WHEN k IN (2, 3) THEN 1 END,
-				'came', CASE k WHEN 3 THEN 'answered' END, 'exit', CASE k WHEN 4 THEN 'next' END)::text
+			format((ARRAY['{"path":"s0:%s","step":"s0"}', '{"path":"s0:%s","call":1}', '{"path":"s0:%s","call":1,"came":"answered"}',
+				'{"path":"s0:%s","exit":"next"}'])[k], v)
 		FROM generate_series(1, $2::int) v, generate_series(1, 4) k`, id, n)
 	e.exec(`INSERT INTO automation_run_texts (run, number, part, size, body)
 		SELECT $1, 1 + (v - 1) * 4 + t.k, t.part, octet_length($3), $3 FROM generate_series(1, $2::int) v,

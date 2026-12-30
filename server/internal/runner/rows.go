@@ -39,10 +39,19 @@ type Try struct {
 	Came, Code, Details string
 }
 
+// InItem is the item or the branch of a frame a step stands in: the frame's id,
+// which one from 1, and how many there are, 0 where that isn't known.
+type InItem struct {
+	Frame string
+	N, Of int
+}
+
 // Row is one step at one time, or the plan of its call.
 type Row struct {
 	Path, Step, Kind, Command, Title string
 	Visit                            int
+	// Items are what it stands in, from the outside in.
+	Items []InItem
 
 	State string
 	Began time.Time
@@ -76,7 +85,7 @@ type visit struct {
 // row in time.
 func (v *visit) planned(number int, began time.Time) *Row {
 	if v.plan == nil {
-		v.plan = &Row{Path: v.call.Path, Step: v.call.Step, Visit: v.call.Visit, Kind: KindPlan, Command: v.call.Command,
+		v.plan = &Row{Path: v.call.Path, Step: v.call.Step, Visit: v.call.Visit, Items: v.call.Items, Kind: KindPlan, Command: v.call.Command,
 			Title: v.call.Title, Began: began, State: rowRunning, Number: number}
 		v.rows = slices.Insert(v.rows, len(v.rows)-1, v.plan)
 	}
@@ -92,17 +101,33 @@ func (v *visit) next(at time.Time) {
 	if was.State, was.Until = rowFailed, nil; len(was.Tries) > 0 {
 		was.Ended = was.Tries[len(was.Tries)-1].Ended
 	}
-	v.call = &Row{Path: was.Path, Step: was.Step, Visit: was.Visit, Kind: was.Kind, Command: was.Command, Title: was.Title,
+	v.call = &Row{Path: was.Path, Step: was.Step, Visit: was.Visit, Items: was.Items, Kind: was.Kind, Command: was.Command, Title: was.Title,
 		Began: at, State: rowRunning, Given: was.Given}
 	v.rows = append(v.rows, v.call)
 }
 
-// Rows are the rows of a part of a run's log, newest first. The part begins
-// where a step does. f is the run's flow, run its row, and has says which texts
-// the log holds.
-func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) bool) ([]Row, error) {
+// Rows are the rows of a part of a run's log, newest first: of the steps that
+// begin in it. What it has of others is left. f is the run's flow, run its row,
+// and has says which texts the log holds. around are the entries with which the
+// frames began that the steps stand in, for how many items there are, and,
+// where the run ended as a command was changed, the exit that found it.
+func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) bool, around ...store.RunEntry) ([]Row, error) {
+	of := map[string]int{}
+	for _, x := range around {
+		e, err := entryOf(x)
+		if err != nil {
+			return nil, err
+		}
+		if e.Kind == kindStep {
+			of[e.Path] = e.Of
+		}
+	}
+	changed, err := ChangedAt(around)
+	if err != nil {
+		return nil, err
+	}
 	all := []*visit{}
-	var v *visit
+	at := map[string]*visit{}
 	text := func(entry int, part string) *TextAt {
 		if at := (TextAt{entry, part}); has(at) {
 			return &at
@@ -121,43 +146,49 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			title, _ := step["title"].(string)
 			n, _ := strconv.Atoi(e.Path[strings.LastIndexByte(e.Path, ':')+1:])
 			row := &Row{Path: e.Path, Step: e.Step, Visit: n, Kind: kind, Command: command, Title: title, Began: e.At,
-				State: rowRunning, Given: text(e.Number, partGiven), Until: e.Until}
+				State: rowRunning, Given: text(e.Number, partGiven), Until: e.Until, Items: f.items(e.Path, of)}
 			if e.Until != nil {
 				row.State = rowWaiting
 			}
-			v = &visit{rows: []*Row{row}, call: row}
-			all = append(all, v)
+			v := &visit{rows: []*Row{row}, call: row}
+			all, at[e.Path] = append(all, v), v
 			continue
 		}
-		if e.Kind == kindEnd {
-			if v != nil {
-				v.end(e)
+		if e.Kind == kindEnd || e.Kind == kindItem && e.State == stateLeft {
+			for _, v := range all {
+				switch {
+				case e.Kind == kindEnd && e.Reason == commandChanged && beside(v.call.Path, changed):
+					v.end(Entry{State: stateLeft, At: e.At})
+				case e.Kind == kindEnd || f.isIn(v.call.Path, e):
+					v.end(e)
+				}
 			}
 			continue
 		}
+		v := at[e.Path]
 		if v == nil {
-			continue // what stands before the first step
+			continue
 		}
-		at := e.At
+		when := e.At
 		switch e.Kind {
 		case kindPlan:
-			v.next(at)
-			sent := at
+			v.next(when)
+			sent := when
 			if e.Sent != nil {
 				sent = *e.Sent
 			}
 			p := v.planned(v.call.Number+1, sent)
-			p.Tries = append(p.Tries, Try{At: sent, Ended: &at, Came: e.Came, Code: e.Code, Details: e.Details})
-			p.State, p.Code, p.Details, p.Ended, p.Until = rowFailed, e.Code, e.Details, &at, e.Until
+			p.Tries = append(p.Tries, Try{At: sent, Ended: &when, Came: e.Came, Code: e.Code, Details: e.Details})
+			p.State, p.Code, p.Details, p.Ended, p.Until = rowFailed, e.Code, e.Details, &when, e.Until
 			if e.Until != nil {
 				p.State, p.Ended = rowWaiting, nil
 			}
 		case kindCall:
-			v.next(at)
+			v.next(when)
 			if answer := text(e.Number, partPlan); answer != nil {
-				p := v.planned(e.Call, at)
-				p.Tries = append(p.Tries, Try{At: at, Ended: &at, Came: cameAnswered})
-				p.State, p.Number, p.Answer, p.Ended, p.Until, p.Code, p.Details = rowDone, e.Call, answer, &at, nil, "", ""
+				p := v.planned(e.Call, when)
+				p.Tries = append(p.Tries, Try{At: when, Ended: &when, Came: cameAnswered})
+				p.State, p.Number, p.Answer, p.Ended, p.Until, p.Code, p.Details = rowDone, e.Call, answer, &when, nil, "", ""
 			} else if v.plan != nil {
 				// A command without a plan: what didn't come before the call
 				// was part of the call.
@@ -167,16 +198,16 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			v.plan = nil
 			c := v.call
 			c.Number, c.Key, c.Request, c.State, c.Until = e.Call, e.Key, text(e.Number, partRequest), rowRunning, nil
-			c.Tries = append(c.Tries, Try{At: at})
+			c.Tries = append(c.Tries, Try{At: when})
 		case kindAgain:
 			c := v.call
 			c.State, c.Until = rowRunning, nil
-			c.Tries = append(c.Tries, Try{At: at})
+			c.Tries = append(c.Tries, Try{At: when})
 		case kindAnswer:
 			c := v.call
 			if n := len(c.Tries); n > 0 {
 				t := &c.Tries[n-1]
-				t.Ended, t.Came, t.Code, t.Details = &at, e.Came, e.Code, e.Details
+				t.Ended, t.Came, t.Code, t.Details = &when, e.Came, e.Code, e.Details
 			}
 			c.Code, c.Details, c.Until = e.Code, e.Details, e.Until
 			c.refused = e.Came == cameRefused || e.Came == cameTooLarge
@@ -197,9 +228,12 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 		case kindDue:
 		case kindExit:
 			c := v.call
-			c.Exit, c.Reason, c.Field, c.Ended, c.Until = e.Exit, e.Reason, e.Field, &at, nil
+			c.Exit, c.Reason, c.Field, c.Ended, c.Until = e.Exit, e.Reason, e.Field, &when, nil
 			if e.Code != "" || e.Details != "" {
 				c.Code, c.Details = e.Code, e.Details
+			}
+			if c.Kind == "each" || c.Kind == "parallel" {
+				c.Answer = text(e.Number, partAnswer)
 			}
 			c.State = rowDone
 			if e.Exit == "failed" || e.Exit == "late" {
@@ -209,7 +243,7 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			// for its next try.
 			for _, r := range v.rows {
 				if r.Ended == nil && r != c {
-					r.State, r.Reason, r.Ended, r.Until = c.State, e.Reason, &at, nil
+					r.State, r.Reason, r.Ended, r.Until = c.State, e.Reason, &when, nil
 				}
 			}
 		case kindPlace, kindPaused, kindResumed, kindStart, kindItem:
@@ -240,4 +274,81 @@ func (v *visit) end(e Entry) {
 		}
 		r.State, r.Reason, r.Ended, r.Until = e.State, e.Reason, &at, nil
 	}
+}
+
+// items are the items and branches a path stands in. of is how many there are,
+// by the path of the frame.
+func (f *Flow) items(path string, of map[string]int) (out []InItem) {
+	parts := strings.Split(path, "/")
+	for i, part := range parts[:len(parts)-1] {
+		id, _, _ := strings.Cut(part, ":")
+		in := InItem{Frame: id}
+		frame := strings.Join(parts[:i+1], "/")
+		if at := strings.LastIndexByte(part, '['); at >= 0 {
+			frame = strings.TrimSuffix(frame, part[at:])
+			in.N, _ = strconv.Atoi(strings.Trim(part[at:], "[]"))
+		} else {
+			next, _, _ := strings.Cut(parts[i+1], ":")
+			in.N = f.spots[next].branch
+		}
+		in.Of = of[frame]
+		out = append(out, in)
+	}
+	return out
+}
+
+// ChangedAt is the path of the step whose exit found its command changed, the
+// first of those in the entries, "" where none did.
+func ChangedAt(entries []store.RunEntry) (string, error) {
+	for _, x := range entries {
+		e, err := entryOf(x)
+		if err != nil {
+			return "", err
+		}
+		if e.Kind == kindExit && e.Reason == commandChanged {
+			return e.Path, nil
+		}
+	}
+	return "", nil
+}
+
+// beside says that a step of an item or a branch is cut off where the step at
+// changed ends its run: it is not a frame that step stands in.
+func beside(path, changed string) bool {
+	return strings.Contains(path, "/") && !strings.HasPrefix(changed, path+"/") && !strings.HasPrefix(changed, path+"[")
+}
+
+// FrameAt is what a frame's step says as it begins: how many items or branches
+// there are, how many of them are done, and how many at once. Each says that it
+// is an each: it has its list to keep, a parallel nothing.
+type FrameAt struct {
+	Of, Do, AtOnce int
+	Each           bool
+}
+
+// FrameOf reads that from the entry of a step, and is false for any other step.
+func FrameOf(x store.RunEntry) (FrameAt, bool) {
+	e, err := entryOf(x)
+	return FrameAt{e.Of, e.Do, e.AtOnce, e.Size > 0}, err == nil && e.Kind == kindStep && e.AtOnce > 0
+}
+
+// Branch is which branch of its frame a step stands in, from 1, and 0 where it
+// stands in none.
+func (f *Flow) Branch(step string) int { return f.spots[step].branch }
+
+// Kind is the kind of a step, "" where the flow has none of that id.
+func (f *Flow) Kind(step string) string {
+	kind, _ := f.steps[step]["kind"].(string)
+	return kind
+}
+
+// isIn says that a step's path is of the item or the branch whose end e is.
+func (f *Flow) isIn(path string, e Entry) bool {
+	rest, in := strings.CutPrefix(path, e.Path+"/")
+	if !in || e.Branch == "" {
+		return in
+	}
+	next, _, _ := strings.Cut(rest, ":")
+	at := f.spots[next]
+	return at.branch > 0 && f.branch(at.frame, at.branch)["name"] == e.Branch
 }

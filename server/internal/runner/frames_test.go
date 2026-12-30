@@ -1278,6 +1278,10 @@ func framesHold(t *testing.T, f *Flow, log []store.RunEntry) (ended int) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A run's page reads a path at the beginning of its entry.
+		if e.Path != "" && !strings.HasPrefix(x.Entry, `{"path":"`+e.Path+`"`) {
+			t.Fatalf("entry %d, %s, does not begin with its path: %s", e.Number, e.Kind, x.Entry)
+		}
 		if e.Kind == kindStep || e.Kind == kindCall {
 			parts := strings.Split(e.Path, "/")
 			for i := 1; i < len(parts); i++ {
