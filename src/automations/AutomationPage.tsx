@@ -152,8 +152,9 @@ function Automation({ name }: { name: string }) {
   }
 
   const can = actionsOf(doc);
-  // run now stands where there is an approved version with a start by hand.
-  const runs = doc.state !== 'removed' && !doc.fault && doc.version !== null && handStarts(doc.definition).length > 0;
+  // run now stands where there is an approved version with a start by hand:
+  // on and paused are the states of a standing approval.
+  const runs = (doc.state === 'on' || doc.state === 'paused') && handStarts(doc.definition).length > 0;
   const editing = `/automations/${encodeURIComponent(doc.name)}/edit`;
   const menu = [
     ...(can.copy ? [{ id: 'copy', label: words.action.copy, onSelect: () => ask({ of: 'copy' }) }] : []),

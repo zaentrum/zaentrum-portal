@@ -713,6 +713,24 @@ test('R.C38 what a notice step shows has its times drawn as dates, and nothing e
   await expect(given.locator('time').first()).toHaveAttribute('datetime', '2026-03-01T09:45:03Z');
 });
 
+test('R.C33 run now stands only while an approval does: not while the version waits, nor after a withdrawal', async ({ page }) => {
+  let state = 'waiting';
+  await page.route(
+    '**/api/portal/automations/own.done',
+    outlasting(async (route: Route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), state } });
+    }),
+  );
+  for (const [is, offered] of [['waiting', 0], ['on', 1], ['paused', 1], ['draft', 0]] as const) {
+    state = is;
+    await open(page, 'own.done');
+    await expect(h1(page)).toBeVisible();
+    await expect(card(page, 'automation')).toBeVisible();
+    await expect(button(page, 'run now')).toHaveCount(offered);
+  }
+});
+
 test('R.C33 one start that takes nothing runs at the press; where several start by hand, which is asked', async ({ page }) => {
   const { sent } = calls(page);
   await open(page, 'own.long');
