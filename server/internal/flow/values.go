@@ -174,10 +174,10 @@ func (g *graph) unread(y string, here []place) string {
 }
 
 // origin is where data comes from: a command's answer, or, with fact, something
-// the catalog says, by a fact or a decision point's question.
+// that was said without being asked, by a fact or a decision point's question.
 type origin struct {
 	fact bool
-	name string // of a command
+	name string // of a command or a fact, "" for a point of the catalog
 }
 
 // node is what a step answers: the whole, the items or the results of an each,
@@ -214,17 +214,26 @@ type tracer struct {
 func (g *graph) tracer(known map[string]Command, wrote bool) *tracer {
 	t := &tracer{g: g, known: known, wrote: wrote, start: map[origin]bool{}, read: map[node]edges{}, done: map[node]flows{}}
 	for _, s := range g.starts {
-		s := s.(M)
-		for _, k := range []string{"fact", "point"} {
-			if s["kind"] == k {
-				t.fact(t.start, str(s[k]))
-			}
+		switch s := s.(M); s["kind"] {
+		case "fact":
+			t.fact(t.start, str(s["fact"]))
+		case "point":
+			t.point(t.start, str(s["point"]))
 		}
 	}
 	return t
 }
 
+// fact: its data is what its service declares of it.
 func (t *tracer) fact(into map[origin]bool, name string) {
+	if name != "" {
+		into[origin{true, name}] = true
+	}
+}
+
+// point: a decision point declares no kinds of data. One of the catalog's asks
+// with a title and its file.
+func (t *tracer) point(into map[origin]bool, name string) {
 	if strings.HasPrefix(name, "catalog.") {
 		into[origin{true, ""}] = true
 	}

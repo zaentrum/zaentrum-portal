@@ -42,13 +42,34 @@ type NotYet struct {
 	Steps  []string `json:"steps"`
 }
 
+// Fact is what a flow is held to of a fact's declaration.
+type Fact struct {
+	Data []string `json:"data"` // as a command's
+	// Fields are the paths its schema has, nil where there is none or it can't
+	// be followed to its end: nothing is said of fields then. Open are the
+	// paths under which any name may stand.
+	Fields map[string]bool `json:"fields"`
+	Open   []string        `json:"open"`
+}
+
+// has says that a path is one of the fact's.
+func (f Fact) has(path string) bool {
+	return f.Fields[path] || slices.ContainsFunc(f.Open, func(open string) bool {
+		return open == "" || path == open || strings.HasPrefix(path, open+".")
+	})
+}
+
 // Installation is what an installation offers, handed to the check. A list that
 // is nil is not known, and nothing is held to it.
 type Installation struct {
 	Commands    map[string]Command    `json:"commands"`
 	Automations map[string]Automation `json:"automations"`
 	Points      map[string][]string   `json:"points"` // the decision points, each with its outcomes
-	NotYet      NotYet                `json:"notYet"`
+	Facts       map[string]Fact       `json:"facts,omitempty"`
+	// FactsUnsure: a service that may offer facts didn't answer, so a fact
+	// that is not among them may be offered all the same.
+	FactsUnsure bool   `json:"factsUnsure,omitempty"`
+	NotYet      NotYet `json:"notYet"`
 }
 
 var (
@@ -469,6 +490,32 @@ func (c *checker) called(path string, v any) {
 	}
 }
 
+// published holds a fact to one the installation offers.
+func (c *checker) published(path string, v any) {
+	name, ok := v.(string)
+	if !ok || !factRe.MatchString(name) || c.inst.Facts == nil || c.inst.FactsUnsure {
+		return
+	}
+	if _, offered := c.inst.Facts[name]; !offered {
+		c.say(path, "not-offered")
+	}
+}
+
+// field holds a key of where to a path of names with dots, and to one the
+// fact's schema has.
+func (c *checker) field(path, fact, key string) {
+	if slices.Contains(strings.Split(key, "."), "") {
+		c.say(path, "form")
+		return
+	}
+	if c.inst == nil {
+		return
+	}
+	if f, offered := c.inst.Facts[fact]; offered && f.Fields != nil && !f.has(key) {
+		c.say(path, "not-offered")
+	}
+}
+
 // typed holds a parameter's or an input's limits and default to its type.
 func (c *checker) typed(path string, p M) {
 	typ := str(p["type"])
@@ -801,6 +848,9 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 				if typ == "step" && key == "command" {
 					c.called(at, v)
 				}
+				if key == "fact" {
+					c.published(at, v)
+				}
 				if typ == "step" && key == "flow" && c.inst.Automations != nil && automationRe.MatchString(str(v)) {
 					if a, ok := c.inst.Automations[str(v)]; !ok {
 						c.say(at, "no-automation")
@@ -876,6 +926,9 @@ func (c *checker) object(typ string, o M, path string, here []place, l *level) {
 				}
 				if typ == "step" && key == "with" {
 					c.input(p, o, e)
+				}
+				if key == "where" {
+					c.field(p, str(o["fact"]), x)
 				}
 				// What is shown to admins holds no text of a model.
 				if typ == "step" && key == "show" && c.wroteIn(o, e) {

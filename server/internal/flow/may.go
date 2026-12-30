@@ -42,8 +42,8 @@ var kinds = []string{"file", "log", "person", "title"}
 
 // MayDo reads what a definition, as Parse or Decode gave it, may do. inst may be
 // nil: then no command is known to change anything, and of a model's question
-// only what the catalog's facts hold is named. What a command does not declare is
-// never sent, and so is no kind.
+// only what the catalog's facts hold is named. What a command or a fact does not
+// declare is never sent, and so is no kind.
 func MayDo(d Definition, inst *Installation) May {
 	g := newGraph(d)
 	commands, points, facts := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -98,11 +98,25 @@ func MayDo(d Definition, inst *Installation) May {
 		}
 	}
 	for o := range from {
+		var data []string
 		if o.fact {
-			sends["title"], sends["file"] = true, true
-			continue
+			var declared Fact
+			var is bool
+			if inst != nil && o.name != "" {
+				declared, is = inst.Facts[o.name]
+			}
+			switch {
+			case is:
+				data = declared.Data
+			// Where nothing declares it, one of the catalog's holds what the
+			// catalog's say: a title and its file.
+			case o.name == "" || strings.HasPrefix(o.name, "catalog."):
+				data = []string{"title", "file"}
+			}
+		} else {
+			data = known[o.name].Data
 		}
-		for _, k := range known[o.name].Data {
+		for _, k := range data {
 			if slices.Contains(kinds, k) {
 				sends[k] = true
 			}
