@@ -172,8 +172,10 @@ func (b *lab) failures(name string) (failures int) {
 	return failures
 }
 
-// A fact that could not be dealt with is tried at three full looks: neither the
-// many behind it, nor another automation's, make them come at once.
+// A fact that could not be dealt with is given up after three tries with the
+// time of a look between them: neither the many behind it, nor another
+// automation's, nor full looks that come one right after another, as runs are
+// stopped, make them pass at once.
 func TestAFailureWaitsForTheNextFullLook(t *testing.T) {
 	b := newLab(t)
 	approved(t, b.st, "own.a", byFacts(onFact("any", added)))
@@ -203,7 +205,12 @@ func TestAFailureWaitsForTheNextFullLook(t *testing.T) {
 	l.between = true
 	deal(false, 1, "one that others' facts bring")
 	l.between = false
+	for range mostFaults {
+		deal(false, 1, "a full look right after another")
+	}
+	b.later(l.pace.look)
 	deal(false, 2, "the next full look")
+	deal(false, 2, "and one right after it")
 	bad = false
 	deal(true, 0, "the fault is over")
 	l.between = true
@@ -234,6 +241,7 @@ func TestFailuresAreCountedByTheFact(t *testing.T) {
 	}
 	b.publish(fact(added, "item:1", "", `{"title":"x"}`))
 	deal()
+	b.later(l.pace.look)
 	deal()
 	b.later(8 * 24 * time.Hour)
 	next := fact(added, "item:2", "", `{"title":"x"}`)
@@ -419,6 +427,7 @@ func TestTheLimitIsSaidAfterARunThatFailedOtherwise(t *testing.T) {
 	b.publish(fact(added, "", "", `{"title":"x"}`))
 	for range mostFaults {
 		deal()
+		b.later(l.pace.look)
 	}
 	bad = false
 	facts := []store.Fact{}

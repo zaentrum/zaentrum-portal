@@ -368,9 +368,15 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared *declaredN
 				if err != nil {
 					log.Printf("automations: %s: fact %d could not be dealt with: %v", v.Name, f.Number, err)
 					if place.Failing != f.Number {
-						place.Failing, place.Failures = f.Number, 0
+						place.Failing, place.Failures, place.Tried = f.Number, 0, nil
 					}
-					if place.Failures++; place.Failures >= mostFaults {
+					// A look may come right after another, as a run is stopped or
+					// another process looks: those are one try.
+					if place.Tried == nil || now.Sub(*place.Tried) >= l.pace.look {
+						place.Failures++
+						place.Tried = &now
+					}
+					if place.Failures >= mostFaults {
 						if err := d.failed(f, runnerStopped); err != nil {
 							log.Printf("automations: %s: fact %d is passed over: %v", v.Name, f.Number, err)
 						}

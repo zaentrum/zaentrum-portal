@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS automation_fact_places (
     lost     boolean NOT NULL DEFAULT false, -- facts got too old meanwhile
     failing  bigint NOT NULL DEFAULT 0,      -- a fact that can't be dealt with
     failures integer NOT NULL DEFAULT 0,     -- and how often in a row
+    tried    timestamptz,                    -- when the last of these was
     names    text[] NOT NULL DEFAULT '{}'    -- the facts it starts by
 );
 

@@ -39,9 +39,10 @@ type FactPlace struct {
 	// old meanwhile.
 	Held, Lost bool
 	// Failing is the number of a fact that could not be dealt with, Failures
-	// how often in a row.
+	// how often in a row, and Tried when the last of these was, nil without one.
 	Failing  int64
 	Failures int
+	Tried    *time.Time
 	// Names are the facts it starts by, as it was dealt with last: the sweep
 	// looks by them for what a held one loses.
 	Names []string
@@ -51,9 +52,9 @@ type FactPlace struct {
 // approval is from before the places, it gets one behind what is there.
 func (t *AutomationTx) FactPlace(name string) (p FactPlace, err error) {
 	read := func() error {
-		return t.tx.QueryRow(t.ctx, `SELECT floor, number, since, held, lost, failing, failures, names
+		return t.tx.QueryRow(t.ctx, `SELECT floor, number, since, held, lost, failing, failures, tried, names
 			FROM automation_fact_places WHERE name = $1 FOR UPDATE`, name).
-			Scan(&p.Floor, &p.Number, &p.Since, &p.Held, &p.Lost, &p.Failing, &p.Failures, &p.Names)
+			Scan(&p.Floor, &p.Number, &p.Since, &p.Held, &p.Lost, &p.Failing, &p.Failures, &p.Tried, &p.Names)
 	}
 	if err = read(); !errors.Is(err, pgx.ErrNoRows) {
 		return p, err
@@ -74,8 +75,8 @@ func (t *AutomationTx) SetFactPlace(name string, p FactPlace) error {
 	if p.Names == nil {
 		p.Names = []string{}
 	}
-	_, err := t.tx.Exec(t.ctx, `UPDATE automation_fact_places SET number = $2, held = $3, lost = $4, failing = $5, failures = $6, names = $7
-		WHERE name = $1`, name, p.Number, p.Held, p.Lost, p.Failing, p.Failures, p.Names)
+	_, err := t.tx.Exec(t.ctx, `UPDATE automation_fact_places SET number = $2, held = $3, lost = $4, failing = $5, failures = $6, tried = $7, names = $8
+		WHERE name = $1`, name, p.Number, p.Held, p.Lost, p.Failing, p.Failures, p.Tried, p.Names)
 	return err
 }
 
