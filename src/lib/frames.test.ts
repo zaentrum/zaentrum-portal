@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { addedAt, dropped, moved, removed } from './drawn.ts';
 import { drawing, sizeOf, type Frame } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
-import { Refused, addBranch, removeBranch, renameBranch } from './flow/model.ts';
+import { Refused, addBranch, moveAll, removeBranch, renameBranch } from './flow/model.ts';
 import { parse } from './flow/read.ts';
 import { write } from './flow/write.ts';
 import { controlsOf, runsNow } from './forms.ts';
@@ -141,7 +141,7 @@ test('R.C48 an end takes no connection’s place, and what is added after one st
   const l = added(empty(), loop, { id: 'by-hand' });
   const a = added(l.definition, tell, { id: l.id });
   const b = added(a.definition, tell, { id: a.id });
-  const e = added(b.definition, stop, { id: a.id });
+  const e = added(b.definition, stop, { id: a.id, exit: 'next' });
   assert.equal(step(e.definition, a.id).next, b.id);
   assert.deepEqual(ids(step(e.definition, l.id)), [a.id, b.id, e.id]);
   const f = added(b.definition, stop, { id: b.id });
@@ -223,6 +223,15 @@ test('R.C48 after places are written by hand a new card lies on no other, and in
   const low = dropped(s.definition, tell, { frame: s.id, position: { x: 400, y: top - 4 } })!;
   assert.ok(card(low.definition, low.id).position.y + sizeOf(card(low.definition, low.id)).height <= top, JSON.stringify(card(low.definition, low.id).position));
   assert.deepEqual(card(low.definition, s.b).position, card(s.definition, s.b).position);
+});
+
+test('R.C48 a new card lies on no card that the code placed beside its branch', () => {
+  const s = placedBoth();
+  // Both branches at one height, side by side, as code can place them.
+  const { x, y } = card(s.definition, s.a).position;
+  const beside = moveAll(s.definition, [{ id: s.b, position: { x: x + 200, y } }]);
+  const made = added(beside, tell, { id: s.a });
+  assert.deepEqual(under(made.definition, made.id), []);
 });
 
 test('R.C48 200 side by sides laid by hand: no new card lies on another, or in the row below', () => {
