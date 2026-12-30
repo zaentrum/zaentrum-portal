@@ -24,8 +24,10 @@ import { useBellTold } from './useBellTold';
 import { LoadBoundary } from './LoadBoundary';
 import './notices.css';
 
-// What an automation told, loaded when there is one.
+// What an automation told, and what it asks, loaded when there is one.
 const ToldEntry = lazy(() => automationsCode().then((m) => ({ default: m.ToldEntry })));
+const QuestionEntry = lazy(() => automationsCode().then((m) => ({ default: m.QuestionEntry })));
+const QuestionsMore = lazy(() => automationsCode().then((m) => ({ default: m.QuestionsMore })));
 
 // What the shell needs for the bell: the top bar draws the bell and its count
 // and reports a press, and the shell draws the panel under the bar.
@@ -112,8 +114,12 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
     };
   }, [open]);
 
-  const unread = (list?.unread ?? 0) + alerts.unseen + told.unseen;
+  // A question counts until it is answered; it isn't read.
+  const toRead = (list?.unread ?? 0) + alerts.unseen + told.unseen;
+  const unread = toRead + told.questionsTotal;
   const rows = byTime(list?.notices ?? [], told.list);
+  const any = rows.length > 0 || told.questions.length > 0;
+  const more = told.questionsTotal - told.questions.length;
   const stamp = () => new Date().toISOString();
 
   // Each change shows at once and is sent; one portal-api refuses reloads
@@ -147,10 +153,13 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
     alerts.see(a);
     go(a.link);
   };
-  const followTold = (n: Told, route: string) => {
-    told.see(n);
+  const openRoute = (route: string) => {
     setOpen(false);
     navigate(route);
+  };
+  const followTold = (n: Told, route: string) => {
+    told.see(n);
+    openRoute(route);
   };
   const go = (link: string) => {
     const href = noticeHref(link, window.location.href);
@@ -184,7 +193,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
         <div className="nb__head">
           {/* The first list's name: the notices have their own once alerts stand above them. */}
           <span className="nb__title">{alerts.list.length > 0 ? alertsWords.title : 'Notices'}</span>
-          {unread > 0 && (
+          {toRead > 0 && (
             <Button variant="ghost" size="sm" leading={<CheckCheck size={14} />} onClick={readAll}>
               Mark All Read
             </Button>
@@ -208,7 +217,7 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
               ))}
             </ul>
           )}
-          {alerts.list.length > 0 && rows.length > 0 && (
+          {alerts.list.length > 0 && any && (
             <div className="nb__head nb__head--second">
               <span className="nb__title">{alertsWords.bell.notices}</span>
             </div>
@@ -219,10 +228,24 @@ export function useNoticesBell(isAdmin: boolean): NoticesBell {
               <Spinner />
             </div>
           )}
-          {rows.length === 0 ? (
+          {!any ? (
             list !== null && alerts.list.length === 0 && <p className="nb__note">No notices. An addon you use can tell you something here.</p>
           ) : (
             <ul className="nb__list" aria-label={alertsWords.bell.notices}>
+              {told.questions.map((q) => (
+                <LoadBoundary key={`asks ${q.run} ${q.path}`} instead={null} onFail={() => setLost(true)}>
+                  <Suspense fallback={null}>
+                    <QuestionEntry question={q} age={ageText(q.since, now)} onOpen={openRoute} />
+                  </Suspense>
+                </LoadBoundary>
+              ))}
+              {more > 0 && (
+                <LoadBoundary instead={null} onFail={() => setLost(true)}>
+                  <Suspense fallback={null}>
+                    <QuestionsMore count={more} />
+                  </Suspense>
+                </LoadBoundary>
+              )}
               {rows.map((row) => {
                 if ('told' in row) {
                   return (

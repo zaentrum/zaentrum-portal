@@ -48,6 +48,8 @@ export function useBellTold(isAdmin: boolean) {
   return {
     list: bell.notices,
     unseen: bell.unseen,
+    questions: bell.questions,
+    questionsTotal: bell.questionsTotal,
     load,
     see: (n: Told) => {
       if (!n.seen) send(`/automation-notices/${encodeURIComponent(n.id)}/read`, (list) => markTold(list, n.id));

@@ -1,5 +1,14 @@
 /* an entry of the bell for what an automation told: four lines at most,
    however long its titles and values are. */
+/* a question's entry has all of it: what is asked, and until when */
+.nb__asks {
+  display: block;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.nb__asks > * {
+  display: block;
+}
 .nb__told {
   display: -webkit-box;
   -webkit-box-orient: vertical;

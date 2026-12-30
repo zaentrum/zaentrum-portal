@@ -17,7 +17,7 @@ test('R.C38 what was told is read as the server answers it', () => {
   );
   // The server's number counts what the answer had no room for.
   assert.equal(toldListOf({ ...body, unseen: 700 }).unseen, 700);
-  assert.deepEqual(toldListOf(null), { notices: [], unseen: 0 });
+  assert.deepEqual(toldListOf(null), { notices: [], unseen: 0, questions: [], questionsTotal: 0 });
 });
 
 test('R.C38 marking read marks that one, or all of them', () => {

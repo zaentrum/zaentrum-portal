@@ -10,6 +10,7 @@ import './automations.css';
 // What the bell and the backups page draw of automations is loaded with these
 // pages: a part of its own would split the first load into more files.
 export { default as ToldEntry } from '../shell/ToldEntry';
+export { default as QuestionEntry, QuestionsMore } from '../shell/QuestionEntry';
 export { default as AutomationsPaused } from '../backups/AutomationsPaused';
 
 // The editor is loaded with its page alone.

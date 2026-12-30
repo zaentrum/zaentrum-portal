@@ -26,24 +26,44 @@ export interface Told {
   seen: boolean;
 }
 
+// A question a run asks, open until somebody answers it (R.C49).
+export interface Question {
+  automation: string;
+  // The automation's title, and the step's.
+  title: string;
+  step: string;
+  shows: Shown[];
+  run: string;
+  // What an answer names as its step.
+  path: string;
+  since: string;
+  until: string;
+}
+
 export interface ToldList {
   notices: Told[];
   // portal-api's own number: it counts what the answer had no room for too.
   unseen: number;
+  // The open questions, the oldest first, and how many there are.
+  questions: Question[];
+  questionsTotal: number;
 }
 
-export const NONE_TOLD: ToldList = { notices: [], unseen: 0 };
+export const NONE_TOLD: ToldList = { notices: [], unseen: 0, questions: [], questionsTotal: 0 };
 
 // The answer is portal-api's own: anything else holds nothing.
 export function toldListOf(raw: unknown): ToldList {
   const doc = raw as Partial<ToldList> | null;
-  return Array.isArray(doc?.notices) ? { notices: doc.notices, unseen: doc.unseen ?? 0 } : NONE_TOLD;
+  if (!Array.isArray(doc?.notices)) return NONE_TOLD;
+  // A portal-api from before questions says nothing of them.
+  const questions = Array.isArray(doc.questions) ? doc.questions : [];
+  return { notices: doc.notices, unseen: doc.unseen ?? 0, questions, questionsTotal: Math.max(doc.questionsTotal ?? 0, questions.length) };
 }
 
 // markTold is the list once one is read, or without an id all of them.
 export function markTold(list: ToldList, id?: string): ToldList {
   const notices = list.notices.map((n) => (id === undefined || n.id === id ? { ...n, seen: true } : n));
-  return { notices, unseen: id === undefined ? 0 : Math.max(0, list.unseen - 1) };
+  return { ...list, notices, unseen: id === undefined ? 0 : Math.max(0, list.unseen - 1) };
 }
 
 // byTime stands the person's own notices and what automations told in one
