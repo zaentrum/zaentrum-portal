@@ -96,7 +96,7 @@ func (m *model) deal(now time.Time) {
 		m.off, m.after, m.since = false, m.next, now
 	}
 	for _, a := range m.autos {
-		if !a.approved {
+		if !a.approved || a.paused {
 			continue
 		}
 		last := a.place
@@ -109,7 +109,7 @@ func (m *model) deal(now time.Time) {
 				continue // not one of its names
 			}
 			last = f.Number
-			if a.paused || f.Number <= a.floor || earlier(f.StoredFact, a.since) || f.Number <= m.after || earlier(f.StoredFact, m.since) ||
+			if f.Number <= a.floor || earlier(f.StoredFact, a.since) || f.Number <= m.after || earlier(f.StoredFact, m.since) ||
 				inGap(f.StoredFact, a.gaps) || earlier(f.StoredFact, now.Add(-7*24*time.Hour)) {
 				continue
 			}
@@ -436,7 +436,7 @@ func TestRandomWaitsAgainstAModel(t *testing.T) {
 			}
 			look()
 			// The model: each line takes the first that meets the wait it is at,
-			// since the step before that one began, and goes on.
+			// since the wait before that one began, and goes on.
 			for _, m := range lines {
 				for m.at < len(m.wants) {
 					var since time.Time

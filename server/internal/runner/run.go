@@ -81,7 +81,7 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 		first.Fact = &FactRef{Name: fact.Name, Event: fact.Event, Number: fact.Number, Occurred: at(fact.Occurred)}
 		input = fact.Body
 		run.About, run.FactName, run.FactEvent, run.FactAt, run.FactNumber = fact.About, fact.Name, fact.Event, at(fact.Occurred), fact.Number
-		end, run.Limited = fact.Fails, fact.Fails != ""
+		end, run.Limited = fact.Fails, fact.Fails == overLimit
 	}
 	first.keep(map[string]string{partInput: input, partSettings: written(orEmpty(a.Settings))})
 	entries := []Entry{first}

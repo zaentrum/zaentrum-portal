@@ -55,7 +55,7 @@ func (b *lab) endedAgo(id string, ago time.Duration) {
 
 func (b *lab) keep(days int) store.KeptLog {
 	b.t.Helper()
-	done, ran, err := b.st.KeepRunLog(context.Background(), days)
+	done, ran, err := Keep(context.Background(), b.st, days)
 	if err != nil || !ran {
 		b.t.Fatal(ran, err)
 	}
@@ -135,7 +135,7 @@ func TestAnswersAreCutAtASign(t *testing.T) {
 			VALUES ($1, 'own.a', 1, 1, 's', 1, 'by-hand', now(), 1, 'done', now())`, id)
 		exec(t, st, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry) VALUES ($1, 1, now(), 'step', 1, '{}')`, id)
 		exec(t, st, `INSERT INTO automation_run_texts (run, number, part, size, body) VALUES ($1, 1, 'answer', $2, $3)`, id, len(text), text)
-		if _, _, err := st.KeepRunLog(ctx, 90); err != nil {
+		if _, _, err := Keep(ctx, st, 90); err != nil {
 			t.Fatal(err)
 		}
 		var body string
@@ -175,7 +175,7 @@ func TestADoneRunStaysBesideAFailedOne(t *testing.T) {
 		if _, err := st.Pool().Exec(context.Background(), `UPDATE automation_keeping SET at = '-infinity'`); err != nil {
 			t.Fatal(err)
 		}
-		if _, ran, err := st.KeepRunLog(context.Background(), 30); err != nil || !ran {
+		if _, ran, err := Keep(context.Background(), st, 30); err != nil || !ran {
 			t.Fatal(ran, err)
 		}
 		scan(t, st, &is, `SELECT coalesce(string_agg(id, ' ' ORDER BY id), '') FROM automation_runs`)
@@ -208,7 +208,7 @@ func TestEveryLongTextIsCut(t *testing.T) {
 	long := strings.Repeat("x", 70000)
 	exec(t, st, `INSERT INTO automation_run_texts (run, number, part, size, body)
 		SELECT r.id, 1, p, $1, $2 FROM automation_runs r, unnest(ARRAY['given', 'plan', 'request', 'answer', 'input', 'settings']) p`, len(long), long)
-	if _, ran, err := st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+	if _, ran, err := Keep(context.Background(), st, 90); err != nil || !ran {
 		t.Fatal(ran, err)
 	}
 	var is string
@@ -229,7 +229,7 @@ func TestOldNoticesAndCountsGo(t *testing.T) {
 			('young', interval '89 days'), ('old', interval '91 days')) x (t, ago)`)
 	exec(t, st, `INSERT INTO automation_told (automation, at)
 		VALUES ('counted', now() - interval '59 minutes'), ('past', now() - interval '61 minutes')`)
-	if _, ran, err := st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+	if _, ran, err := Keep(context.Background(), st, 90); err != nil || !ran {
 		t.Fatal(ran, err)
 	}
 	var is string
@@ -264,7 +264,7 @@ func TestKeepingGoesOnPastAStepThatFails(t *testing.T) {
 	}
 	// The texts can't be cut: the notices go all the same.
 	exec(t, st, `CREATE TRIGGER refuse BEFORE UPDATE ON automation_run_texts FOR EACH ROW EXECUTE FUNCTION refuse()`)
-	if _, ran, err := st.KeepRunLog(ctx, 90); err == nil || !ran {
+	if _, ran, err := Keep(ctx, st, 90); err == nil || !ran {
 		t.Error("the pass said nothing of it", ran, err)
 	}
 	if is := left(); is != "0 notices, 70000 bytes" {
@@ -274,7 +274,7 @@ func TestKeepingGoesOnPastAStepThatFails(t *testing.T) {
 	exec(t, st, `DROP TRIGGER refuse ON automation_run_texts`)
 	exec(t, st, oldNotice)
 	exec(t, st, `CREATE TRIGGER refuse BEFORE DELETE ON automation_notices FOR EACH ROW EXECUTE FUNCTION refuse()`)
-	if _, ran, err := st.KeepRunLog(ctx, 90); err == nil || !ran {
+	if _, ran, err := Keep(ctx, st, 90); err == nil || !ran {
 		t.Error("the pass said nothing of it", ran, err)
 	}
 	if is := left(); is != "1 notices, 65536 bytes" {
@@ -294,7 +294,7 @@ func TestMigration027PutsNoOlderBodyBack(t *testing.T) {
 	exec(t, st, string(older))
 	endedRun(t, st, "old")
 	exec(t, st, `UPDATE automation_runs SET ended_at = now() - interval '100 days'`)
-	done, ran, err := st.KeepRunLog(ctx, 90)
+	done, ran, err := Keep(ctx, st, 90)
 	if err != nil || !ran || done.Entries != 1 || done.Runs != 1 {
 		t.Fatal(ran, err, done)
 	}
@@ -363,7 +363,7 @@ func TestKeepingGoesInPieces(t *testing.T) {
 		SELECT 'run' || n, 'own.a', 1, 1, 's', 1, 'by-hand', now(), 1200, 'done', now() - interval '100 days' FROM generate_series(1, 3) n`)
 	exec(t, st, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
 		SELECT r.id, n, now(), 'step', 1, '{}' FROM automation_runs r, generate_series(1, 1200) n`)
-	done, ran, err := st.KeepRunLog(ctx, 90)
+	done, ran, err := Keep(ctx, st, 90)
 	if err != nil || !ran || done.Runs != 3 || done.Entries != 3600 {
 		t.Fatal(ran, err, done)
 	}
@@ -393,13 +393,13 @@ func TestOnePassAtATime(t *testing.T) {
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, int64(0x6b656570696e67)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ran, err := st.KeepRunLog(ctx, 90); err != nil || ran {
+	if _, ran, err := Keep(ctx, st, 90); err != nil || ran {
 		t.Error("a second one ran", ran, err)
 	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, int64(0x6b656570696e67)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ran, err := st.KeepRunLog(ctx, 90); err != nil || !ran {
+	if _, ran, err := Keep(ctx, st, 90); err != nil || !ran {
 		t.Error("the next one didn't", ran, err)
 	}
 }

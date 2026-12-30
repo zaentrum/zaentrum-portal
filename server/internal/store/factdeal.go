@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ─── Runs that facts start, and waits that facts meet ────────────────────────
@@ -21,6 +22,11 @@ type StoredFact struct {
 }
 
 const storedFactCols = `number, name, event, occurred_at, coarse, subject, run_id, body`
+
+// into are the places its columns are read to.
+func (f *StoredFact) into() []any {
+	return []any{&f.Number, &f.Name, &f.Event, &f.Occurred, &f.Coarse, &f.Subject, &f.Run, &f.Body}
+}
 
 // FactPlace is where an automation stands in the facts. Every number up to
 // Number was looked at.
@@ -73,9 +79,69 @@ func (t *AutomationTx) SetFactPlace(name string, p FactPlace) error {
 	return err
 }
 
-// loseFacts marks the held places that lose a fact to the sweep, before it.
-const loseFacts = `UPDATE automation_fact_places p SET lost = true WHERE p.held AND NOT p.lost AND EXISTS (SELECT 1 FROM automation_facts f
-	WHERE f.name = ANY(p.names) AND f.number > p.number AND f.keep_from < clock_timestamp() - ` + factsOld + `)`
+// HeldPlace is the place of an automation that stands held, with what says which
+// facts are for it.
+type HeldPlace struct {
+	Name string
+	FactPlace
+	Gaps []FactGap
+	Code string // of the version that is approved
+}
+
+// loseFacts marks the held places that lose a fact to the sweep, before it: one
+// from before old that losing says it would have taken.
+func loseFacts(ctx context.Context, conn *pgxpool.Conn, old time.Time, losing func(HeldPlace) func(StoredFact) bool) error {
+	rows, err := conn.Query(ctx, `SELECT p.name, p.floor, p.number, p.since, p.names, v.code FROM automation_fact_places p
+		JOIN automation_approvals a ON a.id = (SELECT max(x.id) FROM automation_approvals x WHERE x.name = p.name AND x.withdrawn_at IS NULL)
+		JOIN automation_versions v ON v.name = a.name AND v.number = a.number
+		WHERE p.held AND NOT p.lost AND EXISTS (SELECT 1 FROM automation_facts f
+			WHERE f.name = ANY(p.names) AND f.number > p.number AND f.keep_from < $1) ORDER BY p.name`, old)
+	if err != nil {
+		return err
+	}
+	held, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (h HeldPlace, err error) {
+		err = row.Scan(&h.Name, &h.Floor, &h.Number, &h.Since, &h.Names, &h.Code)
+		return h, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, h := range held {
+		rows, err := conn.Query(ctx, `SELECT after, upto, from_at, till_at FROM automation_fact_gaps WHERE name = $1`, h.Name)
+		if err != nil {
+			return err
+		}
+		if h.Gaps, err = pgx.CollectRows(rows, pgx.RowToStructByPos[FactGap]); err != nil {
+			return err
+		}
+		is, lost := losing(h), int64(0)
+		for after, more := h.Number, true; more && lost == 0; {
+			rows, err := conn.Query(ctx, `SELECT `+storedFactCols+` FROM automation_facts
+				WHERE name = ANY($1) AND number > $2 AND keep_from < $3 ORDER BY number LIMIT $4`, h.Names, after, old, keepRows)
+			if err != nil {
+				return err
+			}
+			more = false
+			var f StoredFact
+			if _, err := pgx.ForEachRow(rows, f.into(), func() error {
+				more, after = true, f.Number
+				if lost == 0 && is(f) {
+					lost = f.Number
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		if lost == 0 {
+			continue
+		}
+		if _, _, err := piece(ctx, conn, `UPDATE automation_fact_places SET lost = true WHERE name = $1 AND held AND number < $2`, h.Name, lost); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // oldGaps are the pauses no fact that is kept can come from.
 const oldGaps = `DELETE FROM automation_fact_gaps WHERE till_at < clock_timestamp() - ` + factsOld
@@ -112,19 +178,13 @@ func (t *AutomationTx) FactsAfter(names []string, after int64, most int) ([]Stor
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (f StoredFact, err error) {
-		err = row.Scan(&f.Number, &f.Name, &f.Event, &f.Occurred, &f.Coarse, &f.Subject, &f.Run, &f.Body)
+		err = row.Scan(f.into()...)
 		return f, err
 	})
 }
 
 // mostFactBytes is how much of the facts' bodies one read brings.
 const mostFactBytes = 1 << 20
-
-// LastFact is the highest number there is of those names, 0 where there is none.
-func (t *AutomationTx) LastFact(names []string) (n int64, err error) {
-	err = t.tx.QueryRow(t.ctx, topOf, names).Scan(&n)
-	return n, err
-}
 
 // FactGap is a time an automation was paused in: a fact with a number after
 // After and up to Upto, and one that happened from From until Till, starts
@@ -241,11 +301,13 @@ func (s *Store) LastFacts(ctx context.Context, names []string) (map[string]int64
 // ones by number, and the highest number there is of the names. They are read
 // after the number after. Where fresh is set, something waits that has seen none
 // yet: they are read from the first one that happened since fresh then, if that
-// is before. It is found by its time, so that those from before are not walked.
+// is before. It is found by its time, so that those from before are not walked,
+// and only where fresh is set: a time that is NULL would have every fact of the
+// names walked.
 func (s *Store) WaitedFacts(ctx context.Context, names []string, after int64, fresh *time.Time, since time.Time) (facts []StoredFact, last int64, err error) {
-	rows, err := s.pool.Query(ctx, `WITH top AS (`+topOf+`), start AS (SELECT least($2::bigint,
+	rows, err := s.pool.Query(ctx, `WITH top AS (`+topOf+`), start AS (SELECT CASE WHEN $6::timestamptz IS NULL THEN $2::bigint ELSE least($2::bigint,
 			(SELECT min(f.number) - 1 FROM `+eachName+`, LATERAL (SELECT number FROM automation_facts
-				WHERE (name, occurred_at) >= (w.n, $6::timestamptz) AND name <= w.n OFFSET 0) f)) AS after)
+				WHERE (name, occurred_at) >= (w.n, $6::timestamptz) AND name <= w.n OFFSET 0) f)) END AS after)
 		SELECT top.n, g.number, g.name, g.event, g.occurred_at, g.coarse, g.subject, g.run_id, g.body FROM top LEFT JOIN (
 			SELECT f.*, sum(octet_length(f.body)) OVER (ORDER BY f.number) - octet_length(f.body) AS before FROM (
 				SELECT f.* FROM `+factsOf("(SELECT after FROM start)", " AND occurred_at >= $4")+` ORDER BY f.number LIMIT $3) f

@@ -489,7 +489,7 @@ func TestKeepingBringsNoAlert(t *testing.T) {
 	if got := check(); got != "" {
 		t.Fatalf("before keeping: %s", got)
 	}
-	if _, ran, err := e.st.KeepRunLog(context.Background(), 90); err != nil || !ran {
+	if _, ran, err := runner.Keep(context.Background(), e.st, 90); err != nil || !ran {
 		t.Fatal(ran, err)
 	}
 	if got := check(); got != "" {

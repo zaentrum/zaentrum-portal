@@ -9,7 +9,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -136,8 +135,65 @@ type dealing struct {
 	a       *approval
 	asked   Asked // without the fact and the start
 	waiting int   // runs that wait for their first place
-	changed func() []string
+	now     *declaredNow
+	changed []string // of its commands, once asked is true
+	compare bool
 	began   []begunRun
+}
+
+// declaredNow is what the services declare now, read once for one look and never
+// while a change holds an automation's row: a change that needs it and finds it
+// unread is given up, and made again after the reading.
+type declaredNow struct {
+	read func() func(string, flow.Definition) []string
+	said func(string, flow.Definition) []string
+}
+
+// errUnread is a change that needs what the services declare.
+var errUnread = errors.New("what the services declare is not read yet")
+
+// declaredOtherwise are the commands of the automation that are declared
+// otherwise than when it was approved.
+func (d *dealing) declaredOtherwise() ([]string, error) {
+	if d.now.said == nil {
+		return nil, ownFault{errUnread}
+	}
+	if !d.compare {
+		d.compare, d.changed = true, d.now.said(d.a.declared, d.a.def)
+	}
+	return d.changed, nil
+}
+
+// meetsStart is the start of the definition a fact meets, the first one, -1
+// where it meets none.
+func meetsStart(starts []factStart, f store.StoredFact) (int, error) {
+	var body any
+	if err := decodeInto(f.Body, &body); err != nil {
+		return -1, ownFault{err}
+	}
+	return slices.IndexFunc(starts, func(s factStart) bool { return s.fact == f.Name && meets(body, s.where) }), nil
+}
+
+// loses says that a fact which gets too old before its automation, which stands
+// held, comes to it would have started something.
+func loses(starts []factStart, place store.FactPlace, gaps []store.FactGap, f store.StoredFact) bool {
+	if f.Number <= place.Number || before(f, place.Since) || paused(f, gaps) {
+		return false
+	}
+	i, err := meetsStart(starts, f)
+	return err == nil && i >= 0
+}
+
+// Keep makes one pass over the run log and the facts (store.KeepRunLog).
+func Keep(ctx context.Context, st *store.Store, keptDays int) (store.KeptLog, bool, error) {
+	return st.KeepRunLog(ctx, keptDays, func(h store.HeldPlace) func(store.StoredFact) bool {
+		d, _, err := flow.Parse(h.Code)
+		if err != nil {
+			return func(store.StoredFact) bool { return false }
+		}
+		starts := factStarts(d)
+		return func(f store.StoredFact) bool { return loses(starts, h.FactPlace, h.Gaps, f) }
+	})
 }
 
 // dealFacts deals, and has the loop look again at once where there is more.
@@ -165,7 +221,12 @@ func (l *Loop) deal() (more bool, err error) {
 		if isAway(err) {
 			return false, err
 		}
-		if a == nil || len(a.facts) == 0 {
+		if a == nil || len(a.facts) == 0 || v.Paused {
+			continue
+		}
+		// A fact that could not be dealt with is tried again at the loop's next
+		// full look, not at once because others came.
+		if a.failing && l.between {
 			continue
 		}
 		standing[v.Name] = v
@@ -184,17 +245,21 @@ func (l *Loop) deal() (more bool, err error) {
 		return false, err
 	}
 	slices.Sort(due)
-	declared := sync.OnceValue(func() func(string, flow.Definition) []string {
+	declared := &declaredNow{read: func() func(string, flow.Definition) []string {
 		ctx, cancel := context.WithTimeout(l.stopped, readingNow)
 		defer cancel()
 		return l.Changed(ctx)
-	})
+	}}
 	for _, name := range due {
 		if l.stopped.Err() != nil {
 			break
 		}
 		v := standing[name]
 		again, err := l.dealOne(v, l.known[v.Approval], declared)
+		if errors.Is(err, errUnread) {
+			declared.said = declared.read()
+			again, err = l.dealOne(v, l.known[v.Approval], declared)
+		}
 		switch {
 		case isAway(err):
 			return false, err
@@ -208,11 +273,12 @@ func (l *Loop) deal() (more bool, err error) {
 
 // dealOne is one change of one automation: the facts after its place, as far as
 // one change takes them, the runs they begin, and the place behind them.
-func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() func(string, flow.Definition) []string) (more bool, err error) {
+func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared *declaredNow) (more bool, err error) {
 	if err := l.point("deal"); err != nil {
 		return false, sorted(err)
 	}
 	var d *dealing
+	failing := false
 	names := []string{}
 	for _, s := range a.facts {
 		if !slices.Contains(names, s.fact) {
@@ -220,7 +286,7 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() fun
 		}
 	}
 	err = l.db(func(ctx context.Context) error {
-		d, more = nil, false
+		d, more, failing = nil, false, false
 		return l.Store.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
 			row, err := tx.Get(v.Name)
 			if errors.Is(err, store.ErrNotFound) || err == nil && row.RemovedAt != nil {
@@ -249,13 +315,9 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() fun
 				return err
 			}
 			if len(pauses) > 0 {
-				// What came by now starts nothing.
-				last, err := tx.LastFact(names)
-				if err != nil {
-					return err
-				}
-				place.Number, place.Held, place.Lost = max(place.Number, last), false, false
-				return tx.SetFactPlace(v.Name, place)
+				// It stands where it is: what came before the pause is for it once
+				// it goes on, and what came in it is passed over then, by the gaps.
+				return nil
 			}
 			facts, err := tx.FactsAfter(names, place.Number, factsAtOnce)
 			if err != nil {
@@ -278,8 +340,7 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() fun
 				return err
 			}
 			d = &dealing{l: l, tx: tx, v: v, a: a, asked: Asked{Automation: v.Name, Approval: approval, Version: p.Number, Code: version.Code,
-				Declared: p.Declared, Def: a.def, Settings: l.Settings(a.def, row.Parameters)}}
-			d.changed = sync.OnceValue(func() []string { return declared()(a.declared, a.def) })
+				Declared: p.Declared, Def: a.def, Settings: l.Settings(a.def, row.Parameters)}, now: declared}
 			if d.waiting, err = tx.RunsNotBegun(v.Name); err != nil {
 				return err
 			}
@@ -294,14 +355,14 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() fun
 					place.Number = f.Number
 					continue
 				case before(f, now.Add(-store.FactDays*24*time.Hour)):
-					if held {
+					if held && loses(a.facts, place, gaps, f) {
 						place.Lost, lost = true, &facts[i]
 					}
 					place.Number = f.Number
 					continue
 				}
 				full, err := d.try(f)
-				if isAway(sorted(err)) {
+				if isAway(sorted(err)) || errors.Is(err, errUnread) {
 					return err
 				}
 				if err != nil {
@@ -337,13 +398,15 @@ func (l *Loop) dealOne(v store.StandingVersion, a *approval, declared func() fun
 				}
 				place.Lost = false
 			}
-			more = more || !place.Held && (len(facts) >= factsAtOnce || size >= 1<<19)
+			failing = place.Failing != 0
+			more = more || !place.Held && !failing && (len(facts) >= factsAtOnce || size >= 1<<19)
 			return tx.SetFactPlace(v.Name, place)
 		})
 	})
 	if err != nil {
 		return false, err
 	}
+	a.failing = failing
 	if err := l.point("dealt"); err != nil {
 		return false, sorted(err)
 	}
@@ -381,15 +444,15 @@ func (d *dealing) give(f store.StoredFact) (full bool, err error) {
 	if err := d.l.point("fact"); err != nil {
 		return false, ownFault{err}
 	}
-	var body any
-	if err := decodeInto(f.Body, &body); err != nil {
-		return false, ownFault{err}
+	i, err := meetsStart(d.a.facts, f)
+	if i < 0 || err != nil {
+		return false, err
 	}
-	i := slices.IndexFunc(d.a.facts, func(s factStart) bool { return s.fact == f.Name && meets(body, s.where) })
-	if i < 0 {
-		return false, nil
+	names, err := d.declaredOtherwise()
+	if err != nil {
+		return false, err
 	}
-	if names := d.changed(); len(names) > 0 {
+	if len(names) > 0 {
 		log.Printf("automations: %s, version %d, waits for an approval and starts nothing: declared otherwise than when it was approved: %s",
 			d.v.Name, d.v.Number, strings.Join(names, ", "))
 		return false, nil

@@ -82,8 +82,9 @@ func (s *Store) KeepingDue(ctx context.Context, every time.Duration) (bool, erro
 
 // KeepRunLog makes one pass; keptDays is how long runs are kept after their
 // end. ran is false where another portal-api makes one now. What was done
-// before an error stays done.
-func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran bool, err error) {
+// before an error stays done. losing says of an automation that stands held
+// which of the facts after its place it loses.
+func (s *Store) KeepRunLog(ctx context.Context, keptDays int, losing func(HeldPlace) func(StoredFact) bool) (done KeptLog, ran bool, err error) {
 	began := time.Now()
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -149,15 +150,20 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int) (done KeptLog, ran
 				WHERE at <= clock_timestamp() - `+toldIn+` LIMIT $1)`, keepRows)
 		},
 		func() error {
-			// An automation that stands held is told what it loses, first.
-			if _, _, err := piece(ctx, conn, loseFacts); err != nil {
+			// Those that are old now go, and no other: an automation that stands
+			// held is told what it loses of them, first.
+			var old time.Time
+			if err := conn.QueryRow(ctx, `SELECT clock_timestamp() - `+factsOld).Scan(&old); err != nil {
+				return err
+			}
+			if err := loseFacts(ctx, conn, old, losing); err != nil {
 				return err
 			}
 			if _, _, err := piece(ctx, conn, oldGaps); err != nil {
 				return err
 			}
 			return pieces(&done.Facts, `DELETE FROM automation_facts WHERE number IN (SELECT number FROM automation_facts
-				WHERE keep_from < clock_timestamp() - `+factsOld+` LIMIT $1)`, keepRows)
+				WHERE keep_from < $2 LIMIT $1)`, keepRows, old)
 		},
 	} {
 		if ctx.Err() != nil {

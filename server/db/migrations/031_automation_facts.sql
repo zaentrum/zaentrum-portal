@@ -185,6 +185,12 @@ BEGIN
         CREATE TRIGGER automation_fact_paused AFTER INSERT OR DELETE ON automation_pauses
             FOR EACH ROW EXECUTE FUNCTION automation_fact_paused();
     END IF;
+    -- A pause from before the trigger has no gap: it gets the one it would have.
+    INSERT INTO automation_fact_gaps (name, after, from_at)
+        SELECT z.name, coalesce((SELECT max(f.number) FROM automation_facts f WHERE f.came_at < min(z.paused_at)), 0), min(z.paused_at)
+        FROM automation_pauses z
+        WHERE NOT EXISTS (SELECT 1 FROM automation_fact_gaps g WHERE g.name = z.name AND g.till_at IS NULL)
+        GROUP BY z.name;
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'automation_runs'::regclass AND tgname = 'automation_run_newer_counts') THEN
         CREATE TRIGGER automation_run_newer_counts BEFORE UPDATE OF faults ON automation_runs
             FOR EACH ROW WHEN (OLD.newer AND NEW.faults > OLD.faults) EXECUTE FUNCTION automation_run_newer_counts();

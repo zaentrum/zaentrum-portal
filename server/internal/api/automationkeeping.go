@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/config"
+	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
 // The keeping of the automations' run log (package store), once an hour by one
@@ -47,7 +48,7 @@ func (a *API) keepLog(ctx context.Context) {
 	if days < config.LeastRunsKeptDays || days > config.MostRunsKeptDays {
 		days = config.MostRunsKeptDays
 	}
-	done, _, err := a.autos.KeepRunLog(ctx, days)
+	done, _, err := runner.Keep(ctx, a.autos, days)
 	if err != nil && ctx.Err() == nil {
 		log.Printf("automations: the run log could not be gone through to its end, and is again in an hour: %v", err)
 	}

@@ -159,7 +159,9 @@ type Loop struct {
 	// them; fresh says that facts are to be looked at.
 	standing []store.StandingVersion
 	fresh    bool
-	arrived  chan struct{} // facts were written
+	// between: this turn is none of the full looks, one in each pace.look.
+	between bool
+	arrived chan struct{} // facts were written
 
 	// at stands between the steps; a test stops there, or has a write look lost.
 	at func(point string) error
@@ -189,9 +191,10 @@ type holding struct {
 	thens  []func()         // what begins once they are
 	next   time.Time        // when a line has something to do though nothing comes back
 	// awaits are the facts its lines waited for at the last look, seen the number
-	// that look read to.
+	// that look read to, and broke that it broke off before the last.
 	awaits []string
 	seen   int64
+	broke  bool
 	// ctx is that of the work on it, and ends with that. light is of what changes
 	// nothing, a plan, a read and the wait for the turn before one: a stop, a pause
 	// and the end of the process end it too, by cut.
@@ -435,7 +438,9 @@ func (l *Loop) turn() {
 		return
 	}
 	var err error
-	if full := time.Since(l.looked) >= l.pace.look; full {
+	full := time.Since(l.looked) >= l.pace.look
+	l.between = !full
+	if full {
 		l.looked, l.fresh = time.Now(), true
 		if err = l.home(); err == nil {
 			err = errors.Join(l.words(), l.times(), l.takeUp())
@@ -678,6 +683,8 @@ type approval struct {
 	def      flow.Definition
 	starts   []timed
 	facts    []factStart
+	// failing: a fact could not be dealt with at the last look.
+	failing bool
 	// waits: the log says that its automation waits for another.
 	waits bool
 }

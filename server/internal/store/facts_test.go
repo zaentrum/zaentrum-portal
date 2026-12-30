@@ -174,7 +174,7 @@ func TestTheKeepingSweepsFactsPastTheirDays(t *testing.T) {
 		WHERE event NOT IN ('0', '1')`); err != nil {
 		t.Fatal(err)
 	}
-	done, ran, err := st.KeepRunLog(ctx, 90)
+	done, ran, err := st.KeepRunLog(ctx, 90, nil)
 	if err != nil || !ran || done.Facts != keepRows+1 {
 		t.Fatalf("%+v %v %v", done, ran, err)
 	}
