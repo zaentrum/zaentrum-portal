@@ -144,32 +144,54 @@ function layered(nodes: Node[]): Map<string, Point> {
   return out;
 }
 
+/** A card's room on the canvas: a frame's own size, or a card's with its exits. */
+export function sizeOf(card: Card | Frame): Size {
+  if ('size' in card) return card.size;
+  return { width: CARD_WIDTH, height: CARD_HEIGHT + card.exits.filter((e) => !e.head).length * EXIT_LINE };
+}
+
 interface Stands { card: Card; size: Size; placed: boolean }
 
-/** Down from a point until nothing that stands there is in the way. */
-function room(standing: Stands[], size: Size, from: Point): Point {
-  let { y } = from;
+/** The heights between which a branch's cards stand: its row. */
+interface Band { top: number; bottom: number }
+
+/**
+ * Down from a point until nothing that stands there is in the way. In a row
+ * that ends, what would reach below it goes right of what is in the way and
+ * from the top again.
+ */
+function room(standing: Stands[], size: Size, from: Point, band: Band): Point {
+  const start = Math.max(band.top, Math.min(from.y, band.bottom - size.height));
+  let { x } = from;
+  let y = start;
   const inTheWay = () =>
     standing.find(
       ({ card: { position: p }, size: s }) =>
-        from.x < p.x + s.width && p.x < from.x + size.width && y < p.y + s.height + GAP_Y && p.y < y + size.height + GAP_Y,
+        x < p.x + s.width && p.x < x + size.width && y < p.y + s.height + GAP_Y && p.y < y + size.height + GAP_Y,
     );
-  for (let s = inTheWay(); s; s = inTheWay()) y = s.card.position.y + s.size.height + GAP_Y;
-  return { x: from.x, y };
+  for (let s = inTheWay(); s; s = inTheWay()) {
+    y = s.card.position.y + s.size.height + GAP_Y;
+    if (y + size.height > band.bottom) {
+      x = s.card.position.x + s.size.width + GAP_X;
+      y = start;
+    }
+  }
+  return { x, y };
 }
 
 /**
  * On a level laid by hand, what has no place stands free: right of the one
- * that leads to it, in the first room downwards. What nothing leads to starts
- * from where tidy would put it.
+ * that leads to it, in the first room downwards, clear also of what stands on
+ * the other levels of its frame. What nothing leads to starts from where tidy
+ * would put it.
  */
-function standFree(made: Stands[]): void {
-  const standing = made.filter((m) => m.placed);
-  if (!standing.length) return;
+function standFree(made: Stands[], others: Stands[], band: Band): void {
+  const queue = made.filter((m) => m.placed);
+  if (!queue.length) return;
+  const standing = [...others, ...queue];
   const waiting = new Map(made.filter((m) => !m.placed).map((m) => [m.card.id, m]));
-  const queue = [...standing];
   const put = (m: Stands, from: Point) => {
-    m.card.position = room(standing, m.size, from);
+    m.card.position = room(standing, m.size, from, band);
     standing.push(m);
     queue.push(m);
     waiting.delete(m.card.id);
@@ -197,9 +219,9 @@ export function drawing(d: Definition, anew = false): Drawing {
   const layout = anew ? undefined : (own(d, 'layout') as M | undefined);
   const out: Drawing = { cards: [], frames: [], connections: [] };
 
-  /** Lays the entries of one level and answers the room they take. */
-  const level = (list: { entry: M; start: boolean }[], frame: string | undefined, branch: string | undefined, origin: Point): Size => {
-    const made = list.map(({ entry, start }) => {
+  /** The cards of one level, a frame with what stands in it laid, at the places the layout names. */
+  const make = (list: { entry: M; start: boolean }[], frame: string | undefined, branch: string | undefined): Stands[] =>
+    list.map(({ entry, start }) => {
       const id = str(entry.id);
       const exits = exitsOf(entry, start);
       const title = own(entry, 'title');
@@ -207,47 +229,65 @@ export function drawing(d: Definition, anew = false): Drawing {
         id, kind: str(own(entry, 'kind')), ...(isText(title) ? { title } : null), start, position: { x: 0, y: 0 },
         ...(frame === undefined ? null : { frame }), ...(branch === undefined ? null : { branch }), exits,
       };
-      const rows = exits.filter((e) => !e.head).length;
       const at = own(layout, id) as number[] | undefined;
+      if (at) card.position = { x: at[0], y: at[1] };
       if (start || !isFrame(entry)) {
         out.cards.push(card);
-        return { card, at, size: { width: CARD_WIDTH, height: CARD_HEIGHT + rows * EXIT_LINE } };
+        return { card, placed: !!at, size: sizeOf(card) };
       }
       const framed = card as Frame;
       out.frames.push(framed);
+      const rows = exits.filter((e) => !e.head).length;
       let held: Size = { width: 0, height: 0 };
-      const inside = (steps: unknown, b: string | undefined, top: number) => {
-        const inner = level(entries(steps).map((s) => ({ entry: s, start: false })), id, b, { x: FRAME_SIDE, y: top });
-        held = { width: Math.max(held.width, inner.width), height: Math.max(held.height, inner.height) };
+      const grow = (size: Size) => {
+        held = { width: Math.max(held.width, size.width), height: Math.max(held.height, size.height) };
       };
+      const stepsOf = (of: unknown) => entries(of).map((s) => ({ entry: s, start: false }));
       if (Object.hasOwn(entry, 'branches')) {
-        const branches = entries(own(entry, 'branches'));
-        framed.branches = branches.map((b) => str(b.name));
-        framed.rows = branches.map((b) => {
-          const name = str(b.name);
-          const top = held.height ? held.height - FRAME_FOOT + BRANCH_GAP : FRAME_HEAD;
-          inside(own(b, 'steps'), name, top);
-          const ys = [...out.cards, ...out.frames].filter((c) => c.frame === id && c.branch === name).map((c) => c.position.y);
-          if (ys.length) return { name, top: Math.min(...ys) - CAPTION };
-          // An empty branch keeps the room of one card.
-          held = { width: Math.max(held.width, CARD_WIDTH + 2 * FRAME_SIDE), height: Math.max(held.height, top + CARD_HEIGHT + FRAME_FOOT) };
-          return { name, top: top - CAPTION };
+        const lanes = entries(own(entry, 'branches')).map((b) => ({ name: str(b.name), made: make(stepsOf(own(b, 'steps')), id, str(b.name)), top: 0 }));
+        framed.branches = lanes.map((l) => l.name);
+        // A branch with a card placed by hand stands where its cards are, its
+        // name above the first of them. What has no place in it stands clear of
+        // every card of the side by side, above the name of the branch below.
+        // The other branches stand under all of these.
+        const byHand = lanes.filter((l) => l.made.some((m) => m.placed));
+        for (const l of byHand) l.top = Math.min(...l.made.flatMap((m) => (m.placed ? [m.card.position.y] : []))) - CAPTION;
+        byHand.sort((a, b) => a.top - b.top);
+        const there = byHand.flatMap((l) => l.made.filter((m) => m.placed));
+        byHand.forEach((l, i) => {
+          const others = there.filter((m) => m.card.branch !== l.name);
+          grow(stand(l.made, { x: FRAME_SIDE, y: l.top + CAPTION }, others, { top: l.top + CAPTION, bottom: byHand[i + 1]?.top ?? Infinity }));
+          there.push(...l.made.filter((m) => !m.placed));
         });
-      } else inside(own(entry, 'steps'), undefined, FRAME_HEAD);
+        for (const l of lanes.filter((x) => !byHand.includes(x))) {
+          const top = held.height ? held.height - FRAME_FOOT + BRANCH_GAP : FRAME_HEAD;
+          l.top = top - CAPTION;
+          grow(stand(l.made, { x: FRAME_SIDE, y: top }));
+          // An empty branch keeps the room of one card.
+          if (!l.made.length) grow({ width: CARD_WIDTH + 2 * FRAME_SIDE, height: top + CARD_HEIGHT + FRAME_FOOT });
+        }
+        framed.rows = lanes.map((l) => ({ name: l.name, top: l.made.length ? Math.min(...l.made.map((m) => m.card.position.y)) - CAPTION : l.top }));
+      } else grow(stand(make(stepsOf(own(entry, 'steps')), id, undefined), { x: FRAME_SIDE, y: FRAME_HEAD }));
       // A size the layout names is the least the frame is drawn in.
       const least = at?.length === 4 ? { width: at[2], height: at[3] } : EMPTY_FRAME;
       framed.size = {
         width: Math.max(least.width, held.width),
         height: Math.max(least.height, held.height + rows * EXIT_LINE),
       };
-      return { card, at, size: framed.size };
+      return { card, placed: !!at, size: framed.size };
     });
+
+  /**
+   * Stands the cards of one level and answers the room they take. others are
+   * what stands on other levels of the same frame, band the level's row.
+   */
+  const stand = (made: Stands[], origin: Point, others: Stands[] = [], band: Band = { top: -Infinity, bottom: Infinity }): Size => {
     const auto = layered(made.map(({ card, size }) => ({ id: card.id, size, to: card.exits.flatMap((e) => e.to ?? []) })));
-    for (const { card, at } of made) {
+    for (const { card, placed } of made) {
       const p = auto.get(card.id)!;
-      card.position = at ? { x: at[0], y: at[1] } : { x: p.x + origin.x, y: p.y + origin.y };
+      if (!placed) card.position = { x: p.x + origin.x, y: p.y + origin.y };
     }
-    standFree(made.map(({ card, at, size }) => ({ card, size, placed: !!at })));
+    standFree(made, others, band);
     const taken = { width: 0, height: 0 };
     const here = new Set(made.filter((m) => !m.card.start).map((m) => m.card.id));
     for (const { card, size } of made) {
@@ -261,10 +301,10 @@ export function drawing(d: Definition, anew = false): Drawing {
     return taken;
   };
 
-  level([
+  stand(make([
     ...entries(own(d, 'starts')).map((entry) => ({ entry, start: true })),
     ...entries(own(d, 'steps')).map((entry) => ({ entry, start: false })),
-  ], undefined, undefined, { x: 0, y: 0 });
+  ], undefined, undefined), { x: 0, y: 0 });
   return out;
 }
 

@@ -4,9 +4,9 @@
 // the order of figure 6. Pure, so npm test runs it under node.
 import { actionName } from './automations.ts';
 import { words } from './automationsWords.ts';
-import { exitsOf, type Point } from './flow/drawing.ts';
+import { CAPTION, drawing, exitsOf, sizeOf, type Card, type Point } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
-import { addAfter, addStart, addStep, freeID, setFirst } from './flow/model.ts';
+import { addAfter, addStart, addStep, connect, freeID, moveAll, onwardOf, placeOf, setFirst } from './flow/model.ts';
 import type { Palette, PaletteCommand, PaletteService } from './palette.ts';
 
 export type Item =
@@ -119,13 +119,22 @@ export interface After {
   inside?: { branch?: string };
 }
 
-// Where a step chosen with the frame goes into it: the loop without a step, the
-// first branch of a side by side that has none. Null for all else.
+// Where a step chosen with the frame goes into it: a loop without a step, a side
+// by side whose branches are all empty, into the first. Null for all else.
 function room(entry: M): { branch?: string } | null {
   if (own(entry, 'kind') === 'each') return entries(own(entry, 'steps')).length ? null : {};
   if (own(entry, 'kind') !== 'parallel') return null;
-  const empty = entries(own(entry, 'branches')).find((b) => !entries(own(b, 'steps')).length);
-  return empty ? { branch: str(own(empty, 'name')) } : null;
+  const branches = entries(own(entry, 'branches'));
+  if (!branches.length || branches.some((b) => entries(own(b, 'steps')).length)) return null;
+  return { branch: str(own(branches[0], 'name')) };
+}
+
+// The step a loop, or a branch of a side by side, begins with.
+function firstIn(d: Definition, frame: string, branch?: string): string | undefined {
+  const entry = entryOfID(d, frame)!.entry;
+  const holder = branch === undefined ? entry : entries(own(entry, 'branches')).find((b) => own(b, 'name') === branch);
+  const first = own(holder, 'first');
+  return entries(own(holder, 'steps')).some((s) => own(s, 'id') === first) ? str(first) : undefined;
 }
 
 // The start or the step of an id, wherever it stands.
@@ -144,20 +153,54 @@ export function entryOfID(d: Definition, id: string): { entry: M; start: boolean
   return step ? { entry: step, start: false } : null;
 }
 
+// A new card, or a frame grown by it, that reaches into the row of the branch
+// below: what was placed by hand in the rows below moves down by as much.
+export function spaced(d: Definition, id: string): Definition {
+  let out = d;
+  for (let at: string | undefined = id; at !== undefined; ) {
+    const { cards, frames } = drawing(out);
+    const all: Card[] = [...cards, ...frames];
+    const card: Card = all.find((c) => c.id === at)!;
+    const frame = frames.find((f) => f.id === card.frame);
+    const row = frame?.rows?.find((r) => r.name === card.branch);
+    if (frame && row) {
+      const lower = frame.rows!.filter((r) => r.top > row.top).map((r) => r.name);
+      const below = all.filter((c) => c.frame === frame.id && lower.includes(c.branch!) && own(own(out, 'layout') as M | undefined, c.id) !== undefined);
+      const over = card.position.y + sizeOf(card).height - Math.min(...below.map((c) => c.position.y - CAPTION));
+      if (below.length && over > 0) out = moveAll(out, below.map((c) => ({ id: c.id, position: { x: c.position.x, y: c.position.y + over } })));
+    }
+    at = card.frame;
+  }
+  return out;
+}
+
 // added is the definition with the item in it, and the id of what was added. A
 // start stands by itself. A step goes after the one named, between it and where
-// its exit led; with none named, or one with no way on, it stands by itself. A
-// frame named without an exit takes it in while it has room for a first step.
+// its exit led; with none named, or one with no way on, it stands by itself
+// on the same level. A frame named without an exit takes it in while it is
+// empty; asked into a frame, it stands before what was first there. What was
+// reached before is reached after every one of these.
 export function added(d: Definition, item: Item, after: After | null): { definition: Definition; id: string } {
+  const made = put(d, item, after);
+  return { definition: spaced(made.definition, made.id), id: made.id };
+}
+
+function put(d: Definition, item: Item, after: After | null): { definition: Definition; id: string } {
   const entry = entryFor(d, item);
   const id = str(entry.id);
   if (item.of === 'start') return { definition: addStart(d, entry), id };
   const from = after ? entryOfID(d, after.id) : null;
   const into = after && from && !from.start && after.exit === undefined ? (after.inside ?? room(from.entry)) : null;
   if (after && into) {
-    const out = addStep(d, entry, { frame: after.id, branch: into.branch });
+    const first = firstIn(d, after.id, into.branch);
+    const onward = onwardOf(entry.kind);
+    let out = addStep(d, entry, { frame: after.id, branch: into.branch });
+    // An answer or an end leads to nothing: what was first stays first.
+    if (first !== undefined && !onward) return { definition: out, id };
+    if (first !== undefined) out = connect(out, id, onward!, first);
     return { definition: setFirst(out, after.id, id, into.branch), id };
   }
-  if (!after || !from || exitsOf(from.entry, from.start).length === 0) return { definition: addStep(d, entry, { at: after?.at }), id };
+  if (!after || !from) return { definition: addStep(d, entry, { at: after?.at }), id };
+  if (exitsOf(from.entry, from.start).length === 0) return { definition: addStep(d, entry, { ...placeOf(d, after.id), at: after.at }), id };
   return { definition: addAfter(d, after.id, entry, { exit: after.exit, at: after.at }), id };
 }

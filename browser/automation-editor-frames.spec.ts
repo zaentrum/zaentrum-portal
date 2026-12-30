@@ -223,10 +223,19 @@ test('R.C48 by keyboard alone: both frames from an empty editor, published, the 
   await duration();
   // With something in it, the next goes after it.
   await add('each', 'side by side', 'parallel');
-  // An empty side by side fills one branch, then the other.
+  // An empty side by side takes the step into its first branch.
   await add('parallel', 'wait', 'wait-2');
   await duration();
-  await add('parallel', 'wait', 'wait-3');
+  // The other branch gets its own from first step, in the frame's form.
+  await card(page, 'parallel').focus();
+  await page.keyboard.press('Enter');
+  await select(page, 'first step').nth(1).focus();
+  // The first letter of "new step" picks it, which asks for the step.
+  await page.keyboard.type('n');
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.type('wait');
+  await page.keyboard.press('Enter');
+  await expect(card(page, 'wait-3')).toBeVisible();
   await duration();
   await card(page, 'each').focus();
   await page.keyboard.press('Enter');

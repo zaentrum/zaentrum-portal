@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addedAt, dropped, moved, removed } from './drawn.ts';
-import { drawing, type Frame } from './flow/drawing.ts';
+import { drawing, sizeOf, type Frame } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
 import { Refused, addBranch, removeBranch, renameBranch } from './flow/model.ts';
 import { parse } from './flow/read.ts';
@@ -104,14 +104,167 @@ test('R.C48 by keyboard a step goes into an empty frame chosen, and after one wi
   const after = added(first.definition, tell, { id: l.id });
   assert.equal(step(after.definition, l.id).next, after.id);
   assert.deepEqual(ids(step(after.definition, l.id)), [first.id]);
-  // A side by side fills the first branch without a step, then the next.
+});
+
+test('R.C48 by keyboard a side by side takes a step only while all its branches are empty', () => {
   const s = both();
   const left = added(s.definition, tell, { id: s.id });
-  const right = added(left.definition, tell, { id: s.id });
-  const behind = added(right.definition, tell, { id: s.id });
-  assert.deepEqual(ids(branch(behind.definition, s.id, 'branch')), [left.id]);
-  assert.deepEqual(ids(branch(behind.definition, s.id, 'branch-2')), [right.id]);
+  assert.deepEqual(ids(branch(left.definition, s.id, 'branch')), [left.id]);
+  const behind = added(left.definition, tell, { id: s.id });
+  assert.deepEqual(ids(branch(behind.definition, s.id, 'branch-2')), []);
   assert.equal(step(behind.definition, s.id).next, behind.id);
+  // Also where the branch with a step is not the first.
+  const second = added(s.definition, tell, { id: s.id, inside: { branch: 'branch-2' } });
+  const past = added(second.definition, tell, { id: s.id });
+  assert.deepEqual(ids(branch(past.definition, s.id, 'branch')), []);
+  assert.equal(step(past.definition, s.id).next, past.id);
+});
+
+const choice: Item = { of: 'step', kind: 'choose' };
+const stop: Item = { of: 'step', kind: 'end' };
+
+test('R.C48 a new first step of a frame or a branch leads on to the one that was first', () => {
+  const l = added(empty(), loop, { id: 'by-hand' });
+  const a = added(l.definition, tell, { id: l.id });
+  const b = added(a.definition, tell, { id: l.id, inside: {} });
+  assert.deepEqual([step(b.definition, l.id).first, step(b.definition, b.id).next], [b.id, a.id]);
+  const s = both();
+  const x = added(s.definition, tell, { id: s.id, inside: { branch: 'branch-2' } });
+  const y = added(x.definition, choice, { id: s.id, inside: { branch: 'branch-2' } });
+  assert.deepEqual([branch(y.definition, s.id, 'branch-2').first, step(y.definition, y.id).otherwise], [y.id, x.id]);
+  // An end leads nowhere on: it stands in the loop, and what was first stays first.
+  const e = added(a.definition, stop, { id: l.id, inside: {} });
+  assert.deepEqual([step(e.definition, l.id).first, ids(step(e.definition, l.id))], [a.id, [a.id, e.id]]);
+});
+
+test('R.C48 an end takes no connection’s place, and what is added after one stands beside it', () => {
+  const l = added(empty(), loop, { id: 'by-hand' });
+  const a = added(l.definition, tell, { id: l.id });
+  const b = added(a.definition, tell, { id: a.id });
+  const e = added(b.definition, stop, { id: a.id });
+  assert.equal(step(e.definition, a.id).next, b.id);
+  assert.deepEqual(ids(step(e.definition, l.id)), [a.id, b.id, e.id]);
+  const f = added(b.definition, stop, { id: b.id });
+  const more = added(f.definition, tell, { id: f.id });
+  assert.deepEqual(ids(step(more.definition, l.id)), [a.id, b.id, f.id, more.id]);
+});
+
+test('R.C48 a step let go in a frame that stands over a connection goes into the frame, the innermost one', () => {
+  // by-hand leads to a step far to its right; a loop with a loop in it stands on the way.
+  const a = added(empty(), tell, { id: 'by-hand' });
+  const l = added(a.definition, loop, null);
+  const inner = added(l.definition, loop, { id: l.id });
+  const at = moved(inner.definition, [
+    { id: 'by-hand', position: { x: 0, y: 0 } },
+    { id: a.id, position: { x: 900, y: 0 } },
+    { id: l.id, position: { x: 300, y: -40 } },
+  ]);
+  const outer = frame(at, l.id);
+  const deep = frame(at, inner.id);
+  // The canvas reports the connection, and the place counted on its own level.
+  const over = (x: number, y: number) => dropped(at, tell, { connection: 'by-hand:next', position: { x, y } })!;
+  const one = over(outer.position.x + 2, outer.position.y + 2);
+  assert.equal(step(one.definition, 'by-hand').next, a.id);
+  assert.deepEqual(ids(step(one.definition, l.id)), [inner.id, one.id]);
+  const two = over(outer.position.x + deep.position.x + 10, outer.position.y + deep.position.y + 40);
+  assert.equal(step(two.definition, 'by-hand').next, a.id);
+  assert.deepEqual(ids(step(two.definition, inner.id)), [two.id]);
+  // Off every frame it goes between the ends.
+  const three = over(outer.position.x - 40, 30);
+  assert.equal(step(three.definition, 'by-hand').next, three.id);
+  assert.equal(dropped(at, { of: 'start', kind: 'hand' }, { connection: 'by-hand:next', position: { x: outer.position.x + 2, y: outer.position.y + 2 } }), null);
+});
+
+// The cards of the frame of a card that it lies on.
+function under(d: Definition, id: string): string[] {
+  const { cards, frames } = drawing(d);
+  const all = [...cards, ...frames];
+  const me = all.find((c) => c.id === id)!;
+  const mine = sizeOf(me);
+  return all.filter((o) => {
+    const size = sizeOf(o);
+    return o.id !== id && o.frame === me.frame && me.position.x < o.position.x + size.width && o.position.x < me.position.x + mine.width && me.position.y < o.position.y + size.height && o.position.y < me.position.y + mine.height;
+  }).map((o) => o.id);
+}
+
+const card = (d: Definition, id: string) => {
+  const { cards, frames } = drawing(d);
+  return [...cards, ...frames].find((c) => c.id === id)!;
+};
+
+// A side by side with one step let go in each branch, which writes every place.
+function placedBoth() {
+  const s = both();
+  const a = dropped(s.definition, tell, { frame: s.id, position: { x: 16, y: frame(s.definition, s.id).rows![0].top + 18 } })!;
+  const b = dropped(a.definition, tell, { frame: s.id, position: { x: 16, y: frame(a.definition, s.id).rows![1].top + 18 } })!;
+  return { definition: b.definition, id: s.id, a: a.id, b: b.id };
+}
+
+test('R.C48 after places are written by hand a new card lies on no other, and in no other row', () => {
+  const s = placedBoth();
+  const adds: [string, Item, Parameters<typeof added>[2]][] = [
+    ['after', tell, { id: s.a }],
+    ['first of its branch', tell, { id: s.id, inside: { branch: 'branch' } }],
+    ['a loop', loop, { id: s.a }],
+    ['a choice', choice, { id: s.a }],
+  ];
+  // One after another, each on what the ones before left.
+  let d = s.definition;
+  for (const [of, item, after] of [...adds, ...adds]) {
+    const made = added(d, item, after);
+    d = made.definition;
+    assert.deepEqual(under(d, made.id), [], of);
+    const next = frame(d, s.id).rows![1];
+    assert.ok(card(d, made.id).position.y + sizeOf(card(d, made.id)).height <= next.top, `${of}: ${JSON.stringify(card(d, made.id).position)}, next row ${next.top}`);
+    assert.ok(card(d, s.b).position.y > next.top, of);
+  }
+  // Let go low in the upper row it is held above the lower one, which stays.
+  const { top } = frame(s.definition, s.id).rows![1];
+  const low = dropped(s.definition, tell, { frame: s.id, position: { x: 400, y: top - 4 } })!;
+  assert.ok(card(low.definition, low.id).position.y + sizeOf(card(low.definition, low.id)).height <= top, JSON.stringify(card(low.definition, low.id).position));
+  assert.deepEqual(card(low.definition, s.b).position, card(s.definition, s.b).position);
+});
+
+test('R.C48 200 side by sides laid by hand: no new card lies on another, or in the row below', () => {
+  let looked = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const next = chance(seed);
+    const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)];
+    const s = placedBoth();
+    let d = s.definition;
+    for (let turn = 0; turn < 12; turn++) {
+      const of = `flow ${seed}, turn ${turn}`;
+      const inside = drawing(d).cards.filter((c) => c.frame === s.id);
+      const roll = next();
+      if (roll < 0.3) d = moved(d, [{ id: pick(inside).id, position: { x: Math.round(next() * 500), y: Math.round(next() * 500) } }]);
+      else {
+        const item = pick([tell, tell, choice, loop]);
+        const made = added(d, item, roll < 0.7 && inside.length ? { id: pick(inside).id } : { id: s.id, inside: { branch: pick(['branch', 'branch-2']) } });
+        d = made.definition;
+        assert.deepEqual(under(d, made.id), [], of);
+        const me = card(d, made.id);
+        const rows = frame(d, s.id).rows!;
+        const mine = rows.find((r) => r.name === me.branch)!;
+        for (const row of rows.filter((r) => r.top > mine.top)) assert.ok(me.position.y + sizeOf(me).height <= row.top, `${of}: ${JSON.stringify([me.position, row])}`);
+        looked++;
+      }
+    }
+  }
+  assert.ok(looked > 1000, String(looked));
+});
+
+test('R.C48 a card moved by hand stays in its branch’s row', () => {
+  const s = placedBoth();
+  const down = moved(s.definition, [{ id: s.a, position: { x: 240, y: 4000 } }]);
+  const [, second] = frame(down, s.id).rows!;
+  assert.equal(card(down, s.a).position.x, 240);
+  assert.ok(card(down, s.a).position.y + sizeOf(card(down, s.a)).height <= second.top, JSON.stringify([card(down, s.a).position, second]));
+  const up = moved(down, [{ id: s.b, position: { x: 240, y: -4000 } }]);
+  assert.ok(card(up, s.b).position.y >= card(up, s.a).position.y + sizeOf(card(up, s.a)).height + 18, JSON.stringify([card(up, s.a).position, card(up, s.b).position]));
+  // In a loop, which has no rows, a card goes where it is moved.
+  const l = added(empty(), loop, { id: 'by-hand' });
+  const x = added(l.definition, tell, { id: l.id });
+  assert.deepEqual(card(moved(x.definition, [{ id: x.id, position: { x: 300, y: 400 } }]), x.id).position, { x: 300, y: 400 });
 });
 
 test('R.C48 a new step asked for in the form of a frame begins it, or its branch', () => {
@@ -207,6 +360,83 @@ function levels(d: Definition): Map<string, string> {
   return out;
 }
 
+// The innermost frame under a point counted from a frame's corner, "" for none.
+function innermost(d: Definition, from: string, at: { x: number; y: number }): string {
+  const { frames } = drawing(d);
+  const corner = (id: string | undefined): { x: number; y: number; depth: number } => {
+    const f = frames.find((c) => c.id === id);
+    if (!f) return { x: 0, y: 0, depth: 0 };
+    const out = corner(f.frame);
+    return { x: out.x + f.position.x, y: out.y + f.position.y, depth: out.depth + 1 };
+  };
+  const base = corner(from);
+  const x = base.x + at.x;
+  const y = base.y + at.y;
+  const holding = frames.filter((f) => {
+    const c = corner(f.id);
+    return x >= c.x && y >= c.y && x <= c.x + f.size.width && y <= c.y + f.size.height;
+  });
+  return holding.sort((a, b) => corner(b.id).depth - corner(a.id).depth)[0]?.id ?? '';
+}
+
+// Every start and step a run can come to: from the starts on, and into each
+// frame by the step it, or its branch, begins with.
+function reached(d: Definition): Set<string> {
+  const { cards, frames } = drawing(d);
+  const all = new Map([...cards, ...frames].map((c) => [c.id, c]));
+  const out = new Set<string>();
+  const come = (id: unknown) => {
+    const to = typeof id === 'string' ? all.get(id) : undefined;
+    if (!to || out.has(to.id)) return;
+    out.add(to.id);
+    for (const e of to.exits) come(e.to);
+    const entry = step(d, to.id);
+    if (to.kind === 'each' || to.kind === 'parallel') for (const holder of [entry, ...entries(own(entry, 'branches'))]) come(holder.first);
+  };
+  for (const c of cards) if (c.start) come(c.id);
+  return out;
+}
+
+test('R.C48 what was reached is reached after every way of adding one step', () => {
+  const kinds = ['tell', 'tell', 'each', 'parallel', 'choose', 'wait', 'end'];
+  let made = 0;
+  let held = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    const next = chance(seed);
+    const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)];
+    const at = () => ({ x: Math.round(next() * 700) - 40, y: Math.round(next() * 500) - 40 });
+    let d = empty();
+    for (let turn = 0; turn < 20; turn++) {
+      const of = `flow ${seed}, turn ${turn}`;
+      const { cards, frames, connections } = drawing(d);
+      const all = [...cards, ...frames];
+      const item: Item = { of: 'step', kind: pick(kinds) };
+      const before = reached(d);
+      const roll = next();
+      const source = pick(all);
+      if (roll < 0.3) d = added(d, item, { id: source.id }).definition;
+      else if (roll < 0.5) {
+        if (!frames.length) continue;
+        const f = pick(frames);
+        if (f.branches && !f.branches.length) continue;
+        d = added(d, item, { id: f.id, inside: { branch: f.branches && pick(f.branches) } }).definition;
+      } else if (roll < 0.6) d = added(d, item, source.exits.length ? { id: source.id, exit: pick(source.exits).id } : null).definition;
+      else if (roll < 0.75) d = addedAt(d, item, { id: source.id, exit: source.exits.length ? pick(source.exits).id : undefined, at: at() }).definition;
+      else if (roll < 0.85) d = dropped(d, item, { position: at(), ...(frames.length && next() < 0.8 ? { frame: pick(frames).id } : null) })?.definition ?? d;
+      else if (connections.length) {
+        const c = pick(connections);
+        const into = levels(d).get(c.from)!.split('/')[0];
+        d = dropped(d, item, { position: at(), connection: c.id, ...(into === '' ? null : { frame: into }) })?.definition ?? d;
+      }
+      const after = reached(d);
+      for (const id of before) assert.ok(after.has(id), `${of}: ${id} is not reached any more\n${write(d)}`);
+      made++;
+      held += before.size;
+    }
+  }
+  assert.ok(made > 5000 && held > 20000, `${made} changes, ${held} steps looked for`);
+});
+
 // What holds of every flow the drawing changed.
 function holds(d: Definition, of: string): void {
   assert.deepEqual(read(write(d)), d, of);
@@ -252,9 +482,14 @@ test('R.C48 200 flows with frames: added, moved and taken out, each reads again 
       } else if (roll < 0.45 && connections.length) {
         const c = pick(connections);
         const into = before.get(c.from)!.split('/')[0];
-        const out = dropped(d, item, { position: at(), connection: c.id, ...(into === '' ? null : { frame: into }) })!;
+        const position = at();
+        const out = dropped(d, item, { position, connection: c.id, ...(into === '' ? null : { frame: into }) })!;
+        // The frame under the pointer, counted from the connection's frame.
+        const pointer = innermost(d, into, position);
         d = out.definition;
-        assert.equal(levels(d).get(out.id), before.get(c.from), of);
+        assert.equal(levels(d).get(out.id)!.split('/')[0], pointer, of);
+        // Off a side by side a step on a connection of its own level stands on that level.
+        if (pointer === into && !frames.some((f) => f.id === into && f.branches)) assert.equal(levels(d).get(out.id), before.get(c.from), of);
       } else if (roll < 0.65) {
         const source = pick(all);
         d = next() < 0.5 ? added(d, item, { id: source.id }).definition : addedAt(d, item, { id: source.id, exit: source.exits[0]?.id, at: at() }).definition;

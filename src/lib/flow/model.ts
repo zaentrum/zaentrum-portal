@@ -201,24 +201,34 @@ export function disconnect(d: Definition, from: string, exit: string): Definitio
   return finish(out);
 }
 
+/** The level a start or a step stands on: the top one, a frame or a branch. */
+export function placeOf(d: Definition, id: string): Place {
+  const f = find(d, id);
+  return {
+    frame: f.frame === undefined ? undefined : str(f.frame.id),
+    branch: f.branch === undefined ? undefined : str(f.branch.name),
+  };
+}
+
+/** The exit of a step of this kind by which what came before it goes on; none of an answer or an end. */
+export const onwardOf = (kind: unknown): string | undefined => ['next', 'otherwise', 'yes'].find((e) => exitFields(str(kind), false).includes(e));
+
 /**
  * Adds a step on an exit: after another, or where a connection was let go
  * (`at`). Without an exit it takes the first one that leads nowhere. Where the
- * exit led somewhere, the new step stands between.
+ * exit led somewhere, the new step stands between. One that leads nowhere on
+ * takes no exit's place: it stands by itself, and what was reached still is.
  */
 export function addAfter(d: Definition, from: string, step: M, on: { exit?: string; at?: Point } = {}): Definition {
   const a = find(d, from);
   const ways = exitsOf(a.entry, a.start);
   const way = on.exit === undefined ? ways.find((e) => e.to === undefined) ?? ways[0] : ways.find((e) => e.id === on.exit);
   if (!way) return refuse('no-exit');
-  let out = addStep(d, step, {
-    frame: a.frame === undefined ? undefined : str(a.frame.id),
-    branch: a.branch === undefined ? undefined : str(a.branch.name),
-    at: on.at,
-  });
+  let out = addStep(d, step, { ...placeOf(d, from), at: on.at });
+  const onward = onwardOf(step.kind);
+  if (way.to !== undefined && !onward) return out;
   const id = str(step.id);
   out = connect(out, from, way.id, id);
-  const onward = ['next', 'otherwise', 'yes'].find((e) => exitFields(str(step.kind), false).includes(e));
   if (way.to === undefined || !onward) return out;
   // The old target moves over as it is, gone or of another level: the check says so.
   const moved = clone(out);
