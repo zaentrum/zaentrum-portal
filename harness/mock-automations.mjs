@@ -41,12 +41,12 @@ const cookie = (req, name) => (req.headers.cookie ?? '').match(new RegExp(`(?:^|
 const PALETTES = { unanswered: 'steps-no-answer', leftout: 'steps-left-out' };
 // The facts two services declare, as the palette holds them (R.C47).
 const FACTS = [
-  { name: 'catalog.original.settled', label: 'original settled', service: 'catalog', data: ['title'], fields: [{ path: 'outcome', type: 'string', values: ['kept', 'retired'] }, { path: 'bytes', type: 'int' }] },
+  { name: 'catalog.original.settled', label: 'original settled', service: 'catalog', data: ['title'], fields: [{ path: 'outcome', type: 'string', values: ['kept', 'retired'] }, { path: 'bytes', type: 'int' }, { path: 'itemId', type: 'string' }] },
   { name: 'catalog.package.ready', label: 'package ready', service: 'catalog', data: ['title'], fields: [{ path: 'itemId', type: 'string' }, { path: 'rungs', type: 'int' }, { path: 'hdr', type: 'bool' }] },
 ];
 const paletteOf = (req) => {
   const body = answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
-  return cookie(req, 'mock-automations') === 'ask' ? { ...body, facts: FACTS } : body;
+  return cookie(req, 'mock-automations') === 'ask' || cookie(req, 'mock-facts') ? { ...body, facts: FACTS } : body;
 };
 
 // The next three times of each start by a schedule that has no problem, as the
@@ -497,8 +497,12 @@ export function automationsMock() {
       return send(201, draftDoc(req, made.name, drafts.get(made.name)));
     }
     if (!name) {
+      // The fact nobody sends, where one is named.
+      // A fact's name has dots.
+      const away = /(?:^|;\s*)mock-away=([a-z0-9.-]+)/.exec(req.headers.cookie ?? '')?.[1];
       return send(200, {
         ...list,
+        ...(away ? { factsAway: [away] } : null),
         enabled: switched.get(mode) ?? cookie(req, 'mock-automations-on') === '1',
         automations: list.automations.map((row) => (docs.has(row.name) ? { ...row, ...rowOf(docs.get(row.name)) } : row)),
       });

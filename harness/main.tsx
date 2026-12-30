@@ -162,6 +162,8 @@ document.cookie = `mock-automations-on=${params.get('automations-on') ?? ''}; pa
 // refused|cluster: the automations' switch is refused (mock-automations.mjs).
 document.cookie = `mock-questions=${params.get('questions') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-answer=${params.get('answer') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-away=${params.get('away') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-facts=${params.get('facts') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-told=${params.get('told') ?? ''}; path=/; SameSite=Lax`;
 document.cookie = `mock-switch=${params.get('switch') ?? ''}; path=/; SameSite=Lax`;
 // ?palette=unanswered|leftout: what the editor's palette says.

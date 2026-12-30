@@ -248,7 +248,9 @@ what stands (`loaded`, `paused`, `copied`, `removed`, `none`, `down`, `old`,
 
 `automations=ask` holds runs that ask the admins, wait for a fact or were started by one
 (`mock-questions.mjs`; `questions=<n>` adds n open questions to the bell, `answer=taken` has
-another admin answer first). `told=some` puts what automations told into an admin's bell (`old`, `down`);
+another admin answer first). The editor's palette offers two facts then, and with `facts=1`
+in any mode; `away=<fact>` names one nobody sends.
+`told=some` puts what automations told into an admin's bell (`old`, `down`);
 `switch=unrun`, `forbidden`, `refused` or `cluster` refuses the automations'
 switch; `automations=restored` holds two automations a restore paused, which the
 backups page at `at=/backups` shows.
