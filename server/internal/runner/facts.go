@@ -441,9 +441,6 @@ func (d *dealing) try(f store.StoredFact) (full bool, err error) {
 // begins a run, unless one of the rules says no. full: as many runs wait as
 // may, and the fact is looked at again.
 func (d *dealing) give(f store.StoredFact) (full bool, err error) {
-	if err := d.l.point("fact"); err != nil {
-		return false, ownFault{err}
-	}
 	i, err := meetsStart(d.a.facts, f)
 	if i < 0 || err != nil {
 		return false, err
@@ -451,6 +448,9 @@ func (d *dealing) give(f store.StoredFact) (full bool, err error) {
 	names, err := d.declaredOtherwise()
 	if err != nil {
 		return false, err
+	}
+	if err := d.l.point("fact"); err != nil {
+		return false, ownFault{err}
 	}
 	if len(names) > 0 {
 		log.Printf("automations: %s, version %d, waits for an approval and starts nothing: declared otherwise than when it was approved: %s",

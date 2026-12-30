@@ -34,8 +34,8 @@ func TestSinceWhenAWaitCounts(t *testing.T) {
 		{"own.choose", fmt.Sprintf(doing, "a", "c") + choose + waitFor("w", "n: 1", "")},
 		{"own.tell", fmt.Sprintf(doing, "a", "t") + tell + waitFor("w", "n: 1", "")},
 		{"own.frame", fmt.Sprintf(doing, "a", "e") + "  - id: e\n    kind: each\n    in: \"{start.list}\"\n    first: w\n    steps:\n" + indent(waitFor("w", "n: 1", ""))},
-		{"own.inside", "  - id: e\n    kind: each\n    in: \"{start.list}\"\n    first: a\n    next: w\n    steps:\n" +
-			indent(strings.Replace(fmt.Sprintf(doing, "a", "w"), "    next: w\n", "", 1)) + waitFor("w", "n: 1", "")},
+		{"own.inside", "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    first: d\n    next: w\n    steps:\n" +
+			indent(strings.Replace(fmt.Sprintf(doing, "d", "w"), "    next: w\n", "", 1)) + waitFor("w", "n: 1", "")},
 	} {
 		a := approved(t, b.st, c.name, flowText(c.flow))
 		a.Input = M{"list": []any{float64(1)}}
@@ -47,9 +47,9 @@ func TestSinceWhenAWaitCounts(t *testing.T) {
 
 	// A wait, a choice, a wait: the second counts since the first began, and
 	// takes none that met that one.
-	id := begin(t, b.st, approved(t, b.st, "own.waits", flowText(waitFor("v", "n: 5", "c")+
-		strings.NewReplacer("{a.count}", "{v.n}", "is: [2]", "is: [5]").Replace(choose)+waitFor("w", "n: [5, 6]", ""))))
-	b.awaits(id, "v")
+	id := begin(t, b.st, approved(t, b.st, "own.waits", flowText(waitFor("a", "n: 5", "c")+
+		strings.NewReplacer("{a.count}", "{a.n}", "is: [2]", "is: [5]").Replace(choose)+waitFor("w", "n: [5, 6]", ""))))
+	b.awaits(id, "a")
 	six, five := readyFact(6), readyFact(5)
 	b.publish(six)
 	b.later(time.Second)
@@ -228,19 +228,6 @@ func TestAStopIsSeenBetweenTwoPages(t *testing.T) {
 	}
 }
 
-// read is what the database counted in fn, over the one connection that a pool
-// of which nothing else is asked for gives again and again.
-func (b *lab) read(of string, fn func()) (n int64) {
-	b.t.Helper()
-	var before, after int64
-	exec(b.t, b.st, `SELECT pg_stat_force_next_flush()`)
-	scan(b.t, b.st, &before, of)
-	fn()
-	exec(b.t, b.st, `SELECT pg_stat_force_next_flush()`)
-	scan(b.t, b.st, &after, of)
-	return after - before
-}
-
 // What the lines of a run wait for is read in one statement, however many they
 // are, and a page of facts reads what it brings, not all that are kept.
 func TestALookReadsNoMoreThanItNeeds(t *testing.T) {
@@ -272,13 +259,11 @@ func TestALookReadsNoMoreThanItNeeds(t *testing.T) {
 	if len(begins) != lines {
 		t.Fatalf("%d lines wait", len(begins))
 	}
-	const statements = `SELECT xact_commit FROM pg_stat_database WHERE datname = current_database()`
-	none := b.read(statements, func() {})
-	if n := b.read(statements, func() {
-		if err := d.waitsOf(h, begins); err != nil {
-			t.Fatal(err)
-		}
-	}) - none; n != 1 {
+	before := b.st.Pool().Stat().AcquireCount()
+	if err := d.waitsOf(h, begins); err != nil {
+		t.Fatal(err)
+	}
+	if n := b.st.Pool().Stat().AcquireCount() - before; n != 1 {
 		t.Errorf("what %d lines wait for is read in %d statements", lines, n)
 	}
 
@@ -287,12 +272,24 @@ func TestALookReadsNoMoreThanItNeeds(t *testing.T) {
 		SELECT nextval('automation_fact_numbers'), $1, 'many' || n, clock_timestamp(), clock_timestamp(), '{"n":0}', clock_timestamp()
 		FROM generate_series(1, $2::int) n`, ready, facts)
 	exec(t, b.st, `ANALYZE automation_facts`)
-	if n := b.read(`SELECT sum(coalesce(idx_tup_fetch, 0) + seq_tup_read) + (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes WHERE relname = 'automation_facts')
-		FROM pg_stat_user_tables WHERE relname = 'automation_facts'`, func() {
-		if got, _, err := b.st.WaitedFacts(ctx, []string{ready}, 0, nil, rigTime); err != nil || len(got) != 500 {
-			t.Fatalf("%d facts: %v", len(got), err)
-		}
-	}); n > facts/4 {
-		t.Errorf("a page of 500 facts walked %d of %d", n, facts)
+	// The database's own count of the rows it read, over the one connection of a
+	// store, so that each is told of before the next is asked for.
+	one, err := store.New(ctx, labDSN(t, "")+"&pool_max_conns=1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	walked := func() (n int64) {
+		exec(t, one, `SELECT pg_stat_force_next_flush()`)
+		scan(t, one, &n, `SELECT sum(coalesce(idx_tup_fetch, 0) + seq_tup_read) + (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes
+			WHERE relname = 'automation_facts') FROM pg_stat_user_tables WHERE relname = 'automation_facts'`)
+		return n
+	}
+	was := walked()
+	if got, _, err := one.WaitedFacts(ctx, []string{ready}, 0, nil, rigTime); err != nil || len(got) != 500 {
+		t.Fatalf("%d facts: %v", len(got), err)
+	}
+	if n := walked() - was; n < 500 || n > facts/4 {
+		t.Errorf("a page of 500 facts read %d rows of %d", n, facts)
 	}
 }
