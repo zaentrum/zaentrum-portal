@@ -146,7 +146,10 @@ test('R.C46 what is let go on the drawing stands there; on a connection, between
   assert.deepEqual((alone.definition.layout as Record<string, number[]>).tell, [10, 20]);
   const between = dropped(flow(), { of: 'step', kind: 'tell' }, { position: { x: 1, y: 2 }, connection: 'look:next' })!;
   assert.deepEqual(connections(between.definition), ['by-hand:next>look', 'look:next>tell', 'tell:next>again']);
-  assert.equal(dropped(flow(), { of: 'step', kind: 'tell' }, { position: { x: 1, y: 2 }, frame: 'every' }), null);
+  // In a frame, it goes into it: connected to nothing.
+  const within = dropped(flow(), { of: 'step', kind: 'tell' }, { position: { x: 1, y: 2 }, frame: 'every' })!;
+  assert.deepEqual(connections(within.definition), connections(flow()));
+  assert.equal(drawing(within.definition).cards.find((c) => c.id === 'tell')!.frame, 'every');
   const start = dropped(flow(), { of: 'start', kind: 'hand' }, { position: { x: 1, y: 2 } })!;
   assert.equal(start.id, 'hand');
   assert.equal(dropped(flow(), { of: 'start', kind: 'hand' }, { position: { x: 1, y: 2 }, frame: 'every' }), null);

@@ -269,6 +269,39 @@ export function removeBranch(d: Definition, frame: string, branch: string): Defi
   return finish(out);
 }
 
+/** Another branch of a side by side, behind the others. */
+export function addBranch(d: Definition, frame: string, branch: M): Definition {
+  const out = clone(d);
+  const f = find(out, frame).entry;
+  if (own(f, 'kind') !== 'parallel') refuse('field');
+  const branches = entries(own(f, 'branches'));
+  if (typeof branch.name !== 'string' || branch.name === '') refuse('name');
+  if (branches.some((b) => b.name === branch.name)) refuse('twice');
+  f.branches = [...branches, clone(branch)];
+  return finish(out);
+}
+
+/** Another name for a branch; its remarks and those in it go with it. */
+export function renameBranch(d: Definition, frame: string, from: string, to: string): Definition {
+  const out = clone(d);
+  const f = find(out, frame);
+  const branches = entries(own(f.entry, 'branches'));
+  const branch = branches.find((b) => b.name === from) ?? refuse('no-step');
+  if (from === to) return d;
+  if (to === '') refuse('name');
+  if (branches.some((b) => b.name === to)) refuse('twice');
+  const before = `${f.path}/branches/${seg(from)}`;
+  const after = `${f.path}/branches/${seg(to)}`;
+  const notes = own(out, 'notes') as M | undefined;
+  for (const path of Object.keys(notes ?? {})) {
+    if (path !== before && !path.startsWith(before + '/')) continue;
+    put(notes!, after + path.slice(before.length), notes![path]);
+    delete notes![path];
+  }
+  branch.name = to;
+  return finish(out);
+}
+
 /** The step a frame, or one of its branches, begins with. */
 export function setFirst(d: Definition, frame: string, step: string, branch?: string): Definition {
   const out = clone(d);

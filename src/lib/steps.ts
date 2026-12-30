@@ -6,7 +6,7 @@ import { actionName } from './automations.ts';
 import { words } from './automationsWords.ts';
 import { exitsOf, type Point } from './flow/drawing.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
-import { addAfter, addStart, addStep, freeID } from './flow/model.ts';
+import { addAfter, addStart, addStep, freeID, setFirst } from './flow/model.ts';
 import type { Palette, PaletteCommand, PaletteService } from './palette.ts';
 
 export type Item =
@@ -92,16 +92,40 @@ export function entryFor(d: Definition, item: Item): M {
     const service = name.split(' ', 1)[0];
     return { id: freeID(d, actionName({ name, service })), kind: 'action', command: name };
   }
-  return { id: freeID(d, item.kind), kind: item.kind };
+  const id = freeID(d, item.kind);
+  // A loop begins empty, a side by side with two empty branches.
+  if (item.kind === 'each') return { id, kind: item.kind, steps: [] };
+  if (item.kind === 'parallel') return { id, kind: item.kind, branches: [newBranch([]), newBranch([BRANCH])] };
+  return { id, kind: item.kind };
+}
+
+const BRANCH = 'branch';
+
+// An empty branch, named as a new case of a choice is: branch, branch-2 and on.
+export function newBranch(taken: string[]): M {
+  let name = BRANCH;
+  for (let n = 2; taken.includes(name); n++) name = `${BRANCH}-${n}`;
+  return { name, steps: [] };
 }
 
 // Where a new step goes: after a start or a step, on the exit named or on the
-// first that leads nowhere.
+// first that leads nowhere; into a frame that has nothing in it.
 export interface After {
   id: string;
   exit?: string;
   // Where it stands on the drawing.
   at?: Point;
+  // Into the frame, or its branch, as what it begins with.
+  inside?: { branch?: string };
+}
+
+// Where a step chosen with the frame goes into it: the loop without a step, the
+// first branch of a side by side that has none. Null for all else.
+function room(entry: M): { branch?: string } | null {
+  if (own(entry, 'kind') === 'each') return entries(own(entry, 'steps')).length ? null : {};
+  if (own(entry, 'kind') !== 'parallel') return null;
+  const empty = entries(own(entry, 'branches')).find((b) => !entries(own(b, 'steps')).length);
+  return empty ? { branch: str(own(empty, 'name')) } : null;
 }
 
 // The start or the step of an id, wherever it stands.
@@ -122,12 +146,18 @@ export function entryOfID(d: Definition, id: string): { entry: M; start: boolean
 
 // added is the definition with the item in it, and the id of what was added. A
 // start stands by itself. A step goes after the one named, between it and where
-// its exit led; with none named, or one with no way on, it stands by itself.
+// its exit led; with none named, or one with no way on, it stands by itself. A
+// frame named without an exit takes it in while it has room for a first step.
 export function added(d: Definition, item: Item, after: After | null): { definition: Definition; id: string } {
   const entry = entryFor(d, item);
   const id = str(entry.id);
   if (item.of === 'start') return { definition: addStart(d, entry), id };
   const from = after ? entryOfID(d, after.id) : null;
+  const into = after && from && !from.start && after.exit === undefined ? (after.inside ?? room(from.entry)) : null;
+  if (after && into) {
+    const out = addStep(d, entry, { frame: after.id, branch: into.branch });
+    return { definition: setFirst(out, after.id, id, into.branch), id };
+  }
   if (!after || !from || exitsOf(from.entry, from.start).length === 0) return { definition: addStep(d, entry, { at: after?.at }), id };
   return { definition: addAfter(d, after.id, entry, { exit: after.exit, at: after.at }), id };
 }

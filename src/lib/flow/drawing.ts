@@ -28,6 +28,12 @@ export interface Frame extends Card {
   size: Size;
   /** The names of a parallel frame's branches. */
   branches?: string[];
+  /**
+   * Where each branch's name stands in the frame, in the order of the branches:
+   * above the first of what stands in it, or above the room of one card where
+   * nothing does.
+   */
+  rows?: { name: string; top: number }[];
 }
 export interface Connection { id: string; from: string; exit: string; to: string }
 export interface Drawing { cards: Card[]; frames: Frame[]; connections: Connection[] }
@@ -43,6 +49,10 @@ const FRAME_SIDE = 16;
 const FRAME_HEAD = 48;
 const FRAME_FOOT = 8;
 const BRANCH_GAP = 24;
+/** So far above the first card of a branch its name stands. */
+export const CAPTION = 18;
+/** What stands in a frame stands at least so far right and down, as the canvas keeps a card dragged there. */
+export const INSIDE: Point = { x: 8, y: 34 };
 const EMPTY_FRAME: Size = { width: 216, height: 118 };
 const GAP_X = 48;
 const GAP_Y = 24;
@@ -213,7 +223,16 @@ export function drawing(d: Definition, anew = false): Drawing {
       if (Object.hasOwn(entry, 'branches')) {
         const branches = entries(own(entry, 'branches'));
         framed.branches = branches.map((b) => str(b.name));
-        for (const b of branches) inside(own(b, 'steps'), str(b.name), held.height ? held.height - FRAME_FOOT + BRANCH_GAP : FRAME_HEAD);
+        framed.rows = branches.map((b) => {
+          const name = str(b.name);
+          const top = held.height ? held.height - FRAME_FOOT + BRANCH_GAP : FRAME_HEAD;
+          inside(own(b, 'steps'), name, top);
+          const ys = [...out.cards, ...out.frames].filter((c) => c.frame === id && c.branch === name).map((c) => c.position.y);
+          if (ys.length) return { name, top: Math.min(...ys) - CAPTION };
+          // An empty branch keeps the room of one card.
+          held = { width: Math.max(held.width, CARD_WIDTH + 2 * FRAME_SIDE), height: Math.max(held.height, top + CARD_HEIGHT + FRAME_FOOT) };
+          return { name, top: top - CAPTION };
+        });
       } else inside(own(entry, 'steps'), undefined, FRAME_HEAD);
       // A size the layout names is the least the frame is drawn in.
       const least = at?.length === 4 ? { width: at[2], height: at[3] } : EMPTY_FRAME;

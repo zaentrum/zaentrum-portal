@@ -227,11 +227,7 @@ export default function Drawing(props: DrawingProps) {
       head: headOf(frame),
       tools: fieldOf(frame),
       // Each branch is named above the first of what stands in it.
-      captions: (frame.branches ?? []).flatMap((branch) => {
-        const its = [...shownAt.cards, ...shownAt.frames].filter((c) => c.frame === frame.id && c.branch === branch);
-        if (!its.length) return [];
-        return [{ id: branch, text: shown(branch), position: { x: 8, y: Math.min(...its.map((c) => c.position.y)) - 18 } }];
-      }),
+      captions: (frame.rows ?? []).map((row) => ({ id: row.name, text: shown(row.name), position: { x: 8, y: row.top } })),
     })));
     return { cards, frames };
   }, [shownAt, calls, marks, differs, remarks, selected, run]);
