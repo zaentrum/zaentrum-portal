@@ -57,6 +57,8 @@ const (
 	Inside // the lines of a frame go on, or a call is under way before the end
 	// Await: wait for the fact the step waits for, until Until.
 	Await
+	// Person: wait for an admin's yes or no, until Until.
+	Person
 )
 
 // Action is what a run does next, with what that needs.
@@ -195,6 +197,10 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 			}
 			exit, err := r.ended(step, e.Path, v)
 			given, e.Told, after = values, r.tells(step, e.Path, shown), []Entry{exit}
+			return err
+		case "ask":
+			values, ask, err := r.asks(step, e.Path, v, now)
+			given, after = values, []Entry{ask}
 			return err
 		case "wait":
 			if _, ok := step["fact"]; ok {
@@ -350,6 +356,12 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		return r.goOnIn(l, r.stops(l), now, load)
 	}
 	drops := r.drops(l)
+	if step["kind"] == "ask" {
+		if drops {
+			return r.leaves(l, load)
+		}
+		return Action{Do: Person, Until: l.Till, Path: c.Path}, nil
+	}
 	if step["kind"] == "wait" {
 		switch {
 		case drops:

@@ -68,6 +68,7 @@ const (
 	forClock  = "clock"
 	forAction = "action"
 	forFact   = "fact"
+	forPerson = "person"
 )
 
 // State is what a run's log comes to. Nothing in it comes from anywhere else,
@@ -178,7 +179,7 @@ func (r *Run) Apply(e Entry) error {
 		if l.Cur != nil {
 			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
 		}
-	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet:
+	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet, kindAsk, kindAnswered:
 		key, _ := r.Flow.place(e.Path)
 		if l = s.line(key); l != nil {
 			c = l.Cur
@@ -287,6 +288,12 @@ func (r *Run) Apply(e Entry) error {
 		}
 		l.answered(c.Step, e.Number)
 		l.Met = append(l.Met, e.Fact.Number)
+		l.Waits = ""
+	case kindAsk:
+		s.waited(l)
+		l.Waits, l.Till = forPerson, timeOf(e.Until)
+	case kindAnswered:
+		l.answered(c.Step, e.Number)
 		l.Waits = ""
 	case kindExit:
 		l.Exit = Exit{e.Exit, e.Reason}

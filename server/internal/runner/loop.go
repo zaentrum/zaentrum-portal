@@ -564,7 +564,8 @@ func (l *Loop) words() error {
 	l.mu.Unlock()
 	l.begin(func(h *holding) bool {
 		w, ok := words[h.ID]
-		return ok && (h.run == nil || w.Over != "" || w.Paused != h.run.State.Paused || !h.due.IsZero() && !now.Before(h.due))
+		return ok && (h.run == nil || w.Over != "" || w.Paused != h.run.State.Paused || w.Answered && !w.Paused ||
+			!h.due.IsZero() && !now.Before(h.due))
 	})
 	return nil
 }

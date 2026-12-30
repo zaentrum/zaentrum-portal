@@ -72,10 +72,10 @@ func (t *AutomationTx) AtHome() (home bool, err error) {
 // never written in one that has neither an approval nor a run, met is false; a
 // server's number that was left out is filled in then, once it can be read.
 // Else it was a restore: every run that has not ended is stopped, restored, with
-// entry as the end of its log; every automation that is there has the restore's
-// pause beside those it had; and the numbers are written anew; all in one
-// transaction.
-func (s *Store) MeetRestore(ctx context.Context, entry string) (out Restored, met bool, err error) {
+// entry as the end of its log, after what was answered to it and not written yet,
+// as said makes that; every automation that is there has the restore's pause
+// beside those it had; and the numbers are written anew; all in one transaction.
+func (s *Store) MeetRestore(ctx context.Context, entry string, said func(AskedQuestion) RunEntry) (out Restored, met bool, err error) {
 	var home, fill bool
 	if err := s.pool.QueryRow(ctx, `SELECT `+atHome+`, `+written+`, `+unfilled).Scan(&home, &out.Home, &fill); err != nil {
 		return out, false, err
@@ -110,7 +110,7 @@ func (s *Store) MeetRestore(ctx context.Context, entry string) (out Restored, me
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM automations ORDER BY name FOR UPDATE`); err != nil {
 				return err
 			}
-			runs, err := endRuns(ctx, tx, "restored", entry)
+			runs, err := endRuns(ctx, tx, "restored", entry, said)
 			if err != nil {
 				return err
 			}

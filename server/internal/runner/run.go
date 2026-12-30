@@ -100,11 +100,11 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	return id, over, tx.AddRun(run, stored, row)
 }
 
-// waitsOutside says that a step of the flow waits for a fact: an older
-// portal-api can't read the log of such a run.
+// waitsOutside says that a step of the flow waits for a fact or for a person: an
+// older portal-api can't read the log of such a run.
 func (f *Flow) waitsOutside() bool {
 	for _, step := range f.steps {
-		if _, ok := step["fact"]; ok && step["kind"] == "wait" {
+		if _, ok := step["fact"]; ok && step["kind"] == "wait" || step["kind"] == "ask" {
 			return true
 		}
 	}
@@ -170,7 +170,16 @@ func (r *Run) add(entries []Entry, now time.Time) ([]store.RunEntry, store.RunRo
 			return nil, store.RunRow{}, err
 		}
 	}
-	return out, r.State.Row(), nil
+	return out, r.row(), nil
+}
+
+// row is what stands beside the log now.
+func (r *Run) row() store.RunRow {
+	row := r.State.Row()
+	if r.Flow.asksPeople() {
+		row.Asks = r.State.askedPaths()
+	}
+	return row
 }
 
 // Write writes entries under a hold, and takes them. After an error the run is
@@ -190,7 +199,7 @@ const mostNamed = 20
 
 // EndAll ends every run that has not ended, as stopped, and answers how many.
 func EndAll(ctx context.Context, st *store.Store, reason string) (int64, error) {
-	runs, err := st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry)
+	runs, err := st.EndRuns(ctx, reason, End("stopped", reason, "").stored().Entry, saidEntry)
 	named(runs, reason)
 	return int64(len(runs)), err
 }
@@ -214,13 +223,17 @@ const restored = "restored"
 // once, whoever looks first. It is looked at as portal-api starts and as long
 // as it runs, whether the runner is on or off.
 func Meet(ctx context.Context, st *store.Store) (home string, met bool, err error) {
-	out, met, err := st.MeetRestore(ctx, End("stopped", restored, "").stored().Entry)
+	out, met, err := st.MeetRestore(ctx, End("stopped", restored, "").stored().Entry, saidEntry)
 	if err == nil && met {
 		named(out.Runs, restored)
 		log.Printf("automations: the database was restored: %d runs stopped, %d automations paused until an admin resumes them", len(out.Runs), out.Paused)
 	}
 	return out.Home, met, err
 }
+
+// saidEntry is the entry of an answer that no runner wrote before every run was
+// ended.
+func saidEntry(q store.AskedQuestion) store.RunEntry { return answeredBy(q).stored() }
 
 // Texts reads the run's long texts.
 func (r *Run) Texts(ctx context.Context, st *store.Store) Load {

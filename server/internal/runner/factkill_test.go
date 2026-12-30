@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -137,7 +138,10 @@ func endedAnywhere(t *testing.T, flow string, act func(b *lab, id, waits string,
 	id := ""
 	done("nothing happened", l, title, &id, map[string]bool{})
 	l.stop()
-	want := b.log(id)
+	// When an admin answered differs from run to run.
+	when := regexp.MustCompile(`"at":"[^"]*"`)
+	alike := func(id string) string { return when.ReplaceAllString(b.log(id), `"at":""`) }
+	want := alike(id)
 	if got := b.ends(id); got != "done" {
 		t.Fatalf("%s:\n%s", got, want)
 	}
@@ -229,7 +233,7 @@ func endedAnywhere(t *testing.T, flow string, act func(b *lab, id, waits string,
 			if two.stop != nil {
 				two.stop()
 			}
-			if got := b.log(id); got != want {
+			if got := alike(id); got != want {
 				t.Errorf("%s:\n%s\nwant\n%s", what, got, want)
 			}
 			oneRun(what, title)

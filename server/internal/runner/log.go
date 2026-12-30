@@ -30,8 +30,10 @@ const (
 	kindPaused   = "paused"
 	kindResumed  = "resumed"
 	kindEnd      = "end"
-	kindAwait    = "await" // the step waits for a fact
-	kindMet      = "met"   // one met it
+	kindAwait    = "await"    // the step waits for a fact
+	kindMet      = "met"      // one met it
+	kindAsk      = "ask"      // the admins are asked, and the step waits for one
+	kindAnswered = "answered" // one said yes or no
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -65,9 +67,9 @@ type Entry struct {
 	Kind   string    `json:"-"`
 
 	Start string `json:"start,omitempty"`
-	By    string `json:"by,omitempty"`
 
 	Path string     `json:"path,omitempty"` // of the step, with its visit
+	By   string     `json:"by,omitempty"`   // who started it, stopped it or answered
 	Step string     `json:"step,omitempty"`
 	Late *time.Time `json:"late,omitempty"` // when its limit is over
 
@@ -108,6 +110,10 @@ type Entry struct {
 	Texts map[string]string `json:"-"`
 	// Told is what the step tells, written with the entry and not part of it.
 	Told *store.Told `json:"-"`
+	// Ask is what the step asks, written with the entry and not part of it;
+	// IsLate says that the entry ends a question whose time is over.
+	Ask    *store.Question `json:"-"`
+	IsLate bool            `json:"-"`
 }
 
 // FactRef is what a log keeps of a fact: its body is a text of its own, the
@@ -186,7 +192,14 @@ func (e Entry) stored() store.RunEntry {
 	if err != nil {
 		panic(err) // its fields are JSON's
 	}
-	return store.RunEntry{Number: e.Number, At: e.At, Kind: e.Kind, Entry: string(b), Texts: e.Texts, Told: e.Told}
+	x := store.RunEntry{Number: e.Number, At: e.At, Kind: e.Kind, Entry: string(b), Texts: e.Texts, Told: e.Told, Ask: e.Ask}
+	if e.IsLate {
+		x.Late = e.Path
+	}
+	if e.Kind == kindAnswered {
+		x.Said = e.Path
+	}
+	return x
 }
 
 func entryOf(x store.RunEntry) (Entry, error) {

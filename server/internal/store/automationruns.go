@@ -34,6 +34,11 @@ type RunEntry struct {
 	Texts  map[string]string
 	// Told is what the step tells, written with its entry.
 	Told *Told
+	// Ask is the question the step asks, written with its entry. Late is the
+	// path of a question whose time the entry calls over, Said of one whose
+	// answer the entry logs.
+	Ask        *Question
+	Late, Said string
 }
 
 // RunRow is what stands beside a run's log, as the log says it.
@@ -43,6 +48,9 @@ type RunRow struct {
 	Step, Progress          string
 	Begun, Place            bool
 	AskedAt, EndedAt        *time.Time
+	// Asks are the paths of the steps that wait for a person, nil where the flow
+	// asks nobody.
+	Asks []string
 }
 
 // AutomationRun is a run's row.
@@ -201,12 +209,29 @@ func addEntries(ctx context.Context, tx pgx.Tx, run HeldRun, entries []RunEntry,
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
+	said := []string{}
 	for _, e := range entries {
+		if e.Said != "" {
+			said = append(said, e.Said)
+		}
 		if e.Told != nil {
 			if err := tell(ctx, tx, run.ID, *e.Told, e.At); err != nil {
 				return err
 			}
 		}
+		if e.Ask != nil {
+			if err := askQuestion(ctx, tx, run.ID, *e.Ask, e.At); err != nil {
+				return err
+			}
+		}
+		if e.Late != "" {
+			if err := lateQuestion(ctx, tx, run.ID, e.Late, e.At); err != nil {
+				return err
+			}
+		}
+	}
+	if row.Asks != nil {
+		return keepQuestions(ctx, tx, run.ID, row.Asks, said)
 	}
 	return nil
 }
@@ -377,13 +402,16 @@ type RunWord struct {
 	// may go on. By is the admin who stopped it.
 	Over, By string
 	Paused   bool
+	// Answered: an admin answered a question of it, and no entry says so yet.
+	Answered bool
 }
 
 // RunWords are those of the runs that still are the holder's; at is the time.
 func (s *Store) RunWords(ctx context.Context, held []HeldRun) (words map[string]RunWord, at time.Time, err error) {
 	ids, holds := heldLists(held)
 	rows, err := s.pool.Query(ctx, `
-		SELECT clock_timestamp(), r.id, `+overRuns+`, coalesce((SELECT by_name FROM automation_run_stops x WHERE x.run = r.id), ''), `+pausedRuns+`
+		SELECT clock_timestamp(), r.id, `+overRuns+`, coalesce((SELECT by_name FROM automation_run_stops x WHERE x.run = r.id), ''), `+pausedRuns+`,
+			EXISTS (SELECT 1 FROM automation_questions q WHERE q.run = r.id AND NOT q.logged AND q.answer IN ('yes', 'no'))
 		FROM automation_runs r JOIN unnest($1::text[], $2::bigint[]) AS h (id, hold) ON r.id = h.id AND r.hold = h.hold
 		WHERE r.ended_at IS NULL`, ids, holds)
 	if err != nil {
@@ -392,7 +420,7 @@ func (s *Store) RunWords(ctx context.Context, held []HeldRun) (words map[string]
 	words = map[string]RunWord{}
 	var id string
 	var w RunWord
-	_, err = pgx.ForEachRow(rows, []any{&at, &id, &w.Over, &w.By, &w.Paused}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&at, &id, &w.Over, &w.By, &w.Paused, &w.Answered}, func() error {
 		words[id] = w
 		return nil
 	})
@@ -417,8 +445,9 @@ func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
 // EndRuns ends every run that has not ended, in one statement: entry is the
 // JSON of the end each log gets. Whoever holds one writes nothing any more. It
 // answers the runs it ended. Where the switch ends them, its mark is set, so
-// that no fact from before the runner is on again starts anything.
-func (s *Store) EndRuns(ctx context.Context, reason, entry string) ([]HeldRun, error) {
+// that no fact from before the runner is on again starts anything. An answer no
+// log has yet is written before the end, as said makes its entry.
+func (s *Store) EndRuns(ctx context.Context, reason, entry string, said func(AskedQuestion) RunEntry) ([]HeldRun, error) {
 	var out []HeldRun
 	err := s.automationTx(ctx, aChange, func(tx pgx.Tx) (err error) {
 		if reason == "switched-off" {
@@ -426,13 +455,16 @@ func (s *Store) EndRuns(ctx context.Context, reason, entry string) ([]HeldRun, e
 				return err
 			}
 		}
-		out, err = endRuns(ctx, tx, reason, entry)
+		out, err = endRuns(ctx, tx, reason, entry, said)
 		return err
 	})
 	return out, err
 }
 
-func endRuns(ctx context.Context, on querier, reason, entry string) ([]HeldRun, error) {
+func endRuns(ctx context.Context, on pgx.Tx, reason, entry string, said func(AskedQuestion) RunEntry) ([]HeldRun, error) {
+	if err := logAnswers(ctx, on, said); err != nil {
+		return nil, err
+	}
 	rows, err := on.Query(ctx, `
 		WITH open AS (
 			SELECT id FROM automation_runs WHERE ended_at IS NULL ORDER BY id FOR NO KEY UPDATE
@@ -448,7 +480,14 @@ func endRuns(ctx context.Context, on querier, reason, entry string) ([]HeldRun, 
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[HeldRun])
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HeldRun])
+	if err != nil {
+		return nil, err
+	}
+	// Nobody may answer for a run that has ended.
+	_, err = on.Exec(ctx, `DELETE FROM automation_questions q WHERE q.answer = ''
+		AND EXISTS (SELECT 1 FROM automation_runs r WHERE r.id = q.run AND r.ended_at IS NOT NULL)`)
+	return out, err
 }
 
 const runCols = `id, automation, version, approval, start, started_by, began_at, state, reason, waits_for, until, step, progress,

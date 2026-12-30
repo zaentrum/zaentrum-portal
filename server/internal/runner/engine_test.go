@@ -96,7 +96,7 @@ func (g *rig) write(entries ...Entry) {
 	if !reflect.DeepEqual(is.State, g.run.State) {
 		g.t.Fatalf("after %s the log says\n%+v\nand the runner had\n%+v", g.lines(), is.State, g.run.State)
 	}
-	if got := is.State.Row(); !reflect.DeepEqual(got, row) {
+	if got := is.row(); !reflect.DeepEqual(got, row) {
 		g.t.Fatalf("after %s the row is %+v, the log says %+v", g.lines(), row, got)
 	}
 }
@@ -1048,7 +1048,7 @@ func TestChoose(t *testing.T) {
 // A kind the runner has no code for is an error of its own, never a step passed
 // over.
 func TestNoCodeForAKind(t *testing.T) {
-	for _, step := range []string{"kind: script\n", "kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n", "kind: ask\n    show:\n      x: y\n"} {
+	for _, step := range []string{"kind: script\n", "kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n", "kind: flow\n    flow: own.b\n"} {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+step)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		if a, err := g.run.Next(g.now, g.load); err == nil {

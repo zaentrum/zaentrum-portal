@@ -56,7 +56,13 @@ func (l *Loop) workOn(h *holding) {
 	l.mu.Lock()
 	delete(l.runs, h)
 	l.mu.Unlock()
-	if err != nil && !errors.Is(err, store.ErrHoldLost) {
+	switch {
+	case err == nil, errors.Is(err, store.ErrHoldLost):
+	case errors.Is(err, store.ErrAnswered):
+		// An answer came as its step was to end otherwise, as late: the run is
+		// taken up again, and its log gets the answer first.
+		l.letGo([]store.HeldRun{h.HeldRun}, false)
+	default:
 		log.Printf("automations: the work on run %s stopped, and it is taken up again: %v", h.ID, err)
 		l.letGo([]store.HeldRun{h.HeldRun}, !isAway(err))
 	}
@@ -148,7 +154,12 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 			l.idle(h, time.Time{})
 			continue
 		case word.Over != "":
-			return false, l.write(h, End("stopped", word.Over, word.By))
+			// What was answered before is in the log before the end.
+			said, err := l.unwritten(h, word)
+			if err != nil {
+				return false, err
+			}
+			return false, l.write(h, append(said, End("stopped", word.Over, word.By))...)
 		case word.Paused && !s.Paused:
 			return true, l.write(h, Paused())
 		case word.Paused:
@@ -165,6 +176,15 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		if h.light.Err() != nil {
 			// It goes on after all, before its calls were over.
 			h.light, h.cut = context.WithCancel(l.stopped)
+		}
+		// An answer is written before the run is asked what comes next.
+		if said, err := l.unwritten(h, word); err != nil {
+			return false, err
+		} else if len(said) > 0 {
+			if err := l.write(h, said...); err != nil {
+				return false, err
+			}
+			continue
 		}
 		h.asks.Store(false)
 		h.next = time.Time{}
@@ -328,7 +348,7 @@ func (l *Loop) flush(h *holding) (wrote bool, err error) {
 				if first := entries[0].Number; last != first-1 {
 					return nil, store.RunRow{}, own(fmt.Errorf("run %s: its log ends at %d and not at %d", h.ID, last, first-1))
 				}
-				return entries, h.run.State.Row(), nil
+				return entries, h.run.row(), nil
 			})
 		}); err != nil {
 			return false, err
@@ -392,7 +412,12 @@ func (l *Loop) giveUp(h *holding) error {
 		h.run, _ = l.open(h.ID)
 	}()
 	if h.run != nil {
-		return l.write(h, End("failed", runnerStopped, ""))
+		// What was answered and is in no log goes before the end.
+		said, err := l.unwritten(h, store.RunWord{Answered: true})
+		if err != nil {
+			return err
+		}
+		return l.write(h, append(said, End("failed", runnerStopped, ""))...)
 	}
 	err := l.db(func(ctx context.Context) error {
 		return l.Store.WriteRun(ctx, h.HeldRun, func(now time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
@@ -486,6 +511,8 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 			return nil
 		case Await:
 			return l.await(h, key, ln, a, now)
+		case Person:
+			return l.person(h, key, ln, a, now)
 		case Call, Again:
 			if now.Before(ln.again) {
 				h.until(ln.again)

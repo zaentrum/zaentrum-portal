@@ -226,9 +226,9 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 				c.Code, c.Details = e.Code, e.Details
 			}
 		case kindDue:
-		case kindAwait:
+		case kindAwait, kindAsk:
 			v.call.State, v.call.Until = rowWaiting, e.Until
-		case kindMet:
+		case kindMet, kindAnswered:
 			v.call.State, v.call.Until, v.call.Answer = rowRunning, nil, text(e.Number, partAnswer)
 		case kindExit:
 			c := v.call
