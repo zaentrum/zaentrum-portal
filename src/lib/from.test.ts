@@ -118,6 +118,60 @@ test('inside an each its item and the item’s columns are listed, after it what
   assert.ok(!outside.some((v) => v.startsWith('{item') || v === '{index}'), outside.join(' '));
 });
 
+// A for each in a for each, then a side by side.
+const nested: Definition = {
+  flow: 1,
+  title: 'x',
+  starts: [{ id: 'by-hand', kind: 'hand', takes: [{ name: 'term', label: 'search term', type: 'text' }], next: 'look' }],
+  steps: [
+    { id: 'look', kind: 'action', command: 'catalog failed', next: 'all' },
+    {
+      id: 'all', kind: 'each', title: 'each failed', in: '{look.failed}', first: 'inner', next: 'both', steps: [
+        {
+          id: 'inner', kind: 'each', in: '{look.failed}', first: 'again', gives: '{item}', steps: [
+            { id: 'again', kind: 'action', command: 'catalog failed', next: 'one' },
+            { id: 'one', kind: 'tell', show: { what: 'x' } },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'both', kind: 'parallel', next: 'after', branches: [
+        { name: 'left', first: 'l', steps: [{ id: 'l', kind: 'action', command: 'catalog failed' }] },
+        { name: 'right', first: 'r', steps: [{ id: 'r', kind: 'action', command: 'catalog failed' }] },
+      ],
+    },
+    { id: 'after', kind: 'tell', show: { what: 'x' } },
+  ],
+};
+
+test('in a loop in a loop, the outer one’s item is named by the outer loop', () => {
+  const inside = valuesFor(nested, 'one', fieldAt.shown('what'), palette);
+  const listed = inside.map((v) => v.value);
+  for (const value of ['{item}', '{index}', '{all.item}', '{all.index}', '{again.failed}']) assert.ok(listed.includes(value), `${value}: ${listed.join(' ')}`);
+  assert.equal(inside.find((v) => v.value === '{all.item}')!.of, 'each failed');
+});
+
+test('an item’s parts are the list’s declared ones, then those of the last run’s first entry', () => {
+  const text = JSON.stringify({ failed: [{ extra: 1, more: { deep: 2 } }, { later: 3 }] });
+  const answers = lastAnswers([{ path: 'look:1', step: 'look', visit: 1, kind: 'action', name: 'x', command: 'catalog failed', state: 'done', began: '2026-03-01T02:00:00Z', answer: { text, size: text.length, cut: false } }]);
+  const listed = valuesFor(nested, 'one', fieldAt.shown('what'), palette, answers).map((v) => v.value);
+  for (const value of ['{item.extra}', '{item.more.deep}', '{all.item.extra}']) assert.ok(listed.includes(value), `${value}: ${listed.join(' ')}`);
+  assert.ok(!listed.includes('{item.later}'));
+});
+
+test('what an each keeps names its own steps, the item and its number, and nothing from before', () => {
+  const listed = valuesFor(nested, 'all', fieldAt.own('gives'), palette).map((v) => v.value);
+  for (const value of ['{item}', '{index}', '{inner.results}']) assert.ok(listed.includes(value), `${value}: ${listed.join(' ')}`);
+  assert.ok(!listed.some((v) => /^\{(start|setting|run|look)\./.test(v)), listed.join(' '));
+});
+
+test('after a for each come its results and counts, after a side by side the steps of its branches', () => {
+  const listed = valuesFor(nested, 'after', fieldAt.shown('what'), palette).map((v) => v.value);
+  for (const value of ['{all.done}', '{all.failed}', '{all.left}', '{all.results}', '{l.failed}', '{r.failed}']) assert.ok(listed.includes(value), `${value}: ${listed.join(' ')}`);
+  assert.ok(!listed.some((v) => v.startsWith('{again.') || v.startsWith('{item')), listed.join(' '));
+});
+
 test('the run’s id and when it began are listed, in a group of the run', () => {
   const listed = valuesFor(flow, 'said', fieldAt.shown('what'), palette);
   assert.deepEqual(listed.slice(-2).map((v) => [v.group, v.value]), [['run', '{run.id}'], ['run', '{run.began}']]);

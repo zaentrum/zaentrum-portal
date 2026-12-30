@@ -30,12 +30,15 @@ function eachOf(g: Graph, here: Place[]): string {
   return here.map((p) => p.level.frame).find((f) => f !== '' && own(g.at.get(f)!.step, 'kind') === 'each') ?? '';
 }
 
+// A list that is one value from before: its step and its path.
+export const LIST = /^\{([a-z0-9][a-z0-9-]*)((?:\.[A-Za-z0-9_-]+)*)\}$/;
+
 // The columns of the list an each walks, where the list's declaration names
 // them: of a command's output, or of a column of the list around it.
 function columnsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string, seen = new Set<string>()): PaletteOutput[] {
   if (seen.has(each)) return [];
   seen.add(each);
-  const list = /^\{([a-z0-9][a-z0-9-]*)((?:\.[A-Za-z0-9_-]+)*)\}$/.exec(str(own(g.at.get(each)!.step, 'in')));
+  const list = LIST.exec(str(own(g.at.get(each)!.step, 'in')));
   if (!list) return [];
   const [, head, tail] = list;
   const rest = tail.slice(1);
@@ -51,15 +54,61 @@ function columnsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string
   return [];
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const within = (of: unknown, path: string): unknown =>
+  path === '' ? of : path.split('.').reduce((v, name) => (isObject(v) && Object.hasOwn(v, name) ? v[name] : undefined), of);
+
+// The first entry the last run had of the list an each walks: in the answer of
+// the step the list is of, or in the entry of the list around it.
+function firstOf(g: Graph, answers: Answers, each: string, seen = new Set<string>()): unknown {
+  if (seen.has(each)) return undefined;
+  seen.add(each);
+  const list = LIST.exec(str(own(g.at.get(each)!.step, 'in')));
+  if (!list) return undefined;
+  const [, head, tail] = list;
+  const rest = tail.slice(1);
+  let value: unknown;
+  const step = g.at.get(head)?.step;
+  if (head === 'item') {
+    const outer = eachOf(g, g.places(each));
+    if (outer !== '') value = within(firstOf(g, answers, outer, seen), rest);
+  } else if (own(step, 'kind') === 'action') {
+    const answer = answers.get(answerKey(head, str(own(step, 'command'))))?.answer;
+    try {
+      if (answer && !answer.cut) value = within(JSON.parse(answer.text), rest);
+    } catch {
+      // What can't be read names nothing.
+    }
+  } else if (own(step, 'kind') === 'each' && rest.startsWith('item.')) {
+    value = within(firstOf(g, answers, head, seen), rest.slice('item.'.length));
+  }
+  return Array.isArray(value) ? value[0] : undefined;
+}
+
+// The parts of an item: those the list's declaration names, then those the
+// first entry of the last run's had.
+function partsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string, answers?: Answers): { path: string; label: string }[] {
+  const out = columnsOf(g, commands, each).filter((c) => path(c.path)).map((c) => ({ path: c.path, label: c.label || c.path }));
+  const first = answers && firstOf(g, answers, each);
+  if (isObject(first)) {
+    for (const p of pathsOf(JSON.stringify(first), MOST_PATHS)) {
+      if (!out.some((c) => c.path === p)) out.push({ path: p, label: p });
+    }
+  }
+  return out;
+}
+
 // Every value there is to name, whether or not it may stand somewhere. self: the
-// field may name what the step itself answers, as its progress does. answers:
+// field may name what the step itself answers, as its progress does. inside: the
+// field is read at the end of the step's frame, as what an each keeps. answers:
 // what the last run answered, whose paths come after those a command declares.
-function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean, answers?: Answers): Given[] {
+function candidates(d: Definition, id: string, g: Graph, commands: Map<string, PaletteCommand>, self: boolean, answers?: Answers, inside = false): Given[] {
   const out: Given[] = [];
   const given = (group: Given['group'], of: string, label: string, value: string) => out.push({ group, of, label, value: `{${value}}` });
 
   const taken = new Set<string>();
-  for (const start of entries(own(d, 'starts'))) {
+  // What an each keeps is of the item: its own steps, the item and its number.
+  for (const start of inside ? [] : entries(own(d, 'starts'))) {
     for (const take of entries(own(start, 'takes'))) {
       const name = str(own(take, 'name'));
       if (!name || !path(name) || taken.has(name)) continue;
@@ -68,27 +117,33 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
     }
   }
 
-  for (const p of entries(own(d, 'parameters'))) {
+  for (const p of inside ? [] : entries(own(d, 'parameters'))) {
     const name = str(own(p, 'name'));
     if (name && path(name)) given('parameters', '', str(own(p, 'label')) || name, `setting.${name}`);
   }
 
-  const here = g.places(id);
+  const level = inside ? g.inner.get(id) : undefined;
+  const here: Place[] = level ? [{ level, at: '' }, ...g.places(id)] : g.places(id);
   const title = (step: string) => str(own(g.at.get(step)!.step, 'title')) || step;
-  // Inside a for each, its item, the item's number and the item's columns. The
-  // item of a frame further out has no name. A column is "item · name", as
-  // figure 7 writes it; the item itself and its number stand alone.
+  // Inside a for each, its item, the item's number and the item's columns. A
+  // column is "item · name", as figure 7 writes it; the item itself and its
+  // number stand alone. The item of a loop further out is named by that loop.
   const frame = eachOf(g, here);
   if (frame !== '') {
     given('steps', '', 'item', 'item');
-    for (const c of columnsOf(g, commands, frame)) {
-      if (path(c.path)) given('steps', 'item', c.label || c.path, `item.${c.path}`);
-    }
+    for (const c of partsOf(g, commands, frame, answers)) given('steps', 'item', c.label, `item.${c.path}`);
     given('steps', '', 'index', 'index');
+    const further = new Set(here.map((p) => p.level.frame).filter((f) => f !== '' && f !== frame && own(g.at.get(f)!.step, 'kind') === 'each'));
+    for (const f of further) {
+      given('steps', title(f), 'item', `${f}.item`);
+      for (const c of partsOf(g, commands, f, answers)) given('steps', title(f), c.label, `${f}.item.${c.path}`);
+      given('steps', title(f), 'index', `${f}.index`);
+    }
   }
   for (const y of g.ids) {
     const mine = y === id;
     if (mine ? !self : g.unread(y, here) !== '') continue;
+    if (inside && !g.places(y).some((p) => p.level.frame === id)) continue;
     const { step, level } = g.at.get(y)!;
     const kind = own(step, 'kind');
     if (kind === 'action') {
@@ -105,7 +160,7 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
           if (!declared.has(p)) given('steps', title(y), p, `${y}.${p}`);
         }
       }
-    } else if (kind === 'each' && !mine) {
+    } else if (kind === 'each') {
       // Out of an each a value comes through these alone.
       given('steps', title(y), 'results', `${y}.results`);
       given('steps', title(y), words.fieldOf.done, `${y}.done`);
@@ -118,8 +173,10 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
     const after = reached(level, ways);
     if (here.some((p) => p.level === level && after.has(p.at))) given('steps', title(y), 'reason', `${y}.reason`);
   }
-  given('run', '', words.fieldOf.id, 'run.id');
-  given('run', '', words.edit.began, 'run.began');
+  if (!inside) {
+    given('run', '', words.fieldOf.id, 'run.id');
+    given('run', '', words.edit.began, 'run.began');
+  }
   return out;
 }
 
@@ -158,7 +215,7 @@ export function valuesFor(d: Definition, id: string, field: Field, palette: Pale
   const commands = new Map((palette?.services ?? []).flatMap((s) => s.commands).map((c) => [c.name, c]));
   const inst: Installation | null = palette ? installationOf(palette) : null;
   const says = trial(d, inst);
-  return candidates(d, id, g, commands, field.at.startsWith('progress/'), answers).filter(({ value }) => {
+  return candidates(d, id, g, commands, field.at.startsWith('progress/'), answers, field.at === 'gives').filter(({ value }) => {
     const step = clone(spot.step);
     field.put(step, value);
     return says(id, step, field.at).length === 0;

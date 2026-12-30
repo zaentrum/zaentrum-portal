@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RunList, RunPage, StepRow } from '../../lib/automationRuns';
 import { own, str, type Definition } from '../../lib/flow/form';
+import { pathOf } from '../../lib/forms';
 import { stepsBefore } from '../../lib/from';
 import type { Palette } from '../../lib/palette';
 import { lastAnswers, type Answers } from '../../lib/runValues';
@@ -18,10 +19,12 @@ import { WantsRun } from './fields';
 // where its page is counted from the text.
 export function neededBy(d: Definition, id: string, palette: Palette | null): (row: StepRow) => boolean {
   const before = stepsBefore(d, id);
+  // What a loop keeps is read of the steps in it.
+  const frame = `${pathOf(d, id)}/steps/`;
   return (row) => {
     const step = entryOfID(d, row.step);
     if (!step || str(own(step.entry, 'command')) !== row.command) return false;
-    if (before.has(row.step)) return true;
+    if (before.has(row.step) || pathOf(d, row.step).startsWith(frame)) return true;
     const paged = palette?.services.some((s) => s.commands.some((c) => c.name === row.command && c.page));
     return row.step === id && !!paged && !row.page;
   };

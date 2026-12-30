@@ -11,14 +11,15 @@ import { words } from '../../lib/automationsWords';
 import { exitsOf } from '../../lib/flow/drawing';
 import { own, str, type M, type Note } from '../../lib/flow/form';
 import { connect, disconnect, Refused as NotTaken, rename, scriptsNaming, setRemark } from '../../lib/flow/model';
-import { fieldAt } from '../../lib/from';
+import { fieldAt, LIST } from '../../lib/from';
 import { codeOf, controlsOf, leftOver, levelOf, pathOf, runsNow } from '../../lib/forms';
 import { answerKey, countedOf, type Paged } from '../../lib/runValues';
+import { entryOfID } from '../../lib/steps';
 import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
 import { refusal, type Editor, type Form } from './form';
 import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken, WantsRun } from './fields';
-import { CaseFields, EndFields, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
+import { BranchFields, CaseFields, EndFields, FirstStep, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 
 export function StepForm(form: Form) {
   const { definition, id, entry, start } = form;
@@ -54,6 +55,8 @@ export function StepForm(form: Form) {
       {!run && <CodeRest entry={entry} names={code} />}
       {action && <ActionFields {...form} {...called} />}
       {run && kind === 'choose' && <CaseFields {...form} />}
+      {run && kind === 'each' && <EachFields {...form} />}
+      {run && kind === 'parallel' && <BranchFields {...form} />}
       {run && kind === 'wait' && <WaitFields {...form} />}
       {run && kind === 'tell' && <TellFields {...form} />}
       {run && kind === 'end' && <EndFields {...form} />}
@@ -61,6 +64,7 @@ export function StepForm(form: Form) {
       {run && kind === 'hand' && <TakesFields {...form} />}
       {!action && left}
       {exitsOf(entry, start).length > 0 && <Exits {...form} />}
+      {run && kind === 'each' && <Progress {...form} />}
       {action && (
         <>
           <Retry {...form} />
@@ -234,7 +238,46 @@ function ActionFields(form: Form & ReturnType<typeof useCommand>) {
   );
 }
 
-// How far the command is: how many are done, of how many.
+// A for each: its list, with what the last run got of it where the list is the
+// answer of a command with pages, how many at once and at most, what a failure
+// does, what each item keeps and the step it begins with.
+function EachFields(form: Form) {
+  const { definition, entry, palette, answers } = form;
+  const head = LIST.exec(str(own(entry, 'in')))?.[1];
+  const source = head === undefined ? undefined : entryOfID(definition, head)?.entry;
+  const name = str(own(source, 'command'));
+  const paged = own(source, 'kind') === 'action' ? palette?.services.flatMap((s) => s.commands).find((c) => c.name === name)?.page : undefined;
+  const wantsRun = useContext(WantsRun);
+  useEffect(() => {
+    if (paged) wantsRun();
+  }, [paged, wantsRun]);
+  const last = paged && head !== undefined ? answers?.get(answerKey(head, name)) : undefined;
+  return (
+    <>
+      <div className="flow-form__row">
+        <TextValue {...form.field('in', true)} label={words.fieldOf.in} required />
+        {paged && <Said label={words.fieldOf.page}>{pageText(last ? countedOf(last, paged) : null)}</Said>}
+      </div>
+      <div className="flow-form__row">
+        <NumberValue {...form.field('at-once')} label={words.fieldOf['at-once']} />
+        <NumberValue {...form.field('most')} label={words.fieldOf.most} />
+      </div>
+      <ChoiceValue
+        {...form.field('on-failure')}
+        label={words.fieldOf['on-failure']}
+        unset="stop"
+        choices={[
+          { value: 'stop', label: words.fieldOf.stop },
+          { value: 'go-on', label: words.fieldOf['go-on'] },
+        ]}
+      />
+      <TextValue {...form.field('gives', true)} label={words.fieldOf.gives} />
+      <FirstStep form={form} holder={entry} />
+    </>
+  );
+}
+
+// How far the step is: how many are done, of how many.
 function Progress(form: Form) {
   const { entry } = form;
   const progress = (own(entry, 'progress') ?? {}) as M;

@@ -342,17 +342,20 @@ export function NumberValue(props: FieldProps) {
   );
 }
 
-export function ChoiceValue({ choices, ...props }: FieldProps & { choices: { value: string; label: string }[] }) {
+// unset: what holds where nothing is written. It stands there, and nothing is
+// written until another, or it, is chosen.
+export function ChoiceValue({ choices, unset, ...props }: FieldProps & { choices: { value: string; label: string }[]; unset?: string }) {
   const { value, onSet, onLeave, label } = props;
   const known = value === undefined || (typeof value === 'string' && choices.some((c) => c.value === value));
+  const stands = value ?? unset;
   return (
-    <Framed {...props} asRead={choices.find((c) => c.value === value)?.label}>
+    <Framed {...props} value={stands} asRead={choices.find((c) => c.value === stands)?.label}>
       {(id, remove) =>
         known ? (
           <Select
             id={id}
-            value={(value as string | undefined) ?? ''}
-            options={[{ value: '', label: '—' }, ...choices]}
+            value={(stands as string | undefined) ?? ''}
+            options={unset === undefined ? [{ value: '', label: '—' }, ...choices] : choices}
             onChange={(e) => onSet(e.target.value === '' ? undefined : e.target.value)}
             onBlur={onLeave}
           />

@@ -6,10 +6,11 @@ import { useRef, useState } from 'react';
 import { Button, Field, IconButton, Input, Select } from '@nalet/design-system';
 import { X } from 'lucide-react';
 import { words } from '../../lib/automationsWords';
-import { entries, own, str, type M } from '../../lib/flow/form';
-import { setField, setFlowField, type RefusedCode } from '../../lib/flow/model';
+import { entries, own, seg, str, type M } from '../../lib/flow/form';
+import { addBranch, removeBranch, renameBranch, setField, setFirst, setFlowField, type RefusedCode } from '../../lib/flow/model';
 import { fieldAt } from '../../lib/from';
 import { cronOf, everyOf, leftOver, lineControls, pathOf, renamed, zonedText, type Every } from '../../lib/forms';
+import { newBranch } from '../../lib/steps';
 import type { Editor, Form, Write } from './form';
 import { refusal, wordAt } from './form';
 import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useUntaken, written } from './fields';
@@ -243,6 +244,84 @@ export function CaseFields(form: Form) {
         {form.error('cases') && <span className="flow-form__problem">{form.error('cases')}</span>}
       </fieldset>
     </>
+  );
+}
+
+// The step a frame, or a branch of it, begins with: one of its own, or a new
+// one. “—” where it has none.
+export function FirstStep({ form, holder, branch }: { form: Form; holder: M; branch?: string }) {
+  const { id, change, onNewInside, error } = form;
+  const steps = entries(own(holder, 'steps')).map((s) => ({ id: str(own(s, 'id')), title: str(own(s, 'title')) || str(own(s, 'id')) }));
+  const first = own(holder, 'first') as string | undefined;
+  const known = steps.find((s) => s.id === first);
+  const at = branch === undefined ? '' : `branches/${seg(branch)}/`;
+  const said = error(`${at}first`) ?? error(`${at}steps`);
+  if (useAlone()) {
+    return (
+      <Said label={words.fieldOf.first} error={said}>
+        {first === undefined ? '—' : <Data text={known?.title ?? first} />}
+      </Said>
+    );
+  }
+  return (
+    <Field label={words.fieldOf.first} error={said}>
+      <Select
+        value={first ?? ''}
+        onChange={(e) => {
+          const to = e.target.value;
+          if (to === '+') onNewInside(branch);
+          else if (to !== '') change((d) => setFirst(d, id, to, branch));
+        }}
+      >
+        {first === undefined && <option value="">—</option>}
+        {steps.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.title}
+          </option>
+        ))}
+        {/* What the code says and is none of its steps. */}
+        {first !== undefined && !known && <option value={first}>{first}</option>}
+        <option value="+">{words.edit.newStep}</option>
+      </Select>
+    </Field>
+  );
+}
+
+// A side by side: a line for each branch, with its name and the step it begins
+// with, to be added to and taken from as a choice's cases are.
+export function BranchFields(form: Form) {
+  const { id, entry, change, error } = form;
+  const branches = entries(own(entry, 'branches'));
+  const names = branches.map((b) => str(b.name));
+  const lines = useLines();
+  return (
+    <fieldset className="flow-form__group" data-lines={lines.key}>
+      <legend>{words.fieldOf.branches}</legend>
+      {branches.map((branch, i) => {
+        const name = str(branch.name);
+        return (
+          <div key={i} data-line className="flow-form__entry">
+            <NameField
+              label={words.fieldOf.name}
+              value={name}
+              taken={names}
+              error={error(`branches/${seg(name)}`) ?? error(`branches/${seg(name)}/name`)}
+              onName={(to) => change((d) => renameBranch(d, id, name, to))}
+            />
+            <FirstStep form={form} holder={branch} branch={name} />
+            <Remove
+              of={name}
+              onClick={() => {
+                change((d) => removeBranch(d, id, name));
+                lines.land(i);
+              }}
+            />
+          </div>
+        );
+      })}
+      <Add to={words.fieldOf.branches} onClick={() => change((d) => addBranch(d, id, newBranch(names)))} />
+      {error('branches') && <span className="flow-form__problem">{error('branches')}</span>}
+    </fieldset>
   );
 }
 

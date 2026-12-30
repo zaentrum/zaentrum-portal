@@ -45,6 +45,8 @@ export interface Editor {
   leftField: () => void;
   onRenamed: (to: string) => void;
   onNewStep: (exit: string) => void;
+  // A new step in the frame, or in its branch, as what it begins with.
+  onNewInside: (branch?: string) => void;
 }
 
 export interface Bound {

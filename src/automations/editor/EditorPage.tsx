@@ -622,6 +622,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
           leftField: () => session.leftField(),
           onRenamed: (to) => setSelected(to),
           onNewStep: (exit) => selected !== null && ask({ id: selected, exit }),
+          onNewInside: (branch) => selected !== null && ask({ id: selected, inside: { branch } }),
         };
   const entry = forms && openForm && !flowOpen && selected !== null ? entryOfID(forms.definition, selected) : null;
   const kind = entry ? str(own(entry.entry, 'kind')) : '';

@@ -163,6 +163,8 @@ export const words = {
     'at-once': 'at once',
     most: 'most',
     'on-failure': 'after a failure',
+    stop: 'stop',
+    'go-on': 'go on',
     gives: 'keeps',
     for: 'after',
     until: 'time of day',
