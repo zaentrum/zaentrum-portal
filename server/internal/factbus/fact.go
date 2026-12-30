@@ -29,7 +29,10 @@ const (
 
 // Read reads a message as the fact of that name, and answers false where it is
 // none. A message without an eventId is named by where it stood and what it
-// says: a topic that was made again counts from 0 again.
+// says: a topic that was made again counts from 0 again. So where such a topic
+// is filled again with what it held and a message stands at another offset than
+// before, that message is another fact, and counts twice; only an eventId tells
+// that it is the same.
 func Read(name, topic string, partition int, offset int64, value []byte) (store.Fact, bool) {
 	var none store.Fact
 	if len(value) > MostBody || !utf8.Valid(value) || bytes.IndexByte(value, 0) >= 0 {

@@ -146,6 +146,91 @@ func TestATopicThatWasMadeAgainWhileNothingRead(t *testing.T) {
 	until(t, "its id is kept", func() bool { return ids.of(topic) == idOf(t, at, topic) })
 }
 
+// place has the group stand at those offsets, one for each partition.
+func place(t *testing.T, at []string, group, topic string, offsets ...int64) {
+	t.Helper()
+	all := []kafka.OffsetCommit{}
+	for i, offset := range offsets {
+		all = append(all, kafka.OffsetCommit{Partition: i, Offset: offset})
+	}
+	res, err := client(at).OffsetCommit(context.Background(), &kafka.OffsetCommitRequest{GroupID: group, GenerationID: -1,
+		Topics: map[string][]kafka.OffsetCommit{topic: all}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range res.Topics[topic] {
+		if p.Error != nil {
+			t.Fatal(p.Error)
+		}
+	}
+}
+
+// The group's place is past the new end of one partition: what is in the others
+// is read all the same, whichever that one is.
+func TestAPartitionThatIsShorterThanBeforeHoldsUpNoOther(t *testing.T) {
+	for _, offsets := range [][]int64{{25, 10, 10}, {10, 25, 10}, {10, 10, 25}} {
+		t.Run(fmt.Sprint(offsets), func(t *testing.T) {
+			at := brokers(t)
+			prefix, group := own()
+			topic := prefix + "a.b"
+			makeTopic(t, at, topic, 3)
+			send(t, at, topic, facts("new", 60)...)
+			ids := &kept{ids: map[string]string{topic: "of the one before"}}
+			place(t, at, group, topic, offsets...)
+			w := newWritten()
+			run(t, Config{Brokers: at, Prefix: prefix, Group: group, Names: (&named{names: []string{"a.b"}}).read, Write: w.write,
+				Topics: ids.read, KeepTopic: ids.keep})
+			until(t, "all that is there", func() bool { return w.count() == 60 })
+			if id := ids.of(topic); id != "of the one before" {
+				t.Errorf("done before the group's place is reached: %q", id)
+			}
+			send(t, at, topic, facts("more", 30)...)
+			until(t, "its id is kept", func() bool { return ids.of(topic) == idOf(t, at, topic) })
+			until(t, "all of it", func() bool { return w.count() == 90 })
+		})
+	}
+}
+
+// A partition that ends with the marker of a transaction is read to its end: no
+// message comes behind the marker.
+func TestATopicMadeAgainThatEndsWithATransaction(t *testing.T) {
+	at := brokers(t)
+	prefix, group := own()
+	topic := prefix + "a.b"
+	makeTopic(t, at, topic, 1)
+	send(t, at, topic, facts("new", 5)...)
+	ctx, c, name := context.Background(), client(at), topic+".writer"
+	var who *kafka.ProducerSession
+	until(t, "a transaction can begin", func() bool { // its coordinator may not be there yet
+		res, err := c.InitProducerID(ctx, &kafka.InitProducerIDRequest{TransactionalID: name, TransactionTimeoutMs: 10_000})
+		if err != nil || res.Error != nil {
+			return false
+		}
+		who = res.Producer
+		return true
+	})
+	until(t, "the partition is in it", func() bool {
+		res, err := c.AddPartitionsToTxn(ctx, &kafka.AddPartitionsToTxnRequest{TransactionalID: name, ProducerID: who.ProducerID,
+			ProducerEpoch: who.ProducerEpoch, Topics: map[string][]kafka.AddPartitionToTxn{topic: {{Partition: 0}}}})
+		return err == nil && res.Topics[topic][0].Error == nil
+	})
+	if res, err := c.EndTxn(ctx, &kafka.EndTxnRequest{TransactionalID: name, ProducerID: who.ProducerID, ProducerEpoch: who.ProducerEpoch,
+		Committed: true}); err != nil || res.Error != nil {
+		t.Fatal(err, res)
+	}
+	until(t, "the marker is the last", func() bool {
+		res, err := c.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{topic: {kafka.LastOffsetOf(0)}}})
+		return err == nil && res.Topics[topic][0].LastOffset == 6
+	})
+	ids, w := &kept{ids: map[string]string{topic: "of the one before"}}, newWritten()
+	run(t, Config{Brokers: at, Prefix: prefix, Group: group, Names: (&named{names: []string{"a.b"}}).read, Write: w.write,
+		Topics: ids.read, KeepTopic: ids.keep})
+	until(t, "its id is kept", func() bool { return ids.of(topic) == idOf(t, at, topic) })
+	if n := w.count(); n != 5 {
+		t.Errorf("%d facts are kept, want 5", n)
+	}
+}
+
 // More partitions of a topic that is read are read without a new look at the
 // topics.
 func TestPartitionsThatComeAreRead(t *testing.T) {

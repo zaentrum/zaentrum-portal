@@ -390,7 +390,9 @@ func (b *Bus) fromTheBeginning(ctx context.Context, dialer *kafka.Dialer, topic,
 }
 
 // besideTheGroup reads each partition of a topic from its first message to its
-// last, and at least to the offset the group has committed.
+// last, and at least to the offset the group has committed. They are read side by
+// side: one that the group's offset is past the end of is waited for until as
+// much has come, and that holds up none of the others.
 func (b *Bus) besideTheGroup(ctx context.Context, dialer *kafka.Dialer, topic string) error {
 	client, done := b.client()
 	defer done()
@@ -434,17 +436,32 @@ func (b *Bus) besideTheGroup(ctx context.Context, dialer *kafka.Dialer, topic st
 		if p.Error != nil {
 			return p.Error
 		}
-		if end := max(p.LastOffset, committed[p.Partition]); p.FirstOffset < end {
-			if err := b.partition(ctx, dialer, topic, p.Partition, p.FirstOffset, end); err != nil {
-				return err
-			}
-		}
 	}
-	return nil
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var all sync.WaitGroup
+	for _, p := range offsets.Topics[topic] {
+		end := max(p.LastOffset, committed[p.Partition])
+		if p.FirstOffset >= end {
+			continue
+		}
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			err := errors.New("it stopped on a fault")
+			b.guard(func() { err = b.partition(ctx, dialer, topic, p.Partition, p.FirstOffset, end) })
+			if err != nil {
+				cancel(err) // all of them are read again
+			}
+		}()
+	}
+	all.Wait()
+	return context.Cause(ctx)
 }
 
 // partition reads one partition from an offset to before another, and writes
-// its facts.
+// its facts. The marker that ends a transaction has an offset too, and comes as a
+// message that is no fact: a partition that ends with one is read to its end.
 func (b *Bus) partition(ctx context.Context, dialer *kafka.Dialer, topic string, number int, from, to int64) error {
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: b.cfg.Brokers, Topic: topic, Partition: number, Dialer: dialer,
 		QueueCapacity: held, MinBytes: 1, MaxBytes: mostBytes, MaxWait: time.Second})
