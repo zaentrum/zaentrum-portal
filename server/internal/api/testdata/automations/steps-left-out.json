@@ -613,6 +613,8 @@
     "steps": [
       "action",
       "choose",
+      "each",
+      "parallel",
       "wait",
       "tell",
       "end"

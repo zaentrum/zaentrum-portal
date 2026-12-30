@@ -35,9 +35,8 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+body)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		_, err := g.run.Next(g.now, g.load)
-		// The runner has code for the frames, and the editor no form yet.
 		listed := !slices.Contains(NotYet.Steps, kind)
-		if frame := kind == "each" || kind == "parallel"; frame && listed || (listed || frame) != (err == nil) {
+		if listed != (err == nil) {
 			t.Errorf("a step of the kind %s: listed to run %v, and the runner says %v", kind, listed, err)
 		}
 	}

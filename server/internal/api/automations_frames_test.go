@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
@@ -22,11 +21,30 @@ import (
 // Loops and branches as a run's page has them: items beside each step, and the
 // marks of one item with the counts of its frame.
 
-// framed lets flows with frames be published, as they are not yet.
-func framed(t *testing.T) {
-	was := runner.NotYet
-	runner.NotYet = flow.NotYet{}
-	t.Cleanup(func() { runner.NotYet = was })
+// A flow with a for each and a side by side is published and runs to its end,
+// both among the kinds that run (R.C48).
+func TestRC48AFlowWithBothIsPublishedAndRun(t *testing.T) {
+	e := newCallEnv(t)
+	for _, kind := range []string{"each", "parallel"} {
+		if slices.Contains(runner.NotYet.Steps, kind) {
+			t.Errorf("a step of the kind %s is not run yet", kind)
+		}
+	}
+	e.sayingLists(map[string][]string{"own.mine": {"t1", "t2"}}, nil)
+	e.publishedCode("mine", handFlow("mine", listFind+"next: s1\n",
+		loopOver("{s0.ids}", "", "x", holdStep("x", "{item}"))+"next: s2\n",
+		"kind: parallel\nbranches:\n  - name: left\n    first: l\n    steps:\n"+
+			indented(6, "- "+strings.TrimLeft(indented(2, holdStep("l", "t3")), " "))+"  - name: right\n    first: r\n    steps:\n"+
+			indented(6, "- "+strings.TrimLeft(indented(2, holdStep("r", "t4")), " "))))
+	e.running()
+	id := e.pressed("own.mine", nil)
+	if got := e.ended(id); got != "done" {
+		t.Fatalf("it ended %s", got)
+	}
+	held := e.count(`SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'call' AND (entry LIKE '%/x:1"%' OR entry LIKE '%/l:1"%' OR entry LIKE '%/r:1"%')`, id)
+	if held != 4 {
+		t.Errorf("%d calls in the frames, not 4", held)
+	}
 }
 
 // indented is a text with each line that much further in.
@@ -196,7 +214,6 @@ func framesHold(e *callEnv, of string, page jsonMap) {
 // one answer hold together at every moment, whatever item is asked for.
 func TestFramesAreOfOneMoment(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	never := make(chan struct{})
 	close(never)
 	e.sayingLists(map[string][]string{"own.mine": {"t1", "t2", "refused", "t4"}}, never)
@@ -233,7 +250,6 @@ func TestFramesAreOfOneMoment(t *testing.T) {
 // is what the list has of it.
 func TestFramesPagesAreTheList(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	release := make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free)
@@ -286,7 +302,6 @@ func TestFramesPagesAreTheList(t *testing.T) {
 // its items and their values.
 func TestFramesTheFirstThatFailed(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	e.sayingLists(map[string][]string{"own.mine": {"refused-after", "refused", "t3"}}, nil)
 	e.publishedCode("mine", handFlow("mine", listFind+"next: s1\n", loopOver("{s0.ids}", "at-once: 2\non-failure: go-on\ngives: \"{item}\"\n", "x", holdStep("x", "{item}"))))
 	e.running()
@@ -323,7 +338,6 @@ func TestFramesTheFirstThatFailed(t *testing.T) {
 // open in a frame as the run is stopped is left too.
 func TestFramesWhatIsLeft(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	e.sayingLists(map[string][]string{"own.fails": {"t1", "late-refused", "t3"}, "own.stopped": {"t1", "t2", "t3"}}, nil)
 	for _, key := range []string{"fails", "stopped"} {
 		e.publishedCode(key, handFlow(key, listFind+"next: s1\n",
@@ -386,8 +400,6 @@ func TestFramesItemsValuesAreHeld(t *testing.T) {
 func framePages(p *pages, e *callEnv) {
 	t := e.t
 	t.Helper()
-	was := runner.NotYet
-	runner.NotYet = flow.NotYet{}
 	p.e, p.normal = e.autoEnv, sameEachTime()
 	p.answered = func(of string, out jsonMap) {
 		t.Helper()
@@ -395,7 +407,7 @@ func framePages(p *pages, e *callEnv) {
 			framesHold(e, of, out)
 		}
 	}
-	defer func() { p.normal, p.answered, runner.NotYet = nil, nil, was }()
+	defer func() { p.normal, p.answered = nil, nil }()
 
 	release := make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
@@ -498,7 +510,6 @@ func TestMeasureFramesPages(t *testing.T) {
 		t.Skip("PORTAL_MEASURE is not set")
 	}
 	e := newCallEnv(t)
-	framed(t)
 	id := e.manyItems(10_000)
 	index, err := os.ReadFile("../../db/migrations/030_automation_levels.sql")
 	if err != nil {

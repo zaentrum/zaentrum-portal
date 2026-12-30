@@ -137,7 +137,6 @@ func TestFramesValuesTheDatabaseDoesNotTake(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newCallEnv(t)
-			framed(t)
 			e.saying(func(w http.ResponseWriter, c tookCall) {
 				w.Header().Set("Content-Type", "application/json")
 				if strings.Contains(c.body, "Find(") {
@@ -183,7 +182,6 @@ func TestFramesValuesTheDatabaseDoesNotTake(t *testing.T) {
 // is left, also in the list of steps, but for the frames the step stands in.
 func TestFramesACommandChanged(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	never := make(chan struct{})
 	close(never)
 	e.sayingLists(map[string][]string{"own.mine": {"2s", "1h", "1h"}}, never)
@@ -261,7 +259,6 @@ func TestFramesACommandChanged(t *testing.T) {
 // never began, not one that was left, whose end ends no step of another branch.
 func TestFramesRunningHasBegun(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	release := make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free)
@@ -315,7 +312,6 @@ func TestFramesRunningHasBegun(t *testing.T) {
 // none.
 func TestFramesAnItemThatHasNotBegun(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	release := make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free)
@@ -405,7 +401,6 @@ func TestFramesAnExitsName(t *testing.T) {
 // where the log can't say how many branches go on, the frame has no counts.
 func TestFramesCodeThatCantBeRead(t *testing.T) {
 	e := newCallEnv(t)
-	framed(t)
 	release := make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free)
