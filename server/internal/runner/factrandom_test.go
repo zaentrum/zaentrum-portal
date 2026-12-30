@@ -345,19 +345,32 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 	t.Logf("%d cases, %d runs", cases, runs)
 }
 
-// modelLine is one line of a run that waits one time after another, each for a
-// number.
+// modelLine is one line of a run: waits, each for a number, with actions and
+// messages between them, and round again from the first where it says so.
 type modelLine struct {
 	prefix string // of its steps' paths
-	wants  []int
-	ids    []string
-	at     int     // the wait it is at
-	met    []int64 // by number
+	steps  []modelStep
+	again  bool
+	at     int // the step it is at
+	round  int
+	acted  time.Time // when the last action began, zero before one
+	met    []int64   // by number
 	events []string
 }
 
-// Waits in items and branches, against a model of which fact meets which: all
-// facts of a round are there before the run is looked at again.
+// modelStep is a wait for want, or another kind; last is when it began last.
+type modelStep struct {
+	id, kind string
+	want     int
+	last     time.Time
+}
+
+// Waits in branches with actions between, some of them again and again, against
+// a model of which fact meets which, written after the rule: the first by number
+// that has what where asks for, that happened since the last action before the
+// wait on its line began, else since the run was made, that met no other wait of
+// the line, and in a later round happened since this wait began last. All facts
+// of a round are there before the run is looked at again.
 func TestRandomWaitsAgainstAModel(t *testing.T) {
 	b := newLab(t)
 	ctx := context.Background()
@@ -388,18 +401,33 @@ func TestRandomWaitsAgainstAModel(t *testing.T) {
 		r := rand.New(rand.NewPCG(uint64(seed), 1800))
 		lines := []*modelLine{}
 		chain := func(prefix, id string) string {
-			m := &modelLine{prefix: prefix}
+			m := &modelLine{prefix: prefix, again: r.IntN(3) == 0, round: 1}
 			steps := ""
-			long := 1 + r.IntN(3)
+			long := 1 + r.IntN(4)
+			waits := r.IntN(long) // one of them at least is a wait
 			for i := range long {
-				step := fmt.Sprintf("%s%d", id, i)
+				step := modelStep{id: fmt.Sprintf("%s%d", id, i), kind: "wait", want: r.IntN(3)}
 				next := ""
 				if i+1 < long {
 					next = fmt.Sprintf("%s%d", id, i+1)
+				} else if m.again {
+					next = id + "0"
 				}
-				want := r.IntN(3)
-				m.wants, m.ids = append(m.wants, want), append(m.ids, step)
-				steps += waitFor(step, fmt.Sprintf("n: %d", want), next)
+				if i != waits {
+					step.kind = []string{"wait", "wait", "action", "tell"}[r.IntN(4)]
+				}
+				switch step.kind {
+				case "wait":
+					steps += waitFor(step.id, fmt.Sprintf("n: %d", step.want), next)
+				case "action":
+					steps += "  - id: " + step.id + "\n    kind: action\n    command: catalog do\n    with:\n      x: 1\n"
+				case "tell":
+					steps += "  - id: " + step.id + "\n    kind: tell\n    title: x\n    show:\n      n: x\n"
+				}
+				if step.kind != "wait" && next != "" {
+					steps += "    next: " + next + "\n"
+				}
+				m.steps = append(m.steps, step)
 			}
 			lines = append(lines, m)
 			return steps
@@ -435,34 +463,44 @@ func TestRandomWaitsAgainstAModel(t *testing.T) {
 				trace = append(trace, fmt.Sprintf("round %d: fact %d %s n %d at %s", round, number, f.Event, ns[i], f.Occurred.Format(time.StampMicro)))
 			}
 			look()
-			// The model: each line takes the first that meets the wait it is at,
-			// since the wait before that one began, and goes on.
+			var made time.Time
+			scan(t, b.st, &made, `SELECT began_at FROM automation_runs WHERE id = $1`, id)
 			for _, m := range lines {
-				for m.at < len(m.wants) {
-					var since time.Time
-					if m.at == 0 {
-						// The frame is the run's first step: no step before it.
-						scan(t, b.st, &since, `SELECT began_at FROM automation_runs WHERE id = $1`, id)
-					} else {
-						scan(t, b.st, &since, `SELECT at FROM automation_run_log WHERE run = $1 AND kind = 'step' AND entry::json->>'path' = $2`,
-							id, m.prefix+m.ids[m.at-1]+":1")
+				for m.at < len(m.steps) {
+					s := &m.steps[m.at]
+					// When it began this time is the log's to say.
+					var began time.Time
+					path := fmt.Sprintf("%s%s:%d", m.prefix, s.id, m.round)
+					if err := b.st.Pool().QueryRow(ctx, `SELECT at FROM automation_run_log WHERE run = $1 AND kind = 'step' AND entry::json->>'path' = $2`,
+						id, path).Scan(&began); err != nil {
+						t.Fatalf("seed %d: %s did not begin: %v\n%s\n%s", seed, path, err, strings.Join(trace, "\n"), b.log(id))
 					}
-					i := slices.IndexFunc(facts, func(f store.StoredFact) bool {
-						return numbers[f.Number] == m.wants[m.at] && !f.Occurred.Before(since.Truncate(time.Microsecond)) && !slices.Contains(m.met, f.Number)
-					})
-					if i < 0 {
-						break
+					if s.kind == "action" {
+						m.acted = began
 					}
-					m.met, m.events = append(m.met, facts[i].Number), append(m.events, facts[i].Event)
-					m.at++
+					if s.kind == "wait" {
+						i := slices.IndexFunc(facts, func(f store.StoredFact) bool {
+							sinceActed := !f.Occurred.Before(m.acted) && !f.Occurred.Before(made)
+							sinceLast := m.round == 1 || !f.Occurred.Before(s.last)
+							return numbers[f.Number] == s.want && sinceActed && sinceLast && !slices.Contains(m.met, f.Number)
+						})
+						if i < 0 {
+							break
+						}
+						m.met, m.events = append(m.met, facts[i].Number), append(m.events, facts[i].Event)
+						s.last = began
+					}
+					if m.at++; m.at == len(m.steps) && m.again {
+						m.at, m.round = 0, m.round+1
+					}
 				}
 			}
 			for n, m := range lines {
 				var got string
 				scan(t, b.st, &got, `SELECT coalesce(string_agg(entry::json->'fact'->>'eventId', ' ' ORDER BY number), '')
-					FROM automation_run_log WHERE run = $1 AND kind = 'met' AND starts_with(entry::json->>'path', $2)`, id, m.prefix+m.ids[0][:1])
+					FROM automation_run_log WHERE run = $1 AND kind = 'met' AND starts_with(entry::json->>'path', $2)`, id, m.prefix+m.steps[0].id[:1])
 				if want := strings.Join(m.events, " "); got != want {
-					t.Fatalf("seed %d, line %d waiting %v was met by %q, want %q\n%s\n%s", seed, n, m.wants, got, want, strings.Join(trace, "\n"), b.log(id))
+					t.Fatalf("seed %d, line %d of %v was met by %q, want %q\n%s\n%s", seed, n, m.steps, got, want, strings.Join(trace, "\n"), b.log(id))
 				}
 			}
 		}

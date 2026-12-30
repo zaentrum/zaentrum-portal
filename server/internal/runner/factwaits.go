@@ -14,10 +14,10 @@ import (
 )
 
 // A step that waits for a fact (section The flow). It is met by the first fact
-// by number that has what its where asks for and happened since the last action
-// before it in its line began, or the last wait where that came after, none that
-// met a wait of the line before. The run holds no place meanwhile, and one look
-// reads the facts for all its lines that wait.
+// by number that has what its where asks for, happened since the last action
+// before it in its line began, met no wait of the line before and, where the step
+// was there already in a round before, happened since it began then. The run holds
+// no place meanwhile, and one look reads the facts for all its lines that wait.
 
 // factWait is what a step waits for, as its entry was given it.
 type factWait struct {
@@ -79,30 +79,34 @@ func sortedKeys(m M) []string {
 	return out
 }
 
-// isSince says that a fact counts for a wait behind this step from its beginning
-// on: an action, which may bring the fact about, another wait, and a frame with
-// one of these in it. A choice, a message, a question, a model and a script of
-// reads change nothing, and what came of the action before them still counts.
-func (f *Flow) isSince(id string) bool {
+// acts says that a fact counts for a wait behind this step from its beginning on:
+// an action, which may bring the fact about, and a frame with one in it. All else
+// changes nothing, a wait neither: what the action before it brought about still
+// counts for the next wait, in whatever order it came.
+func (f *Flow) acts(id string) bool {
 	switch f.steps[id]["kind"] {
-	case "action", "wait", "flow":
+	case "action", "flow":
 		return true
 	}
-	return slices.ContainsFunc(f.inside[id], f.isSince)
+	return slices.ContainsFunc(f.inside[id], f.acts)
 }
 
 // sinceOf is from when a fact counts for the wait that goes on in a line: since
-// the last step before it that counts (isSince) began, and without one since the
-// fact that began the run happened, else since the run was written. coarse facts
-// are held against it cut to the second (before).
+// the last step before it that acts began, and without one since the fact that
+// began the run happened, else since the run was written; and never from before
+// the same step began the time before, as that is of the round before. Coarse
+// facts are held against it cut to the second (before).
 func (r *Run) sinceOf(l *Line) time.Time {
-	if !l.Prior.IsZero() {
-		return l.Prior
+	since := l.Prior
+	if f := r.State.Fact; since.IsZero() && f != nil && f.Occurred != nil {
+		since = *f.Occurred
+	} else if since.IsZero() {
+		since = r.State.Began
 	}
-	if f := r.State.Fact; f != nil && f.Occurred != nil {
-		return *f.Occurred
+	if l.Before.After(since) {
+		return l.Before
 	}
-	return r.State.Began
+	return since
 }
 
 // meetsWait says that a fact meets the wait of a line, which goes on till then.
@@ -228,7 +232,7 @@ func (l *Loop) facts(h *holding) error {
 	for left := len(waiting); left > 0; {
 		var facts []store.StoredFact
 		var top int64
-		on, err := l.page(func(ctx context.Context) (err error) {
+		on, err := l.page(h, func(ctx context.Context) (err error) {
 			facts, top, err = l.Store.WaitedFacts(ctx, names, after, fresh, since)
 			return err
 		})
@@ -283,8 +287,9 @@ func (l *Loop) facts(h *holding) error {
 
 // page reads one page of facts, when it is this run's turn: one run at a time
 // reads one, so that many runs behind many facts leave the rest of the runner a
-// way to the database. on is false where the process is to stop first.
-func (l *Loop) page(read func(ctx context.Context) error) (on bool, err error) {
+// way to the database. on is false where the process is to stop first, or the run
+// is over or paused by the time its turn comes: the turns before it may take long.
+func (l *Loop) page(h *holding, read func(ctx context.Context) error) (on bool, err error) {
 	select {
 	case l.pages <- struct{}{}:
 		defer func() { <-l.pages }()
@@ -292,6 +297,21 @@ func (l *Loop) page(read func(ctx context.Context) error) (on bool, err error) {
 	}
 	if l.stopped.Err() != nil {
 		return false, nil
+	}
+	// Something may have been said about it. That is asked here, and not left to
+	// the next round: each look says so of every run that is worked on, and one
+	// that gave its turn back for it would never read.
+	if h.heeds.Load() {
+		var words map[string]store.RunWord
+		if err := l.db(func(ctx context.Context) (err error) {
+			words, _, err = l.Store.RunWords(ctx, []store.HeldRun{h.HeldRun})
+			return err
+		}); err != nil {
+			return false, err
+		}
+		if word, ok := words[h.ID]; !ok || word.Over != "" || word.Paused {
+			return false, nil
+		}
 	}
 	if err := l.point("reads"); err != nil {
 		return false, sorted(err)

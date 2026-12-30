@@ -212,8 +212,11 @@ func (r *Run) Apply(e Entry) error {
 		l.begins(r.Flow, id)
 		s.Steps++
 		l.Straight++
-		if l.Prior = l.Last; r.Flow.isSince(id) {
+		if l.Prior = l.Last; r.Flow.acts(id) {
 			l.Last = e.At
+		}
+		if l.Before = l.Waited[id]; r.Flow.steps[id]["kind"] == "wait" {
+			l.waitBegan(id, e.At)
 		}
 		if e.Until != nil {
 			s.waited(l)

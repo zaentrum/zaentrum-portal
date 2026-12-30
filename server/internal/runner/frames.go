@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,12 +46,15 @@ type Line struct {
 	Reasons  map[string]string // why each step that didn't end well didn't
 	Straight int               // steps since it last waited
 
-	// Prior is since when a wait for a fact counts facts where it is the step
-	// that goes on: when the last one before that step began of those that count
-	// (Flow.isSince), and Last the same with that step itself. Met are the
-	// numbers of those that met a wait of the line.
-	Prior, Last time.Time
-	Met         []int64
+	// For the waits for a fact: Prior is when the last step that acts (Flow.acts)
+	// before the one that goes on began, and Last the same with that one itself.
+	// Before is when the step that goes on, a wait, began the time before, and
+	// Waited when each wait began last. Met are the numbers of the facts that met
+	// a wait of the line, the first had of them of the line around it.
+	Prior, Last, Before time.Time
+	Waited              map[string]time.Time
+	Met                 []int64
+	had                 int
 
 	// Of an item or a branch: the line around it, the frame's id and the entry
 	// it began with, and which one of it this is, from 1.
@@ -77,6 +81,11 @@ type Frame struct {
 	Size  int64
 	// Large: they can't be kept.
 	Large bool
+
+	// What its lines leave the line around it for its waits: the facts that met
+	// theirs, and when each began last.
+	Met    []int64
+	Waited map[string]time.Time
 
 	// Of a parallel: what the steps of its branches left, for the line around
 	// it once it has ended.
@@ -171,7 +180,8 @@ func (r *Run) inner(up string, n int) (string, *Line) {
 	around := r.State.line(up)
 	c := around.Cur
 	// What counts for its first step is what came before the frame.
-	l := &Line{Up: up, Frame: c.Step, Entry: c.Entry, N: n, Last: around.Prior, Met: slices.Clone(around.Met)}
+	l := &Line{Up: up, Frame: c.Step, Entry: c.Entry, N: n, Last: around.Prior, Waited: maps.Clone(around.Waited),
+		Met: slices.Clone(around.Met), had: len(around.Met)}
 	if r.Flow.steps[c.Step]["kind"] == "parallel" {
 		l.Prefix = c.Path + "/"
 		l.Next, _ = r.Flow.branch(c.Step, n)["first"].(string)
@@ -540,6 +550,15 @@ func (r *Run) endedLine(e Entry) error {
 	}
 	f := s.line(l.Up).Cur.Frame
 	f.Going--
+	f.Met = append(f.Met, l.Met[l.had:]...)
+	if f.Waited == nil {
+		f.Waited = map[string]time.Time{}
+	}
+	for id, at := range l.Waited {
+		if at.After(f.Waited[id]) {
+			f.Waited[id] = at
+		}
+	}
 	each := r.Flow.steps[l.Frame]["kind"] == "each"
 	switch e.State {
 	case "done":
@@ -589,8 +608,8 @@ func (l *Line) begins(f *Flow, id string) {
 	}
 }
 
-// takes has a line keep what its frame answered and what the steps of its
-// branches left, as the frame ends.
+// takes has a line keep what its frame answered, what the steps of its branches
+// left, and which facts met waits in it, as the frame ends.
 func (l *Line) takes(e Entry) {
 	f := l.Cur.Frame
 	if f == nil {
@@ -605,6 +624,19 @@ func (l *Line) takes(e Entry) {
 	for id, reason := range f.Reasons {
 		l.failed(id, reason)
 	}
+	// One fact may have met waits of several of its lines.
+	slices.Sort(f.Met)
+	l.Met = append(l.Met, slices.Compact(f.Met)...)
+	for id, at := range f.Waited {
+		l.waitBegan(id, at)
+	}
+}
+
+func (l *Line) waitBegan(id string, at time.Time) {
+	if l.Waited == nil {
+		l.Waited = map[string]time.Time{}
+	}
+	l.Waited[id] = at
 }
 
 func (l *Line) answered(id string, entry int) {
