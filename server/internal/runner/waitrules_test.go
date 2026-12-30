@@ -21,9 +21,11 @@ const doing = "  - id: %s\n    kind: action\n    command: catalog do\n    with:\
 func TestSinceWhenAWaitCounts(t *testing.T) {
 	b := newLab(t)
 	during := store.Fact{}
-	b.svc.say = func(Calling) Outcome {
-		during = readyFact(1)
-		b.publish(during)
+	b.svc.say = func(c Calling) Outcome {
+		if strings.HasPrefix(c.Step, "a:") {
+			during = readyFact(1)
+			b.publish(during)
+		}
 		return Outcome{Kind: Answered, Answer: `{"count":2}`}
 	}
 	choose := "  - id: c\n    kind: choose\n    value: \"{a.count}\"\n    cases:\n      - name: some\n        is: [2]\n        next: w\n"
@@ -34,6 +36,10 @@ func TestSinceWhenAWaitCounts(t *testing.T) {
 		{"own.choose", fmt.Sprintf(doing, "a", "c") + choose + waitFor("w", "n: 1", "")},
 		{"own.tell", fmt.Sprintf(doing, "a", "t") + tell + waitFor("w", "n: 1", "")},
 		{"own.frame", fmt.Sprintf(doing, "a", "e") + "  - id: e\n    kind: each\n    in: \"{start.list}\"\n    first: w\n    steps:\n" + indent(waitFor("w", "n: 1", ""))},
+		// The action behind the wait makes the frame a beginning for what stands
+		// behind the frame, not for the wait in it.
+		{"own.first", fmt.Sprintf(doing, "a", "e") + forEach("e", "w", "", waitFor("w", "n: 1", "d")+
+			strings.Replace(fmt.Sprintf(doing, "d", "x"), "    next: x\n", "", 1))},
 		{"own.inside", "  - id: a\n    kind: each\n    in: \"{start.list}\"\n    first: d\n    next: w\n    steps:\n" +
 			indent(strings.Replace(fmt.Sprintf(doing, "d", "w"), "    next: w\n", "", 1)) + waitFor("w", "n: 1", "")},
 	} {
