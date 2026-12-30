@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -21,62 +23,156 @@ func TestFactsOfADescriptorAreHeldToTheirForm(t *testing.T) {
 		}
 		return []any{f}
 	}
-	read := func(facts any) ([]DeclaredFact, string) {
+	read := func(facts any) ([]DeclaredFact, []unreadFact) {
 		raw, _ := json.Marshal(facts)
 		return declaredFacts(raw)
 	}
-	got, fault := read(one(func(f jsonMap) {
+	got, unread := read(one(func(f jsonMap) {
 		f["labels"] = jsonMap{"de": "Schritt"}
 		f["data"] = []string{"title", "file", "title"}
 		f["schema"] = "/facts/step-ended.json"
 		f["another"] = 1
 	}))
-	if fault != "" || len(got) != 1 || got[0].Name != "catalog.step.ended" || got[0].Schema != "/facts/step-ended.json" ||
+	if len(unread) != 0 || len(got) != 1 || got[0].Name != "catalog.step.ended" || got[0].Schema != "/facts/step-ended.json" ||
 		!slices.Equal(got[0].Data, []string{"file", "title"}) || got[0].Labels["de"] != "Schritt" {
-		t.Fatalf("%q %+v", fault, got)
+		t.Fatalf("%v %+v", unread, got)
 	}
-	if got, fault := read(one(nil)); fault != "" || got[0].Data != nil {
-		t.Errorf("no data said: %q %+v", fault, got)
+	if got, unread := read(one(nil)); len(unread) != 0 || len(got) != 1 || got[0].Data != nil {
+		t.Errorf("no data said: %v %+v", unread, got)
 	}
 	many := make([]any, mostFacts+1)
 	for i := range many {
 		many[i] = jsonMap{"name": "a.b" + strings.Repeat("x", i), "label": "x"}
 	}
-	if _, fault := read(many[:mostFacts]); fault != "" {
-		t.Errorf("the most: %q", fault)
+	if got, unread := read(many[:mostFacts]); len(unread) != 0 || len(got) != mostFacts {
+		t.Errorf("the most: %v", unread)
+	}
+	for why, facts := range map[string]any{"no-list": jsonMap{}, "too-many": many} {
+		if got, unread := read(facts); len(got) != 0 || !slices.Equal(unread, []unreadFact{{Why: why}}) {
+			t.Errorf("%s: %+v, not read %v", why, got, unread)
+		}
 	}
 	long := strings.Repeat("x", mostFactWord)
-	for name, facts := range map[string]any{
-		"no list":                jsonMap{},
-		"an entry that is null":  []any{nil},
-		"an entry that is text":  []any{"catalog.step.ended"},
-		"too many":               many,
-		"no name":                one(func(f jsonMap) { delete(f, "name") }),
-		"a name of one part":     one(func(f jsonMap) { f["name"] = "ended" }),
-		"a name with capitals":   one(func(f jsonMap) { f["name"] = "catalog.Ended" }),
-		"a name with a space":    one(func(f jsonMap) { f["name"] = "catalog.step ended" }),
-		"a name for any service": one(func(f jsonMap) { f["name"] = "*.step.ended" }),
-		"a name too long":        one(func(f jsonMap) { f["name"] = "a." + long }),
-		"the same twice":         append(one(nil), one(nil)...),
-		"no label":               one(func(f jsonMap) { delete(f, "label") }),
-		"a label of spaces":      one(func(f jsonMap) { f["label"] = "  " }),
-		"a label too long":       one(func(f jsonMap) { f["label"] = long + "x" }),
-		"an empty label":         one(func(f jsonMap) { f["labels"] = jsonMap{"de": ""} }),
-		"labels that are a list": one(func(f jsonMap) { f["labels"] = []string{"x"} }),
-		"data that is none":      one(func(f jsonMap) { f["data"] = []string{"title", "secret"} }),
-		"data that is text":      one(func(f jsonMap) { f["data"] = "title" }),
-		"a schema elsewhere":     one(func(f jsonMap) { f["schema"] = "https://example.org/s.json" }),
-		"a schema at a host":     one(func(f jsonMap) { f["schema"] = "//example.org/s.json" }),
-		"a schema relative":      one(func(f jsonMap) { f["schema"] = "s.json" }),
-		"a schema with a query":  one(func(f jsonMap) { f["schema"] = "/s.json?a=1" }),
-		"a schema with a part":   one(func(f jsonMap) { f["schema"] = "/s.json#a" }),
-		"a schema with a back":   one(func(f jsonMap) { f["schema"] = `/\example.org` }),
-		"a schema with a space":  one(func(f jsonMap) { f["schema"] = "/s .json" }),
-		"a schema with a break":  one(func(f jsonMap) { f["schema"] = "/s\n.json" }),
-		"a schema too long":      one(func(f jsonMap) { f["schema"] = "/" + long }),
+	for name, c := range map[string]struct {
+		facts []any
+		why   string
+	}{
+		"an entry that is null":  {[]any{nil}, "facts[1] form"},
+		"an entry that is text":  {[]any{"catalog.step.ended"}, "facts[1] form"},
+		"no name":                {one(func(f jsonMap) { delete(f, "name") }), "facts[1] name"},
+		"a name of one part":     {one(func(f jsonMap) { f["name"] = "ended" }), "facts[1] name"},
+		"a name with capitals":   {one(func(f jsonMap) { f["name"] = "catalog.Ended" }), "facts[1] name"},
+		"a name with a space":    {one(func(f jsonMap) { f["name"] = "catalog.step ended" }), "facts[1] name"},
+		"a name for any service": {one(func(f jsonMap) { f["name"] = "*.step.ended" }), "facts[1] name"},
+		"a name too long":        {one(func(f jsonMap) { f["name"] = "a." + long }), "facts[1] name"},
+		"no label":               {one(func(f jsonMap) { delete(f, "label") }), "catalog.step.ended label"},
+		"a label of spaces":      {one(func(f jsonMap) { f["label"] = "  " }), "catalog.step.ended label"},
+		"a label too long":       {one(func(f jsonMap) { f["label"] = long + "x" }), "catalog.step.ended label"},
+		"an empty label":         {one(func(f jsonMap) { f["labels"] = jsonMap{"de": ""} }), "catalog.step.ended label"},
+		"labels that are a list": {one(func(f jsonMap) { f["labels"] = []string{"x"} }), "catalog.step.ended form"},
+		"data that is none":      {one(func(f jsonMap) { f["data"] = []string{"title", "secret"} }), "catalog.step.ended data"},
+		"data that is text":      {one(func(f jsonMap) { f["data"] = "title" }), "catalog.step.ended form"},
+		"a schema elsewhere":     {one(func(f jsonMap) { f["schema"] = "https://example.org/s.json" }), "catalog.step.ended schema"},
+		"a schema at a host":     {one(func(f jsonMap) { f["schema"] = "//example.org/s.json" }), "catalog.step.ended schema"},
+		"a schema relative":      {one(func(f jsonMap) { f["schema"] = "s.json" }), "catalog.step.ended schema"},
+		"a schema with a query":  {one(func(f jsonMap) { f["schema"] = "/s.json?a=1" }), "catalog.step.ended schema"},
+		"a schema with a part":   {one(func(f jsonMap) { f["schema"] = "/s.json#a" }), "catalog.step.ended schema"},
+		"a schema with a back":   {one(func(f jsonMap) { f["schema"] = `/\example.org` }), "catalog.step.ended schema"},
+		"a schema with a space":  {one(func(f jsonMap) { f["schema"] = "/s .json" }), "catalog.step.ended schema"},
+		"a schema with a break":  {one(func(f jsonMap) { f["schema"] = "/s\n.json" }), "catalog.step.ended schema"},
+		"a schema too long":      {one(func(f jsonMap) { f["schema"] = "/" + long }), "catalog.step.ended schema"},
 	} {
-		if got, fault := read(facts); fault == "" || got != nil {
-			t.Errorf("%s is taken: %+v", name, got)
+		// It closes itself alone: the one before it and the one after are read.
+		list := slices.Concat([]any{jsonMap{"name": "a.first", "label": "x"}}, c.facts, []any{jsonMap{"name": "a.last", "label": "x"}})
+		got, unread := read(list)
+		if len(got) != 2 || got[0].Name != "a.first" || got[1].Name != "a.last" {
+			t.Errorf("%s: read %+v", name, got)
+		}
+		if len(unread) != 1 || unread[0].Name+" "+unread[0].Why != c.why {
+			t.Errorf("%s: not read %v, want %s", name, unread, c.why)
+		}
+	}
+	// A name the list has twice is neither's, whichever of them is right.
+	got, unread = read(slices.Concat(one(nil), []any{jsonMap{"name": "a.other", "label": "x"}}, one(func(f jsonMap) { f["label"] = "" }), one(nil)))
+	if len(got) != 1 || got[0].Name != "a.other" || !slices.Equal(unread, []unreadFact{{"catalog.step.ended", "twice"},
+		{"catalog.step.ended", "label"}, {"catalog.step.ended", "twice"}}) {
+		t.Errorf("twice: %+v, not read %v", got, unread)
+	}
+}
+
+// One entry of facts[] in a wrong form takes nothing of the service with it, and
+// the palette says which it is; nor does a facts[] that is no list.
+func TestAFactInAWrongFormClosesItselfAlone(t *testing.T) {
+	e := newAutoEnv(t)
+	e.install()
+	e.addon.file("/seen.json", `{"type":"object","properties":{"by":{"type":"string"}}}`)
+	good := jsonMap{"name": "example.item.seen", "label": "seen", "schema": "/seen.json"}
+	said := func(facts any) (names, commands []string, unread string) {
+		t.Helper()
+		d := exampleDescriptor()
+		d["facts"] = facts
+		e.addon.serve(d)
+		out := e.must(200, "GET", "/automation-steps", nil)
+		for _, x := range out["services"].([]any) {
+			if s := x.(jsonMap); s["service"] == "example" {
+				for _, c := range s["commands"].([]any) {
+					commands = append(commands, c.(jsonMap)["name"].(string))
+				}
+			}
+		}
+		if rec := e.do(nil, "GET", "/cli/discovery?capabilityVersion=2", nil); !strings.Contains(rec.Body.String(), `"service":"example"`) {
+			t.Errorf("the service is gone from the discovery: %s", rec.Body)
+		}
+		b, _ := json.Marshal(out["factsUnread"])
+		return factNamesOf(t, out), commands, string(b)
+	}
+	_, all, unread := said([]jsonMap{good})
+	if len(all) == 0 || unread != "[]" {
+		t.Fatalf("with a good one: commands %v, not read %s", all, unread)
+	}
+	names, commands, unread := said([]jsonMap{{"name": "example.later", "label": "x", "data": []string{"title", "a-later-kind"}}, good})
+	if !slices.Equal(names, []string{"example.item.seen"}) || !slices.Equal(commands, all) ||
+		unread != `[{"name":"example.later","service":"example","title":"Example","why":"data"}]` {
+		t.Errorf("with a kind of data that is none: facts %v, commands %v, not read %s", names, commands, unread)
+	}
+	names, commands, unread = said("none")
+	if len(names) != 0 || !slices.Equal(commands, all) || unread != `[{"name":"","service":"example","title":"Example","why":"no-list"}]` {
+		t.Errorf("with no list: facts %v, commands %v, not read %s", names, commands, unread)
+	}
+}
+
+// All schemas of one service have one time together, and slots of their own:
+// an addon with a hundred that nobody answers takes the catalog's fact nothing.
+func TestAServiceWhoseSchemasNobodyAnswersIsSlowForItselfAlone(t *testing.T) {
+	e := newAutoEnv(t)
+	e.catalog.file("/facts/step-ended.json", stepSchema)
+	e.catalog.serve(factsDescriptor(stepEnded()))
+	e.install()
+	e.addon.mu.Lock()
+	e.addon.call = func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	e.addon.mu.Unlock()
+	d := exampleDescriptor()
+	facts := []jsonMap{}
+	for i := range mostFacts {
+		facts = append(facts, jsonMap{"name": fmt.Sprintf("example.n%d", i), "label": "x", "schema": fmt.Sprintf("/slow/%d", i)})
+	}
+	d["facts"] = facts
+	e.addon.serve(d)
+	invalidateDiscovery()
+	began := time.Now()
+	if rec := e.do(nil, "GET", "/cli/discovery?capabilityVersion=2", nil); rec.Code != 200 {
+		t.Fatalf("discovery = %d", rec.Code)
+	}
+	if took := time.Since(began); took > factSchemasWithin+1500*time.Millisecond {
+		t.Errorf("the reading took %s", took)
+	}
+	out := e.must(200, "GET", "/automation-steps", nil)
+	if n := len(out["facts"].([]any)); n != mostFacts+1 {
+		t.Errorf("%d facts", n)
+	}
+	for _, x := range out["facts"].([]any) {
+		if f := x.(jsonMap); f["name"] == "catalog.step.ended" && len(f["fields"].([]any)) != 3 {
+			t.Errorf("the catalog's fact lost its fields: %v", f)
 		}
 	}
 }
@@ -224,17 +320,12 @@ func TestAFactNobodyOffersIsAProblemOfADraft(t *testing.T) {
 	if got := problemsOf(t, e, "own.gone"); len(got) != 2 {
 		t.Errorf("all answer: %v", got)
 	}
-	// Facts that break their form leave the descriptor out whole.
+	// A fact that breaks its form is offered by nobody.
 	broken := stepEnded()
-	broken["name"] = "Ended"
+	broken["data"] = []string{"later"}
 	e.catalog.serve(factsDescriptor(broken))
-	out := e.must(200, "GET", "/automation-steps", nil)
-	services := []string{}
-	for _, x := range out["services"].([]any) {
-		services = append(services, x.(jsonMap)["service"].(string))
-	}
-	if slices.Contains(services, "catalog") || len(out["facts"].([]any)) != 0 {
-		t.Errorf("a descriptor whose facts break a rule: the services %v, the facts %v", services, out["facts"])
+	if got := problemsOf(t, e, "own.good"); !slices.Equal(got, []string{"steps/only/fact not-offered", "steps/only/fact not-yet"}) {
+		t.Errorf("its declaration breaks a rule: %v", got)
 	}
 }
 

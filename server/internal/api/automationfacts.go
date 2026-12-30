@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -50,6 +52,21 @@ const (
 // and hyphens with dots between, which starts with a letter.
 var declaredFactRule = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$`)
 
+// factSchemasWithin is how long all the schemas of one service's facts may take
+// together. A variable, so that a test is short.
+var factSchemasWithin = 2 * time.Second
+
+// unreadFact is an entry of facts[] that isn't read. It closes that fact alone:
+// the service's other facts and its commands are offered all the same.
+type unreadFact struct {
+	// Name is the fact's, else where in the list it stands, and "" for the
+	// whole list.
+	Name string
+	// Why is a word: no-list or too-many of the list; form, name, twice, label,
+	// data or schema of one fact.
+	Why string
+}
+
 // readFactDecls reads facts[] of a descriptor that was decoded from raw.
 func readFactDecls(raw []byte, d *Descriptor) {
 	var doc struct {
@@ -58,48 +75,78 @@ func readFactDecls(raw []byte, d *Descriptor) {
 	if json.Unmarshal(raw, &doc) != nil || !given(doc.Facts) {
 		return
 	}
-	d.Facts, d.factsFault = declaredFacts(doc.Facts)
+	d.Facts, d.factsUnread = declaredFacts(doc.Facts)
 }
 
-// declaredFacts are the facts of a list, or which rule it breaks.
-func declaredFacts(raw json.RawMessage) ([]DeclaredFact, string) {
-	var list []*DeclaredFact
+// declaredFacts are the facts of a list, and the entries that break a rule of
+// their form. A name the list has twice is neither's.
+func declaredFacts(raw json.RawMessage) ([]DeclaredFact, []unreadFact) {
+	var list []json.RawMessage
 	if json.Unmarshal(raw, &list) != nil {
-		return nil, "its facts are no list of facts, each with what a fact declares"
+		return nil, []unreadFact{{Why: "no-list"}}
 	}
 	if len(list) > mostFacts {
-		return nil, fmt.Sprintf("it declares more than %d facts", mostFacts)
+		return nil, []unreadFact{{Why: "too-many"}}
 	}
-	out, seen := make([]DeclaredFact, 0, len(list)), map[string]bool{}
+	named := make([]string, len(list))
+	times := map[string]int{}
+	for i, entry := range list {
+		var f struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(entry, &f) == nil && len(f.Name) <= mostFactWord && declaredFactRule.MatchString(f.Name) {
+			named[i] = f.Name
+			times[f.Name]++
+		}
+	}
+	var out []DeclaredFact
+	var unread []unreadFact
+	for i, entry := range list {
+		f, why := declaredFact(entry)
+		if why == "" && times[f.Name] > 1 {
+			why = "twice"
+		}
+		if why == "" {
+			out = append(out, f)
+			continue
+		}
+		name := named[i]
+		if name == "" {
+			name = "facts[" + strconv.Itoa(i) + "]"
+		}
+		unread = append(unread, unreadFact{Name: name, Why: why})
+	}
+	return out, unread
+}
+
+// declaredFact is one entry of facts[], or a word for the rule it breaks.
+func declaredFact(entry json.RawMessage) (DeclaredFact, string) {
+	var read *DeclaredFact
+	if json.Unmarshal(entry, &read) != nil || read == nil {
+		return DeclaredFact{}, "form"
+	}
+	f := *read
 	word := func(s string) bool { return strings.TrimSpace(s) != "" && len(s) <= mostFactWord }
-	for _, f := range list {
-		switch {
-		case f == nil:
-			return nil, "its facts hold an entry that is no fact"
-		case len(f.Name) > mostFactWord || !declaredFactRule.MatchString(f.Name):
-			return nil, fmt.Sprintf("its fact %q has no name of lowercase letters, digits and hyphens with dots between", f.Name)
-		case seen[f.Name]:
-			return nil, fmt.Sprintf("it declares the fact %q twice", f.Name)
-		case !word(f.Label):
-			return nil, fmt.Sprintf("its fact %q has no label of %d bytes at most", f.Name, mostFactWord)
-		}
-		for language, label := range f.Labels {
-			if !word(language) || !word(label) {
-				return nil, fmt.Sprintf("its fact %q has a label in another language that is empty or longer than %d bytes", f.Name, mostFactWord)
-			}
-		}
-		if slices.ContainsFunc(f.Data, func(k string) bool { return !slices.Contains(dataKinds, k) }) {
-			return nil, fmt.Sprintf("its fact %q names a kind of data that is none", f.Name)
-		}
-		if f.Schema != "" && !schemaPath(f.Schema) {
-			return nil, fmt.Sprintf("its fact %q names a schema that is no path at the service", f.Name)
-		}
-		seen[f.Name] = true
-		slices.Sort(f.Data)
-		f.Data = slices.Compact(f.Data)
-		out = append(out, *f)
+	switch {
+	case len(f.Name) > mostFactWord || !declaredFactRule.MatchString(f.Name):
+		return f, "name"
+	case !word(f.Label):
+		return f, "label"
 	}
-	return out, ""
+	for language, label := range f.Labels {
+		if !word(language) || !word(label) {
+			return f, "label"
+		}
+	}
+	if slices.ContainsFunc(f.Data, func(k string) bool { return !slices.Contains(dataKinds, k) }) {
+		return f, "data"
+	}
+	if f.Schema != "" && !schemaPath(f.Schema) {
+		return f, "schema"
+	}
+	slices.Sort(f.Data)
+	f.Data = slices.Compact(f.Data)
+	return f, ""
 }
 
 // schemaPath says that s is a path alone: no address of its own, no query and
@@ -112,8 +159,12 @@ func schemaPath(s string) bool {
 }
 
 // readFactSchemas reads the schema of each fact of the services where the
-// service's descriptor was read, held to the limits of a descriptor's read. A
+// service's descriptor was read, held to the size of a descriptor's read. A
 // fact whose schema can't be read is offered all the same, without fields.
+//
+// All schemas of one service have one short time together and slots of their
+// own, and the services are read beside each other: one that is slow takes
+// neither the time nor the fields of another's facts.
 func readFactSchemas(ctx context.Context, services []Descriptor, read []readDescriptor, notes *discoveryNotes) {
 	type served struct {
 		platform bool
@@ -127,10 +178,16 @@ func readFactSchemas(ctx context.Context, services []Descriptor, read []readDesc
 			at[served{false, rd.app()}] = rd
 		}
 	}
-	slots := make(chan struct{}, schemasAtOnce)
 	var wg sync.WaitGroup
 	for i := range services {
 		s := &services[i]
+		for _, f := range s.factsUnread {
+			what := fmt.Sprintf("the fact %q", f.Name)
+			if f.Name == "" {
+				what = "facts[]"
+			}
+			notes.addf("%s of %q breaks a rule of its form and isn't read: %s", what, s.Service, f.Why)
+		}
 		key := served{false, s.ProxyKey}
 		if s.Kind == "platform" {
 			key = served{true, s.Service}
@@ -139,16 +196,13 @@ func readFactSchemas(ctx context.Context, services []Descriptor, read []readDesc
 		if !ok || rd.address == "" {
 			continue // portal-api's own declares none
 		}
-		client, limit := &http.Client{Timeout: addonReadTimeout, CheckRedirect: noRedirects}, int64(addonDescriptorLimit)
-		under := ctx
-		if p := rd.platform; p != nil {
-			client.Timeout, limit = platformReadTimeout, platformDescriptorLimit
-			if p.within > 0 {
-				bounded, cancel := context.WithTimeout(ctx, p.within)
-				defer cancel()
-				under = bounded
-			}
+		client, limit := &http.Client{CheckRedirect: noRedirects}, int64(addonDescriptorLimit)
+		if rd.platform != nil {
+			limit = platformDescriptorLimit
 		}
+		under, cancel := context.WithTimeout(ctx, factSchemasWithin)
+		defer cancel()
+		slots := make(chan struct{}, schemasAtOnce)
 		for j := range s.Facts {
 			f := &s.Facts[j]
 			if f.Schema == "" {
@@ -275,6 +329,35 @@ type paletteFact struct {
 	// Data is null where the fact says none.
 	Data   []string     `json:"data"`
 	Fields []flow.Field `json:"fields"`
+}
+
+// paletteFactUnread is a fact a service declares that isn't read, as the
+// palette says it.
+type paletteFactUnread struct {
+	Service string `json:"service"`
+	// Title is an addon's app's.
+	Title string `json:"title,omitempty"`
+	// Name is the fact's, else where in facts[] it stands, and "" for the
+	// whole of facts[].
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+// factsUnreadOf are the facts of the services read that aren't, by service, in
+// the order they are declared in.
+func factsUnreadOf(services []Descriptor, titles map[string]string) []paletteFactUnread {
+	out := []paletteFactUnread{}
+	for _, d := range services {
+		for _, f := range d.factsUnread {
+			p := paletteFactUnread{Service: d.Service, Name: f.Name, Why: f.Why}
+			if d.Kind == "addon" {
+				p.Title = titles[d.ProxyKey]
+			}
+			out = append(out, p)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b paletteFactUnread) int { return strings.Compare(a.Service, b.Service) })
+	return out
 }
 
 // paletteFacts are the facts of the installation as the palette says them, by

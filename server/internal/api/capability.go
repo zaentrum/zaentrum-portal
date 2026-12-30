@@ -80,11 +80,10 @@ type Descriptor struct {
 	// an install reads it, and discovery passes none of it on.
 	Extends json.RawMessage `json:"extends,omitempty"`
 	// Facts are the facts the service publishes (automationfacts.go), and
-	// factsFault the rule of their form that is broken, "" for none. A
-	// descriptor of version 2 alone declares them; no part of what discovery or
-	// an install passes on.
-	Facts      []DeclaredFact `json:"-"`
-	factsFault string
+	// factsUnread those it declares that aren't read. A descriptor of version 2
+	// alone declares them; no part of what discovery or an install passes on.
+	Facts       []DeclaredFact `json:"-"`
+	factsUnread []unreadFact
 }
 
 // Command is one declared command. Name, Summary, Method, Path and Role are
@@ -142,7 +141,7 @@ type Check struct {
 func (d *Descriptor) asVersion1() {
 	d.CapabilityVersion = 0
 	d.Extends = nil
-	d.Facts, d.factsFault = nil, ""
+	d.Facts, d.factsUnread = nil, nil
 	for i := range d.Commands {
 		c := &d.Commands[i]
 		c.Params, c.Body, c.Confirm, c.Output, c.Page, c.Wait, c.Timeout = nil, nil, nil, nil, nil, nil, nil
@@ -805,8 +804,6 @@ func (d *Descriptor) breaks(platform *platformService) string {
 		return fmt.Sprintf("it is read where the platform's %s is and calls itself %q", platform.name, d.Service)
 	case platform != nil && d.Base != "" && d.Base != platform.base:
 		return fmt.Sprintf("the platform's %s names another base than its own, %q", platform.name, d.Base)
-	case v2 && d.factsFault != "":
-		return d.factsFault
 	}
 	parts := make([]commandParts, len(d.Commands))
 	outputs := map[string]*capOutput{}

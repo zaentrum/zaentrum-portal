@@ -325,6 +325,8 @@ type automationWorld struct {
 	order    []string
 	// facts are the facts offered, by name.
 	facts map[string]offeredFact
+	// services are the descriptors the reading holds.
+	services []Descriptor
 	// unanswered are the services that didn't answer: their commands are not
 	// gone. unread: the installation could not be read at all. missing are
 	// those of unanswered whose commands are not known to be none: a platform
@@ -439,6 +441,7 @@ func installationOf(found *discovered, installed []model.Addon) automationWorld 
 
 	// The facts: where a service that may offer some didn't answer, none that
 	// isn't among them is said to be missing.
+	w.services = found.services
 	w.facts, _ = offeredFacts(found.services)
 	w.inst.Facts = map[string]flow.Fact{}
 	for name, f := range w.facts {
