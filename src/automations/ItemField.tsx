@@ -41,13 +41,19 @@ export function ItemField({ n, total, name, onChoose, onReach }: ItemFieldProps)
     if (to !== null) onChoose({ to });
   }
 
+  // Back or on: what was typed and not taken is let go.
+  function step(by: 1 | -1) {
+    setTyped(null);
+    onChoose({ by });
+  }
+
   function keys(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const does: Record<string, () => void> = {
       Enter: take,
       Escape: () => setTyped(null),
-      ArrowUp: () => onChoose({ by: 1 }),
-      ArrowDown: () => onChoose({ by: -1 }),
+      ArrowUp: () => step(1),
+      ArrowDown: () => step(-1),
       ...(typed === null ? { Home: () => onChoose({ to: 1 }), End: () => onChoose({ to: total }) } : null),
     };
     if (!Object.hasOwn(does, event.key)) return;
@@ -57,14 +63,29 @@ export function ItemField({ n, total, name, onChoose, onReach }: ItemFieldProps)
   }
 
   const button = (by: 1 | -1, off: boolean) => (
-    <button type="button" className="item-field__step" aria-hidden tabIndex={-1} disabled={off} onMouseDown={stays} onClick={() => onChoose({ by })}>
+    <button type="button" className="item-field__step" aria-hidden tabIndex={-1} disabled={off} onClick={() => step(by)}>
       {by < 0 ? <ChevronLeft aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
     </button>
   );
 
+  // Beside the number are back and on. A press on one, also one that is off at
+  // an end, leaves the focus where it is and lets go what was typed.
+  const beside = (event: SyntheticEvent) => event.target !== field.current;
+
   return (
     // nopan: a drag in the field selects, and doesn't move the drawing.
-    <span className="item-field nopan" onClick={kept} onDoubleClick={kept}>
+    <span
+      className="item-field nopan"
+      onMouseDown={(event) => {
+        if (beside(event)) stays(event);
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        // A press on a button that is off reaches no button.
+        if (beside(event)) setTyped(null);
+      }}
+      onDoubleClick={kept}
+    >
       {button(-1, n <= 1)}
       <input
         ref={field}

@@ -465,10 +465,12 @@ button.flow-list__row {
   color: var(--fg);
   cursor: pointer;
 }
+/* off at an end: a press on it is the field's, which the browser would give a
+   button that is off instead */
 .item-field__step:disabled {
   color: var(--fg-dim);
-  cursor: default;
   opacity: 0.5;
+  pointer-events: none;
 }
 .item-field__number {
   box-sizing: content-box;
