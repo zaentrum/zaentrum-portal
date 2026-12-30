@@ -50,9 +50,14 @@ function columnsOf(g: Graph, commands: Map<string, PaletteCommand>, each: string
   const step = g.at.get(head)?.step;
   if (!step) return [];
   if (own(step, 'kind') === 'action') return column(commands.get(str(own(step, 'command')))?.outputs ?? [], rest);
+  if (own(step, 'kind') === 'each' && rest === 'results') return RESULT;
   if (own(step, 'kind') === 'each' && rest.startsWith('item.')) return column(columnsOf(g, commands, head, seen), rest.slice('item.'.length));
   return [];
 }
+
+// The parts of an entry of a loop's results, as the server writes them: what was
+// kept, how the item ended, its number and, where it didn't end well, why.
+const RESULT: PaletteOutput[] = ['value', 'state', 'index', 'reason'].map((path) => ({ path }));
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const within = (of: unknown, path: string): unknown =>
@@ -140,9 +145,12 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
       given('steps', title(f), 'index', `${f}.index`);
     }
   }
+  // The frames the field is read in: a loop answers once it is through, so
+  // nothing of one of these is named there.
+  const around = new Set(here.map((p) => p.level.frame).filter((f) => f !== ''));
   for (const y of g.ids) {
     const mine = y === id;
-    if (mine ? !self : g.unread(y, here) !== '') continue;
+    if (mine ? !self : around.has(y) || g.unread(y, here) !== '') continue;
     if (inside && !g.places(y).some((p) => p.level.frame === id)) continue;
     const { step, level } = g.at.get(y)!;
     const kind = own(step, 'kind');
@@ -161,8 +169,9 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
         }
       }
     } else if (kind === 'each') {
-      // Out of an each a value comes through these alone.
-      given('steps', title(y), 'results', `${y}.results`);
+      // Out of an each a value comes through these alone. While it goes on it
+      // has counted, and has no results yet.
+      if (!mine) given('steps', title(y), 'results', `${y}.results`);
       given('steps', title(y), words.fieldOf.done, `${y}.done`);
       given('steps', title(y), words.exit.failed, `${y}.failed`);
       given('steps', title(y), words.edit.left, `${y}.left`);

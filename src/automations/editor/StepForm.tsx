@@ -259,8 +259,8 @@ function EachFields(form: Form) {
         {paged && <Said label={words.fieldOf.page}>{pageText(last ? countedOf(last, paged) : null)}</Said>}
       </div>
       <div className="flow-form__row">
-        <NumberValue {...form.field('at-once')} label={words.fieldOf['at-once']} />
-        <NumberValue {...form.field('most')} label={words.fieldOf.most} />
+        <NumberValue {...form.field('at-once', true)} label={words.fieldOf['at-once']} />
+        <NumberValue {...form.field('most', true)} label={words.fieldOf.most} />
       </div>
       <ChoiceValue
         {...form.field('on-failure')}

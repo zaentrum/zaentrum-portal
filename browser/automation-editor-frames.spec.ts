@@ -283,6 +283,11 @@ test('R.C48 the form of a for each: its fields, stop where nothing is written, a
   await expect(form(page).locator('dl.flow-form__facts').filter({ hasText: 'page' })).toContainText('—');
   await expect(textbox(page, 'at once')).toHaveValue('');
   await expect(textbox(page, 'most')).toHaveValue('');
+  // The server reads a value from before in both, so each offers one.
+  await expect(button(page, 'most: value')).toBeVisible();
+  await button(page, 'at once: value').click();
+  await form(page).getByRole('group', { name: 'steps' }).getByRole('button').first().click();
+  await expect.poll(() => code(page)).toMatch(/at-once: "\{look\./);
   const failure = select(page, 'after a failure');
   await expect(failure).toHaveValue('stop');
   await expect(failure.locator('option')).toHaveText(['stop', 'go on']);

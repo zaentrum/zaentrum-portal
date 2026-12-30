@@ -172,6 +172,36 @@ test('after a for each come its results and counts, after a side by side the ste
   assert.ok(!listed.some((v) => v.startsWith('{again.') || v.startsWith('{item')), listed.join(' '));
 });
 
+// A loop over what another loop left.
+const over: Definition = {
+  flow: 1,
+  title: 'x',
+  starts: [{ id: 'by-hand', kind: 'hand', takes: [{ name: 'ids', label: 'ids', type: 'text' }], next: 'one' }],
+  steps: [
+    { id: 'one', kind: 'each', in: '{start.ids}', gives: '{item}', first: 'a', next: 'two', steps: [{ id: 'a', kind: 'tell', show: { what: 'x' } }] },
+    { id: 'two', kind: 'each', in: '{one.results}', first: 'b', steps: [{ id: 'b', kind: 'tell', show: { what: 'x' } }] },
+  ],
+};
+
+test('in a loop over another’s results the parts of an entry are listed, and each may stand', () => {
+  const installation = installationOf(palette);
+  const listed = valuesFor(over, 'b', fieldAt.shown('what'), palette).map((v) => v.value);
+  for (const value of ['{item.value}', '{item.state}', '{item.index}', '{item.reason}']) {
+    assert.ok(listed.includes(value), `${value}: ${listed.join(' ')}`);
+    const with_ = clone(over);
+    (((with_.steps as M[])[1].steps as M[])[0].show as M).what = value;
+    assert.deepEqual(check(with_, installation), check(over, installation), value);
+  }
+});
+
+test('a loop is offered its counts while it goes on, never its results', () => {
+  const progress = valuesFor(over, 'two', fieldAt.progress('done'), palette).map((v) => v.value);
+  assert.ok(progress.includes('{two.done}'), progress.join(' '));
+  assert.ok(!progress.includes('{two.results}'), progress.join(' '));
+  const inside = valuesFor(over, 'b', fieldAt.shown('what'), palette).map((v) => v.value);
+  assert.ok(!inside.some((v) => v.startsWith('{two.')), inside.join(' '));
+});
+
 test('the run’s id and when it began are listed, in a group of the run', () => {
   const listed = valuesFor(flow, 'said', fieldAt.shown('what'), palette);
   assert.deepEqual(listed.slice(-2).map((v) => [v.group, v.value]), [['run', '{run.id}'], ['run', '{run.began}']]);
