@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { Banner, Button, Checkbox, Facts, Field, Heading, Input, Modal } from '@nalet/design-system';
 import { isKey, keyOf, refusalOf, saidOf, type CopyAsks, type Doc, type Named, type Said } from '../lib/automations';
 import { words } from '../lib/automationsWords';
+import { titleOfCode } from '../lib/codeText';
 import { problemOf } from '../lib/mail';
 import { FileField } from './FileField';
 import { FullName, Seen, Titled, useSend } from './parts';
@@ -161,7 +162,9 @@ export function Copy({ doc, onClose, onCopied }: { doc: Doc; onClose: () => void
 export function New({ importing = false, onClose, onMade }: { importing?: boolean; onClose: () => void; onMade: (name: string) => void }) {
   const send = useSend();
   const [fileCode, setFileCode] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
+  // The title is the chosen file's until one is typed.
+  const [own, setTitle] = useState<string | null>(null);
+  const title = own ?? (fileCode === null ? '' : titleOfCode(fileCode));
   const [typed, setTyped] = useState<string | null>(null);
   // What the server said of a field, of the value it was sent.
   const [refusedOf, setRefusedOf] = useState<{ field: 'name' | 'title'; value: string; word: string } | null>(null);

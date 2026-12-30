@@ -4,8 +4,15 @@
 // Pure, so npm test runs it under node.
 import { hiddenRanges } from './flow/form.ts';
 import { paint } from './flow/paint.ts';
-import type { Lines } from './flow/read.ts';
+import { parse, type Lines } from './flow/read.ts';
 import { entryOf } from './flowList.ts';
+
+// The title a file's code says, on one line; '' where the code has a fault or
+// says none.
+export function titleOfCode(code: string): string {
+  const title = parse(code).definition?.title;
+  return typeof title === 'string' ? title.replace(/\n+/g, ' ').trim() : '';
+}
 
 // The text as the field holds it: every line ends with one line feed.
 export const normalized = (code: string): string => code.replace(/\r\n?/g, '\n');

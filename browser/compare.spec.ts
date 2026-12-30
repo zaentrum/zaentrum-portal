@@ -497,6 +497,26 @@ test('R.C53 import makes a new one from a file, under a title and a name', async
   expect(await (await page.request.get('/api/portal/automations/own.brought/draft')).json()).toMatchObject({ code: OTHER });
 });
 
+test('R.C53 the title field takes the file’s title, and the name follows, until something is typed there', async ({ page }) => {
+  await page.goto(address('/automations'));
+  await menu(page, 'automations', 'import');
+  const title = dialog(page).getByLabel('title');
+  const name = dialog(page).getByLabel('name');
+  await chooser(page).setInputFiles(file('flow: 1\ntitle: "Brought Along" # its own\nstarts: []\nsteps: []\n'));
+  await expect(title).toHaveValue('Brought Along');
+  await expect(name).toHaveValue('brought-along');
+  await chooser(page).setInputFiles(file(OTHER));
+  await expect(title).toHaveValue('mine');
+  // A file with a fault says no title.
+  await chooser(page).setInputFiles(file('flow: 1\n\ttitle: x\n'));
+  await expect(title).toHaveValue('');
+  await title.fill('typed');
+  await chooser(page).setInputFiles(file(OTHER));
+  await expect(inDialog(page, 'import')).toBeEnabled();
+  await expect(title).toHaveValue('typed');
+  await expect(name).toHaveValue('typed');
+});
+
 test('R.C53 import into one of the installation’s own says whose draft would be lost', async ({ page }) => {
   await itsPage(page, 'publish-next');
   await menu(page, 'automation: mine', 'import');

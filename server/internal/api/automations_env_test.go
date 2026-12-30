@@ -24,6 +24,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth"
 	"github.com/zaentrum/zaentrum-portal/server/internal/auth/authtest"
 	"github.com/zaentrum/zaentrum-portal/server/internal/config"
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/model"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
@@ -475,8 +476,14 @@ func (e *autoEnv) versions(name string) int {
 }
 
 // draft makes one of the installation's own with the code and answers its
-// revision.
+// revision. The title sent is the code's, so that the code is kept as given.
 func (e *autoEnv) draft(key, code string) float64 {
 	e.t.Helper()
-	return e.must(201, "POST", "/automations", jsonMap{"title": key, "key": key, "code": code})["revision"].(float64)
+	title := key
+	if d, _, err := flow.Parse(code); err == nil {
+		if t, ok := d["title"].(string); ok {
+			title = t
+		}
+	}
+	return e.must(201, "POST", "/automations", jsonMap{"title": title, "key": key, "code": code})["revision"].(float64)
 }

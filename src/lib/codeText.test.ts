@@ -2,11 +2,19 @@
 // line belongs to, what is folded, and the signs that can't be seen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesBetween, entryAt, layoutFold, normalized, unseen, type Splice } from './codeText.ts';
+import { changesBetween, entryAt, layoutFold, normalized, titleOfCode, unseen, type Splice } from './codeText.ts';
 import { parse } from './flow/read.ts';
 
 // The splices applied to the old text, from its end.
 const applied = (old: string, changes: Splice[]): string => [...changes].reverse().reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), old);
+
+test('R.C53 the title a file says is one line, and none where the code has a fault', () => {
+  assert.equal(titleOfCode('flow: 1\ntitle: "a b" # c\n'), 'a b');
+  assert.equal(titleOfCode('flow: 1\ntitle: |\n  a\n  b\n'), 'a b');
+  assert.equal(titleOfCode('flow: 1\n'), '');
+  assert.equal(titleOfCode('flow: 1\ntitle: 5\n'), '');
+  assert.equal(titleOfCode('- title: a\n'), '');
+});
 
 test('R.C46 a change writes only what differs, and makes the other text', () => {
   const old = 'flow: 1\ntitle: a\n\nsteps:\n  - id: one\n    next: two\n  - id: two\n';

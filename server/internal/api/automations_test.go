@@ -134,6 +134,22 @@ func TestAutomationsMadeSavedDroppedRemoved(t *testing.T) {
 	e.refused(404, "no-automation", "PUT", "/automations/own.sweep/draft", jsonMap{"revision": 1, "code": "a"})
 }
 
+// A file's code made into a new one takes the title typed; with a fault in it,
+// it is kept as it is, and the list has the title typed.
+func TestAutomationsImportedTakesTheTitleTyped(t *testing.T) {
+	e := newAutoEnv(t)
+	made := e.must(201, "POST", "/automations", jsonMap{"title": "mine", "key": "sweep",
+		"code": "flow: 1\ntitle: \"theirs\" # kept\nstarts: []\nsteps: []\n"})
+	if made["code"] != "flow: 1\ntitle: mine # kept\nstarts: []\nsteps: []\n" || e.row("own.sweep")["title"] != "mine" {
+		t.Fatalf("made: %v, %v", made["code"], e.row("own.sweep")["title"])
+	}
+	faulty := "flow: 1\ntitle: theirs\nstarts: nonsense\n"
+	made = e.must(201, "POST", "/automations", jsonMap{"title": "other", "key": "faulty", "code": faulty})
+	if made["code"] != faulty || made["fault"] == nil || e.row("own.faulty")["title"] != "other" {
+		t.Fatalf("with a fault: %v, %v", made, e.row("own.faulty")["title"])
+	}
+}
+
 // Two admins save from the same revision at once: one is kept, the other is told
 // who saved.
 func TestAutomationsTwoSaveAtOnce(t *testing.T) {

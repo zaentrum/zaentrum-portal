@@ -820,7 +820,10 @@ func (a *API) createAutomation(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 	case body.Code != nil:
-		code, err = codeOf(nil, body.Code)
+		// The title typed is the flow's title, not the file's.
+		if code, err = codeOf(nil, body.Code); err == nil {
+			code = flow.Retitle(code, body.Title)
+		}
 	default:
 		code = flow.Write(flow.Definition{"flow": 1.0, "title": body.Title, "starts": []any{}, "steps": []any{}})
 	}
