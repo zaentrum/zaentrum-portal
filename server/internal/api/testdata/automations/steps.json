@@ -622,6 +622,7 @@
     "automations": [],
     "points": [],
     "facts": [],
+    "factsUnread": [],
     "adapters": [],
     "leftOut": [],
     "noAnswer": []
