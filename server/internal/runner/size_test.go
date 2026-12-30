@@ -160,14 +160,17 @@ func TestSizeOfALookAtWaits(t *testing.T) {
 			ids = append(ids, begin(t, b.st, a))
 		}
 	}
-	running := b.start(b.st, nil)
+	// Not the tests' own pace, which looks at every run a hundred times a second.
+	pace := usual
+	pace.look = 200 * time.Millisecond
+	running := b.startAt(pace, b.st, nil)
 	for began := time.Now(); ; time.Sleep(time.Second) {
 		var waiting int
 		scan(t, b.st, &waiting, `SELECT count(*) FROM automation_run_log WHERE kind = 'await'`)
 		if waiting == runs*lines {
 			break
 		}
-		if time.Since(began) > 5*time.Minute {
+		if time.Since(began) > 10*time.Minute {
 			t.Fatalf("%d lines wait", waiting)
 		}
 	}
