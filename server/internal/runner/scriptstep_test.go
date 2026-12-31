@@ -53,7 +53,8 @@ type programs struct {
 	before func(ctx context.Context) // each start, in its place
 	mu     sync.Mutex
 	starts int
-	most   int // in one place at once
+	most   int  // in one place at once
+	others bool // one may go on that began in an older run: it is given that one's words
 }
 
 // onePlace are the programs with the one place of one portal-api.
@@ -75,7 +76,7 @@ func (s onePlace) RunMade(ctx context.Context, run string, made func() (script.J
 	if err != nil {
 		return script.Result{}, err
 	}
-	if !strings.Contains(string(job.Input), `"id":"`+run+`"`) {
+	if !s.others && !strings.Contains(string(job.Input), `"id":"`+run+`"`) {
 		return script.Result{Reason: script.ScriptError, Details: "turn: of another run"}, nil
 	}
 	if s.before != nil {

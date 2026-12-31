@@ -31,12 +31,13 @@ const (
 
 // Want is one thing a script asked for.
 type Want struct {
-	Kind, Command string
-	Entry         int   // with its inputs
-	Seen          int   // of a call: the entry of the plan it goes by, 0 for none
-	Answer        int   // the entry of what came, 0 while nothing has
-	Size          int64 // of that
-	Used          bool  // a plan a call went by
+	Kind    string `json:"kind"`
+	Command string `json:"command"`
+	Entry   int    `json:"entry"`           // with its inputs
+	Seen    int    `json:"seen,omitzero"`   // of a call: the entry of the plan it goes by, 0 for none
+	Answer  int    `json:"answer,omitzero"` // the entry of what came, 0 while nothing has
+	Size    int64  `json:"size,omitzero"`   // of that
+	Used    bool   `json:"used,omitzero"`   // a plan a call went by
 }
 
 // wanted is what a script waits for, nil where it waits for nothing.
@@ -55,7 +56,7 @@ func (c *Current) asks(e Entry) {
 		}
 	}
 	c.Wants = append(c.Wants, Want{Kind: e.Wants, Command: e.Command, Entry: e.Number, Seen: e.Seen})
-	c.Open, c.Lost, c.Flying, c.Tries, c.Said = false, false, false, 0, ""
+	c.Open, c.Lost, c.Doubt, c.Flying, c.Tries, c.Said = false, false, false, false, 0, ""
 	c.First, c.Sent, c.before, c.Due = time.Time{}, time.Time{}, time.Time{}, time.Time{}
 }
 
@@ -341,7 +342,7 @@ type PastAsk struct {
 func PastOf(entries []store.RunEntry) (p Past, ok bool, err error) {
 	var open *PastAsk
 	for _, x := range entries {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return p, false, err
 		}

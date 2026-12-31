@@ -610,6 +610,15 @@ func (l *Loop) ends(h *holding, key string, ln *lane, now time.Time) error {
 // ─── calling ─────────────────────────────────────────────────────────────────
 
 func (h *holding) calling(a Action) Calling {
+	c := h.newCall(a)
+	if a.From != nil {
+		// The same call as before, by the names it had: the key is of them.
+		c.Run, c.Step, c.Call, c.Again = a.From.Run, a.From.Path, a.From.Call, h.ID
+	}
+	return c
+}
+
+func (h *holding) newCall(a Action) Calling {
 	return Calling{Automation: h.run.Automation, Version: h.run.Version, Approval: h.run.Approval, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command,
 		Script: a.Wants != "", Seen: a.Seen}
 }

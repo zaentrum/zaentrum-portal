@@ -38,6 +38,11 @@ const (
 	kindGave     = "gave"     // what a script gave
 	kindRuns     = "runs"     // another automation's run began inside the step, and is waited for
 	kindRan      = "ran"      // how that ended, or why there is none
+	// Of a run that goes on where another failed (again.go).
+	kindKept = "kept" // one time a step began in the older run, as it stood there
+	kindHeld = "held" // another entry of the older run that is needed on
+	kindFrom = "from" // where the older run stands, and this one goes on
+	kindBack = "back" // an item or a branch that failed there goes on
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -118,6 +123,15 @@ type Entry struct {
 	Version    int    `json:"version,omitempty"`
 	// Outer is the run and the step's path in it that began this one.
 	Outer *OuterRef `json:"outer,omitempty"`
+
+	// Of a run again: Again is the run it is of, on its start. Of an entry kept
+	// from there: Was is what it was, "" of one that says of a step all there is,
+	// and Began and Over are its times there. Stands is where the older run stood.
+	Again  string     `json:"again,omitempty"`
+	Was    string     `json:"was,omitempty"`
+	Began  *time.Time `json:"began,omitempty"`
+	Over   *time.Time `json:"over,omitempty"`
+	Stands *Stands    `json:"stands,omitempty"`
 
 	// Of a frame's step: how many items or branches there are, how many of them
 	// are done, and how many at once. Branch is the one that ended.
@@ -231,6 +245,31 @@ func (e Entry) stored() store.RunEntry {
 		x.Inner, x.Stops = e.Inner, e.Stops
 	}
 	return x
+}
+
+// Stands is where a run stands that goes on where another failed, by its own
+// entries: the top line, and in its frame the lines that go on.
+type Stands struct {
+	Line     Line      `json:"line"`
+	Path     string    `json:"path"`
+	Progress *Progress `json:"progress,omitempty"`
+	// What the older run did, and the ones before it, that this one doesn't do
+	// again: whoever goes on from this one may.
+	Doubts []Doubt  `json:"doubts,omitempty"`
+	Within []Before `json:"within,omitempty"`
+}
+
+// shownOf is an entry as a page reads it: one kept as it was is what it was, at
+// its time.
+func shownOf(x store.RunEntry) (Entry, error) {
+	e, err := entryOf(x)
+	if e.Was != "" {
+		e.Kind = e.Was
+		if e.Began != nil {
+			e.At = clock(*e.Began)
+		}
+	}
+	return e, err
 }
 
 func entryOf(x store.RunEntry) (Entry, error) {

@@ -136,13 +136,22 @@ type ofLoop struct {
 
 func keyOf(c Calling) string { return fmt.Sprintf("%s/%s/%d", c.Run, c.Step, c.Call) }
 
+// caller is the run that calls, which may repeat a call of an older one.
+func caller(c Calling) string {
+	if c.Again != "" {
+		return c.Again
+	}
+	return c.Run
+}
+
 // check is the check before a pass is signed.
 func (s *services) check(c Calling) bool {
-	words, _, err := s.st.RunWords(context.Background(), []store.HeldRun{{ID: c.Run, Hold: c.Hold}})
+	calls := caller(c)
+	words, _, err := s.st.RunWords(context.Background(), []store.HeldRun{{ID: calls, Hold: c.Hold}})
 	if err != nil {
 		return false
 	}
-	w, held := words[c.Run]
+	w, held := words[calls]
 	return held && w.Over == "" && !w.Paused
 }
 
@@ -203,8 +212,8 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	key := keyOf(c)
 	var kept, approval bool
 	if err := s.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_run_log
-		WHERE run = $1 AND kind = 'call' AND entry::json->>'key' = $2), approval = $3 FROM automation_runs WHERE id = $1`,
-		c.Run, key, c.Approval).Scan(&kept, &approval); err != nil || !kept || !approval {
+		WHERE run = $1 AND coalesce(entry::json->>'was', kind) = 'call' AND entry::json->>'key' = $2), approval = $3 FROM automation_runs WHERE id = $1`,
+		caller(c), key, c.Approval).Scan(&kept, &approval); err != nil || !kept || !approval {
 		s.t.Errorf("%s is sent: in the log %v, with the run's approval %v: %v", key, kept, approval, err)
 	}
 	s.mu.Lock()
