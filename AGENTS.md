@@ -232,6 +232,38 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
 - **Before a step that asks a model ships** (`model` is closed): approving an inner automation with
   `letsGo` under an outer one that asks a model is not refused yet.
 
+## Testing a flow
+
+An admin tests a draft or a version (`POST /api/portal/automations/{name}/test`,
+`server/internal/api/automationtest.go`) and nothing is changed by it. The runner's steps are
+the same as in a run (`engine.go`); a driver of its own carries them out (`trials.go`, `trial.go`).
+
+- **Two locks** keep a test from changing anything. `signAndSend` signs nothing for a test but a
+  request that reads as it is built (`readsOnly`): a GET, or a POST of one GraphQL query. A GET
+  whose address has a GraphQL document with more than queries, or one that can't be read, is none.
+  What the definition, a value or the descriptor calls the command plays no part. And the pass
+  says `test`, by which the service refuses everything else (`takePass`).
+- **Only a service known to refuse is asked** (`refusesTests`): the catalog, portal-api, and an
+  addon's command with `"test": true` in the descriptor. Of any other neither a read nor a plan.
+- **What isn't called** is shown with its request and has the answer that is typed for the step,
+  else that of the run the test goes by, at the same path and of the same command. Without either
+  its path ends there as `not-called`, and `notCalled` counts those. `answerFrom` says `typed` or
+  `run`. Of a run's failures only those that say what a service did are taken (`pastExits`).
+- **It is no run.** It stands in tables of its own (`automation_tests`, migration 035, `_log` and
+  `_texts` named and read as a run's by `OfTests`), so no count, list, limit, alert, start by a
+  failure or older portal-api sees one. Something new that reads runs needs nothing for tests.
+- **One process has it** and none takes it over. It says so every 5 seconds; after a minute of
+  silence the next look, begin or keeping ends the test as `runner-stopped`. Every write and every
+  pass asks first whether the test still goes on.
+- **Its limits**: one for an admin and 3 in all, over every portal-api; 10 minutes (`TrialLasts`);
+  the steps, answers and texts of a run. A wait isn't waited for, so it doesn't let a loop begin its
+  1,000 steps anew. A read's end (`until-done`) is looked at once.
+- **It is there for a day** after its end; keeping then takes it away with its texts.
+- **A new kind of step** needs its place in `goingTrial.do`, in `typedAnswer.of` and in
+  `TestATestOfEachKindOfStep`. A new way to call a service has to go through `signAndSend`.
+- `TestRandomTestsChangeNothing` tests 320 random flows against services that take no notice of
+  `test` and declare their commands otherwise between a plan and its call.
+
 ## A hosted console's stylesheet
 
 A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell
