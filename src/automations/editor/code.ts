@@ -2,8 +2,9 @@
 // of the reader's own parts of a line, `layout` folded, the faults and problems
 // behind their lines. It holds no history of its own: undo and redo are the
 // editor's, over all views. What another view changed is written into it line
-// by line, so that the cursor and what is folded stay.
-import { Annotation, ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state';
+// by line, so that the cursor and what is folded stay. plain: the text is a
+// script step's, with no colours of the YAML and nothing to fold.
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -263,8 +264,9 @@ const keepsFolded = EditorState.transactionFilter.of((tr) => {
 
 // ─── the keys ────────────────────────────────────────────────────────────────
 
-// A new line stands as far in as the one before it.
-function keepIndent(view: EditorView): boolean {
+// A new line stands as far in as the one before it. In a script a line of
+// spaces alone is left empty: the code writes such a text on one line.
+function keepIndent(view: EditorView, trim = false): boolean {
   const { state } = view;
   // A change of the page's own, which a field to read alone is not asked about.
   if (state.readOnly) return false;
@@ -272,7 +274,8 @@ function keepIndent(view: EditorView): boolean {
     state.changeByRange((range) => {
       const line = state.doc.lineAt(range.from);
       const insert = '\n' + /^ */.exec(line.text.slice(0, range.from - line.from))![0];
-      return { changes: { from: range.from, to: range.to, insert }, range: EditorSelection.cursor(range.from + insert.length) };
+      const from = trim && /^ +$/.test(line.text.slice(0, range.from - line.from)) ? line.from : range.from;
+      return { changes: { from, to: range.to, insert }, range: EditorSelection.cursor(from + insert.length) };
     }),
     { scrollIntoView: true, userEvent: 'input' },
   );
@@ -303,8 +306,12 @@ const MOVES: KeyBinding[] = [
   { key: 'Delete', run: deleteCharForward },
   { key: 'Mod-Backspace', mac: 'Alt-Backspace', run: deleteGroupBackward },
   { key: 'Mod-Delete', mac: 'Alt-Delete', run: deleteGroupForward },
-  { key: 'Enter', run: keepIndent, shift: keepIndent },
 ];
+
+const enter = (trim: boolean): KeyBinding => {
+  const run = (view: EditorView) => keepIndent(view, trim);
+  return { key: 'Enter', run, shift: run };
+};
 
 // As every page writes a sign that can't be seen.
 export function unseenSign(code: number): HTMLElement {
@@ -328,8 +335,10 @@ export class CodeView {
   private wanted = false;
   // Where a change of another view was made last.
   private changedAt: number | null = null;
+  // What the page says of the field to a screen reader, beside its name.
+  private described = new Compartment();
 
-  constructor(code: string, label: string, handlers: () => CodeHandlers, readOnly = false) {
+  constructor(code: string, label: string, handlers: () => CodeHandlers, readOnly = false, plain = false) {
     const undo = () => (handlers().undo(), true);
     const redo = () => (handlers().redo(), true);
     const extensions: Extension[] = [
@@ -339,10 +348,9 @@ export class CodeView {
       highlightActiveLine(),
       highlightActiveLineGutter(),
       special,
-      colours,
       noteField,
-      foldField,
-      keepsFolded,
+      ...(plain ? [] : [colours, foldField, keepsFolded]),
+      this.described.of([]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', translate: 'no' }),
       // Undo and redo as the page reads them. The keymap takes a small "z" with
@@ -360,9 +368,14 @@ export class CodeView {
         { key: 'Mod-z', run: undo, shift: redo, preventDefault: true },
         // Not on a Mac, where ⌘Y is the browser's.
         { win: 'Ctrl-y', linux: 'Ctrl-y', run: redo, preventDefault: true },
-        { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: (v) => (close(v), true) },
-        { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: (v) => (open(v), true) },
+        ...(plain
+          ? []
+          : [
+              { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: (v: EditorView) => (close(v), true) },
+              { key: 'Ctrl-Shift-]', mac: 'Cmd-Alt-]', run: (v: EditorView) => (open(v), true) },
+            ]),
         ...MOVES,
+        enter(plain),
       ]),
       EditorView.domEventHandlers({
         // Undo from a menu, not by its keys.
@@ -440,6 +453,10 @@ export class CodeView {
 
   notes(notes: Note[]): void {
     this.dispatch({ effects: setNotes.of(notes) });
+  }
+
+  describe(attributes: Record<string, string>): void {
+    this.dispatch({ effects: this.described.reconfigure(EditorView.contentAttributes.of(attributes)) });
   }
 
   // The line the cursor stands in, from 1.

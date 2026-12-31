@@ -7,6 +7,7 @@ import { callPortal } from '../../lib/api';
 import { refusalOf, type Doc } from '../../lib/automations';
 import { Draft, type DraftDoc, type DraftIo, type Kept } from '../../lib/draft';
 import { write } from '../../lib/flow/write';
+import { Session } from '../../lib/editing';
 import { HeldDrafts } from '../../lib/heldDrafts';
 import { SEND_MS } from '../parts';
 
@@ -104,4 +105,12 @@ export function draftIo(name: string, who: string): DraftIo {
       return () => window.clearTimeout(timer);
     },
   };
+}
+
+// An automation's draft, read anew, with what a change not saved left in the tab.
+export async function readSession(name: string, who: string): Promise<Session> {
+  const io = draftIo(name, who);
+  const draft = await io.get();
+  const base = draft.code === null ? await io.base() : '';
+  return new Session(new Draft(io, draft, base, keptOf(name, who)), Date.now);
 }

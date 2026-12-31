@@ -1,0 +1,113 @@
+/* The code field: the view code's (R.C46) and a script step's. */
+/* Code stands from left to right, on every page. */
+:is(.flow__code, .flow-script__code) .cm-editor {
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  direction: ltr;
+}
+:is(.flow__code, .flow-script__code) .cm-editor.cm-focused {
+  outline: none;
+}
+/* The focus frame lies over what the field draws, its lines' grounds too. */
+:is(.flow__code, .flow-script__code) .cm-editor.cm-focused::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  border: 2px solid var(--cloud-blue);
+  pointer-events: none;
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-scroller {
+  overflow: auto;
+  font: 500 0.8125rem/1.25rem var(--ff-mono);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-content {
+  min-width: 0;
+  padding: var(--s-2, 8px) 0;
+  caret-color: var(--fg);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-line {
+  padding: 0 var(--s-3, 12px) 0 var(--s-2, 8px);
+  overflow-wrap: anywhere;
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-gutters {
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-dim);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 3rem;
+  padding: 0 var(--s-2, 8px);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-activeLine {
+  background: var(--surface-2);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-activeLineGutter {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.cm-key {
+  color: var(--code-key);
+}
+.cm-quoted {
+  color: var(--code-quoted);
+}
+.cm-remark {
+  color: var(--code-remark);
+}
+:is(.flow__code, .flow-script__code) .cm-editor .cm-unseen {
+  color: var(--state-warning);
+}
+.cm-fold {
+  margin-inline-start: var(--s-2, 8px);
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.cm-fold:focus-visible {
+  outline: 2px solid var(--cloud-blue);
+  outline-offset: 1px;
+}
+/* A fault has its line, a problem stands behind it. */
+:is(.flow__code, .flow-script__code) .cm-editor .cm-wrong {
+  background: var(--state-error-bg);
+  box-shadow: inset 3px 0 var(--state-error);
+}
+.cm-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-inline-start: var(--s-4, 16px);
+  color: var(--state-error);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.cm-note--hint {
+  color: var(--state-warning);
+}
+
+/* A script step's field, in its form and in the try dialog: as high as its
+   lines, within bounds. */
+.flow-script__code {
+  --field-min: 8rem;
+  --field-max: 20rem;
+  min-width: 0;
+}
+div.flow-script__code .cm-editor {
+  height: auto;
+  min-height: var(--field-min);
+  max-height: var(--field-max);
+  border: 1px solid var(--border);
+}
+div.flow-script__code .cm-editor .cm-scroller {
+  min-height: calc(var(--field-min) - 2px);
+}
+.flow-script__code--wide {
+  --field-min: 16rem;
+  --field-max: max(16rem, 60vh);
+}

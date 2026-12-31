@@ -222,9 +222,13 @@ button.flow__title:focus-visible {
   gap: var(--s-3, 12px);
   min-width: 0;
 }
+/* A script step's form is wider: its code stands in it. */
+.flow__work:has(> .flow__form .flow-script) {
+  --form-width: 30rem;
+}
 .flow__form {
   position: relative;
-  flex: 0 0 21.5rem;
+  flex: 0 0 var(--form-width, 21.5rem);
   box-sizing: border-box;
   min-width: 0;
   padding: var(--s-4, 16px);
@@ -326,16 +330,16 @@ button.flow__title:focus-visible {
     top: 0;
     bottom: 0;
     inset-inline-end: 0;
-    width: min(21.5rem, 100%);
+    width: min(var(--form-width, 21.5rem), 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
   /* The drawing's zoom stays left of it, in two lines where it must, and the
      overview stands left of it, above the zoom. */
   .flow__work:has(> .flow__form) .nc-canvas__bar {
-    max-width: calc(100% - min(21.5rem, 100%) - 2 * var(--s-3, 12px));
+    max-width: calc(100% - min(var(--form-width, 21.5rem), 100%) - 2 * var(--s-3, 12px));
   }
   .flow__work:has(> .flow__form) .nc-canvas .nc-canvas__overview {
-    right: min(21.5rem, 100%);
+    right: min(var(--form-width, 21.5rem), 100%);
     bottom: 3.5rem;
   }
   .flow__work:has(> .flow__form) .nc-canvas__bar button {
@@ -350,14 +354,14 @@ button.flow__title:focus-visible {
     top: 0;
     bottom: 0;
     inset-inline-end: 0;
-    width: min(21.5rem, 100%);
+    width: min(var(--form-width, 21.5rem), 100%);
     box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
   }
   .flow__work:has(> .flow__form) .nc-canvas__bar {
-    max-width: calc(100% - min(21.5rem, 100%) - 2 * var(--s-3, 12px));
+    max-width: calc(100% - min(var(--form-width, 21.5rem), 100%) - 2 * var(--s-3, 12px));
   }
   .flow__work:has(> .flow__form) .nc-canvas .nc-canvas__overview {
-    right: min(21.5rem, 100%);
+    right: min(var(--form-width, 21.5rem), 100%);
     bottom: 3.5rem;
   }
   .flow__work:has(> .flow__form) .nc-canvas__bar button {
@@ -424,97 +428,6 @@ button.flow__title:focus-visible {
 .flow__text {
   flex: 1 1 0;
   min-height: 0;
-}
-/* Code stands from left to right, on every page. */
-.flow__code .cm-editor {
-  height: 100%;
-  background: var(--bg);
-  color: var(--fg);
-  direction: ltr;
-}
-.flow__code .cm-editor.cm-focused {
-  outline: none;
-}
-/* The focus frame lies over what the field draws, its lines' grounds too. */
-.flow__code .cm-editor.cm-focused::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 300;
-  border: 2px solid var(--cloud-blue);
-  pointer-events: none;
-}
-.flow__code .cm-editor .cm-scroller {
-  overflow: auto;
-  font: 500 0.8125rem/1.25rem var(--ff-mono);
-}
-.flow__code .cm-editor .cm-content {
-  min-width: 0;
-  padding: var(--s-2, 8px) 0;
-  caret-color: var(--fg);
-}
-.flow__code .cm-editor .cm-line {
-  padding: 0 var(--s-3, 12px) 0 var(--s-2, 8px);
-  overflow-wrap: anywhere;
-}
-.flow__code .cm-editor .cm-gutters {
-  border: 0;
-  border-inline-end: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg-dim);
-}
-.flow__code .cm-editor .cm-lineNumbers .cm-gutterElement {
-  min-width: 3rem;
-  padding: 0 var(--s-2, 8px);
-}
-.flow__code .cm-editor .cm-activeLine {
-  background: var(--surface-2);
-}
-.flow__code .cm-editor .cm-activeLineGutter {
-  background: var(--surface-2);
-  color: var(--fg);
-}
-.cm-key {
-  color: var(--code-key);
-}
-.cm-quoted {
-  color: var(--code-quoted);
-}
-.cm-remark {
-  color: var(--code-remark);
-}
-.flow__code .cm-editor .cm-unseen {
-  color: var(--state-warning);
-}
-.cm-fold {
-  margin-inline-start: var(--s-2, 8px);
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg-dim);
-  font: inherit;
-  cursor: pointer;
-}
-.cm-fold:focus-visible {
-  outline: 2px solid var(--cloud-blue);
-  outline-offset: 1px;
-}
-/* A fault has its line, a problem stands behind it. */
-.flow__code .cm-editor .cm-wrong {
-  background: var(--state-error-bg);
-  box-shadow: inset 3px 0 var(--state-error);
-}
-.cm-note {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-  margin-inline-start: var(--s-4, 16px);
-  color: var(--state-error);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.cm-note--hint {
-  color: var(--state-warning);
 }
 .flow-found {
   flex: none;
@@ -601,14 +514,14 @@ button.flow__title:focus-visible {
   top: 0;
   bottom: 0;
   inset-inline-end: 0;
-  width: min(21.5rem, 100%);
+  width: min(var(--form-width, 21.5rem), 100%);
   box-shadow: 0 0 24px rgb(0 0 0 / 0.2);
 }
 .flow__work--both:has(> .flow__form) .nc-canvas__bar {
-  max-width: calc(100% - min(21.5rem, 100%) - 2 * var(--s-3, 12px));
+  max-width: calc(100% - min(var(--form-width, 21.5rem), 100%) - 2 * var(--s-3, 12px));
 }
 .flow__work--both:has(> .flow__form) .nc-canvas .nc-canvas__overview {
-  right: min(21.5rem, 100%);
+  right: min(var(--form-width, 21.5rem), 100%);
   bottom: 3.5rem;
 }
 .flow__work--both:has(> .flow__form) .nc-canvas__bar button {
@@ -743,6 +656,32 @@ button.flow__title:focus-visible {
   border: 1px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A script step: its commands, which may be many, its code and try. */
+.flow-script {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+}
+.flow-script .flow-field__checks {
+  max-height: 12rem;
+  overflow: auto;
+}
+.flow-script__line {
+  margin-inline-end: 1ch;
+}
+.flow-script__details pre {
+  max-height: 10rem;
+  margin: 4px 0 0;
+  padding: var(--s-2, 8px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flow-script__try {
+  align-self: flex-start;
 }
 .flow-form__facts {
   margin: 0;

@@ -1,0 +1,58 @@
+/* The try dialog (figure 16): the text beside the run and its answers, under
+   them where there is no room for both. */
+.try-wrap {
+  container-type: inline-size;
+}
+.try {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 17rem);
+  align-items: start;
+  gap: var(--s-4, 16px);
+}
+@container (width < 40rem) {
+  .try {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .try .flow-script__code--wide {
+    --field-min: 10rem;
+    --field-max: 40vh;
+  }
+}
+.try__code,
+.try__side {
+  min-width: 0;
+}
+.try__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3, 12px);
+}
+.try__side > button {
+  align-self: flex-start;
+}
+.try__answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.try__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.try__failed details {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.try__answer pre {
+  max-height: 12rem;
+  margin: 0;
+  padding: var(--s-2, 8px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 500 0.8125rem/1.25rem var(--ff-mono);
+}

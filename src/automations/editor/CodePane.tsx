@@ -7,6 +7,7 @@ import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { Data } from '../parts';
 import type { CodeView, Note } from './code';
+import '../code.css';
 
 // A fault or a problem of the code, at its line.
 export interface Found {

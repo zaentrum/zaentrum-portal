@@ -12,16 +12,16 @@ import { mayPublish, shown, type Doc, type Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
 import { entryAt, lineOfEntry, normalized } from '../../lib/codeText';
-import { Draft } from '../../lib/draft';
 import { seenBy, Session } from '../../lib/editing';
 import { entries, own, str, type Definition } from '../../lib/flow/form';
-import { Refused as NotTaken, removeStep } from '../../lib/flow/model';
+import { Refused as NotTaken, removeStep, setField } from '../../lib/flow/model';
 import { parse } from '../../lib/flow/read';
 import { allOf, listOf, marksOf, remarksOf, type Mark } from '../../lib/flowList';
 import { namer } from '../../lib/from';
 import { problemOf, type Problem as Failure } from '../../lib/mail';
 import { problemsOf, type Palette as Steps } from '../../lib/palette';
 import { factGroups } from '../../lib/factForm';
+import { scriptOf } from '../../lib/tryScript';
 import { entryOfID, groupsOf, type After, type Item } from '../../lib/steps';
 import { addedAt, dropped } from '../../lib/drawn';
 import { CompareTheirs } from '../CompareTheirs';
@@ -33,15 +33,16 @@ import { CodeView, type CodeHandlers } from './code';
 import { CodePane, FoundList, noteOf, Told, type Found } from './CodePane';
 import Drawing from './Drawing';
 import { FlowForm } from './FlowForm';
-import { formOf, type Editor as Forms } from './form';
+import { formOf, refusal, type Editor as Forms } from './form';
 import { ReadAlone, Untaken } from './fields';
-import { aloneDraft, draftIo, drafts, keptOf, pathOf, useSignedIn } from './held';
+import { aloneDraft, drafts, pathOf, readSession, useSignedIn } from './held';
 import { FormBody } from './landing';
 import { neededBy, WithLastRun } from './lastRun';
 import { Palette } from './Palette';
 import { Publish } from './Publish';
 import type { Sight } from './reach';
 import { StepForm } from './StepForm';
+import { TryDialog } from '../TryDialog';
 import './editor.css';
 
 // A second admin's save shows within this long.
@@ -133,14 +134,14 @@ function Drafting({ doc, who }: { doc: Doc; who: string }) {
     if (session) return;
     let gone = false;
     setProblem(null);
-    const io = draftIo(doc.name, who);
-    (async () => {
-      const draft = await io.get();
-      const base = draft.code === null ? await io.base() : '';
-      if (!gone) setSession(new Session(new Draft(io, draft, base, keptOf(doc.name, who)), Date.now));
-    })().catch((e: unknown) => {
-      if (!gone) setProblem(problemOf(e));
-    });
+    readSession(doc.name, who).then(
+      (read) => {
+        if (!gone) setSession(read);
+      },
+      (e: unknown) => {
+        if (!gone) setProblem(problemOf(e));
+      },
+    );
     return () => {
       gone = true;
     };
@@ -415,12 +416,27 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     if (item) put((d) => dropped(d, item, it));
   }
 
+  // The script step that is being tried. The dialog stays where the window
+  // narrows under it.
+  const [trying, setTrying] = useState<string | null>(null);
+
+  // take: the dialog's text into the draft, and nothing else; one step back.
+  function take(id: string, text: string): Said | null {
+    try {
+      session.change((d) => setField(d, id, 'code', text));
+      return null;
+    } catch (e) {
+      if (!(e instanceof NotTaken)) throw e;
+      return { message: refusal(e.code, text), detail: e.code };
+    }
+  }
+
   // A form opens for the flow itself wherever it is asked for, for a step in the
   // drawing and the list, and beside the code only once the step was pressed.
   const openForm = !narrow && (flowOpen || (selected !== null && shownView !== 'code' && !(shownView === 'both' && byCursor)));
   // Escape closes the form; in a dialog and where something else took it, not.
   useEffect(() => {
-    if (!openForm) return;
+    if (!openForm || trying !== null) return;
     const keys = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if ((event.target as HTMLElement).closest?.('[role="dialog"], [role="menu"]')) return;
@@ -451,7 +467,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
 
   // Ctrl or ⌘ with Z. In a text field and in a dialog the keys are theirs.
   useEffect(() => {
-    if (narrow) return;
+    if (narrow || trying !== null) return;
     const keys = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
       if ((event.target as HTMLElement).closest?.('input, textarea, [contenteditable], [role="dialog"]')) return;
@@ -461,7 +477,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     };
     document.addEventListener('keydown', keys);
     return () => document.removeEventListener('keydown', keys);
-  }, [session, narrow]);
+  }, [session, narrow, trying]);
 
   // What was asked for ends with any change to the flow: one made here, a step
   // back or forward, another admin's draft taken.
@@ -486,7 +502,8 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     if (!from || Math.abs(event.clientX - from.x) > 3 || Math.abs(event.clientY - from.y) > 3) return;
     // A press on a card ends it too: on the selected one nothing else changes.
     if (from.on.closest('[data-nc-card]')) setPending(null);
-    if (from.on.closest(PRESSABLE)) return;
+    // In the try dialog nothing is beside, its backdrop neither.
+    if (from.on.closest(PRESSABLE) || trying !== null) return;
     setPending(null);
     if (flowOpen && drawn && from.on.closest('.flow__list')) {
       setFlowOpen(false);
@@ -621,6 +638,9 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
             }
           },
           leftField: () => session.leftField(),
+          undo,
+          redo,
+          onTry: setTrying,
           onRenamed: (to) => setSelected(to),
           onNewStep: (exit) => selected !== null && ask({ id: selected, exit }),
           onNewInside: (branch) => selected !== null && ask({ id: selected, inside: { branch } }),
@@ -903,6 +923,20 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
         </div>
       </div>
 
+      {trying !== null && (
+        <TryDialog
+          name={doc.name}
+          title={str(own(definition && entryOfID(definition, trying)?.entry, 'title')) || trying}
+          step={trying}
+          id={trying}
+          who={who}
+          draft={scriptOf(definition, trying)}
+          writable={!toRead}
+          why={fault ? `${words.field.draft}: ${words.edit.fault}` : scriptOf(definition, trying) === null ? words.problem['no-step'] : undefined}
+          onTake={(text) => take(trying, text)}
+          onClose={() => setTrying(null)}
+        />
+      )}
       {!narrow && dropping && <DropDraft name={doc.name} title={title} onClose={() => setDropping(false)} onDrop={() => session.draft.drop()} />}
     </div>
   );

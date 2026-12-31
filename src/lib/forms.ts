@@ -103,7 +103,7 @@ export const showScalar = (v: unknown): string => (typeof v === 'string' ? (read
 // The kinds with a form of their own: those this platform runs.
 export const runsNow = (entry: M, start: boolean): boolean => {
   const kind = str(own(entry, 'kind'));
-  return start ? ['hand', 'schedule', 'fact'].includes(kind) : ['action', 'choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'end'].includes(kind);
+  return start ? ['hand', 'schedule', 'fact'].includes(kind) : ['action', 'choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'end'].includes(kind);
 };
 
 // The fields of each kind's form, beside id, kind, title and the exits.
@@ -118,6 +118,7 @@ const FORMS: Record<string, string[]> = {
   // Its branches, each with its first step, are its form.
   parallel: [],
   tell: ['show'],
+  script: ['calls', 'code'],
   end: ['outcome', 'reason'],
 };
 

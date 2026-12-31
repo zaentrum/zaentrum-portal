@@ -33,7 +33,8 @@ export interface Editor {
   unread: boolean;
   asking: boolean;
   askAgain: () => void;
-  problems: { path: string; code: string }[];
+  // at: the line in a script step's code, and what its language says of it.
+  problems: { path: string; code: string; at?: number; details?: string }[];
   // The next times of the schedules as the server counted them for the draft
   // that is saved; none while a change is not.
   next?: Record<string, string[]>;
@@ -43,6 +44,10 @@ export interface Editor {
   taken: number;
   change: Change;
   leftField: () => void;
+  undo: () => void;
+  redo: () => void;
+  // The script step of that id is tried.
+  onTry: (id: string) => void;
   onRenamed: (to: string) => void;
   onNewStep: (exit: string) => void;
   // A new step in the frame, or in its branch, as what it begins with.
