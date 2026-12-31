@@ -57,7 +57,6 @@ import { KeptPlace } from './useKeptPlace';
 import { stepTitle, useRunAgain } from './useRunAgain';
 import { useNarrow } from './useNarrow';
 import { useRun, useStep, useWhole } from './useRuns';
-import { useStopTest } from './Test';
 import { TestAnswer, TestOf } from './TestAnswer';
 import { PastRun, TestActions, useTestKey } from './TestRun';
 
