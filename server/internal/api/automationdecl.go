@@ -260,7 +260,7 @@ type keptCommand struct {
 	Document json.RawMessage `json:"document,omitempty"`
 	Inputs   []keptInput     `json:"inputs,omitempty"`
 	// Plan is the confirm's plan, without what it says of showing its answer,
-	// with its stop and its bind.
+	// with its stop, its done and its bind.
 	Plan json.RawMessage `json:"plan,omitempty"`
 }
 
@@ -288,8 +288,8 @@ func keptInputs(c Command) []keptInput {
 	return out
 }
 
-// keptPlan is a command's plan with what stops it and what it binds; nil where
-// it declares none of them.
+// keptPlan is a command's plan with what stops it, what says there is nothing
+// to do and what it binds; nil where it declares none of them.
 func keptPlan(c Command) json.RawMessage {
 	if !given(c.Confirm) {
 		return nil
@@ -300,7 +300,7 @@ func keptPlan(c Command) json.RawMessage {
 		return canonicalJSON(c.Confirm)
 	}
 	kept := map[string]any{}
-	for _, name := range []string{"plan", "stop", "bind"} {
+	for _, name := range []string{"plan", "stop", "done", "bind"} {
 		if part := confirm[name]; part != nil {
 			kept[name] = part
 		}

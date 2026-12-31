@@ -774,7 +774,8 @@ func TestWhatGoesIntoACallThatLetsGoIsHeld(t *testing.T) {
 		inputs := []jsonMap{{"name": "every", "in": "body", "type": "bool", "summary": "every", "default": false},
 			{"name": "of", "in": "query"}}
 		confirm := jsonMap{"plan": jsonMap{"path": "/plan", "output": jsonMap{"columns": 1}},
-			"stop": jsonMap{"path": "count", "is": 0}, "bind": jsonMap{"plan": "id", "query": "batch"}}
+			"stop": jsonMap{"path": "count", "is": 0}, "done": jsonMap{"path": "count", "is": 5},
+			"bind": jsonMap{"plan": "id", "query": "batch"}}
 		c["letsGo"], c["params"], c["confirm"] = letsGo, inputs, confirm
 		if change != nil {
 			change(c, inputs, confirm)
@@ -803,6 +804,7 @@ func TestWhatGoesIntoACallThatLetsGoIsHeld(t *testing.T) {
 			"one input less":      {true, func(c jsonMap, in []jsonMap, _ jsonMap) { c["params"] = in[:1] }},
 			"the plan":            {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["plan"].(jsonMap)["path"] = "/plan?all=1" }},
 			"what stops it":       {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["stop"].(jsonMap)["is"] = 3 }},
+			"what says it's done": {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["done"].(jsonMap)["is"] = 6 }},
 			"what it binds":       {true, func(_ jsonMap, _ []jsonMap, f jsonMap) { f["bind"].(jsonMap)["query"] = "all" }},
 			"no confirm":          {true, func(c jsonMap, _ []jsonMap, _ jsonMap) { delete(c, "confirm") }},
 			"its summary":         {false, func(_ jsonMap, in []jsonMap, _ jsonMap) { in[0]["summary"] = "everything" }},

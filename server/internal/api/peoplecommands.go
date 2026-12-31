@@ -61,6 +61,9 @@ func peopleCommands() []Command {
 		enabled    = `{"true": "enabled", "false": "disabled"}`
 	)
 
+	// done: where there is nothing to clear, zae shows that, asks nothing and
+	// sends nothing. A zae from before it asks, and the route answers that
+	// nothing was cleared.
 	// A person's username can be another account's by the time of the change.
 	// bind: zae sends the id its plan read with the change, as ifAccount, and
 	// the change is refused where the username is another account's by then. A
@@ -149,7 +152,8 @@ func peopleCommands() []Command {
 				{"text": "{displayName}'s account opens without a code on a shared device until {displayName} sets a new one.",
 					"when": {"path": "security.lock.set", "is": [true]}},
 				{"text": "code: not set", "when": {"path": "security.lock.set", "is": [false]}},
-				{"text": "code: unknown", "when": {"path": "security.lock", "set": false}}]}}, ` + bind + `}`),
+				{"text": "code: unknown", "when": {"path": "security.lock", "set": false}}]}},
+				"done": {"path": "security.lock.set", "is": [false]}, ` + bind + `}`),
 			Output: raw(`{"lines": [{"text": "{input.username}'s code cleared", "when": {"path": "cleared", "is": [true]}},
 				{"text": "code: not set", "when": {"path": "cleared", "is": [false]}}]}`),
 		},
@@ -159,7 +163,8 @@ func peopleCommands() []Command {
 			Confirm: raw(`{"plan": {"path": "` + one + `", "output": {"lines": [
 				{"text": "{displayName} signs in with the password alone until {displayName} adds a second factor again.",
 					"when": {"path": "security.secondFactor.set", "is": [true]}},
-				{"text": "second factor: off", "when": {"path": "security.secondFactor.set", "is": [false]}}]}}, ` + bind + `}`),
+				{"text": "second factor: off", "when": {"path": "security.secondFactor.set", "is": [false]}}]}},
+				"done": {"path": "security.secondFactor.set", "is": [false]}, ` + bind + `}`),
 			Output: raw(`{"lines": [{"text": "{input.username}'s second factor removed", "when": {"path": "removed", "is": [true]}},
 				{"text": "second factor: off", "when": {"path": "removed", "is": [false]}}]}`),
 		},

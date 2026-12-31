@@ -1,0 +1,76 @@
+package api
+
+import (
+	"testing"
+)
+
+// clearing is a command of the catalog whose plan says whether there is
+// anything to clear (confirm.done).
+func clearing() jsonMap {
+	return gql("clear", "mutation", "Clear { done: clear { cleared } }", jsonMap{}, openChange(), jsonMap{
+		"confirm": jsonMap{
+			"plan": jsonMap{"body": jsonMap{"query": "query Held { done: held { set } }", "result": "done"}},
+			"done": jsonMap{"path": "set", "is": []any{false}},
+		}})
+}
+
+// portal#135: where a command's plan says there is nothing to do, the call of
+// an automation succeeds and nothing but the plan is sent; where it doesn't say
+// so, the command is sent.
+func TestACallWithNothingToDoSendsNothing(t *testing.T) {
+	e := newCallEnv(t)
+	e.catalog.serve(callCatalog(clearing()))
+	run := e.approved("catalog clear")
+	for _, row := range []struct {
+		plan  string
+		calls int
+		ends  callEnd
+	}{
+		{`{"set": false}`, 1, callAnswered{}},
+		{`{"set": true}`, 2, nil},
+		{`{"set": null}`, 2, nil},
+		// A plan that gives nothing to go by is no plan that says so.
+		{`[]`, 1, callRefused{Code: codeRefused}},
+	} {
+		e.saying(saidJSON(200, `{"data":{"done":`+row.plan+`}}`))
+		before := len(e.calls())
+		end := e.call(run, "catalog clear", nil)
+		if got := len(e.calls()) - before; got != row.calls {
+			t.Errorf("%s: %d calls, want %d", row.plan, got, row.calls)
+		}
+		if row.ends == nil {
+			answeredAs(t, end, row.plan)
+			continue
+		}
+		got, answered := end.(callAnswered)
+		if _, want := row.ends.(callAnswered); want {
+			if !answered || got.Answer != nil || got.TooLarge {
+				t.Errorf("%s: ended %#v, want an answer of nothing", row.plan, end)
+			}
+		} else if end != row.ends {
+			t.Errorf("%s: ended %#v, want %#v", row.plan, end, row.ends)
+		}
+	}
+}
+
+// portal#135: a run goes on past a step with nothing to do, as past one that
+// was done.
+func TestARunSucceedsWhereThereIsNothingToDo(t *testing.T) {
+	e := newCallEnv(t)
+	e.catalog.serve(callCatalog(clearing()))
+	e.saying(saidJSON(200, `{"data":{"done":{"set":false}}}`))
+	e.approved("catalog clear", "catalog hold")
+	e.running()
+	if got := e.ended(e.beginRun("own.mine")); got != "done" {
+		t.Errorf("the run ended %q", got)
+	}
+	var changed int
+	for _, c := range e.calls() {
+		if c.key != "" {
+			changed++
+		}
+	}
+	if changed != 1 {
+		t.Errorf("%d changing calls, want that of the second step alone: %+v", changed, e.calls())
+	}
+}
