@@ -307,6 +307,8 @@ export const words = {
     'not-yet': 'not available yet',
     'not-reached': 'not reached',
     'short-limit': 'limit: under first pause',
+    // A script's, which the server alone reads.
+    code: 'code: not readable',
     // A command of a service that didn't answer.
     'no-answer': 'no answer',
   } as Record<string, string>,

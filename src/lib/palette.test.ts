@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from './flow/read.ts';
 import { installationOf, problemsOf, type Palette } from './palette.ts';
+import { problemWord } from './automationsWords.ts';
 import type { DraftDoc } from './draft.ts';
 
 const held = <T>(path: string): T => (JSON.parse(readFileSync(new URL(`../../${path}.json`, import.meta.url), 'utf8')) as { body: T }).body;
@@ -41,6 +42,13 @@ test('over the server’s answers the browser’s problems are the server’s', 
   assert.equal(problems, 5);
 });
 
+// A script's code is read on the server alone.
+test('a code that can’t be read is a problem of the server’s answer alone', () => {
+  const doc = answer<DraftDoc>('draft-code');
+  assert.deepEqual(doc.problems.map((p) => [p.step, p.path, problemWord(p.code, p.path)]), [['s1', 'steps/s1/code', 'code: not readable']]);
+  assert.deepEqual(listed(doc.code!, palette).filter((p) => p.step === 's1'), []);
+});
+
 // The palette says nothing of a command that is not open to automations: the
 // browser cannot tell it from one that is gone, until the save answers.
 test('a command that is not open is not offered in the browser, not open on the server', () => {
@@ -65,7 +73,7 @@ test('the installation the palette tells: inputs, what changes, and the kinds th
   assert.deepEqual(of.points, {});
   assert.deepEqual(of.notYet, {
     starts: ['measured', 'point', 'flow', 'failed'],
-    steps: ['script', 'flow', 'model', 'answer'],
+    steps: ['flow', 'model', 'answer'],
   });
 });
 

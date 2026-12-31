@@ -375,12 +375,12 @@ test('R.C46 problems: their number, each at its step and its field, and a press 
 });
 
 test('R.C46 an input a command no longer declares, and a kind the platform doesn’t run yet', async ({ page }) => {
-  await holds(page, `${FLOW}    with:\n      former: kept\n    next: w\n\n  - id: w\n    kind: script\n    code: x\n`);
+  await holds(page, `${FLOW}    with:\n      former: kept\n    next: w\n\n  - id: w\n    kind: answer\n    outcome: x\n`);
   await open(page);
   await expect(row(page, 'again').locator('.flow-list__mark')).toContainText('input: unknown');
   await expect(row(page, 'w').locator('.flow-list__mark')).toContainText('not available yet');
   await takeOut(page, 'w');
-  await expect.poll(async () => (await draft(page)).code).not.toContain('kind: script');
+  await expect.poll(async () => (await draft(page)).code).not.toContain('kind: answer');
   expect((await draft(page)).code).toContain('former: kept');
 });
 

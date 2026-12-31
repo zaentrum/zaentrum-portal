@@ -90,6 +90,10 @@ export interface StepRow {
   field?: string;
   code?: string;
   details?: string;
+  // Where in a script's code its reason is.
+  line?: number;
+  // A script asked for this plan or this call: the step's own row is another.
+  asked?: boolean;
   number?: number;
   tries?: Try[];
   // In a page of steps each text is its beginning; the read of one step's time

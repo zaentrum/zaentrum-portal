@@ -569,7 +569,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
   const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
-  const why = row.reason && { name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field} /> };
+  const why = row.reason && { name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field ?? (row.line ? words.reasonLine(row.line) : undefined)} /> };
   const verdict = answeredOf({ ...row, answer });
   const facts = [
     ...(verdict ? [{ name: words.run.answer, value: <Said of={verdict} /> }] : []),

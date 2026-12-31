@@ -18,7 +18,7 @@ test('the palette is the answer’s: the starts, the flow’s own kinds, then ea
   const groups = groupsOf(palette);
   assert.deepEqual(groups.slice(0, 2).map((g) => [g.title, g.items.map((l) => l.label)]), [
     ['start', ['by hand', 'schedule']],
-    ['flow', ['choice', 'for each', 'side by side', 'wait', 'question', 'notice', 'end']],
+    ['flow', ['choice', 'for each', 'side by side', 'wait', 'question', 'notice', 'script', 'end']],
   ]);
   assert.deepEqual(groups.slice(2).map((g) => g.key), palette.services.map((s) => `service:${s.service}`));
   for (const [i, service] of palette.services.entries()) {

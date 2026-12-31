@@ -126,6 +126,21 @@ test('a plan and its call are two rows of one visit, with keys that stay', () =>
   );
 });
 
+test('a script’s own row and what it asked for are rows of one visit, each with a key that stays', () => {
+  const steps = answer('run-script').steps as StepRow[];
+  const of = keyed(visitsOf(steps.filter((r) => r.step === 's1')));
+  assert.deepEqual(
+    of.map(({ key, row }) => [key, row.kind, row.asked ?? false]),
+    [
+      ['s1:1 step 1', 'action', true],
+      ['s1:1 plan 0', 'plan', true],
+      ['s1:1 step 0', 'script', false],
+    ],
+  );
+  const failed = failedRows(keyed(visitsOf(answer('run-script-failed').steps)));
+  assert.deepEqual(failed.map(({ row }) => [row.kind, row.reason, row.line]), [['script', 'script-error', 2]]);
+});
+
 test('what is read anew stands first, and nothing shown is dropped', () => {
   const held = visitsOf([step('b', 'action', 'running'), step('a', 'action')]);
   const read = visitsOf([step('c', 'wait'), step('b', 'action')]);

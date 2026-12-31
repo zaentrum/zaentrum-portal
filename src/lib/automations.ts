@@ -63,6 +63,10 @@ export interface Found {
   step?: string;
   path: string;
   code: string;
+  // Of a script's code that can't be read: the line in it, and what its
+  // language says.
+  at?: number;
+  details?: string;
 }
 export interface Called {
   name: string;
