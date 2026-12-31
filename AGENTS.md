@@ -140,6 +140,8 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
   the answers so far. A restart goes on the same way. A script that asks for something else than
   the log has, or for less, ends there: `script-error`. A call of a command that declares a plan
   goes by the plan the script was given for the same inputs, once; without one it is refused.
+  Once the script has sent a change, an earlier plan counts for no `done` and no `stop`: a
+  call it would end is refused as one without a plan (R.C54).
   The plan has no age: after a pause of any length the call goes by it, as an action's call that
   the pause held is sent as it was written. What was sent is sent again for 6 days (`mostSending`).
 - **What it is given** is a map: `start`, `setting`, `run` with `id` and `began` (UTC), in a

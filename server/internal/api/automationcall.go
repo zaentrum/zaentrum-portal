@@ -382,9 +382,10 @@ func (a *API) planAlone(ctx context.Context, run automationRun, command string, 
 
 // prepareSeen is prepareCall for a script: the call goes by the plan the script
 // was given, "" for none, and no other is read. A command that declares one is
-// not called without it.
+// not called without it. stale says that the script has sent a change since it
+// was given that plan.
 func (a *API) prepareSeen(ctx context.Context, run automationRun, command string, inputs map[string]any, seen string,
-	may automationCheck) (*preparedCall, callEnd) {
+	stale bool, may automationCheck) (*preparedCall, callEnd) {
 	o, end := a.openCall(ctx, run, command, inputs, may)
 	if end != nil {
 		return nil, end
@@ -405,12 +406,28 @@ func (a *API) prepareSeen(ctx context.Context, run automationRun, command string
 		if d := o.confirm.Done; d != nil && underSecret(d.Path, o.command.Command.Auto.Secrets) {
 			return nil, callRefused{Code: codeRefused, Said: "plan: secret"}
 		}
+		// Nothing is sent on the say of a plan from before the script's own
+		// change: what it would end is a call without its plan.
+		if stale && (o.stops(plan) || o.saysDone(plan)) {
+			return nil, callRefused{Code: codeRefused, Said: "plan: not asked"}
+		}
 	}
 	request, end := o.requestBy(run, plan)
 	if end != nil {
 		return nil, end
 	}
 	return &preparedCall{Request: request}, nil
+}
+
+// stops says that the call is refused by what plan says (confirm.stop).
+func (o openedCall) stops(plan json.RawMessage) bool {
+	return o.confirm.Stop != nil && o.confirm.Stop.holds(plan, o.values)
+}
+
+// saysDone says that plan says there is nothing to do (confirm.done).
+func (o openedCall) saysDone(plan json.RawMessage) bool {
+	d := o.confirm.Done
+	return d != nil && atPath(plan, d.Path) != nil && d.holds(plan, o.values)
 }
 
 // requestBy is the request of a call that goes by plan, nil without one.
@@ -422,10 +439,10 @@ func (o openedCall) requestBy(run automationRun, answer json.RawMessage) (callRe
 	} else if confirm.Stop != nil || confirm.Done != nil || confirm.Bind != nil {
 		return callRequest{}, callRefused{Code: codeRefused}
 	}
-	if confirm.Stop != nil && confirm.Stop.holds(plan, o.values) {
+	if o.stops(answer) {
 		return callRequest{}, callRefused{Code: codeRefused}
 	}
-	if confirm.Done != nil && atPath(plan, confirm.Done.Path) != nil && confirm.Done.holds(plan, o.values) {
+	if o.saysDone(answer) {
 		request := callRequest{Service: c.Service, Command: c.Name, Done: true}
 		if !reads(c.Command.Method, c.Command.Body) {
 			request.Key = run.key()

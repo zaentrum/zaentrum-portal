@@ -89,7 +89,9 @@ type Action struct {
 	// Wants is what a script asks for, "" for an action's own call, and Seen the
 	// plan the script goes by in its call, "" where it asked for none.
 	Wants, Seen string
-	Late        time.Time // when the step's limit is over: a call ends then
+	// Stale: the script has sent a change since it was given Seen.
+	Stale bool
+	Late  time.Time // when the step's limit is over: a call ends then
 	// From is the call of an older run that Request repeats, nil for none.
 	From *Origin
 	// Again is the inner run to run again in place of a new one.
@@ -513,6 +515,7 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	a.Key, a.With = r.key(c.Path, a.Number), "{}"
 	if want != nil {
 		if a.Wants = want.Kind; want.Seen > 0 {
+			a.Stale = c.changedSince(want.Seen, r.Flow)
 			if a.Seen, err = load(want.Seen, partAnswer); err != nil {
 				return a, err
 			}

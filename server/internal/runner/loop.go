@@ -39,7 +39,9 @@ type Calling struct {
 	// Script says that a script asks for it, and Seen is the plan it goes by, as
 	// the script was given it: a script's call reads no plan of its own.
 	Script bool
-	Seen   string
+	// Stale says that the script has sent a change since it was given Seen.
+	Stale bool
+	Seen  string
 	// Again is the run that calls, where it repeats a call of an older one: Run,
 	// Step and Call are that one's then, and the hold is on this.
 	Again string

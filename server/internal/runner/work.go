@@ -620,7 +620,7 @@ func (h *holding) calling(a Action) Calling {
 
 func (h *holding) newCall(a Action) Calling {
 	return Calling{Automation: h.run.Automation, Version: h.run.Version, Approval: h.run.Approval, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command,
-		Script: a.Wants != "", Seen: a.Seen}
+		Script: a.Wants != "", Seen: a.Seen, Stale: a.Stale}
 }
 
 // within is the time a plan or a call has: to the end of the step's limit, and
