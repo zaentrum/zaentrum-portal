@@ -8,6 +8,8 @@ import type { Session } from './editing.ts';
 interface Held {
   session: Session;
   shown: number;
+  // Changed by a page that doesn't show it, and not shown since.
+  kept: boolean;
   off: () => void;
 }
 
@@ -29,12 +31,8 @@ export class HeldDrafts {
   // does: what is open is then sent at once.
   show(who: string, name: string, session: Session): () => void {
     const key = `${who}\n${name}`;
-    let it = this.held.get(key);
-    if (!it) {
-      it = { session, shown: 0, off: session.draft.subscribe(() => this.look(key)) };
-      this.held.set(key, it);
-    }
-    const shown = it;
+    const shown = this.hold(key, session);
+    shown.kept = false;
     shown.shown++;
     this.look(key);
     return () => {
@@ -45,10 +43,28 @@ export class HeldDrafts {
     };
   }
 
-  // Saved and shown nowhere, it goes.
+  // keep: a page changed the draft without showing it. It is held, saved or not,
+  // until a page shows it, so that undo there takes the change back.
+  keep(who: string, name: string, session: Session): void {
+    const key = `${who}\n${name}`;
+    const it = this.hold(key, session);
+    if (it.shown === 0) it.kept = true;
+    this.look(key);
+  }
+
+  private hold(key: string, session: Session): Held {
+    let it = this.held.get(key);
+    if (!it) {
+      it = { session, shown: 0, kept: false, off: session.draft.subscribe(() => this.look(key)) };
+      this.held.set(key, it);
+    }
+    return it;
+  }
+
+  // Saved, shown nowhere and kept for no page, it goes.
   private look(key: string): void {
     const it = this.held.get(key);
-    if (it && it.shown === 0 && !it.session.draft.unsaved) {
+    if (it && it.shown === 0 && !it.kept && !it.session.draft.unsaved) {
       it.off();
       this.held.delete(key);
     }

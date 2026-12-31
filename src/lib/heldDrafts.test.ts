@@ -80,6 +80,31 @@ test('the browser asks while any of them holds something not saved', () => {
   assert.equal(asks(), true);
 });
 
+test('changed by a page that doesn’t show it, it is held until one does', () => {
+  const { drafts, asks } = held();
+  const a = fake();
+  drafts.keep('me', 'own.a', a.session);
+  assert.equal(drafts.get('me', 'own.a'), a.session);
+  // Saved since, it stays all the same.
+  a.set(true);
+  assert.equal(asks(), true);
+  a.set(false);
+  assert.equal(drafts.get('me', 'own.a'), a.session);
+  assert.equal(asks(), false);
+  const done = drafts.show('me', 'own.a', a.session);
+  done();
+  assert.equal(drafts.get('me', 'own.a'), undefined);
+});
+
+test('one that is shown is kept no longer than its page', () => {
+  const { drafts } = held();
+  const a = fake();
+  const done = drafts.show('me', 'own.a', a.session);
+  drafts.keep('me', 'own.a', a.session);
+  done();
+  assert.equal(drafts.get('me', 'own.a'), undefined);
+});
+
 test('a sign-out and another’s sign-in take from memory what is not theirs', () => {
   const { drafts, asks } = held();
   const [a, b] = [fake(), fake()];
