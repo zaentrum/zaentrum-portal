@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -133,13 +134,24 @@ func largest() []byte {
 	return at(from, size)
 }
 
+// noNewPrivileges is that lock alone, on every thread.
+func noNewPrivileges() error {
+	if _, _, no := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); no != 0 {
+		return no
+	}
+	return nil
+}
+
 var lies = map[string]func() error{
 	"all of them": func() error { return nil },
 	"the filter": func() error {
 		if err := closeOthers(); err != nil {
 			return err
 		}
-		return putLimits()
+		if err := putLimits(); err != nil {
+			return err
+		}
+		return noNewPrivileges()
 	},
 	"the limits": func() error {
 		if err := closeOthers(); err != nil {
@@ -162,7 +174,7 @@ var lies = map[string]func() error{
 		if err := putLimits(); err != nil {
 			return err
 		}
-		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		if err := noNewPrivileges(); err != nil {
 			return err
 		}
 		rules := filter(os.Getpid())
@@ -176,16 +188,22 @@ var lies = map[string]func() error{
 
 // A process's word that it is locked is not taken for it.
 func TestPortalAPILooksForItself(t *testing.T) {
-	for left, want := range map[string][]string{
-		"all of them":       {"lock: no-new-privs: not on", "lock: seccomp: not on"},
-		"the filter":        {"lock: no-new-privs: not on", "lock: seccomp: not on"},
-		"the other threads": {"lock: no-new-privs: not on", "lock: seccomp: not on"},
-		"the limits":        {"lock: limit of memory: not on"},
-		"the descriptors":   {"lock: descriptors: more than the pipe"},
+	none := "lock: no-new-privs: not on"
+	if own, err := statusOf("/proc/self"); err != nil {
+		t.Fatal(err)
+	} else if own["NoNewPrivs"] == "1" { // a container's, which every process of it has
+		none = "lock: seccomp: not on"
+	}
+	for left, want := range map[string]string{
+		"all of them":       none,
+		"the filter":        "lock: seccomp: not on",
+		"the other threads": "lock: seccomp: not on",
+		"the limits":        "lock: limit of memory: not on",
+		"the descriptors":   "lock: descriptors: more than the pipe",
 	} {
 		h, l := host(t, "lies", left), logs(t)
 		r := runs(t, h, Job{Code: body(`return {}`), Input: []byte(`{"q":"` + secret + `"}`)})
-		if r.Reason != ScriptError || !slices.Contains(want, r.Details) {
+		if r.Reason != ScriptError || r.Details != want {
 			t.Errorf("without %s: %+v %s", left, r, r.Answer)
 		}
 		if said := l.String(); !strings.Contains(said, "scripts: none ran, "+r.Details) || strings.Contains(said, secret) {
