@@ -65,6 +65,11 @@ jobs:
           cd server && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/tests/script.test" ./internal/script
       - name: the locks in the image
         run: sh scripts/check-scripts.sh portal-api:ci "$RUNNER_TEMP/tests"
+      - name: what runs before the locks
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq strace
+          mkdir "$RUNNER_TEMP/start"
+          sh scripts/check-script-start.sh "$RUNNER_TEMP/start"
 
   server:
     runs-on: ubuntu-latest

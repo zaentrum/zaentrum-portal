@@ -28,13 +28,13 @@ the tarball in `vendor/`, not from a registry.
 
 ## Test
 
-As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser` and `server`:
+As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser`, `scripts` and `server`:
 
 ```sh
 npm ci --no-audit --no-fund && npm run build && npm test   # node --test src/lib/*.test.ts
 docker build -t zaentrum-portal . && bash scripts/check-image.sh zaentrum-portal
 npx playwright install chromium && npm run test:browser     # browser/*.spec.ts, against the harness
-cd server && go build ./... && go vet ./... && go test ./...
+cd server && export CGO_ENABLED=0 && go build ./... && go vet ./... && go test ./...
 ```
 
 `npm run test:browser` starts the harness's page itself (see Run it) and, for the start-up
@@ -55,6 +55,11 @@ first. Without it they skip, unless `CI` is set: then they fail. The workflow gi
 ```sh
 PORTAL_TEST_DATABASE_URL='postgres://portal@localhost:5432/portal_test?sslmode=disable' go test ./...
 ```
+
+`scripts/check-scripts.sh <image> <folder>` runs the tests of a script's process in
+portal-api's image, confined as its pod is, and `scripts/check-script-start.sh <folder>`
+shows what portal-api does before such a process has its locks on; the job `scripts` runs
+both on two machines and two kernels. They need docker, and Linux with strace.
 
 ## Run it
 
@@ -91,6 +96,33 @@ at "sign-in failed": the sign-in service comes from `/api/config`, else `VITE_OI
 else `/auth/realms/zaentrum` on the page's origin. On the platform all of it is one origin,
 as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaentrum/blob/main/docs/reference-demo.md)).
 
+## A script's process
+
+`server/internal/script` runs the code of an automation's script step (R.C35) in a process of
+its own: portal-api's binary with the one word `script`, which `main` looks for before
+anything else. No route and no flow starts one yet; portal-api runs an empty script at its
+start where automations are on and logs `scripts: ready`, or `scripts: none runs, ` and why.
+
+- **One start** (`host.go`, `child.go`): empty environment, a pipe each way. The process puts
+  its locks on, says so, is looked at from outside, gets one job, gives one result and is
+  ended. One runs at a time. It waits for no call: a script that asks for a plan or a call has
+  ended with that, and begins again with the answers it got so far.
+- **The locks** (`lock_linux.go`, `filter_linux.go`): no-new-privileges; a seccomp filter on
+  every thread that names the calls Go's runtime needs and ends the process at any other;
+  limits of the kernel (memory, descriptors, file size, processor time, no dump); from outside
+  5 seconds, 64 MiB and 16 threads (`limits.go`). There is no weaker form: where one lock can't
+  be put on or isn't seen from outside, no script runs. They need Linux 5.9, amd64 or arm64.
+- **A new version of Go or of `golang.org/x/sys`** may make a call the filter doesn't name:
+  every script then ends with `lock: a call to the system`, and the job `scripts` is red. Add
+  the call to `calls` only if it opens, connects to, starts and reaches nothing.
+- **Built without cgo**, as the image is (`CGO_ENABLED=0`): a build with it runs no script.
+- **On another system** no script runs. For the tests alone, the tag `scriptsunlocked` runs
+  the process without locks: `go test -tags scriptsunlocked ./internal/script`.
+- **The pod** needs 320 MiB: portal-api's 256 and a script's 64. In a smaller container no
+  script runs.
+- **The language** is Starlark (`language.go`), `go.starlark.net` at a fixed commit, its
+  licence in `public/licenses/`.
+
 ## A hosted console's stylesheet
 
 A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell
@@ -116,6 +148,10 @@ remote's bundle.
   (`server/internal/k8s/k8sfake`), the event tap without a broker.
 - `server/cmd/server`'s tests see the process begin and end with its runner of automations,
   and nothing else of it.
+- A script's process: the kernels are those of the workflow's machines, the container is
+  docker's with its own profile and one that refuses a call. Not tried: a kernel before 6.8,
+  another container runtime, a fault in the kernel itself, and what a script could learn from
+  how long something takes.
 - `server/internal/chino`'s deletion calls have no tests; its lock
   calls (the security tab, P.C14) run against a stand-in of chino-api's admin lock routes,
   never a real chino-api. A user's credentials are listed and deleted against the fake
@@ -128,9 +164,10 @@ remote's bundle.
 - The pass's key is read from a file a test writes and changes, never from a Secret the
   kubelet mounts; the passes are checked as an addon checks them, with go-jose, and the
   sample addon's own check is tested in its repository, not against this portal-api.
-- A pull request builds the front end's image only; `image-api.yml` builds portal-api's on
+- A pull request publishes neither image; `image-api.yml` builds portal-api's on
   main when `server/` changes, and on a release tag. A pull request starts the front end's
-  image for `scripts/check-image.sh`; portal-api's is never started.
+  image for `scripts/check-image.sh`; portal-api's holds the tests of a script's process,
+  and is never started as portal-api.
 - `npm run lint` (oxlint) is not in the workflow; `preview.html` and `preview/` are in
   neither the build nor the type check.
 

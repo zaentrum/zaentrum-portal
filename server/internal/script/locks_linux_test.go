@@ -2,96 +2,427 @@ package script
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
-	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-// A test's process is the test's own program with a word of its own.
-func TestMain(m *testing.M) {
-	if len(os.Args) > 2 && os.Args[1] == "script" {
-		as[os.Args[2]]()
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
+// The locks against the kernel this runs on: check-scripts.sh runs these in
+// portal-api's image, confined as its pod is.
 
-func say(format string, a ...any) {
-	_, _ = unix.Write(1, []byte(fmt.Sprintf(format, a...)+"\n"))
-}
+const withoutLocks = false
 
-var as = map[string]func(){
-	// heap grows its heap by one MiB after the other and says each.
-	"heap": func() {
-		runtime.GOMAXPROCS(1)
-		debug.SetMemoryLimit(48 << 20)
-		if err := lock(); err != nil {
-			say("lock: %v", err)
-			return
-		}
-		say("locked")
-		var one [1]byte
-		_, _ = unix.Read(0, one[:])
-		var all [][]byte
-		for {
-			b := make([]byte, 1<<20)
-			for i := range b {
-				b[i] = 1
+func init() {
+	for name, does := range map[string]func([]string){
+		// lies says that it is locked, with one lock left out.
+		"lies": func(args []string) {
+			if err := lies[args[0]](); err != nil {
+				_ = send(pipe(1), []byte("sample: "+err.Error()), mostDetails)
+				os.Exit(1)
 			}
-			all = append(all, b)
-			say("%d", len(all))
+			_ = send(pipe(1), nil, 0)
+			if _, err := receive(pipe(0), mostJob); err == nil {
+				answers(`{"answer":{"it":"got its job"}}`)
+			}
+			forever()
+		},
+		// heap grows the heap until the kernel gives no more.
+		"heap": func([]string) {
+			os.Exit(serve(func(Job) Result {
+				var all [][]byte
+				for {
+					b := make([]byte, 1<<20)
+					touch(b)
+					all = append(all, b)
+				}
+			}))
+		},
+		// maps takes memory from the kernel itself, and says how much it got.
+		"maps": func([]string) {
+			os.Exit(serve(func(Job) Result {
+				n := 0
+				for mapped(1 << 20) {
+					n++
+				}
+				return Result{Answer: fmt.Appendf(nil, `{"mib":%d}`, n)}
+			}))
+		},
+		// table writes to all of the runtime's own table too, which is in the
+		// kernel's count from the start.
+		"table": func([]string) {
+			table := largest()
+			os.Exit(serve(func(Job) Result {
+				for mapped(1 << 20) {
+				}
+				touch(table)
+				forever()
+				return Result{}
+			}))
+		},
+		// threads has each of 40 wait for the pipe by itself.
+		"threads": func([]string) {
+			os.Exit(serve(func(Job) Result {
+				for range 40 {
+					go func() { _, _ = unix.Read(0, make([]byte, 1)) }()
+				}
+				forever()
+				return Result{}
+			}))
+		},
+		// parent is a portal-api whose script burns.
+		"parent": func([]string) {
+			h := New()
+			h.args = append(h.args, "burns")
+			h.began = func(pid int) { fmt.Println(pid) }
+			_, _ = h.Run(context.Background(), Job{Code: body(`return {}`)})
+		},
+	} {
+		as[name] = does
+	}
+}
+
+// touch writes what is there, page by page.
+func touch(b []byte) {
+	for i := 0; i < len(b); i += page {
+		atomic.AddInt32((*int32)(unsafe.Pointer(&b[i])), 0)
+	}
+}
+
+// at is the memory at an address the kernel gave.
+func at(address, size uintptr) []byte {
+	return unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&address))), size)
+}
+
+func mapped(size uintptr) bool {
+	address, _, no := unix.RawSyscall6(unix.SYS_MMAP, 0, size, rw, own, noFD, 0)
+	if no != 0 {
+		return false
+	}
+	touch(at(address, size))
+	return true
+}
+
+// largest is the largest piece of memory the process has at its start.
+func largest() []byte {
+	maps, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		panic(err)
+	}
+	var from, size uintptr
+	for _, line := range strings.Split(string(maps), "\n") {
+		var a, b uintptr
+		var may string
+		if n, _ := fmt.Sscanf(line, "%x-%x %s", &a, &b, &may); n == 3 && may == "rw-p" && b-a > size {
+			from, size = a, b-a
 		}
+	}
+	return at(from, size)
+}
+
+var lies = map[string]func() error{
+	"all of them": func() error { return nil },
+	"the filter": func() error {
+		if err := closeOthers(); err != nil {
+			return err
+		}
+		return putLimits()
+	},
+	"the limits": func() error {
+		if err := closeOthers(); err != nil {
+			return err
+		}
+		return putFilter()
+	},
+	"the descriptors": func() error {
+		if err := putLimits(); err != nil {
+			return err
+		}
+		return putFilter()
+	},
+	// A filter on the thread that puts it, and on no other.
+	"the other threads": func() error {
+		runtime.LockOSThread()
+		if err := closeOthers(); err != nil {
+			return err
+		}
+		if err := putLimits(); err != nil {
+			return err
+		}
+		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+			return err
+		}
+		rules := filter(os.Getpid())
+		program := unix.SockFprog{Len: uint16(len(rules)), Filter: &rules[0]}
+		if _, _, no := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0, uintptr(unsafe.Pointer(&program))); no != 0 {
+			return no
+		}
+		return nil
 	},
 }
 
-// How much a heap gets under the locks, and what the kernel counts for it.
-func TestTheHeapUnderTheLocks(t *testing.T) {
-	in, w, _ := os.Pipe()
-	r, out, _ := os.Pipe()
-	p := exec.Command("/proc/self/exe", "script", "heap")
-	p.Env, p.Dir, p.Stdin, p.Stdout, p.SysProcAttr = []string{}, "/", in, out, attributes()
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+// A process's word that it is locked is not taken for it.
+func TestPortalAPILooksForItself(t *testing.T) {
+	for left, want := range map[string][]string{
+		"all of them":       {"lock: no-new-privs: not on", "lock: seccomp: not on"},
+		"the filter":        {"lock: no-new-privs: not on", "lock: seccomp: not on"},
+		"the other threads": {"lock: no-new-privs: not on", "lock: seccomp: not on"},
+		"the limits":        {"lock: limit of memory: not on"},
+		"the descriptors":   {"lock: descriptors: more than the pipe"},
+	} {
+		h, l := host(t, "lies", left), logs(t)
+		r := runs(t, h, Job{Code: body(`return {}`), Input: []byte(`{"q":"` + secret + `"}`)})
+		if r.Reason != ScriptError || !slices.Contains(want, r.Details) {
+			t.Errorf("without %s: %+v %s", left, r, r.Answer)
+		}
+		if said := l.String(); !strings.Contains(said, "scripts: none ran, "+r.Details) || strings.Contains(said, secret) {
+			t.Errorf("without %s it logged %q", left, said)
+		}
+	}
+}
+
+// Each of the kernel's limits that is another than it says is seen.
+func TestEachLimitIsLookedAt(t *testing.T) {
+	if noneHere() != "" {
+		t.Skip(noneHere())
+	}
+	for i, l := range limits {
+		limits[i].most++
+		h := host(t)
+		_ = logs(t)
+		// The process is the same program, whose numbers are as they were.
+		if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != ScriptError || r.Details != "lock: limit of "+l.name+": not on" {
+			t.Errorf("limit of %s: %+v", l.name, r)
+		}
+		limits[i] = l
+	}
+}
+
+func TestTheMemoryAProcessGets(t *testing.T) {
+	h := host(t, "heap")
+	_ = logs(t)
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != memoryFull {
+		t.Errorf("a heap that grows: %+v", r)
+	}
+	h.args = []string{word, "maps"}
+	r := runs(t, h, Job{Code: body(`return {}`)})
+	got, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(string(r.Answer), `{"mib":`), "}"))
+	t.Logf("measured: %d MiB from the kernel itself", got)
+	if got < 40 || got > 64 {
+		t.Errorf("memory from the kernel itself: %+v %s", r, r.Answer)
+	}
+	h.args = []string{word, "table"}
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != memoryFull {
+		t.Errorf("all it can write to: %+v", r)
+	}
+	h.args = []string{word, "threads"}
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != "threads: 16" {
+		t.Errorf("threads: %+v", r)
+	}
+	// The language's own way to much memory in one step.
+	h.args = []string{word}
+	for _, code := range []string{`return {"n": len(list(range(100000000)))}`, `return {"n": len("x" * 100000000)}`, `return {"n": len([0] * 100000000)}`} {
+		if r := runs(t, h, Job{Code: body(code)}); r.Answer != nil || r.Reason != OverLimit && r.Reason != ScriptError {
+			t.Errorf("%s: %+v", code, r)
+		} else {
+			t.Logf("%s: %s, %s", code, r.Reason, r.Details)
+		}
+	}
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != "" {
+		t.Errorf("after them: %+v", r)
+	}
+}
+
+// The kernel ends a process that burns, where portal-api doesn't come to it.
+func TestTheKernelsLimitOfTime(t *testing.T) {
+	h := host(t, "burns")
+	_ = logs(t)
+	h.own = 3 * time.Minute
 	began := time.Now()
-	if err := p.Start(); err != nil {
-		t.Fatal(err)
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != "time: 5s" {
+		t.Errorf("%+v", r)
 	}
-	in.Close()
-	out.Close()
-	lines := bufio.NewReader(r)
-	first, _ := lines.ReadString('\n')
-	t.Logf("%s after %s", strings.TrimSpace(first), time.Since(began))
-	if first != "locked\n" {
-		_ = p.Wait()
-		t.Fatalf("it said %q, %v", first, p.ProcessState)
+	t.Logf("ended after %s", time.Since(began))
+}
+
+// isLocked waits until the process of this number has its locks.
+func isLocked(t *testing.T, pid int) {
+	t.Helper()
+	for began := time.Now(); locked(pid) != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatalf("not locked: %v", locked(pid))
+		}
 	}
-	if err := locked(p.Process.Pid); err != nil {
-		t.Errorf("from outside: %v", err)
+}
+
+// What a process has, seen from outside: no environment, two words, two pipes
+// and nothing of the job.
+func TestWhatAProcessHas(t *testing.T) {
+	t.Setenv("PORTAL_SAMPLE", secret)
+	h := host(t, "sleeps")
+	_ = logs(t)
+	pids := make(chan int, 1)
+	h.began = func(pid int) { pids <- pid }
+	ctx, cancel := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		_, _ = h.Run(ctx, Job{Code: body(`return "` + secret + `"`), Input: []byte(`{"q":"` + secret + `"}`), Calls: []string{secret}})
+	}()
+	pid := <-pids
+	isLocked(t, pid)
+	proc := "/proc/" + strconv.Itoa(pid)
+	if env, err := os.ReadFile(proc + "/environ"); err != nil || len(env) != 0 {
+		t.Errorf("its environment: %q, %v", env, err)
 	}
-	s, err := statusOf(fmt.Sprintf("/proc/%d", p.Process.Pid))
+	if line, err := os.ReadFile(proc + "/cmdline"); err != nil || string(line) != "portal-api\x00script\x00sleeps\x00" {
+		t.Errorf("its words: %q, %v", line, err)
+	}
+	if dir, err := os.Readlink(proc + "/cwd"); err != nil || dir != "/" {
+		t.Errorf("its folder: %q, %v", dir, err)
+	}
+	fds, err := os.ReadDir(proc + "/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"VmData", "VmSize", "VmPTE", "RssAnon", "RssFile", "Threads", "Seccomp_filters"} {
-		t.Logf("%s %s", name, s[name])
-	}
-	_, _ = w.Write([]byte{1})
-	last := ""
-	for {
-		line, err := lines.ReadString('\n')
-		if err == io.EOF {
-			break
+	pipes := 0
+	for _, fd := range fds {
+		if link, _ := os.Readlink(proc + "/fd/" + fd.Name()); strings.HasPrefix(link, "pipe:") {
+			pipes++
+		} else if !ours(link) {
+			t.Errorf("it has %s open", link)
 		}
-		last = strings.TrimSpace(line)
+	}
+	if pipes != 2 {
+		t.Errorf("%d pipes", pipes)
+	}
+	s, err := statusOf(proc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nice, err := unix.Getpriority(unix.PRIO_PROCESS, pid); err != nil || nice != 1 { // as the kernel says 19
+		t.Errorf("its priority: %d, %v", nice, err)
+	}
+	if first, err := os.ReadFile(proc + "/oom_score_adj"); err != nil || strings.TrimSpace(string(first)) != "1000" {
+		t.Errorf("it doesn't go first: %q, %v", first, err)
+	}
+	var said []string
+	for _, name := range []string{"VmData", "VmPTE", "RssAnon", "RssFile", "Threads", "Seccomp_filters"} {
+		said = append(said, name+" "+s[name])
+	}
+	t.Logf("measured: a locked process that waits: %s", strings.Join(said, ", "))
+	cancel()
+	<-over
+}
+
+// Where portal-api dies its script's process does too, at once.
+func TestTheProcessEndsWithPortalAPI(t *testing.T) {
+	_ = host(t)
+	p := exec.Command("/proc/self/exe", word, "parent")
+	out, err := p.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	isLocked(t, pid)
+	if err := p.Process.Kill(); err != nil {
+		t.Fatal(err)
 	}
 	_ = p.Wait()
-	t.Logf("%s MiB of heap, then %v", last, p.ProcessState)
+	for began := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		s, err := statusOf("/proc/" + strconv.Itoa(pid))
+		if err != nil || strings.HasPrefix(s["State"], "Z") {
+			t.Logf("gone after %s", time.Since(began))
+			break
+		}
+		if time.Since(began) > 2*time.Second { // it would burn for 5
+			_ = unix.Kill(pid, unix.SIGKILL)
+			t.Fatalf("it goes on: %s", s["State"])
+		}
+	}
+	// In a container it is this process's to bury.
+	var is unix.WaitStatus
+	_, _ = unix.Wait4(pid, &is, 0, nil)
+}
+
+// While a script burns portal-api answers. The two share the container's part of
+// a processor: how long a request waits is what is measured.
+func TestPortalAPIAnswersWhileAScriptBurns(t *testing.T) {
+	h := host(t, "burns")
+	_ = logs(t)
+	on, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"status":"UP"}`) })}
+	go func() { _ = server.Serve(on) }()
+	defer server.Close()
+	client := &http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	ask := func(until <-chan struct{}) []time.Duration {
+		var took []time.Duration
+		for {
+			select {
+			case <-until:
+				slices.Sort(took)
+				return took
+			case <-time.After(10 * time.Millisecond):
+			}
+			began := time.Now()
+			r, err := client.Get("http://" + on.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			r.Body.Close()
+			took = append(took, time.Since(began))
+		}
+	}
+	quiet, enough := context.WithTimeout(context.Background(), 5*time.Second)
+	defer enough()
+	before := ask(quiet.Done())
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		if r, err := h.Run(context.Background(), Job{Code: body(`return {}`)}); err != nil || r.Details != "time: 5s" {
+			t.Errorf("%+v, %v", r, err)
+		}
+	}()
+	during := ask(over)
+	for _, c := range []struct {
+		name string
+		took []time.Duration
+	}{{"without a script", before}, {"while one burns", during}} {
+		n := len(c.took)
+		if n < 10 {
+			t.Fatalf("%s: %d requests", c.name, n)
+		}
+		t.Logf("measured: %s: %d requests, median %s, 95 of 100 within %s, longest %s", c.name, n, c.took[n/2], c.took[n*95/100], c.took[n-1])
+	}
+	if longest := during[len(during)-1]; longest > time.Second {
+		t.Errorf("a request waited %s", longest)
+	}
 }

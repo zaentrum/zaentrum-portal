@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/db"
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
+	"github.com/zaentrum/zaentrum-portal/server/internal/script"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -25,7 +27,7 @@ import (
 const asPortalAPI = "PORTAL_TEST_AS_PORTAL_API"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(asPortalAPI) != "" {
+	if os.Getenv(asPortalAPI) != "" || script.Started(os.Args) {
 		main()
 		return
 	}
@@ -189,6 +191,15 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 		t.Fatal("the process goes on")
 	}
 	is("the run is free", `SELECT held_at IS NULL FROM automation_runs`)
+
+	// It looked at its start whether scripts run here.
+	want := "scripts: ready"
+	if runtime.GOOS != "linux" {
+		want = "scripts: none runs, lock: none on " + runtime.GOOS
+	}
+	if strings.Count(said.String(), "scripts: ") != 1 || !strings.Contains(said.String(), want+"\n") {
+		t.Errorf("not %q once in:\n%s", want, &said)
+	}
 }
 
 // A restored database is dealt with before the process serves anything: where

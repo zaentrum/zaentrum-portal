@@ -28,10 +28,15 @@ import (
 	"github.com/zaentrum/zaentrum-portal/server/internal/k8s"
 	"github.com/zaentrum/zaentrum-portal/server/internal/mail"
 	"github.com/zaentrum/zaentrum-portal/server/internal/operator"
+	"github.com/zaentrum/zaentrum-portal/server/internal/script"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
 func main() {
+	// A script's process is this program too. It has nothing of what follows.
+	if script.Started(os.Args) {
+		script.Main()
+	}
 	if err := run(); err != nil {
 		log.Fatalf("fatal: %v", err)
 	}
@@ -118,6 +123,11 @@ func run() error {
 		}
 	} else {
 		log.Printf("kafka tap: KAFKA_BROKERS unset — event console will report unavailable")
+	}
+
+	// Whether scripts run here is known before a flow needs one.
+	if cfg.AutomationsEnabled {
+		go func() { log.Print(script.New().Look(bgCtx)) }()
 	}
 
 	r := chi.NewRouter()

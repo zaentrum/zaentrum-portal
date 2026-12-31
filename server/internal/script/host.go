@@ -1,0 +1,264 @@
+package script
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// portal-api's side: it starts the process, looks whether it is locked, gives it
+// its job, holds it to its time and its memory, and ends it hard.
+
+const (
+	// mostStart is how long a process may take to be locked: portal-api has a
+	// fifth of a processor, and shares it.
+	mostStart = 10 * time.Second
+	// between is the time between two looks at a process's memory.
+	between = 50 * time.Millisecond
+	// mostPod is the room a pod needs: portal-api's own 256 MiB and a script's.
+	mostPod = 256<<20 + mostMemory
+)
+
+// Host runs scripts, one at a time: whoever comes waits for its place.
+type Host struct {
+	place      chan struct{}
+	none       string // why no script runs here, "" where they do
+	path       string // of this program
+	args       []string
+	start, own time.Duration // how long it may take to be locked, and then for its job
+	// began is told of each process that was started, by a test.
+	began func(pid int)
+}
+
+// New is the one Host of portal-api.
+func New() *Host {
+	h := &Host{place: make(chan struct{}, 1), args: []string{word}, start: mostStart, own: mostTime}
+	h.path, h.none = self()
+	if room, held := container(cgroups); h.none == "" && held && room < mostPod {
+		h.none = fmt.Sprintf("memory: %d MiB of %d MiB", room>>20, mostPod>>20)
+	}
+	return h
+}
+
+// Look runs an empty script and says in one line whether scripts run here.
+func (h *Host) Look(ctx context.Context) string {
+	r, err := h.Run(ctx, Job{Code: "def run(input):\n  return {}\n"})
+	switch {
+	case err != nil:
+		return "scripts: not looked at, " + err.Error()
+	case r.Reason != "":
+		return "scripts: none runs, " + r.Details
+	}
+	return "scripts: ready"
+}
+
+// Run starts a script and waits for what comes of it. An error is that ctx ended
+// before: nothing came of it. Whatever else goes wrong is a Result.
+func (h *Host) Run(ctx context.Context, job Job) (Result, error) {
+	if h.none != "" {
+		return failed(ScriptError, h.none), nil
+	}
+	if r, ok := job.fits(); !ok {
+		return r, nil
+	}
+	message, err := encode(job)
+	if err != nil {
+		return failed(ScriptError, "input: no JSON"), nil
+	}
+	select {
+	case h.place <- struct{}{}:
+		defer func() { <-h.place }()
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+	var r Result
+	done := make(chan struct{})
+	go func() {
+		// The kernel ends the process with the thread that began it: that thread
+		// is kept until the process is over.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(done)
+		r, err = h.do(ctx, job, message)
+	}()
+	<-done
+	return r, err
+}
+
+// process is a script's, as portal-api has it.
+type process struct {
+	cmd     *exec.Cmd
+	in, out *os.File // portal-api's ends
+	// over is the limit portal-api ended it at.
+	over atomic.Pointer[string]
+}
+
+// end ends it at a limit.
+func (p *process) end(limit string) {
+	p.over.CompareAndSwap(nil, &limit)
+	_ = p.cmd.Process.Kill()
+}
+
+func (h *Host) do(ctx context.Context, job Job, message []byte) (r Result, err error) {
+	p, err := h.begin()
+	if err != nil {
+		log.Printf("scripts: the process could not be started: %v", err)
+		return failed(ScriptError, "process: not started"), nil
+	}
+	cancelled := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
+	watched := make(chan struct{})
+	watching, unwatch := context.WithCancel(context.Background())
+	go func() {
+		defer close(watched)
+		p.watch(watching)
+	}()
+	r, fault := p.talk(h, job, message)
+	// It ends now, whatever it does: nobody asks it to.
+	unwatch()
+	<-watched
+	cancelled()
+	_ = p.cmd.Process.Kill()
+	p.in.Close()
+	p.out.Close()
+	_ = p.cmd.Wait() // how it ended is in its state
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	if fault != nil {
+		return p.why(fault), nil
+	}
+	return r, nil
+}
+
+// begin starts the process: this program with one word, nothing in its
+// environment and two pipes, one each way.
+func (h *Host) begin() (*process, error) {
+	theirIn, in, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer theirIn.Close()
+	out, theirOut, err := os.Pipe()
+	if err != nil {
+		in.Close()
+		return nil, err
+	}
+	defer theirOut.Close()
+	p := &process{in: in, out: out, cmd: &exec.Cmd{Path: h.path, Args: append([]string{"portal-api"}, h.args...),
+		Env: []string{}, Dir: "/", Stdin: theirIn, Stdout: theirOut, SysProcAttr: attributes()}}
+	if err := p.cmd.Start(); err != nil {
+		in.Close()
+		out.Close()
+		return nil, err
+	}
+	if h.began != nil {
+		h.began(p.cmd.Process.Pid)
+	}
+	return p, nil
+}
+
+// lockFault is that a lock isn't on: which one.
+type lockFault string
+
+func (e lockFault) Error() string { return "lock: " + string(e) }
+
+// talk is all that is said with the process.
+func (p *process) talk(h *Host, job Job, message []byte) (Result, error) {
+	late := time.AfterFunc(h.start, func() { p.end("start: " + h.start.String()) })
+	defer late.Stop()
+	said, err := receive(p.out, mostDetails)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(said) > 0 {
+		return Result{}, lockFault(clip(string(said)))
+	}
+	if err := locked(p.cmd.Process.Pid); err != nil {
+		return Result{}, lockFault(err.Error())
+	}
+	if !late.Stop() {
+		return Result{}, errors.New("late")
+	}
+	own := time.AfterFunc(h.own, func() { p.end("time: " + h.own.String()) })
+	defer own.Stop()
+	if err := send(p.in, message, mostJob); err != nil {
+		return Result{}, err
+	}
+	answer, err := receive(p.out, mostResult)
+	if err != nil {
+		return Result{}, err
+	}
+	// It says one thing, and ends.
+	if n, err := p.out.Read(make([]byte, 1)); n > 0 {
+		return Result{}, errors.New("more than one message")
+	} else if err != io.EOF || p.over.Load() != nil {
+		return Result{}, errors.New("no end")
+	}
+	return resultOf(answer, job)
+}
+
+// watch holds the process to its memory and its threads.
+func (p *process) watch(ctx context.Context) {
+	look := time.NewTicker(between)
+	defer look.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-look.C:
+		}
+		if limit := overfull(p.cmd.Process.Pid); limit != "" {
+			p.end(limit)
+			return
+		}
+	}
+}
+
+// What a process is ended at beside its times.
+const (
+	memoryFull = "memory: 64 MiB"
+	unseen     = "process: not seen"
+)
+
+// why is what a process that gave no result ended by. What it said is in no log
+// line.
+func (p *process) why(fault error) Result {
+	var lock lockFault
+	if errors.As(fault, &lock) {
+		log.Printf("scripts: none ran, %v", lock)
+		return failed(ScriptError, lock.Error())
+	}
+	if over := p.over.Load(); over != nil {
+		if *over == unseen {
+			log.Print("scripts: a process was ended, " + unseen)
+			return failed(ScriptError, unseen)
+		}
+		return failed(OverLimit, *over)
+	}
+	state := p.cmd.ProcessState
+	if state == nil {
+		return failed(ScriptError, "process: lost")
+	}
+	is, _ := state.Sys().(syscall.WaitStatus)
+	switch own := state.UserTime() + state.SystemTime(); {
+	case is.Signaled() && is.Signal() == syscall.SIGSYS:
+		log.Print("scripts: a process was ended at a call to the system it may not make")
+		return failed(ScriptError, "lock: a call to the system")
+	case is.Signaled() && own >= mostTime:
+		return failed(OverLimit, "time: "+mostTime.String())
+	case is.Exited() && is.ExitStatus() == 2:
+		// Go's runtime ends so where the kernel gives it no more memory, or a
+		// stack grew past its limit.
+		return failed(OverLimit, memoryFull)
+	}
+	log.Printf("scripts: a process gave no result: %v, %v", fault, state)
+	return failed(ScriptError, "process: no result")
+}

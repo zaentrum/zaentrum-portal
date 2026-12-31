@@ -34,6 +34,9 @@ var limits = []limit{
 	{"dump", unix.RLIMIT_CORE, 1},
 }
 
+// self is this program, whatever became of its file.
+func self() (path, none string) { return "/proc/self/exe", "" }
+
 // lock puts all of them on.
 func lock() error {
 	if withC {
@@ -49,15 +52,26 @@ func lock() error {
 	// portal-api goes before it to the processor. Neither is a lock.
 	_ = writeTo("/proc/self/oom_score_adj", "1000")
 	_ = unix.Setpriority(unix.PRIO_PGRP, 0, 19)
+	if err := putLimits(); err != nil {
+		return err
+	}
+	if err := putFilter(); err != nil {
+		return err
+	}
+	return memoryIsHeld()
+}
+
+func putLimits() error {
 	for _, l := range limits {
 		if err := unix.Setrlimit(l.which, &unix.Rlimit{Cur: l.most, Max: l.most}); err != nil {
 			return fmt.Errorf("limit of %s: %w", l.name, err)
 		}
 	}
-	if err := putFilter(); err != nil {
-		return err
-	}
-	// A kernel may be told to only warn of the limit of memory.
+	return nil
+}
+
+// memoryIsHeld asks for more than the limit: a kernel may be told to only warn of it.
+func memoryIsHeld() error {
 	if at, _, no := unix.Syscall6(unix.SYS_MMAP, 0, mostData, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS, ^uintptr(0), 0); no != unix.ENOMEM {
 		if no == 0 {
 			_, _, _ = unix.Syscall(unix.SYS_MUNMAP, at, mostData, 0)
@@ -142,13 +156,14 @@ func statusOf(path string) (status, error) {
 	return out, nil
 }
 
-// kib is a size the status says in kB, in bytes.
-func (s status) kib(name string) (uint64, error) {
-	n, err := strconv.ParseUint(strings.TrimSuffix(s[name], " kB"), 10, 64)
+// kib is a size the status says in kB, in bytes; one it doesn't say is past every
+// limit.
+func (s status) kib(name string) uint64 {
+	n, err := strconv.ParseUint(strings.TrimSuffix(s[name], " kB"), 10, 40)
 	if err != nil {
-		return 0, fmt.Errorf("the kernel doesn't say %s", name)
+		return 1 << 50
 	}
-	return n << 10, nil
+	return n << 10
 }
 
 // locked looks from outside whether every lock of the process is on.
@@ -206,26 +221,25 @@ func locked(pid int) error {
 	return nil
 }
 
-// overfull says that the process has more memory or threads than it may. The
-// kernel holds what it writes to; its page tables and threads it doesn't.
-func overfull(pid int) (bool, error) {
+// overfull is the limit the process is past, memory or threads, and "" where it is
+// past none. The kernel holds what it writes to; its page tables, its threads and
+// what it touches of the runtime's table it doesn't.
+func overfull(pid int) string {
 	s, err := statusOf("/proc/" + strconv.Itoa(pid))
 	if err != nil {
-		return false, err
+		return unseen
 	}
 	if s["RssAnon"] == "" {
-		return false, nil // it has ended, and nobody took note yet
+		return "" // it has ended, and nobody took note yet
 	}
-	own, err := s.kib("RssAnon")
-	if err != nil {
-		return false, err
+	own, tables := s.kib("RssAnon"), s.kib("VmPTE")
+	if own+tables > mostMemory {
+		return memoryFull
 	}
-	tables, err := s.kib("VmPTE")
-	if err != nil {
-		return false, err
+	if threads, err := strconv.Atoi(s["Threads"]); err != nil || threads > mostThreads {
+		return fmt.Sprintf("threads: %d", mostThreads)
 	}
-	threads, err := strconv.Atoi(s["Threads"])
-	return own+tables > mostMemory || threads > mostThreads, err
+	return ""
 }
 
 // attributes are of a process that ends with portal-api, or rather with the
