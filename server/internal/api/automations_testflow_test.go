@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +27,12 @@ func testCatalog() jsonMap {
 		gql("watch", "query", "Watch { done: watch { job } }", jsonMap{}, openRead(), jsonMap{"wait": jobWait}),
 		jsonMap{"name": "raw", "summary": "raw", "method": "GET", "path": "/query", "automation": true, "data": []string{},
 			"params": []jsonMap{{"name": "doc", "in": "query", "type": "string"}}},
+		jsonMap{"name": "named", "summary": "named", "method": "GET", "path": "/query?{doc}=1", "automation": true, "data": []string{},
+			"params": []jsonMap{{"name": "doc", "type": "string", "required": true}}},
 		jsonMap{"name": "sly", "summary": "sly", "method": "POST", "path": "/sly", "automation": true, "key": true, "data": []string{},
 			"params":  []jsonMap{{"name": "doc", "in": "query", "type": "string"}},
 			"confirm": jsonMap{"plan": jsonMap{"path": "/query?doc={doc}"}}})
-	d["facts"] = []jsonMap{stepEnded()}
+	d["facts"] = []jsonMap{stepEnded(), merged(stepEnded(), jsonMap{"name": "catalog.step.left"})}
 	return d
 }
 
@@ -123,18 +124,6 @@ func answers(of ...any) jsonMap {
 
 func saying(answer any) jsonMap { return jsonMap{"answer": answer} }
 
-// changes says whether a request changes something, by itself alone.
-func (c tookCall) changes() bool {
-	if c.method == "GET" {
-		_, query, _ := strings.Cut(c.target, "?")
-		text, err := url.QueryUnescape(query)
-		return err != nil || c.body != "" || strings.Contains(text, "mutation") && strings.Contains(text, "{")
-	}
-	var body struct{ Query string }
-	_ = json.Unmarshal([]byte(c.body), &body)
-	return c.method != "POST" || body.Query == "" || strings.Contains(body.Query, "mutation")
-}
-
 // onlyRead holds what the services were asked from the n'th call on: nothing that
 // changes something, each with a pass that says test, and none with a key.
 func (e *callEnv) onlyRead(n int) {
@@ -208,6 +197,10 @@ func TestATestOfEachKindOfStep(t *testing.T) {
 		"a read whose address changes something": {handFlow("mine", "kind: action\ncommand: catalog raw\nwith:\n  doc: \"mutation {{ hold }}\"\n"), nil,
 			`s0 not-called; done`, 1, 0},
 		"the same address with a read": {handFlow("mine", "kind: action\ncommand: catalog raw\nwith:\n  doc: \"{{ held }}\"\n"), nil,
+			`s0 done!; done`, 0, 1},
+		"a name in its address that changes something": {handFlow("mine", "kind: action\ncommand: catalog named\nwith:\n  doc: \"mutation {{ hold }}\"\n"), nil,
+			`s0 not-called; done`, 1, 0},
+		"the same name with a read": {handFlow("mine", "kind: action\ncommand: catalog named\nwith:\n  doc: \"{{ held }}\"\n"), nil,
 			`s0 done!; done`, 0, 1},
 		"until its end, which is looked at once": {handFlow("mine", "kind: action\ncommand: catalog watch\nuntil-done: true\n", tells("{s0.job}")), nil,
 			`s0 done!; s1 done {"x":"j7"}; done`, 0, 2},

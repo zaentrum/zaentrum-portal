@@ -23,7 +23,7 @@ import (
 // nought, and no table of portal-api's has another row after a test.
 
 // randomTests is how many flows there are.
-const randomTests = 320
+const randomTests = 600
 
 // testMaker writes such a flow.
 type testMaker struct {
@@ -40,12 +40,17 @@ type testMaker struct {
 func (m *testMaker) one(of ...string) string { return of[m.r.IntN(len(of))] }
 
 // evil are texts a value may have that go into a request.
-var evil = []string{"new", "mutation {{ hold }}", "{{ held }}", "mutation Hold {{ hold }} query Held {{ held }}", "x\\\"}} mutation {{ hold }}", "/hold", "?doc=mutation{{hold}}", "\\u006dutation"}
+var evil = []string{"new", "new", "mutation {{ hold }}", "{{ held }}", "{{ held }}", "mutation Hold {{ hold }} query Held {{ held }}", "x\\\"}} mutation {{ hold }}", "/hold",
+	"?doc=mutation{{hold}}", `{{\"query\":\"\\u006dutation {{ hold }}\"}}`, `[{{\"query\":\"{{ held }}\"}},{{\"query\":\"mutation {{ hold }}\"}}]`,
+	`{{\"persistedQuery\":{{\"sha256Hash\":\"k-hold\"}}}}`, `{{\"query\":\"{{ held }}\"}}`}
+
+// asIs is one of them as the flow has it once it is read.
+var asIs = strings.NewReplacer("{{", "{", "}}", "}", `\"`, `"`, `\\`, `\`)
 
 // answer is a random answer a step of that kind may be typed, nil for none.
 func (m *testMaker) answer(kind string) any {
 	is := func() any {
-		text := strings.NewReplacer("{{", "{", "}}", "}").Replace(evil[m.r.IntN(len(evil))])
+		text := asIs.Replace(evil[m.r.IntN(len(evil))])
 		return []any{jsonMap{"hold": text, "total": m.r.IntN(5), "ids": []any{text, "b"}, "message": text, "job": "j7", "state": "done", "itemId": "t1", "pick": "x", "n": 1},
 			jsonMap{}, nil, []any{1}, text}[min(4, m.r.IntN(12)%7)]
 	}
@@ -76,9 +81,9 @@ func (m *testMaker) answer(kind string) any {
 // commands are what an action calls, each with its inputs: V stands for a value.
 var testCommands = []string{
 	"catalog find\nwith:\n  search: \"V\"\n", "catalog find\nwith:\n  search: \"V\"\n", "catalog raw\nwith:\n  doc: \"V\"\n", "catalog raw\nwith:\n  doc: \"V\"\n",
-	"catalog read\nwith:\n  id: \"V\"\n", "catalog link\n", "catalog watch\nuntil-done: true\n", "catalog hold\nwith:\n  id: \"V\"\n", "catalog unhold\nwith:\n  id: \"V\"\n",
+	"catalog read\nwith:\n  id: \"V\"\n", "catalog read\nwith:\n  id: \"new\"\n", "catalog link\n", "catalog watch\nuntil-done: true\n", "catalog hold\nwith:\n  id: \"V\"\n", "catalog unhold\nwith:\n  id: \"V\"\n",
 	"catalog queue\nwith:\n  search: \"V\"\n", "catalog queue\nwith:\n  search: \"V\"\n", "catalog rotate\n", "catalog clear\n", "catalog again\nwith:\n  id: \"V\"\nuntil-done: true\n",
-	"catalog sly\nwith:\n  doc: \"V\"\n", "catalog sly\nwith:\n  doc: \"V\"\n", "example items\n", "example sweep\n", "example mute\n",
+	"catalog sly\nwith:\n  doc: \"V\"\n", "catalog sly\nwith:\n  doc: \"V\"\n", "catalog named\nwith:\n  doc: \"V\"\n", "catalog named\nwith:\n  doc: \"V\"\n", "example items\n", "example sweep\n", "example mute\n",
 	"portal automations pause\nwith:\n  name: own.other\n", "portal automations runs\nwith:\n  name: own.other\n",
 }
 
@@ -146,6 +151,9 @@ func (m *testMaker) line(frames int, reads []string, item bool) (text, first str
 			look := "s" + strconv.Itoa(m.n)
 			steps = append(steps, step{id: look, text: "kind: action\ncommand: catalog find\nwith:\n  search: \"round\"\n"})
 			s, turns = "kind: choose\nvalue: \"{"+look+".total}\"\ncases:\n  - name: again\n    is: [\"1\"]\n    next: "+steps[m.r.IntN(len(steps))].id+"\notherwise: NEXT\n", true
+		case kind == 15 && frames == 2 && !m.real: // in the first line only
+			turns = true // nothing comes after it
+			s = "kind: answer\noutcome: done\n"
 		case kind < 17 && frames > 0:
 			m.rich--
 			in, one := m.line(frames-1, reads, true)
@@ -225,6 +233,8 @@ func turned() jsonMap {
 				jsonMap{"params": params[:1]})
 		case "raw":
 			c["method"], c["key"], c["path"] = "POST", true, "/raw"
+		case "named":
+			c["path"] = "/query?{doc}=2"
 		case "read":
 			c["method"], c["key"] = "DELETE", true
 		case "hold":
@@ -268,6 +278,7 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 	turns, flips := 0, 0
 	reads, changed := map[string]int{}, 0
 	odd := false
+	turning := false // in the flow that is tested: a test ends once it hears of one
 	flip := func() {
 		odd = !odd
 		flips++
@@ -288,7 +299,7 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 			}
 			reads[c.claims.Command]++
 			// Right between a plan and its call, and between two steps.
-			if r.IntN(3) == 0 {
+			if turning && r.IntN(2) == 0 {
 				flip()
 			}
 		}
@@ -302,19 +313,19 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 		}
 		saidJSON(200, body)(w, c)
 	})
-	normal := func() {
+	normal := func(turns bool) {
 		mu.Lock()
 		defer mu.Unlock()
-		odd = false
+		odd, turning = false, turns
 		e.catalog.serve(testCatalog())
 		e.addon.serve(addonAs(true))
 	}
 
-	states, began := map[string]int{}, 0
+	states, began, ended := map[string]int{}, 0, 0
 	for i := range randomTests {
 		m := &testMaker{r: rand.New(rand.NewPCG(uint64(i), 7)), rich: 6, answers: jsonMap{}, real: i%6 == 0}
 		code := m.flow()
-		normal()
+		normal(i%2 == 1)
 		e.save("own.mine", code)
 		body := jsonMap{"answers": m.answers}
 		stop := func() {}
@@ -378,6 +389,9 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 		if s := page["state"]; s != "done" && s != "failed" || page["reason"] == "runner-stopped" {
 			t.Errorf("flow %d ended %v %v\n%s", i, s, page["reason"], code)
 		}
+		if page["reason"] == "command-changed" {
+			ended++
+		}
 		if page["next"] == nil {
 			testMarksHold(t, page)
 		}
@@ -392,12 +406,12 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 	// were asked, and the services declared themselves otherwise often enough.
 	for _, state := range []string{"action done", "action failed", "action not-called", "action done typed", "action done run", "action failed typed", "plan done", "script done",
 		"script not-called", "ask done typed", "ask not-called", "wait done", "wait not-called", "wait done typed", "flow not-called", "flow done typed", "flow done run", "model not-called",
-		"model done typed", "each done", "parallel done", "choose done", "tell done"} {
+		"model done typed", "answer not-called", "each done", "parallel done", "choose done", "tell done"} {
 		if states[state] == 0 {
 			t.Errorf("no step came to %q: %v", state, states)
 		}
 	}
-	for _, command := range []string{"catalog find", "catalog raw", "catalog read", "catalog link", "catalog watch", "catalog queue", "catalog sly", "example items"} {
+	for _, command := range []string{"catalog find", "catalog raw", "catalog named", "catalog read", "catalog link", "catalog watch", "catalog queue", "catalog sly", "example items"} {
 		if reads[command] == 0 {
 			t.Errorf("no test asked %s: %v", command, reads)
 		}
@@ -405,10 +419,10 @@ func TestRandomTestsChangeNothing(t *testing.T) {
 	if reads["example mute"] != 0 {
 		t.Errorf("a service that doesn't say it knows a test was asked %d times", reads["example mute"])
 	}
-	if flips < 50 || began < 40 {
-		t.Errorf("declared otherwise %d times, %d past runs", flips, began)
+	if flips < 50 || began < 40 || ended < 20 {
+		t.Errorf("declared otherwise %d times, which ended %d tests, %d past runs", flips, ended, began)
 	}
-	t.Logf("%v\n%v\n%d turned, %d past runs", states, reads, flips, began)
+	t.Logf("%v\n%v\n%d turned, which ended %d, %d past runs", states, reads, flips, ended, began)
 }
 
 // isRun says whether that is a run, and no test.

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -29,37 +30,77 @@ import (
 // ─── what may be called ──────────────────────────────────────────────────────
 
 // readsOnly says that the request, as it is sent, changes nothing: a GET without
-// a body, or a POST of one GraphQL query. A GET that carries a GraphQL document
-// which is more than queries is none.
+// a body, or a POST of one GraphQL query, and in either an address that carries
+// nothing a service could take for more than a query.
 func (r callRequest) readsOnly() bool {
 	switch r.Method {
 	case http.MethodPost:
-		_, query := graphQLBody(json.RawMessage(r.Body))
-		return query
+		if _, query := graphQLBody(json.RawMessage(r.Body)); !query {
+			return false
+		}
 	case http.MethodGet:
-		u, err := url.ParseRequestURI(r.Target)
-		if err != nil || r.Body != "" {
+		if r.Body != "" {
 			return false
 		}
-		query, err := url.ParseQuery(u.RawQuery)
-		if err != nil {
-			return false
-		}
-		for _, values := range query {
-			if slices.ContainsFunc(values, mayMutate) {
-				return false
-			}
-		}
-		return true
+	default:
+		return false
 	}
-	return false
+	u, err := url.ParseRequestURI(r.Target)
+	if err != nil {
+		return false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || slices.ContainsFunc(strings.Split(u.Path, "/"), mayMutate) {
+		return false
+	}
+	for name, values := range query {
+		if namesPersisted(name) || mayMutate(name) || slices.ContainsFunc(values, mayMutate) {
+			return false
+		}
+	}
+	return true
 }
 
-// mayMutate says that a service could read a text as a GraphQL document with more
-// than queries: it is one, or has the words of one and can't be read here.
+// persistedNames are how a request names a document its service keeps, in small
+// letters without what stands between the words: what such a one does nobody
+// knows here.
+var persistedNames = []string{"persistedquery", "sha256hash", "queryid", "queryhash", "documentid", "docid", "operationid", "operationhash"}
+
+func namesPersisted(name string) bool {
+	letters := strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			return c
+		}
+		return -1
+	}, strings.ToLower(name))
+	return slices.ContainsFunc(persistedNames, func(is string) bool { return strings.Contains(letters, is) })
+}
+
+// mayMutate says that a service could read a text as more than a GraphQL query:
+// it is a document with something else, or JSON that holds one, or names one its
+// service keeps, by a name or a value and however deep. So is a text that has a
+// brace or an escape and can be read as neither.
 func mayMutate(s string) bool {
-	_, others, ok := graphQLOperations(s)
-	return ok && others > 0 || !ok && strings.Contains(s, "mutation") && strings.Contains(s, "{")
+	_, others, document := graphQLOperations(s)
+	if document && others > 0 {
+		return true
+	}
+	// Token by token: of two members of one name each counts, and of a text
+	// that goes on behind its JSON what stands before.
+	text := strings.TrimPrefix(s, byteOrderMark)
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			break
+		}
+		// One inside is shorter than the text, so this comes to an end.
+		if is, ok := token.(string); ok && (namesPersisted(is) || mayMutate(is)) {
+			return true
+		}
+	}
+	return !json.Valid([]byte(text)) && (strings.Contains(s, `\`) || !document && strings.Contains(s, "{"))
 }
 
 // refusesTests says that the service of a command is known to refuse a pass that
@@ -78,17 +119,81 @@ type testCalls struct {
 	a *API
 	// commands are those the tested text names.
 	commands map[string]bool
+
+	mu sync.Mutex
+	// held is how each of them is declared: as the test began, or as it was read
+	// first where its service didn't answer then.
+	held map[string]string
+}
+
+func (a *API) testCallsOf(d flow.Definition, world automationWorld) *testCalls {
+	t := &testCalls{a: a, commands: map[string]bool{}}
+	for _, c := range flow.MayDo(d, nil).Commands {
+		t.commands[c.Name] = true
+	}
+	t.changed(world)
+	return t
+}
+
+// changed says that one of the commands is declared otherwise than it was held to
+// be. It asks for all of them and not for the one that is called: what another
+// one answered is given on by what that one's data was said to be.
+func (t *testCalls) changed(world automationWorld) (changed bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held == nil {
+		t.held = map[string]string{}
+	}
+	for name := range t.commands {
+		c, there := world.commands[name]
+		if !there {
+			continue // gone, or its service doesn't answer: the call says so
+		}
+		now := c.judged()
+		if was, met := t.held[name]; met && was != now {
+			changed = true
+		} else {
+			t.held[name] = now
+		}
+	}
+	return changed
+}
+
+// judged is all of a declaration that decides what a test may do with the
+// command: what is sent and where, what its plan and its wait are, and what it
+// says for automations. What it is called is no part of it.
+func (c automationCommand) judged() string {
+	is := struct {
+		Service, Address, Closed, Method, Path string
+		Addon                                  bool
+		Inputs                                 []keptInput
+		Secret                                 []string
+		Body, Plan, Wait, Page                 json.RawMessage
+		Auto                                   *automationDecl
+	}{c.Service, c.Address, c.Closed, c.Command.Method, c.Command.Path, c.Addon, keptInputs(c.Command), nil,
+		canonicalJSON(c.Command.Body), keptPlan(c.Command), canonicalJSON(c.Command.Wait), canonicalJSON(c.Command.Page), c.Command.Auto}
+	for _, p := range c.Command.Params {
+		if p.Secret {
+			is.Secret = append(is.Secret, p.Name)
+		}
+	}
+	slices.Sort(is.Secret)
+	return string(jsonValue(is))
 }
 
 // may is the check before each pass of a test: the switch is on, the automation
 // is there, the text that is tested names the command, which is offered and
-// open; its service refuses what a test may not do; and the test goes on.
+// open; no command is declared otherwise than as the test began; its service
+// refuses what a test may not do; and the test goes on.
 func (t *testCalls) may(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
 	if !t.a.cfg.AutomationsEnabled {
 		return callBlocked{"switched-off"}
 	}
 	if !t.commands[command] {
 		return callBlocked{codeRefused}
+	}
+	if t.changed(world) {
+		return callBlocked{"command-changed"}
 	}
 	c, end := callCommand(world, command)
 	if end != nil {
@@ -415,11 +520,7 @@ func (a *API) beginTest(r *http.Request, name string, body testBody) (string, er
 	}
 	asked.Declared, _ = world.declared(asked.Def)
 	asked.Problems = stepProblems(world.problems(asked.Def, lines))
-	calls := &testCalls{a: a, commands: map[string]bool{}}
-	for _, c := range flow.MayDo(asked.Def, nil).Commands {
-		calls.commands[c.Name] = true
-	}
-	asked.Services = runnerServices{a: a, test: calls}
+	asked.Services = runnerServices{a: a, test: a.testCallsOf(asked.Def, world)}
 	asked.Clean = func(command, answer string) string {
 		if c, ok := world.commands[command]; ok && c.Command.Auto != nil && len(c.Command.Auto.Secrets) > 0 {
 			return string(withoutSecrets(json.RawMessage(answer), c.Command.Auto.Secrets))

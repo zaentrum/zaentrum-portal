@@ -163,6 +163,8 @@ func TestATestTakesThePastRunsAnswers(t *testing.T) {
 			`s5:1[2]/x done <typed; s5:1[2]/y done {"x":"all"}; s6 done {"x":"typed `+adminOne["preferred_username"].(string)+` done done 2"}; done`, whole...)
 	test("a fact that is not the one any more", jsonMap{}, `s0 plan done!; s0 done <run; s1 done yes <run; s2 not-called; done`,
 		queueing, ask, strings.Replace(wait, "t1", "t2", 1), inner, finding, each, say)
+	test("a wait for another fact", jsonMap{}, `s0 plan done!; s0 done <run; s1 done yes <run; s2 not-called; done`,
+		queueing, ask, strings.Replace(wait, "step.ended", "step.left", 1), inner, finding, each, say)
 	test("another command", jsonMap{}, `s0 not-called; done`, held, ask, wait, inner, finding, each, tells("x"))
 
 	// Of an answer only the beginning is kept: it is none, and that is said.
@@ -204,7 +206,7 @@ func TestATestTakesHowAPastRunFailed(t *testing.T) {
 func TestWhatIsNotTested(t *testing.T) {
 	e := newCallEnv(t)
 	e.publishedCode("other", handFlow("other", tells("x")))
-	e.draft("mine", startingFlow("mine", everyStart, held, tells("x")))
+	e.draft("mine", startingFlow("mine", everyStart, held, tells("x"), runsStep("own.other", "")))
 	const test = "/automations/own.mine/test"
 	e.refused(503, "unavailable", "POST", test, nil)
 	e.tries()
@@ -243,6 +245,8 @@ func TestWhatIsNotTested(t *testing.T) {
 		"with an exit too":                   {"value", step(jsonMap{"answer": 1, "exit": "failed"})},
 		"an exit a call has not":             {"value", step(jsonMap{"exit": "yes"})},
 		"a reason no service gives":          {"value", step(jsonMap{"exit": "failed", "reason": "value-missing"})},
+		"a reason that is no code":           {"value", hand(answers("s2", jsonMap{"exit": "failed", "reason": "It didn't work"}))},
+		"one that no automation ends with":   {"value", hand(answers("s2", jsonMap{"exit": "failed", "reason": "command-changed"}))},
 		"a reason of one that is late":       {"value", step(jsonMap{"exit": "late", "reason": "refused"})},
 		"the calls of one that is no script": {"value", step(jsonMap{"calls": []any{}})},
 		"nothing":                            {"value", step(jsonMap{})},
