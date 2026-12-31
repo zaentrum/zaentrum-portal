@@ -115,6 +115,8 @@ type services struct {
 	// Each says what comes of a call where it is set; number is the call's.
 	plan func(c Calling) Outcome
 	say  func(c Calling) Outcome
+	// nothing: its plan says that there is nothing to do.
+	nothing func(c Calling) bool
 	// lost: it is done, and its answer doesn't arrive.
 	lost func(c Calling, sends int) bool
 	look func(c Calling, n int) (Outcome, bool)
@@ -176,6 +178,9 @@ func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, 
 		}
 	}
 	p := Prepared{Request: `{"with":` + with + `}`, Key: keyOf(c), Plan: `{"count":2}`}
+	if s.nothing != nil && s.nothing(c) {
+		p.Request, p.Nothing = `{"done":true}`, true
+	}
 	if s.long != nil {
 		p.Plan = s.long(ctx)
 	}
@@ -198,6 +203,9 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	}
 	if s.at("service") != nil {
 		return Outcome{Kind: NoAnswer}
+	}
+	if request == `{"done":true}` {
+		return Outcome{Kind: Answered, Answer: "null"}
 	}
 	if s.before != nil {
 		if o := s.before(ctx, c, false); o != nil {

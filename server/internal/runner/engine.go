@@ -432,8 +432,13 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	}
 	late := !c.Late.IsZero() && !now.Before(c.Late)
 	if c.Flying {
-		// Whoever sent it is gone, and nobody knows whether it was done.
-		entries, err := r.CameOf(l, Outcome{Kind: NoAnswer}, now, load)
+		// Whoever sent it is gone, and nobody knows whether it was done; but for one
+		// that sends nothing, whose answer is known.
+		o := Outcome{Kind: NoAnswer}
+		if c.Nothing {
+			o = Outcome{Kind: Answered, Answer: "null"}
+		}
+		entries, err := r.CameOf(l, o, now, load)
 		return write(entries...), err
 	}
 	if drops {
@@ -465,7 +470,7 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		}
 		return Action{Do: Wait, Until: until}, nil
 	}
-	if c.Open && !c.First.IsZero() && !now.Before(c.First.Add(mostSending)) {
+	if c.Open && !c.Nothing && !c.First.IsZero() && !now.Before(c.First.Add(mostSending)) {
 		return write(r.failed(step, c.Path, noAnswer, "")), nil
 	}
 	if l.Waits == forClock {

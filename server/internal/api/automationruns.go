@@ -201,7 +201,7 @@ func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with stri
 	if err != nil {
 		return runner.Prepared{}, outcomeOf(run, callNotMade{err}, true), false
 	}
-	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan)}, runner.Outcome{}, true
+	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan), Nothing: prepared.Request.Done}, runner.Outcome{}, true
 }
 
 func (s runnerServices) Plan(ctx context.Context, c runner.Calling, with string) runner.Outcome {

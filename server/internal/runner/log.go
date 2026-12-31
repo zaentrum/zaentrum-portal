@@ -88,6 +88,9 @@ type Entry struct {
 	// Wait is how long the end of what the call begins is waited for, as the
 	// command said before it was sent: "20m0s". Nobody is asked for it after.
 	Wait string `json:"wait,omitempty"`
+	// Nothing: of a call that sends nothing, as its plan said there is nothing to
+	// do. It is answered null.
+	Nothing bool `json:"nothing,omitempty"`
 
 	Came    string `json:"came,omitempty"`
 	Code    string `json:"code,omitempty"`    // the service's

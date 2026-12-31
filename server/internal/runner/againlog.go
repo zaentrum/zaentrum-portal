@@ -341,6 +341,7 @@ func (m *madeCalls) take(run, automation string, x store.RunEntry) error {
 	at := run + "/" + e.Path + "/" + strconv.Itoa(e.Call)
 	c := m.at[at]
 	switch {
+	case e.Nothing: // nothing went out
 	case e.Kind == kindCall:
 		c = &madeCall{Repeated: Repeated{Run: run, Automation: automation, Path: e.Path, Key: e.Key, At: e.At}, sent: 1}
 		m.at[at], m.all = c, append(m.all, c)

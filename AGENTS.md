@@ -195,6 +195,8 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
 - **A call nobody knows the end of** is sent again as it was, with the key of the run that made it
   first (`Origin`); that run's names are in the pass, and the new run beside them as `again`. 6 days
   after it was first sent it is not: then it is a new call, and the admin is told before.
+- **A call that sends nothing** (`confirm.done`) says so in its entry (`nothing`). It is answered
+  `null` also where the portal-api that was to make it went, and is never told as repeated.
 - **What is told is what is done**: `GET …/again` answers `repeated`, `missing` and the digest
   `told`, and the press sends that back. Where anything of it changed, nothing begins.
 - **One run again for one run**: the index `automation_runs_again` holds it. One that was stopped

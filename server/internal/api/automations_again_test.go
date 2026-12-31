@@ -114,6 +114,73 @@ func TestARunIsRunAgain(t *testing.T) {
 	}
 }
 
+// A step whose plan said there is nothing to do (confirm.done) sent nothing and
+// was answered null: the run again keeps it so, and neither tells it nor makes
+// it once more. A script's call the same.
+func TestARunAgainKeepsAStepWithNothingToDo(t *testing.T) {
+	for kind, c := range map[string]struct{ step, answer string }{
+		"action": {"kind: action\ncommand: catalog clear\n", "null"},
+		"script": {scriptOf(`def run(input):
+  return {"said": call("catalog clear", {})}
+`, "catalog clear"), `{"said":null}`},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			e := newCallEnv(t)
+			if kind == "script" {
+				e.scripted()
+			}
+			e.catalog.serve(callCatalog(clearing()))
+			var lost atomic.Bool
+			lost.Store(true)
+			e.saying(func(w http.ResponseWriter, c tookCall) {
+				switch {
+				case strings.Contains(c.body, "query Held"):
+					_, _ = w.Write([]byte(`{"data":{"done":{"set":false}}}`))
+				case lost.Load() && strings.Contains(c.body, `"t2"`):
+					http.Error(w, "down", http.StatusBadGateway)
+				default:
+					_, _ = w.Write([]byte(`{"data":{"done":{"hold":true}}}`))
+				}
+			})
+			e.publishedCode("mine", handFlow("mine", c.step, silentStep))
+			e.running()
+			id := e.pressed("own.mine", nil)
+			of := "/automation-runs/" + id + "/again"
+			if got := e.ended(id); got != "failed no-answer" {
+				t.Fatal(got)
+			}
+			var nothing int
+			if err := e.st.Pool().QueryRow(context.Background(), `SELECT count(*) FROM automation_run_log
+				WHERE run = $1 AND kind = 'call' AND entry::json->>'nothing' = 'true'`, id).Scan(&nothing); err != nil || nothing != 1 {
+				t.Errorf("the log says of %d calls that they send nothing, want 1: %v", nothing, err)
+			}
+			was := len(e.calls())
+			look := e.must(200, "GET", of, nil)
+			if look["step"] != "s1" || len(look["repeated"].([]any)) != 0 {
+				t.Errorf("%v", look)
+			}
+			// From the step before, only the call without an answer is made once more.
+			if told := e.must(200, "GET", of+"?step=s0", nil)["repeated"].([]any); len(told) != 1 || told[0].(jsonMap)["path"] != "s1:1" {
+				t.Errorf("from s0: %v", told)
+			}
+			lost.Store(false)
+			next, _ := e.must(201, "POST", of, jsonMap{"told": look["told"]})["id"].(string)
+			if got := e.ended(next); got != "done" {
+				t.Fatal(got)
+			}
+			if calls := e.calls()[was:]; len(calls) != 1 || !strings.Contains(calls[0].body, `"t2"`) {
+				t.Errorf("it made %+v", calls)
+			}
+			var kept string
+			row := e.rowOf(next, "s0:1")
+			if err := e.st.Pool().QueryRow(context.Background(), `SELECT body FROM automation_run_texts JOIN automation_run_log l USING (run, number)
+				WHERE run = $1 AND l.kind = 'kept' AND l.entry::json->>'path' = 's0:1' AND part = 'answer'`, next).Scan(&kept); err != nil || kept != c.answer || row["state"] != "kept" {
+				t.Errorf("it has %q, %v: %v", kept, err, row)
+			}
+		})
+	}
+}
+
 // The press is held to what the look told: without it, with another's, and
 // without a yes to what nobody knows, nothing begins.
 func TestARunAgainIsHeldToWhatWasTold(t *testing.T) {

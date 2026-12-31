@@ -47,7 +47,11 @@ type Calling struct {
 
 // Prepared is a call before it is sent: its request as it is kept, its key where
 // the command changes something, and what its plan answered, "" without one.
-type Prepared struct{ Request, Key, Plan string }
+// Nothing: the plan said there is nothing to do, so nothing goes out for it.
+type Prepared struct {
+	Request, Key, Plan string
+	Nothing            bool
+}
 
 // Services are the one way out of the runner. Each of them asks, right before a
 // pass is signed, whether the run may go on and is still held. Of what a service

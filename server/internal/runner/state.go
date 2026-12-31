@@ -131,6 +131,8 @@ type Current struct {
 	// its step has ended.
 	Lost  bool `json:"lost,omitzero"`
 	Doubt bool `json:"doubt,omitzero"`
+	// Nothing: that call sends nothing, whenever it is made. Nobody can doubt it.
+	Nothing bool `json:"nothing,omitzero"`
 	// Flying: it is being sent, or whoever sent it is gone.
 	Flying bool      `json:"-"`
 	First  time.Time `json:"first,omitzero"` // when the request was sent first
@@ -283,7 +285,7 @@ func (r *Run) Apply(e Entry) error {
 		l.pause(e)
 	case kindCall:
 		l.Waits = ""
-		c.Call, c.Open, c.Flying, c.Request, c.Doubt, c.From = e.Call, true, true, e.Number, true, nil
+		c.Call, c.Open, c.Flying, c.Request, c.Nothing, c.Doubt, c.From = e.Call, true, true, e.Number, e.Nothing, !e.Nothing, nil
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
 		c.Wait = MostFollow
 		if e.Wait != "" {
@@ -295,7 +297,7 @@ func (r *Run) Apply(e Entry) error {
 		}
 	case kindAgain:
 		l.Waits = ""
-		c.Flying, c.before, c.Sent, c.Doubt = true, c.Sent, e.At, true
+		c.Flying, c.before, c.Sent, c.Doubt = true, c.Sent, e.At, !c.Nothing
 		if c.First.IsZero() {
 			c.First = e.At
 		}
@@ -323,7 +325,7 @@ func (r *Run) Apply(e Entry) error {
 			if c.before.IsZero() {
 				c.First = time.Time{}
 			}
-			c.Sent, c.Doubt = c.before, !c.before.IsZero()
+			c.Sent, c.Doubt = c.before, !c.before.IsZero() && !c.Nothing
 			if e.Came == cameSilent {
 				c.Tries++
 			}

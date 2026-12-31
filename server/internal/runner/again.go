@@ -621,8 +621,12 @@ func (p *past) same(id string) bool {
 	return true
 }
 
-// repeats says that the step's last call is sent once more as it was.
+// repeats says that the step's last call is sent once more as it was. One that
+// sends nothing is made so whenever that is.
 func (p *past) repeats(c *Current) bool {
+	if c.Nothing {
+		return c.Open && c.Request > 0
+	}
 	return c.Doubt && c.Request > 0 && !c.First.IsZero() && p.now.Before(c.First.Add(mostSending))
 }
 
@@ -639,13 +643,13 @@ func (p *past) goesOnIn(st *stand) (*Line, error) {
 		if !p.repeats(&c) {
 			return false
 		}
-		if c.Open, c.Lost = true, true; c.From == nil {
+		if c.Open, c.Lost = true, !c.Nothing; c.From == nil {
 			c.From = &Origin{p.run.ID, c.Path, c.Call}
 		}
 		return true
 	}
 	still := func() { // no call goes on
-		c.Open, c.Lost, c.Doubt, c.Request, c.From = false, false, false, 0, nil
+		c.Open, c.Lost, c.Doubt, c.Nothing, c.Request, c.From = false, false, false, false, 0, nil
 		c.First, c.Sent = time.Time{}, time.Time{}
 	}
 	switch p.run.Flow.Kind(c.Step) {

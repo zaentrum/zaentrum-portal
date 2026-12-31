@@ -675,8 +675,11 @@ func (l *Loop) prepared(h *holding, key string, ln *lane, a Action, p *Prepared,
 		return nil
 	}
 	e, fits := h.run.ReadyOf(li, p.Key, p.Plan, p.Request)
-	if fits && a.UntilDone {
-		e.Wait = wait.String()
+	if fits {
+		e.Nothing = p.Nothing
+		if a.UntilDone {
+			e.Wait = wait.String()
+		}
 	}
 	now := l.now()
 	if err := l.stage(h, now, e); err != nil {
