@@ -96,7 +96,8 @@ export function Seen({ of, children }: { of: unknown; children: ReactNode }) {
 }
 
 // useHeadingFocus gives the focus to the page's heading, once it is there, to a
-// page that was opened by an action which took away what had it.
+// page that was opened by an action which took away what had it. Not where the
+// person has put it elsewhere while the page was read.
 export function useHeadingFocus(ready: boolean) {
   const state = useLocation().state as { heading?: boolean } | null;
   const wanted = useRef(!!state?.heading);
@@ -105,6 +106,7 @@ export function useHeadingFocus(ready: boolean) {
     const heading = page.current?.querySelector('h1');
     if (!wanted.current || !ready || !heading) return;
     wanted.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
     heading.setAttribute('tabindex', '-1');
     heading.focus();
   });
