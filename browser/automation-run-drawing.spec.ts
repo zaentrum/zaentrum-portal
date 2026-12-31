@@ -32,7 +32,8 @@ function reads(page: Page) {
   const all: string[] = [];
   page.on('request', (req) => {
     const url = new URL(req.url());
-    if (url.pathname.startsWith('/api/portal/automation-runs/') && req.method() === 'GET') all.push(url.search);
+    // A failed run's page also asks once what running it again comes to.
+    if (url.pathname.startsWith('/api/portal/automation-runs/') && !url.pathname.endsWith('/again') && req.method() === 'GET') all.push(url.search);
   });
   return all;
 }
