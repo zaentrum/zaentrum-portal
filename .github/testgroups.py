@@ -29,7 +29,23 @@ SPLIT = {
 }
 
 # Package: test name: part. Any other test goes by its name's checksum.
-PINNED = {}
+PINNED = {
+    "internal/runner": {
+        "TestFramesEndedAnywhere": 1,
+        "TestEndedAnywhere": 1,
+        "TestRandomWaitsAgainstAModel": 1,
+        "TestRandomFactsAgainstAModel": 2,
+        "TestRandomTreesOfAutomations": 3,
+        "TestRandomFramesAtTheLoop": 3,
+        "TestRandomRunsAgain": 3,
+        "TestTheLogSaysTheStateOfFrames": 4,
+        "TestFactsEndedAnywhere": 4,
+        "TestRC35EndedAnywhereInAScript": 4,
+        "TestTwoWithFrames": 4,
+        "TestAQuestionEndedAnywhere": 4,
+        "TestInnerEndedAnywhere": 4,
+    },
+}
 
 NAME = re.compile(r"^(Test|Fuzz|Example)[^\s]*$")
 
