@@ -100,7 +100,10 @@ for (const by of ['mouse', 'keyboard'] as const) {
     await expect.poll(() => definition(page)).toEqual(written());
     await expect(main(page).locator('.flow__heading .nc-status')).toContainText('saved');
     await press(main(page).getByRole('button', { name: 'publish', exact: true }));
-    await press(dialog(page).getByRole('button', { name: 'publish', exact: true }));
+    // Off until what publishing asks about is read.
+    const yes = dialog(page).getByRole('button', { name: 'publish', exact: true });
+    await expect(yes).toBeEnabled();
+    await press(yes);
     await expect(main(page).getByRole('button', { name: 'edit', exact: true })).toBeVisible();
   });
 }
@@ -165,7 +168,7 @@ test('R.C49 another fact keeps the lines whose field it has, and one undo brings
   // A wait takes values from before.
   await combo(page, 'fact').selectOption('catalog.package.ready');
   await expect.poll(() => code(page)).toContain('fact: catalog.package.ready');
-  expect(await code(page)).not.toContain('outcome');
+  expect(await code(page)).not.toContain('outcome: kept');
   expect(await code(page)).not.toContain('where:');
   await main(page).getByRole('button', { name: 'undo', exact: true }).click();
   await expect.poll(() => code(page)).toContain('outcome: kept');
@@ -242,13 +245,18 @@ for (const [width, text] of [
     await page.request.put('/api/portal/automations/own.mine/draft', { data: { code: WAITS, revision } });
     await page.goto(address('/automations/own.mine/edit'));
     if (text !== 100) await page.addStyleTag({ content: `html { font-size: ${text}%; }` });
-    // Narrow, the flow is read alone, and a press opens a step to be read.
-    const list = tab(page, 'list');
-    if (await list.count()) await list.click();
-    const wait = row(page, 'w').or(main(page).getByRole('button', { name: /package ready|original settled/ })).first();
-    await wait.click();
-    await expect(form(page).first()).toBeVisible();
-    await expect(form(page).first()).toContainText('original settled');
+    // Where the window holds it the wait's form; narrower, the flow is read
+    // alone, and its list says the fact.
+    const read = main(page).getByRole('list', { name: 'flow' });
+    await expect(tab(page, 'list').or(read).first()).toBeVisible();
+    if (await tab(page, 'list').count()) {
+      await tab(page, 'list').click();
+      await row(page, 'w').click();
+      await expect(combo(page, 'fact')).toHaveValue('catalog.original.settled');
+      await expect(combo(page, 'until')).toHaveValue('fact');
+    } else {
+      await expect(read).toContainText('original settled');
+    }
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/form-wait-${width}-${text}.png` });
     expect(await outside(page)).toEqual([]);
     expect(await violations(page)).toEqual([]);

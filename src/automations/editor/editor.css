@@ -636,8 +636,11 @@ button.flow__title:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.flow-palette__word {
-  margin-inline-start: auto;
+/* A fact's start and its wait stand under one label: the word of kind after it. */
+.flow-palette__group .flow-palette__word {
+  margin-inline-start: 1ch;
+  font-size: inherit;
+  font-weight: 400;
 }
 
 /* a form */
