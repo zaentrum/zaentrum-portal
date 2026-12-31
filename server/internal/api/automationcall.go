@@ -301,6 +301,11 @@ func (a *API) openCall(ctx context.Context, run automationRun, command string, i
 	if given(c.Confirm) && json.Unmarshal(c.Confirm, &o.confirm) != nil {
 		return o, callRefused{Code: codeRefused}
 	}
+	// A done that can't be held to is none: the call is sent. A descriptor that
+	// declares one is left out when it is read.
+	if d := o.confirm.Done; d != nil && (!d.namesValues() || given(c.Wait)) {
+		o.confirm.Done = nil
+	}
 	return o, nil
 }
 
@@ -412,7 +417,7 @@ func (o openedCall) requestBy(run automationRun, answer json.RawMessage) (callRe
 	if confirm.Stop != nil && confirm.Stop.holds(plan, o.values) {
 		return callRequest{}, callRefused{Code: codeRefused}
 	}
-	if confirm.Done != nil && confirm.Done.holds(plan, o.values) {
+	if confirm.Done != nil && atPath(plan, confirm.Done.Path) != nil && confirm.Done.holds(plan, o.values) {
 		request := callRequest{Service: c.Service, Command: c.Name, Done: true}
 		if !reads(c.Command.Method, c.Command.Body) {
 			request.Key = run.key()

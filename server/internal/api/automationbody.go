@@ -598,6 +598,21 @@ func (s planStop) holds(plan any, values map[string]callValue) bool {
 	return true
 }
 
+// namesValues says that the condition has a path and goes by is alone, with at
+// least one value and none of them null: what a done has to be, as with not or
+// set an answer that doesn't say would end a call as done.
+func (s planStop) namesValues() bool {
+	v, err := decodedJSON(s.Is)
+	if err != nil {
+		return false
+	}
+	list, many := v.([]any)
+	if !many {
+		list = []any{v}
+	}
+	return strings.TrimSpace(s.Path) != "" && len(list) > 0 && !slices.Contains(list, nil) && !given(s.Not) && s.Set == nil
+}
+
 // somethingThere says that a value is not null, empty, 0 or false.
 func somethingThere(v any) bool {
 	switch x := v.(type) {

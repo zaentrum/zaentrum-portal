@@ -535,6 +535,7 @@ type capConfirm struct {
 	Type *struct {
 		Input string `json:"input"`
 	} `json:"type"`
+	Done *planStop `json:"done"`
 }
 
 type capWait struct {
@@ -985,6 +986,20 @@ func (c *Command) breaks(v2, platform bool) (commandParts, string) {
 	// What has to be typed to go on is shown in the question: never a secret.
 	if confirm != nil && confirm.Type != nil && parts.secret[confirm.Type.Input] {
 		return parts, fmt.Sprintf("asks for the secret input %q to be typed to go on, which would show it", confirm.Type.Input)
+	}
+
+	// done ends a command as done with nothing sent, so it is held to more than
+	// the rest of the question: it names the values that say so, and stands
+	// beside no wait, which would wait for what never began.
+	if confirm != nil && confirm.Done != nil {
+		switch {
+		case confirm.Plan == nil:
+			return parts, "declares confirm.done and no plan it could go by"
+		case !confirm.Done.namesValues():
+			return parts, "declares confirm.done without a path and is, the values that say there is nothing to do, none of them null, and no not or set"
+		case wait != nil:
+			return parts, "declares confirm.done and a wait, for what would never have begun"
+		}
 	}
 
 	// The sentences: none names a secret input.
