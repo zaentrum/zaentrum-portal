@@ -126,8 +126,9 @@ func run() error {
 	}
 
 	// Whether scripts run here is known before a flow needs one.
+	scripts := script.New()
 	if cfg.AutomationsEnabled {
-		go func() { log.Print(script.New().Look(bgCtx)) }()
+		go func() { log.Print(scripts.Look(bgCtx)) }()
 	}
 
 	r := chi.NewRouter()
@@ -149,6 +150,7 @@ func run() error {
 	// is open (a browser cannot attach a bearer to a module import / <link>),
 	// everything else requires a signed-in user.
 	registry := api.New(st, cfg, opSvc, tap, br)
+	registry.UseScripts(scripts)
 	// A database that was restored since it was written last: every run that
 	// goes on is stopped and every automation paused, before anything may
 	// begin and before a request is answered.

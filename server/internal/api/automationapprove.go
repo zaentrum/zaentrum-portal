@@ -71,7 +71,7 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 		}
 		number = n
 	}
-	world := a.automationInstallation(r.Context())
+	world := a.withCodesOf(r.Context(), a.automationInstallation(r.Context()), name, number)
 	out := changeQuestion{Name: name, Changes: []any{}, Problems: []flow.Found{}, NoAnswer: []string{}, Values: map[string]any{}}
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := tx.Get(name)
@@ -169,6 +169,9 @@ func (w automationWorld) asShown(d flow.Definition, lines flow.Lines, s shownAs,
 	if found := blocking(w.problems(d, lines)); len(found) > 0 {
 		return "", "", refusing(http.StatusUnprocessableEntity, "problems", "problems", found[:min(len(found), mostLeftProblems)])
 	}
+	if w.unsure(d) {
+		return "", "", refusing(http.StatusServiceUnavailable, codeUnavailable)
+	}
 	declared, declaredHash = w.declared(d)
 	may := flow.MayDo(d, w.inst)
 	// No adapter is connected, so nothing leaves the installation. Where the
@@ -199,7 +202,7 @@ func (a *API) publishAutomation(w http.ResponseWriter, r *http.Request) {
 		automationFailed(w, err)
 		return
 	}
-	world := a.automationInstallation(r.Context())
+	world := a.withCodesOf(r.Context(), a.automationInstallation(r.Context()), name, 0)
 	err = a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := ownAutomation(tx, name)
 		switch {
@@ -276,7 +279,7 @@ func (a *API) approveAutomation(w http.ResponseWriter, r *http.Request) {
 		automationFailed(w, err)
 		return
 	}
-	world := a.automationInstallation(r.Context())
+	world := a.withCodesOf(r.Context(), a.automationInstallation(r.Context()), name, max(body.Version, 0))
 	err := a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := tx.Get(name)
 		if err != nil {

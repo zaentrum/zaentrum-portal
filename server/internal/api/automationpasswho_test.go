@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/zaentrum-portal/server/internal/script"
 )
 
 // An automation's pass reads no person: not who answered a question, in the
@@ -30,7 +32,12 @@ steps:
     title: said
     show:
       by: "{q.by}"
+    next: w
+  - id: w
+    kind: script
+    code: fails with who
     next: again
+    failed: again
   - id: again
     kind: ask
     title: two asked
@@ -40,6 +47,13 @@ steps:
 
 func TestAPassReadsNoPersonOfAnAnswer(t *testing.T) {
 	e := newCallEnv(t)
+	person := adminOne["preferred_username"].(string)
+	e.api.UseScripts(&saidScripts{says: func(_ context.Context, job script.Job) (script.Result, error) {
+		if job.Check {
+			return script.Result{}, nil
+		}
+		return script.Result{Reason: script.ScriptError, Details: `fail: "` + person + `"`, Line: 1}, nil
+	}})
 	standing(t, e.autoEnv, "own.q", saysWhoAnswered)
 	standing(t, e.autoEnv, "own.other", saysWhoAnswered)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -75,8 +89,7 @@ func TestAPassReadsNoPersonOfAnAnswer(t *testing.T) {
 	})
 
 	// An admin reads who, so the rows hold it.
-	person := adminOne["preferred_username"].(string)
-	for _, target := range []string{of, of + "?step=" + first, of + "?step=t:1", of + "?step=again:1"} {
+	for _, target := range []string{of, of + "?step=" + first, of + "?step=t:1", of + "?step=w:1", of + "?step=again:1"} {
 		if got := e.do(adminOne, "GET", target, nil).Body.String(); !strings.Contains(got, person) {
 			t.Errorf("an admin's %s doesn't say who: %s", target, got)
 		}
@@ -97,7 +110,7 @@ func TestAPassReadsNoPersonOfAnAnswer(t *testing.T) {
 			t.Errorf("a pass of %s %s: %d %s", method, target, rec.Code, got)
 		}
 	}
-	for _, target := range []string{of, of + "?step=" + first, of + "?step=t:1", of + "?step=again:1"} {
+	for _, target := range []string{of, of + "?step=" + first, of + "?step=t:1", of + "?step=w:1", of + "?step=again:1"} {
 		read("portal automations run", "GET", target)
 	}
 	read("portal automations runs", "GET", "/automations/own.q/runs")

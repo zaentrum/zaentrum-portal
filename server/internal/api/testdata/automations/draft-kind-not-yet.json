@@ -2,7 +2,7 @@
   "method": "PUT",
   "path": "/api/portal/automations/own.sweep/draft",
   "sent": {
-    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: script\n    code: \"x = 1\"\n",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: answer\n    outcome: done\n",
     "revision": 9
   },
   "status": 200,
@@ -11,7 +11,7 @@
     "revision": 10,
     "savedBy": "first",
     "savedAt": "2026-03-01T09:07:00Z",
-    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: script\n    code: \"x = 1\"\n",
+    "code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: answer\n    outcome: done\n",
     "definition": {
       "flow": 1,
       "starts": [
@@ -23,9 +23,9 @@
       ],
       "steps": [
         {
-          "code": "x = 1",
           "id": "s",
-          "kind": "script"
+          "kind": "answer",
+          "outcome": "done"
         }
       ],
       "title": "my sweep"

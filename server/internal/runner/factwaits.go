@@ -80,13 +80,15 @@ func sortedKeys(m M) []string {
 }
 
 // acts says that a fact counts for a wait behind this step from its beginning on:
-// an action, which may bring the fact about, and a frame with one in it. All else
-// changes nothing, a wait neither: what the action before it brought about still
-// counts for the next wait, in whatever order it came.
+// an action or a script that calls, which may bring the fact about, and a frame
+// with one in it. All else changes nothing, a wait neither: what the action before
+// it brought about still counts for the next wait, in whatever order it came.
 func (f *Flow) acts(id string) bool {
 	switch f.steps[id]["kind"] {
 	case "action", "flow":
 		return true
+	case "script":
+		return f.calls(id)
 	}
 	return slices.ContainsFunc(f.inside[id], f.acts)
 }

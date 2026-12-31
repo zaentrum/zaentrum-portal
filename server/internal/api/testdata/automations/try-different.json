@@ -1,0 +1,28 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/try",
+  "sent": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1",
+    "text": "def run(input):\n  return {\"x\": input[\"gone\"]}\n"
+  },
+  "status": 200,
+  "body": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1",
+    "result": "different",
+    "past": {
+      "answer": {
+        "found": 3,
+        "titles": 3,
+        "said": "queued 3"
+      }
+    },
+    "now": {
+      "reason": "script-error",
+      "details": "key \"gone\" not in dict",
+      "line": 2,
+      "steps": 4
+    }
+  }
+}

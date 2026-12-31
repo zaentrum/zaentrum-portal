@@ -186,7 +186,7 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 			return err
 		}
 		one := shippedOne{name: name, origin: "platform", release: release, code: code, checksum: checksumOf(code)}
-		d, why, err := checked(one, w, false)
+		d, why, err := checked(one, a.withCodes(ctx, w, string(one.code)), false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -234,7 +234,7 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 // problems; a.loads.platform is held.
 func (a *API) loadLeft(ctx context.Context, w automationWorld) error {
 	for name, l := range a.loads.platform.left {
-		d, why, err := checked(l.one, w, true)
+		d, why, err := checked(l.one, a.withCodes(ctx, w, string(l.one.code)), true)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -383,7 +383,7 @@ func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
 			one := shippedOne{name: name, origin: "addon", release: release, code: code, checksum: checksumOf(code)}
 			var def flow.Definition
 			var err error
-			if def, why, err = checked(one, job.w, false); err != nil {
+			if def, why, err = checked(one, a.withCodes(ctx, job.w, string(one.code)), false); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			if why == nil {

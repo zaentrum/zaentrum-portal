@@ -1,0 +1,51 @@
+{
+  "method": "PUT",
+  "path": "/api/portal/automations/own.mine/draft",
+  "sent": {
+    "code": "flow: 1\ntitle: mine\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s0\n\nsteps:\n  - id: s0\n    kind: action\n    command: catalog find\n    with:\n      search: \"new\"\n    next: s1\n  - id: s1\n    kind: script\n    calls: [catalog queue]\n    code: |\n      def run(input):\n        found = input[\"s0\"][\"total\"]\n        seen = plan(\"catalog queue\", {\"search\": \"new\"})[\"queueable\"]\n        said = call(\"catalog queue\", {\"search\": \"new\"})\n        return {\"found\": found, \"titles\": seen[\"titles\"], \"said\": said[\"message\"]}\n",
+    "revision": 1
+  },
+  "status": 200,
+  "body": {
+    "name": "own.mine",
+    "revision": 2,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:00:00Z",
+    "code": "flow: 1\ntitle: mine\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s0\n\nsteps:\n  - id: s0\n    kind: action\n    command: catalog find\n    with:\n      search: \"new\"\n    next: s1\n  - id: s1\n    kind: script\n    calls: [catalog queue]\n    code: |\n      def run(input):\n        found = input[\"s0\"][\"total\"]\n        seen = plan(\"catalog queue\", {\"search\": \"new\"})[\"queueable\"]\n        said = call(\"catalog queue\", {\"search\": \"new\"})\n        return {\"found\": found, \"titles\": seen[\"titles\"], \"said\": said[\"message\"]}\n",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "calls": [
+            "catalog queue"
+          ],
+          "code": "def run(input):\n  found = input[\"s0\"][\"total\"]\n  seen = plan(\"catalog queue\", {\"search\": \"new\"})[\"queueable\"]\n  said = call(\"catalog queue\", {\"search\": \"new\"})\n  return {\"found\": found, \"titles\": seen[\"titles\"], \"said\": said[\"message\"]}\n",
+          "id": "s1",
+          "kind": "script"
+        }
+      ],
+      "title": "mine"
+    },
+    "fault": null,
+    "problems": [],
+    "noAnswer": [],
+    "same": false,
+    "next": {}
+  }
+}

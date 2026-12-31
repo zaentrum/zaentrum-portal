@@ -230,7 +230,7 @@ func (b *lab) last(id string) (kind string) {
 // end of the process end them at once, and the work on the run with them. Nothing
 // of it is in the log, or an error.
 func TestWhatChangesNothingIsCut(t *testing.T) {
-	for _, what := range []string{"plan", "read", "turn"} {
+	for _, what := range []string{"plan", "read", "turn", "script"} {
 		for _, c := range stops {
 			t.Run(what+", "+c.name, func(t *testing.T) {
 				b, said := newLab(t), logged(t)
@@ -246,6 +246,12 @@ func TestWhatChangesNothingIsCut(t *testing.T) {
 						return &Outcome{Kind: NoAnswer}
 					}
 					return nil
+				}
+				b.scripts.of["calls once"] = callsOnce
+				b.scripts.before = func(ctx context.Context) {
+					if what == "script" && first.CompareAndSwap(false, true) {
+						hang(ctx)
+					}
 				}
 				b.svc.reads = func(ctx context.Context, _ Calling, _ string, _ AnsweredAt) (Outcome, bool) {
 					if what == "read" && first.CompareAndSwap(false, true) {
@@ -269,6 +275,8 @@ func TestWhatChangesNothingIsCut(t *testing.T) {
 				switch what {
 				case "read":
 					code += "    until-done: true\n"
+				case "script":
+					code = oneScript("calls once")
 				case "turn":
 					code += "    with:\n      x: \"{start.x}\"\n"
 					input = M{"x": strings.Repeat("x", Long+1)}
@@ -282,7 +290,7 @@ func TestWhatChangesNothingIsCut(t *testing.T) {
 					b.is("it waits for its end", `SELECT waits_for = 'action' FROM automation_runs WHERE id = $1`, id)
 					b.later(6 * time.Second)
 					<-hangs
-				case "plan":
+				case "plan", "script":
 					<-hangs
 				case "turn":
 					b.until("it waits for the turn", func() bool { return b.waited.Load() > 0 })

@@ -12,7 +12,8 @@ import (
 
 // The rows a run's page shows (the sections A run's page and The run log): a
 // row is one step at one time, and a plan and its call are two. The tries of one
-// call are one row, with the last one's word.
+// call are one row, with the last one's word. A script has its own row, and one
+// for each plan and each call it asked for.
 
 // The states of a row, the words of a run's.
 const (
@@ -60,6 +61,10 @@ type Row struct {
 	Until *time.Time
 
 	Exit, Reason, Field, Code, Details string
+	// Line is where in a script's code the reason is, 0 where that is nowhere.
+	Line int
+	// Asked: a script asked for it, of the step that has a row of its own.
+	Asked bool
 
 	// Number and Key are the call's.
 	Number int
@@ -77,6 +82,7 @@ type Row struct {
 // visit is the rows of one time a step began, as far as they are read.
 type visit struct {
 	rows []*Row
+	own  *Row // of a script: the step's row, call is of what it asked for last
 	call *Row // the step's row, with the call that goes on
 	plan *Row // the plan of the call that comes
 }
@@ -90,6 +96,17 @@ func (v *visit) planned(number int, began time.Time) *Row {
 		v.rows = slices.Insert(v.rows, len(v.rows)-1, v.plan)
 	}
 	return v.plan
+}
+
+// asks is the row of what a script asks for.
+func (v *visit) asks(e Entry, number int, given *TextAt) {
+	kind := "action"
+	if e.Wants == wantsPlan {
+		kind = KindPlan
+	}
+	v.call = &Row{Path: v.own.Path, Step: v.own.Step, Visit: v.own.Visit, Items: v.own.Items, Kind: kind, Command: e.Command, Title: v.own.Title,
+		Began: e.At, State: rowRunning, Number: number, Given: given, Asked: true}
+	v.rows = append(v.rows, v.call)
 }
 
 // next is the step's row of a new call, where the one before did nothing.
@@ -145,6 +162,9 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 				row.State = rowWaiting
 			}
 			v := &visit{rows: []*Row{row}, call: row}
+			if kind == "script" {
+				v.own = row
+			}
 			all, at[e.Path] = append(all, v), v
 			continue
 		}
@@ -164,6 +184,22 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			continue
 		}
 		when := e.At
+		if v.own != nil {
+			// What a script asks for is counted by its calls, and a plan has the
+			// number of the call that comes.
+			switch e.Kind {
+			case kindWants:
+				number := v.call.Number
+				if v.call == v.own || v.call.Kind != KindPlan {
+					number++
+				}
+				v.asks(e, number, text(e.Number, partGiven))
+				continue
+			case kindGave:
+				v.own.Answer = text(e.Number, partAnswer)
+				continue
+			}
+		}
 		switch e.Kind {
 		case kindPlan:
 			v.next(when)
@@ -171,10 +207,16 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			if e.Sent != nil {
 				sent = *e.Sent
 			}
-			p := v.planned(v.call.Number+1, sent)
+			p := v.call
+			if v.own == nil {
+				p = v.planned(v.call.Number+1, sent)
+			}
 			p.Tries = append(p.Tries, Try{At: sent, Ended: &when, Came: e.Came, Code: e.Code, Details: e.Details})
 			p.State, p.Code, p.Details, p.Ended, p.Until = rowFailed, e.Code, e.Details, &when, e.Until
-			if e.Until != nil {
+			switch {
+			case e.Came == cameAnswered:
+				p.State, p.Answer = rowDone, text(e.Number, partAnswer)
+			case e.Until != nil:
 				p.State, p.Ended = rowWaiting, nil
 			}
 		case kindCall:
@@ -206,7 +248,9 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			c.Code, c.Details, c.Until = e.Code, e.Details, e.Until
 			c.refused = e.Came == cameRefused || e.Came == cameTooLarge
 			if e.Came == cameAnswered {
-				c.Answer, c.Page = text(e.Number, partAnswer), e.Page
+				if c.Answer, c.Page = text(e.Number, partAnswer), e.Page; v.own != nil {
+					c.State, c.Ended = rowDone, &when
+				}
 			}
 			if e.Until != nil {
 				c.State = rowWaiting
@@ -226,7 +270,10 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			v.call.State, v.call.Until, v.call.Answer = rowRunning, nil, text(e.Number, partAnswer)
 		case kindExit:
 			c := v.call
-			c.Exit, c.Reason, c.Field, c.Ended, c.Until = e.Exit, e.Reason, e.Field, &when, nil
+			if v.own != nil {
+				c = v.own
+			}
+			c.Exit, c.Reason, c.Field, c.Line, c.Ended, c.Until = e.Exit, e.Reason, e.Field, e.Line, &when, nil
 			if e.Code != "" || e.Details != "" {
 				c.Code, c.Details = e.Code, e.Details
 			}

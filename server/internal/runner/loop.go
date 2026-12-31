@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/script"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -35,6 +36,10 @@ type Calling struct {
 	Call       int
 	Hold       int64
 	Command    string
+	// Script says that a script asks for it, and Seen is the plan it goes by, as
+	// the script was given it: a script's call reads no plan of its own.
+	Script bool
+	Seen   string
 }
 
 // Prepared is a call before it is sent: its request as it is kept, its key where
@@ -48,6 +53,9 @@ type Services interface {
 	// Prepare makes the request of a call and asks its plan; with are the inputs
 	// as JSON. ok is false where there is none: the outcome says why.
 	Prepare(ctx context.Context, c Calling, with string) (p Prepared, o Outcome, ok bool)
+	// Plan asks a command's plan by itself, as a script does: Answered has it as
+	// the script is given it. The number is that of the call that may follow.
+	Plan(ctx context.Context, c Calling, with string) Outcome
 	// Send sends a prepared request.
 	Send(ctx context.Context, c Calling, request string) Outcome
 	// Limit is how long the end of what the command begins is to be waited for,
@@ -58,6 +66,13 @@ type Services interface {
 	// call's own answer, nil where nothing does. more says that what is waited
 	// for has not come.
 	Look(ctx context.Context, c Calling, with string, answered AnsweredAt) (o Outcome, more bool)
+}
+
+// Scripts run the code of script steps. RunMade makes the job once the script has
+// its place, and an error says that nothing came of it: made's own, or that ctx
+// ended.
+type Scripts interface {
+	RunMade(ctx context.Context, made func() (script.Job, error)) (script.Result, error)
 }
 
 // AnsweredAt reads a value of a call's answer, by its path.
@@ -93,6 +108,7 @@ func (g Gate) Do(ctx context.Context, fn func(ctx context.Context) error) error 
 type Config struct {
 	Store    *store.Store
 	Services Services
+	Scripts  Scripts
 	Gate     Gate
 	Zone     *time.Location
 	// Settings are the parameters' values of a definition, by what is kept of
@@ -207,6 +223,9 @@ type holding struct {
 func New(c Config) *Loop {
 	var random [8]byte
 	_, _ = rand.Read(random[:])
+	if c.Scripts == nil {
+		c.Scripts = noScripts{}
+	}
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
 		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), pages: make(chan struct{}, 1), runs: map[*holding]bool{},
 		known: map[int64]*approval{},

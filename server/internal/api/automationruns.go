@@ -89,7 +89,7 @@ func (a *API) newRunner() *runner.Loop {
 		log.Printf("automations: PORTAL_TIME_ZONE %q is no zone of the time zone database: the schedules go by UTC", a.cfg.TimeZone)
 	}
 	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a}, Gate: a.runGate, Zone: zone, Settings: settingsOf,
-		Changed: a.changedNow})
+		Changed: a.changedNow, Scripts: a.scripts})
 }
 
 // changedNow reads the installation, and answers what says of an approval which
@@ -181,7 +181,13 @@ func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
 
 func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with string) (runner.Prepared, runner.Outcome, bool) {
 	run := runOfCall(c)
-	prepared, end := s.a.prepareCall(ctx, run, c.Command, inputsOf(with), s.may)
+	var prepared *preparedCall
+	var end callEnd
+	if c.Script {
+		prepared, end = s.a.prepareSeen(ctx, run, c.Command, inputsOf(with), c.Seen, s.may)
+	} else {
+		prepared, end = s.a.prepareCall(ctx, run, c.Command, inputsOf(with), s.may)
+	}
 	if end != nil {
 		return runner.Prepared{}, outcomeOf(run, end, true), false
 	}
@@ -190,6 +196,15 @@ func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with stri
 		return runner.Prepared{}, outcomeOf(run, callNotMade{err}, true), false
 	}
 	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan)}, runner.Outcome{}, true
+}
+
+func (s runnerServices) Plan(ctx context.Context, c runner.Calling, with string) runner.Outcome {
+	run := runOfCall(c)
+	plan, end := s.a.planAlone(ctx, run, c.Command, inputsOf(with), s.may)
+	if end != nil {
+		return outcomeOf(run, end, true)
+	}
+	return runner.Outcome{Kind: runner.Answered, Answer: string(plan)}
 }
 
 func (s runnerServices) Send(ctx context.Context, c runner.Calling, request string) runner.Outcome {

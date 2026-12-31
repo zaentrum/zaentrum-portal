@@ -18,6 +18,7 @@ type Flow struct {
 	starts   map[string]flow.M
 	spots    map[string]spot
 	inside   map[string][]string // the steps in each frame, however deep
+	order    []string            // every step, as they are written
 	strays   map[string]bool     // flow.Strays of a step's input, asked once
 }
 
@@ -32,7 +33,7 @@ func NewFlow(d flow.Definition, commands map[string]flow.Command) *Flow {
 			f.starts[id] = m
 		}
 	}
-	f.lay(d["steps"], spot{})
+	f.order = f.lay(d["steps"], spot{})
 	return f
 }
 
@@ -139,6 +140,11 @@ type Current struct {
 	Answered bool // and what it began is waited for
 
 	Frame *Frame // of a step that is one
+
+	// Of a script: what it asked for, in that order. The last one is under way
+	// where it has no answer yet (wanted), and what is said above of a call and its
+	// tries is of that one alone, but for the number.
+	Wants []Want
 }
 
 // NewRun is a run without an entry yet.
@@ -179,7 +185,8 @@ func (r *Run) Apply(e Entry) error {
 		if l.Cur != nil {
 			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
 		}
-	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet, kindAsk, kindAnswered:
+	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet, kindAsk, kindAnswered,
+		kindWants, kindGave:
 		key, _ := r.Flow.place(e.Path)
 		if l = s.line(key); l != nil {
 			c = l.Cur
@@ -223,7 +230,24 @@ func (r *Run) Apply(e Entry) error {
 			s.waited(l)
 			l.Waits, l.Till = forClock, timeOf(e.Until)
 		}
+	case kindWants:
+		if r.Flow.Kind(c.Step) != "script" || c.wanted() != nil {
+			return fmt.Errorf("run %s: entry %d asks for something in %s", r.ID, e.Number, e.Path)
+		}
+		c.asks(e)
+		// Each counts as a step.
+		s.Steps++
+		l.Straight++
+	case kindGave:
+		l.answered(c.Step, e.Number)
 	case kindPlan:
+		if e.Came == cameAnswered {
+			if c.wanted() == nil {
+				return fmt.Errorf("run %s: entry %d is a plan nobody asked for", r.ID, e.Number)
+			}
+			c.got(e)
+			break
+		}
 		c.Tries++
 		if e.Came == cameRefused {
 			c.Said = saidBy(e.Code)
@@ -251,7 +275,11 @@ func (r *Run) Apply(e Entry) error {
 		c.Flying = false
 		switch e.Came {
 		case cameAnswered:
-			c.Open, c.Answered = false, true
+			if c.Open = false; c.wanted() != nil {
+				c.got(e)
+				break
+			}
+			c.Answered = true
 			l.answered(c.Step, e.Number)
 		case cameRefused, cameTooLarge:
 			c.Open, c.Lost = false, false

@@ -52,7 +52,7 @@ func TestAutomationsRoutesNotThereAreUnknown(t *testing.T) {
 	e := newAutoEnv(t)
 	e.draft("mine", flowOf("mine", "catalog failed"))
 	unknown := e.do(adminOne, "GET", "/no-such-address", nil)
-	for _, route := range []string{"POST /automations/own.mine/test", "POST /automations/own.mine/try",
+	for _, route := range []string{"POST /automations/own.mine/test",
 		"POST /automation-runs/0123456789abcdef/again", "GET /automation-points"} {
 		method, path, _ := strings.Cut(route, " ")
 		if rec := e.do(adminOne, method, path, "{}"); rec.Code != unknown.Code || rec.Body.String() != unknown.Body.String() {
@@ -211,7 +211,7 @@ func TestAutomationsDraftProblems(t *testing.T) {
 	}
 	e.catalog.set(false)
 	// A wait for a fact nobody offers, and a step the runner doesn't run yet.
-	e.draft("later", "flow: 1\ntitle: later\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n    next: s\n  - id: s\n    kind: script\n    code: \"x = 1\"\n")
+	e.draft("later", "flow: 1\ntitle: later\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: w\n\nsteps:\n  - id: w\n    kind: wait\n    fact: catalog.title.added\n    next: s\n  - id: s\n    kind: answer\n    outcome: done\n")
 	if got := problemCodes(e.must(200, "GET", "/automations/own.later/draft", nil)); got != "not-offered,not-yet" {
 		t.Errorf("a wait for a fact nobody offers: %q", got)
 	}

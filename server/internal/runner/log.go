@@ -18,7 +18,7 @@ const (
 	kindStart    = "start"    // what started it, with its input and the parameters
 	kindPlace    = "place"    // it has one of the places
 	kindStep     = "step"     // a step begins, with what it was given
-	kindPlan     = "plan"     // a plan that didn't come: nothing was sent
+	kindPlan     = "plan"     // a plan that didn't come: nothing was sent; or one a script asked for
 	kindCall     = "call"     // a call's number, plan and request, before it is sent
 	kindAgain    = "again"    // the same request, before it is sent again
 	kindAnswer   = "answer"   // what came back
@@ -34,6 +34,8 @@ const (
 	kindMet      = "met"      // one met it
 	kindAsk      = "ask"      // the admins are asked, and the step waits for one
 	kindAnswered = "answered" // one said yes or no
+	kindWants    = "wants"    // a script asks for a plan or a call, with its inputs
+	kindGave     = "gave"     // what a script gave
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -83,6 +85,14 @@ type Entry struct {
 	Came    string `json:"came,omitempty"`
 	Code    string `json:"code,omitempty"`    // the service's
 	Details string `json:"details,omitempty"` // its own sentence
+
+	// Of what a script asks for: wantsPlan or wantsCall, the command, and of a
+	// call the entry of the plan it goes by, 0 where the script has none for it.
+	Wants   string `json:"wants,omitempty"`
+	Command string `json:"command,omitempty"`
+	Seen    int    `json:"seen,omitempty"`
+	// Line is where in a script's code the reason is.
+	Line int `json:"line,omitempty"`
 
 	Until *time.Time `json:"until,omitempty"`
 

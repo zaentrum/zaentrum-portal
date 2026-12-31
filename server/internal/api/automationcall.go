@@ -106,8 +106,9 @@ type callAnswered struct {
 // callRefused: nothing was done. Code is the service's, or why portal-api
 // sends no such request. Said is the service's own sentence, for the run log
 // alone: no value of a flow reads it, no code is taken from it, and it stands
-// in no answer to a service. It is empty where portal-api refuses before
-// anything is sent, and of a command with secrets.
+// in no answer to a service. It is empty of a command with secrets, and where
+// portal-api refuses before anything is sent, but for a script, whose plan it
+// names.
 type callRefused struct{ Code, Said string }
 
 // callNoAnswer: nobody knows whether it was done. The same request may be sent
@@ -254,88 +255,182 @@ func callCommand(world automationWorld, command string) (automationCommand, call
 	return c, nil
 }
 
+// openedCall is a call whose command and inputs were held to the declaration,
+// before anything is read for it.
+type openedCall struct {
+	world   automationWorld
+	command automationCommand
+	values  map[string]callValue
+	prefix  string
+	confirm declaredConfirm
+}
+
+// declaredConfirm is commands[].confirm as a call goes by it.
+type declaredConfirm struct {
+	Plan *declaredCall `json:"plan"`
+	Stop *planStop     `json:"stop"`
+	Bind *struct {
+		Plan  string `json:"plan"`
+		Query string `json:"query"`
+	} `json:"bind"`
+}
+
+// openCall holds a call to the check and to its declaration.
+func (a *API) openCall(ctx context.Context, run automationRun, command string, inputs map[string]any,
+	may automationCheck) (o openedCall, end callEnd) {
+	o.world = a.callWorld(ctx)
+	if end := may(ctx, run, o.world, command); end != nil {
+		return o, end
+	}
+	if o.command, end = callCommand(o.world, command); end != nil {
+		return o, end
+	}
+	c := o.command.Command
+	var code string
+	if o.values, code = callValues(c, inputs); code != "" {
+		return o, callRefused{Code: code}
+	}
+	var ok bool
+	if o.prefix, ok = a.servicePrefix(o.command); !ok {
+		return o, callUnread{o.command.Service}
+	}
+	if given(c.Confirm) && json.Unmarshal(c.Confirm, &o.confirm) != nil {
+		return o, callRefused{Code: codeRefused}
+	}
+	return o, nil
+}
+
+// planOf reads the declared plan of a call, and holds it to what goes by it.
+func (a *API) planOf(ctx context.Context, run automationRun, o openedCall, may automationCheck) (json.RawMessage, callEnd) {
+	answer, end := a.readPlan(ctx, run, o.world, o.command, *o.confirm.Plan, o.values, o.prefix, may)
+	if end != nil {
+		return nil, end
+	}
+	if !json.Valid(answer) {
+		return nil, callNoAnswer{}
+	}
+	answer = bytes.TrimSpace(answer)
+	return answer, o.goesBy(answer)
+}
+
+// goesBy says whether a plan gives something to go by, nil where it does.
+// Without that the command ends: nothing is sent. To stop or to bind by it, it
+// has to be an object.
+func (o openedCall) goesBy(plan json.RawMessage) callEnd {
+	if !given(plan) || (o.confirm.Stop != nil || o.confirm.Bind != nil) && plan[0] != '{' {
+		return callRefused{Code: codeRefused}
+	}
+	return nil
+}
+
 // prepareCall makes the call of command with inputs, each value of its type: it
 // holds them to the declaration, reads the plan where one is declared, and
 // answers the request to send. Exactly one of the two answers is nil.
 func (a *API) prepareCall(ctx context.Context, run automationRun, command string, inputs map[string]any,
 	may automationCheck) (*preparedCall, callEnd) {
-	world := a.callWorld(ctx)
-	if end := may(ctx, run, world, command); end != nil {
-		return nil, end
-	}
-	c, end := callCommand(world, command)
+	o, end := a.openCall(ctx, run, command, inputs, may)
 	if end != nil {
 		return nil, end
 	}
-	values, code := callValues(c.Command, inputs)
-	if code != "" {
-		return nil, callRefused{Code: code}
-	}
-	prefix, ok := a.servicePrefix(c)
-	if !ok {
-		return nil, callUnread{c.Service}
-	}
-	var confirm struct {
-		Plan *declaredCall `json:"plan"`
-		Stop *planStop     `json:"stop"`
-		Bind *struct {
-			Plan  string `json:"plan"`
-			Query string `json:"query"`
-		} `json:"bind"`
-	}
-	if given(c.Command.Confirm) && json.Unmarshal(c.Command.Confirm, &confirm) != nil {
-		return nil, callRefused{Code: codeRefused}
-	}
-	secrets := c.Command.Auto.Secrets
-	prepared := &preparedCall{}
-	var plan any
-	if confirm.Plan != nil {
-		answer, end := a.readPlan(ctx, run, world, c, *confirm.Plan, values, prefix, may)
-		if end != nil {
+	var plan, shown json.RawMessage
+	if o.confirm.Plan != nil {
+		if plan, end = a.planOf(ctx, run, o, may); end != nil {
 			return nil, end
 		}
-		if !json.Valid(answer) {
-			return nil, callNoAnswer{}
-		}
-		answer = bytes.TrimSpace(answer)
-		plan, prepared.Plan = answer, withoutSecrets(answer, secrets)
-		// A plan that was answered and gives nothing to go by ends the command:
-		// nothing is sent. To stop or to bind by it, it has to be an object.
-		if !given(answer) || (confirm.Stop != nil || confirm.Bind != nil) && answer[0] != '{' {
-			return nil, callRefused{Code: codeRefused}
-		}
-	} else if confirm.Stop != nil || confirm.Bind != nil {
-		return nil, callRefused{Code: codeRefused}
+		shown = withoutSecrets(plan, o.command.Command.Auto.Secrets)
 	}
-	if confirm.Stop != nil && confirm.Stop.holds(plan, values) {
-		return nil, callRefused{Code: codeRefused}
+	request, end := o.requestBy(run, plan)
+	if end != nil {
+		return nil, end
+	}
+	return &preparedCall{Request: request, Plan: shown}, nil
+}
+
+// planAlone reads the plan of a command for a script, without its secrets.
+func (a *API) planAlone(ctx context.Context, run automationRun, command string, inputs map[string]any,
+	may automationCheck) (json.RawMessage, callEnd) {
+	o, end := a.openCall(ctx, run, command, inputs, may)
+	if end != nil {
+		return nil, end
+	}
+	if o.confirm.Plan == nil {
+		return nil, callRefused{Code: codeNotDeclared, Said: "plan: not declared"}
+	}
+	plan, end := a.planOf(ctx, run, o, may)
+	if end != nil {
+		return nil, end
+	}
+	return withoutSecrets(plan, o.command.Command.Auto.Secrets), nil
+}
+
+// prepareSeen is prepareCall for a script: the call goes by the plan the script
+// was given, "" for none, and no other is read. A command that declares one is
+// not called without it.
+func (a *API) prepareSeen(ctx context.Context, run automationRun, command string, inputs map[string]any, seen string,
+	may automationCheck) (*preparedCall, callEnd) {
+	o, end := a.openCall(ctx, run, command, inputs, may)
+	if end != nil {
+		return nil, end
+	}
+	var plan json.RawMessage
+	if o.confirm.Plan != nil {
+		if seen == "" {
+			return nil, callRefused{Code: codeRefused, Said: "plan: not asked"}
+		}
+		plan = json.RawMessage(seen)
+		if end := o.goesBy(plan); end != nil {
+			return nil, end
+		}
+		// It has no secrets any more: what would stop by one can't be known.
+		if s := o.confirm.Stop; s != nil && underSecret(s.Path, o.command.Command.Auto.Secrets) {
+			return nil, callRefused{Code: codeRefused, Said: "plan: secret"}
+		}
+	}
+	request, end := o.requestBy(run, plan)
+	if end != nil {
+		return nil, end
+	}
+	return &preparedCall{Request: request}, nil
+}
+
+// requestBy is the request of a call that goes by plan, nil without one.
+func (o openedCall) requestBy(run automationRun, answer json.RawMessage) (callRequest, callEnd) {
+	c, confirm := o.command, o.confirm
+	var plan any
+	if answer != nil {
+		plan = answer
+	} else if confirm.Stop != nil || confirm.Bind != nil {
+		return callRequest{}, callRefused{Code: codeRefused}
+	}
+	if confirm.Stop != nil && confirm.Stop.holds(plan, o.values) {
+		return callRequest{}, callRefused{Code: codeRefused}
 	}
 	own := declaredRequest{method: c.Command.Method, path: c.Command.Path, body: c.Command.Body}
 	if confirm.Bind != nil {
 		bound, ok := boundValue(atPath(plan, confirm.Bind.Plan))
 		if !ok {
-			return nil, callRefused{Code: codeValueMissing}
+			return callRequest{}, callRefused{Code: codeValueMissing}
 		}
 		own.bind, own.bound = confirm.Bind.Query, bound
 	}
-	built, code := buildRequest(c.Command, own, values, plan)
+	built, code := buildRequest(c.Command, own, o.values, plan)
 	if code != "" {
-		return nil, callRefused{Code: code}
+		return callRequest{}, callRefused{Code: code}
 	}
-	request, err := c.request(prefix, built)
+	request, err := c.request(o.prefix, built)
 	if err != nil {
-		return nil, callRefused{Code: codeRefused}
+		return callRequest{}, callRefused{Code: codeRefused}
 	}
 	if !reads(c.Command.Method, c.Command.Body) {
 		request.Key = run.key()
 	}
+	secrets := c.Command.Auto.Secrets
 	form := answerOf(c.Command.Body, secrets)
 	request.GraphQL, request.Result = form.graphQL, form.result
 	if len(secrets) > 0 {
 		request.Secrets = secrets
 	}
-	prepared.Request = request
-	return prepared, nil
+	return request, nil
 }
 
 // request is the call as it is sent: the service's own place before the

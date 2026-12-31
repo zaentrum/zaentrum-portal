@@ -162,6 +162,17 @@ func (t *AutomationTx) RunStep(id, path string) (out ShownSteps, err error) {
 	return out, err
 }
 
+// LastPath is the path of the last time the step of that id began, "" where it
+// never did.
+func (t *AutomationTx) LastPath(id, step string) (path string, err error) {
+	if !utf8.ValidString(step) || strings.ContainsRune(step, 0) {
+		return "", nil
+	}
+	err = t.tx.QueryRow(t.ctx, `SELECT coalesce((SELECT `+pathOf+` FROM automation_run_log WHERE run = $1 AND kind = 'step'
+		AND split_part(regexp_replace(`+pathOf+`, '^.*/', ''), ':', 1) = $2 ORDER BY number DESC LIMIT 1), '')`, id, step).Scan(&path)
+	return path, err
+}
+
 // isFrame says of a step's entry that it is that of an each or a parallel: a
 // step's entry holds no value, so nothing else in it reads like this.
 const isFrame = `strpos(entry, '"atOnce":') > 0`

@@ -535,6 +535,9 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 			}
 			h.thens = append(h.thens, func() { l.send(h, key, ln, a, a.Request) })
 			return nil
+		case Script:
+			l.script(h, key, ln)
+			return nil
 		case Follow:
 			return l.follow(h, key, ln, a, now)
 		default:
@@ -591,7 +594,8 @@ func (l *Loop) ends(h *holding, key string, ln *lane, now time.Time) error {
 // ─── calling ─────────────────────────────────────────────────────────────────
 
 func (h *holding) calling(a Action) Calling {
-	return Calling{Automation: h.run.Automation, Version: h.run.Version, Approval: h.run.Approval, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command}
+	return Calling{Automation: h.run.Automation, Version: h.run.Version, Approval: h.run.Approval, Run: h.ID, Step: a.Path, Call: a.Number, Hold: h.Hold, Command: a.Command,
+		Script: a.Wants != "", Seen: a.Seen}
 }
 
 // within is the time a plan or a call has: to the end of the step's limit, and
@@ -615,7 +619,11 @@ func (l *Loop) prepare(h *holding, key string, ln *lane, a Action) {
 		var o Outcome
 		var wait time.Duration
 		ok := true
-		if a.UntilDone {
+		switch {
+		case a.Wants == wantsPlan:
+			// What came of it is all there is: nothing is sent after it.
+			o, ok = l.Services.Plan(ctx, c, a.With), false
+		case a.UntilDone:
 			// One that can't be waited for is not called.
 			wait, o, ok = l.Services.Limit(ctx, c)
 		}
@@ -654,7 +662,7 @@ func (l *Loop) prepared(h *holding, key string, ln *lane, a Action, p *Prepared,
 		return l.ends(h, key, ln, now)
 	}
 	request, long := p.Request, len(p.Request) > Long || len(a.With) > Long
-	p.Plan, a.With = "", ""
+	p.Plan, a.With, a.Seen = "", "", ""
 	h.thens = append(h.thens, func() {
 		if !long {
 			// A long plan is written, and nobody waits for this one's call.

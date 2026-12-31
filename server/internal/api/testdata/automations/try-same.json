@@ -1,0 +1,29 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/try",
+  "sent": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1"
+  },
+  "status": 200,
+  "body": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1",
+    "result": "same",
+    "past": {
+      "answer": {
+        "found": 3,
+        "titles": 3,
+        "said": "queued 3"
+      }
+    },
+    "now": {
+      "answer": {
+        "found": 3,
+        "titles": 3,
+        "said": "queued 3"
+      },
+      "steps": 27
+    }
+  }
+}

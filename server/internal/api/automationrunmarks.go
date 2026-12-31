@@ -182,8 +182,9 @@ func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.Ru
 	for _, m := range read.marks {
 		of := func(r runner.Row) bool { return r.Step == m.Step }
 		// The newest first: the step's own row, not the plan of its call,
-		// where there is one.
-		i := slices.IndexFunc(rows, func(r runner.Row) bool { return of(r) && r.Kind != runner.KindPlan })
+		// where there is one, nor what a script asked for.
+		own := func(r runner.Row) bool { return of(r) && r.Kind != runner.KindPlan && !r.Asked }
+		i := slices.IndexFunc(rows, own)
 		if i < 0 {
 			i = slices.IndexFunc(rows, of)
 		}
@@ -192,7 +193,7 @@ func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.Ru
 		// is followed by a row of its own.
 		began := row.Began
 		for _, r := range rows[i:] {
-			if of(r) && r.Kind != runner.KindPlan {
+			if own(r) {
 				began = r.Began
 			}
 		}

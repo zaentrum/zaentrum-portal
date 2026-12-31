@@ -22,7 +22,8 @@ type rig struct {
 	log   []store.RunEntry
 	texts map[string]string
 	// from is where what came last began.
-	from int
+	from    int
+	scripts *programs
 }
 
 var rigTime = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
@@ -137,6 +138,8 @@ func (g *rig) on() Action {
 			g.write(a.Entries...)
 		case AskPlace:
 			g.write(Entry{Kind: kindPlace})
+		case Script:
+			g.script()
 		default:
 			return a
 		}
@@ -1048,7 +1051,7 @@ func TestChoose(t *testing.T) {
 // A kind the runner has no code for is an error of its own, never a step passed
 // over.
 func TestNoCodeForAKind(t *testing.T) {
-	for _, step := range []string{"kind: script\n", "kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n", "kind: flow\n    flow: own.b\n"} {
+	for _, step := range []string{"kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n", "kind: flow\n    flow: own.b\n"} {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+step)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		if a, err := g.run.Next(g.now, g.load); err == nil {

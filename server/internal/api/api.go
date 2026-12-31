@@ -125,6 +125,10 @@ type API struct {
 	// self is portal-api's own handler, which its own automations' calls go
 	// to (automationcall.go).
 	self http.Handler
+	// scripts runs the code of script steps, nil where none runs, and codesRead
+	// is what the codes of definitions came to (automationscripts.go).
+	scripts   scriptHost
+	codesRead readCodes
 }
 
 // addonStore is the part of the registry the addon endpoints and capability

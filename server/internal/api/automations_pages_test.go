@@ -215,7 +215,7 @@ func TestAutomationsPages(t *testing.T) {
 	save("draft-fault", 200, jsonMap{"code": "flow: 1\ntitle: my sweep\n\nstarts: nonsense\n"})
 	save("draft-command-gone", 200, jsonMap{"code": flowOf("my sweep", "catalog gone")})
 	save("draft-command-closed", 200, jsonMap{"code": flowOf("my sweep", "catalog rules")})
-	save("draft-kind-not-yet", 200, jsonMap{"code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: script\n    code: \"x = 1\"\n"})
+	save("draft-kind-not-yet", 200, jsonMap{"code": "flow: 1\ntitle: my sweep\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s\n\nsteps:\n  - id: s\n    kind: answer\n    outcome: done\n"})
 	old := rev
 	save("draft-drawn", 200, jsonMap{"definition": jsonMap{"flow": 1, "title": "my sweep",
 		"starts": []any{jsonMap{"id": "by-hand", "kind": "hand", "next": "only"}},
@@ -250,6 +250,7 @@ func TestAutomationsPages(t *testing.T) {
 	runPages(p, newCallEnv(t))
 	drawingPages(p, newCallEnv(t))
 	framePages(p, newCallEnv(t))
+	scriptPages(p, newCallEnv(t))
 
 	// What automations told, on a portal of its own.
 	p.e = newAutoEnv(t)

@@ -1,0 +1,80 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000002?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.failing",
+    "title": "fails",
+    "id": "00000000000000000000000000000002",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "failed",
+    "reason": "script-error",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "script",
+        "name": "s0",
+        "state": "failed",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "failed",
+        "reason": "script-error",
+        "details": "key \"gone\" not in dict",
+        "line": 2,
+        "given": {
+          "text": "{\"start\":{},\"setting\":{},\"run\":{\"began\":\"2026-03-01T09:00:00Z\",\"id\":\"00000000000000000000000000000002\"}}",
+          "size": 104,
+          "cut": false
+        },
+        "answerLine": "key \"gone\" not in dict"
+      }
+    ],
+    "total": 1,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "calls": [],
+          "code": "def run(input):\n  return {\"x\": input[\"gone\"]}\n",
+          "id": "s0",
+          "kind": "script"
+        }
+      ],
+      "title": "fails"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "failed",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "reason": "script-error",
+        "exits": [
+          "failed"
+        ]
+      }
+    ]
+  }
+}

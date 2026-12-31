@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/try",
+  "sent": {
+    "run": "00000000000000000000000000000001",
+    "step": "s0:1"
+  },
+  "status": 404,
+  "body": {
+    "error": "no-step"
+  }
+}

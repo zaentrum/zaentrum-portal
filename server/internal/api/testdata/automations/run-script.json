@@ -1,0 +1,206 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000001?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.mine",
+    "title": "mine",
+    "id": "00000000000000000000000000000001",
+    "version": 1,
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "done",
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "asked": true,
+        "number": 1,
+        "key": "00000000000000000000000000000001/s1:1/1",
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog queue\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Queue($search: String, $titles: Int!, $fingerprint: String!) { done: queue { message } }\\\",\\\"variables\\\":{\\\"fingerprint\\\":\\\"f1\\\",\\\"search\\\":\\\"new\\\",\\\"titles\\\":3}}\",\"key\":\"00000000000000000000000000000001/s1:1/1\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 367,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"message\":\"queued 3\"}",
+          "size": 22,
+          "cut": false
+        },
+        "answerLine": "{\"message\":\"queued 3\"}"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "plan",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "asked": true,
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"queueable\":{\"titles\":3,\"fingerprint\":\"f1\"}}",
+          "size": 45,
+          "cut": false
+        },
+        "answerLine": "{\"queueable\":{\"titles\":3,\"fingerprint\":\"f1\"}}"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "script",
+        "name": "s1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "given": {
+          "text": "{\"start\":{},\"setting\":{},\"run\":{\"began\":\"2026-03-01T09:00:00Z\",\"id\":\"00000000000000000000000000000001\"},\"s0\":{\"total\":3}}",
+          "size": 121,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"found\":3,\"titles\":3,\"said\":\"queued 3\"}",
+          "size": 40,
+          "cut": false
+        },
+        "answerLine": "{\"found\":3,\"titles\":3,\"said\":\"queued 3\"}"
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog find",
+        "command": "catalog find",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog find\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"query Find($search: String, $kind: Kind, $rules: [Rule!], $limit: Int, $offset: Int, $deep: Boolean) { done: find { total } }\\\",\\\"variables\\\":{\\\"limit\\\":25,\\\"search\\\":\\\"new\\\"}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 323,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"total\":3}",
+          "size": 11,
+          "cut": false
+        },
+        "answerLine": "{\"total\":3}"
+      }
+    ],
+    "total": 2,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "calls": [
+            "catalog queue"
+          ],
+          "code": "def run(input):\n  found = input[\"s0\"][\"total\"]\n  seen = plan(\"catalog queue\", {\"search\": \"new\"})[\"queueable\"]\n  said = call(\"catalog queue\", {\"search\": \"new\"})\n  return {\"found\": found, \"titles\": seen[\"titles\"], \"said\": said[\"message\"]}\n",
+          "id": "s1",
+          "kind": "script"
+        }
+      ],
+      "title": "mine"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      }
+    ]
+  }
+}

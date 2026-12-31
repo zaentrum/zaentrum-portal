@@ -335,6 +335,8 @@ func (r *Run) Ending() string {
 			}
 		case l.Cur == nil && l.Next != "" && (s.Steps >= mostSteps || l.Straight >= mostStraight) && !r.stops(l):
 			return overLimit
+		case l.Cur != nil && l.Cur.wanted() != nil && !l.Cur.Flying && (s.Steps > mostSteps || l.Straight > mostStraight) && !r.stops(l):
+			return overLimit // what the script asks for is past the number itself
 		}
 	}
 	return ""

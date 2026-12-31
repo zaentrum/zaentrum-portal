@@ -38,7 +38,7 @@ func marksOfRows(rows []any) []any {
 			paths[step], own[step] = path, nil
 			times[step]++
 		}
-		if row["kind"] == "plan" {
+		if row["kind"] == "plan" || row["asked"] == true {
 			continue
 		}
 		own[step] = append(own[step], row)

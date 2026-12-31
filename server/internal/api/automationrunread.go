@@ -222,18 +222,22 @@ type stepRow struct {
 	// Items are the items and the branches it stands in, from the outside in.
 	Items []itemView `json:"items,omitempty"`
 	// Name is the step's title, else its command, else its id.
-	Name    string     `json:"name"`
-	Title   string     `json:"title,omitempty"`
-	Command string     `json:"command,omitempty"`
-	State   string     `json:"state"`
-	Began   string     `json:"began"`
-	Ended   string     `json:"ended,omitempty"`
-	Until   string     `json:"until,omitempty"`
-	Exit    string     `json:"exit,omitempty"`
-	Reason  string     `json:"reason,omitempty"`
-	Field   string     `json:"field,omitempty"`
-	Code    string     `json:"code,omitempty"`
-	Details string     `json:"details,omitempty"`
+	Name    string `json:"name"`
+	Title   string `json:"title,omitempty"`
+	Command string `json:"command,omitempty"`
+	State   string `json:"state"`
+	Began   string `json:"began"`
+	Ended   string `json:"ended,omitempty"`
+	Until   string `json:"until,omitempty"`
+	Exit    string `json:"exit,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Field   string `json:"field,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Details string `json:"details,omitempty"`
+	// Line is where in the code of a script its error is. Asked says that a
+	// script asked for this plan or this call, whose own row stands behind it.
+	Line    int        `json:"line,omitempty"`
+	Asked   bool       `json:"asked,omitempty"`
 	Number  int        `json:"number,omitempty"`
 	Key     string     `json:"key,omitempty"`
 	Tries   []tryView  `json:"tries,omitempty"`
@@ -496,7 +500,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	for _, x := range rows {
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
-			Field: x.Field, Code: x.Code, Details: x.Details, Number: x.Number, Key: x.Key,
+			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
 		row.Items = itemViews(x.Items)
 		// What is answered and not in the log yet, as that of a paused run,
@@ -559,6 +563,10 @@ func withoutWho(row *stepRow, saysWho bool) {
 	}
 	if saysWho && row.Kind != "action" {
 		row.Given, row.Request, row.Followed = nil, nil, nil
+	}
+	// A script says in its error what it likes.
+	if saysWho && row.Kind == "script" {
+		row.Details = ""
 	}
 }
 

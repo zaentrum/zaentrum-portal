@@ -619,6 +619,7 @@
       "wait",
       "ask",
       "tell",
+      "script",
       "end"
     ],
     "automations": [],

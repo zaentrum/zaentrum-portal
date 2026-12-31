@@ -59,6 +59,9 @@ const (
 	Await
 	// Person: wait for an admin's yes or no, until Until.
 	Person
+	// Script: start the step's script, with what it was given and what it got for
+	// what it asked before (jobOf, Scripted).
+	Script
 )
 
 // Action is what a run does next, with what that needs.
@@ -75,7 +78,10 @@ type Action struct {
 	Number    int
 	Key       string // run, path and number: what a command that changes something is called with
 	Request   string
-	Late      time.Time // when the step's limit is over: a call ends then
+	// Wants is what a script asks for, "" for an action's own call, and Seen the
+	// plan the script goes by in its call, "" where it asked for none.
+	Wants, Seen string
+	Late        time.Time // when the step's limit is over: a call ends then
 	// Begun: following it has begun.
 	Begun bool
 }
@@ -167,7 +173,8 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 	id, v := l.Next, r.values(l, load)
 	e := Entry{Kind: kindStep, Step: id, Path: l.Prefix + id + ":" + strconv.Itoa(l.Visits[id]+1)}
 	given, after := M{}, []Entry(nil)
-	var texts map[string]string // of a frame, in place of given
+	var texts map[string]string // of a frame and a script, in place of given
+	var details string          // of a fault
 	err := func() error {
 		switch step["kind"] {
 		case "action":
@@ -224,6 +231,13 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 			var err error
 			texts, err = r.opens(step, &e, v)
 			return err
+		case "script":
+			var text string
+			var err error
+			if text, details, err = v.handed(); err == nil {
+				texts = map[string]string{partGiven: text}
+			}
+			return err
 		case "end":
 			state, reason := "done", ""
 			if step["outcome"] == "failed" {
@@ -246,7 +260,9 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 	}()
 	var f *fault
 	if errors.As(err, &f) {
-		return write(e.bare(), r.failed(step, e.Path, f.reason, f.field)), nil
+		exit := r.failed(step, e.Path, f.reason, f.field)
+		exit.Details = clip(details)
+		return write(e.bare(), exit), nil
 	}
 	if err != nil {
 		return Action{}, err
@@ -293,11 +309,11 @@ func (r *Run) waitsUntil(step flow.M, v *values, given M, now time.Time) (time.T
 	return until, nil
 }
 
-// changed says that a step failed as its command was changed, which ends the run.
+// changed says that a step failed as a command of it was changed, which ends the run.
 // An end in a frame may name that reason too, and the frame then fails with it:
 // no command was changed there.
 func (f *Flow) changed(step, reason string) bool {
-	return reason == commandChanged && f.steps[step]["kind"] == "action"
+	return reason == commandChanged && (f.steps[step]["kind"] == "action" || f.calls(step))
 }
 
 // failed is a step's exit failed. Where the command was changed the run ends
@@ -375,6 +391,18 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		return write(e), err
 	}
 	command, _ := step["command"].(string)
+	want := c.wanted()
+	if want != nil {
+		command = want.Command
+	} else if step["kind"] == "script" {
+		switch {
+		case drops:
+			return r.leaves(l, load)
+		case !s.Place:
+			return Action{Do: AskPlace}, nil
+		}
+		return Action{Do: Script, Path: c.Path}, nil
+	}
 	if command == "" {
 		return Action{}, fmt.Errorf("run %s: step %s can't go on", r.ID, c.Step)
 	}
@@ -431,6 +459,15 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	}
 	a.Do, a.Number = Call, c.Call+1
 	a.Key, a.With = r.key(c.Path, a.Number), "{}"
+	if want != nil {
+		if a.Wants = want.Kind; want.Seen > 0 {
+			if a.Seen, err = load(want.Seen, partAnswer); err != nil {
+				return a, err
+			}
+		}
+		a.With, err = load(want.Entry, partGiven)
+		return a, err
+	}
 	if with, _ := step["with"].(M); len(with) > 0 {
 		a.With, err = load(c.Entry, partGiven)
 	}
@@ -515,7 +552,8 @@ type Outcome struct {
 
 // CameOf is what is written of an outcome: what came back, and the step's exit
 // where that ends it. For a plan that came there is nothing to write: ReadyOf
-// takes it along.
+// takes it along, but where a script asked for it. What a script asked for ends
+// its step where it didn't come: the script goes on from an answer alone.
 func (r *Run) CameOf(l *Line, o Outcome, now time.Time, load Load) ([]Entry, error) {
 	s := &r.State
 	c := l.Cur
@@ -538,6 +576,14 @@ func (r *Run) CameOf(l *Line, o Outcome, now time.Time, load Load) ([]Entry, err
 		if e.Size > mostAnswer || s.Kept+e.Size > mostKept {
 			o.Kind = TooLarge
 			break
+		}
+		if c.wanted() != nil {
+			if over := c.over(e.Size); over != "" {
+				exit := r.failed(step, c.Path, overLimit, "")
+				exit.Details = over
+				return []Entry{e, exit}, nil
+			}
+			return []Entry{e}, nil
 		}
 		if step["until-done"] == true {
 			return []Entry{e}, nil

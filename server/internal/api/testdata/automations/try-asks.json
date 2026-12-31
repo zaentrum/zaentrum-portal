@@ -1,0 +1,31 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/try",
+  "sent": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1",
+    "text": "def run(input):\n  return plan(\"catalog queue\", {\"search\": \"old\"})\n"
+  },
+  "status": 200,
+  "body": {
+    "run": "00000000000000000000000000000001",
+    "step": "s1:1",
+    "past": {
+      "answer": {
+        "found": 3,
+        "titles": 3,
+        "said": "queued 3"
+      }
+    },
+    "now": {
+      "ask": {
+        "kind": "plan",
+        "command": "catalog queue",
+        "with": {
+          "search": "old"
+        }
+      },
+      "steps": 5
+    }
+  }
+}

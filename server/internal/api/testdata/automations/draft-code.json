@@ -1,0 +1,54 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automations/own.mine/draft",
+  "status": 200,
+  "body": {
+    "name": "own.mine",
+    "revision": 1,
+    "savedBy": "first",
+    "savedAt": "2026-03-01T09:00:00Z",
+    "code": "flow: 1\ntitle: mine\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: s0\n\nsteps:\n  - id: s0\n    kind: action\n    command: catalog find\n    with:\n      search: \"new\"\n    next: s1\n  - id: s1\n    kind: script\n    calls: []\n    code: |\n      def run(:\n        return {}\n",
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "calls": [],
+          "code": "def run(:\n  return {}\n",
+          "id": "s1",
+          "kind": "script"
+        }
+      ],
+      "title": "mine"
+    },
+    "fault": null,
+    "problems": [
+      {
+        "line": 20,
+        "step": "s1",
+        "path": "steps/s1/code",
+        "code": "code",
+        "at": 1,
+        "details": "got ':', want ')'"
+      }
+    ],
+    "noAnswer": [],
+    "same": false,
+    "next": {}
+  }
+}

@@ -75,7 +75,7 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	first := Entry{Kind: kindStart, Start: a.Start, By: a.By, Next: next}
 	input := written(orEmpty(a.Input))
 	run := store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
-		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.waitsOutside()}
+		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.newer()}
 	end := ""
 	if fact := a.Fact; fact != nil {
 		first.Fact = &FactRef{Name: fact.Name, Event: fact.Event, Number: fact.Number, Occurred: at(fact.Occurred)}
@@ -100,11 +100,11 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	return id, over, tx.AddRun(run, stored, row)
 }
 
-// waitsOutside says that a step of the flow waits for a fact or for a person: an
-// older portal-api can't read the log of such a run.
-func (f *Flow) waitsOutside() bool {
+// newer says that a step of the flow waits for a fact or for a person, or is a
+// script: an older portal-api can't read the log of such a run.
+func (f *Flow) newer() bool {
 	for _, step := range f.steps {
-		if _, ok := step["fact"]; ok && step["kind"] == "wait" || step["kind"] == "ask" {
+		if _, ok := step["fact"]; ok && step["kind"] == "wait" || step["kind"] == "ask" || step["kind"] == "script" {
 			return true
 		}
 	}

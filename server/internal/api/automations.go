@@ -60,9 +60,11 @@ func (a *API) automationRoutes(r chi.Router) {
 	r.Patch(one+"/settings", a.setParameters)
 	r.Post(one+"/copy", a.copyAutomation)
 	r.Get("/automation-steps", a.automationSteps)
-	// The runs (automationstart.go, automationrunread.go).
+	// The runs (automationstart.go, automationrunread.go), and a script of one
+	// once more (automationscripts.go).
 	r.Post(one+"/start", a.keyed("portal automations start", a.startAutomation))
 	r.Get(one+"/runs", a.listRuns)
+	r.Post(one+"/try", a.tryScript)
 	const run = "/automation-runs/" + runNamed
 	r.Get(run, a.getRun)
 	r.Post(run+"/stop", a.keyed("portal automations stop", a.stopRun))
@@ -671,7 +673,7 @@ func readDraft(code string, world automationWorld) draftDoc {
 }
 
 func (a *API) answerDraft(w http.ResponseWriter, r *http.Request, name string, status int) {
-	world := a.automationInstallation(r.Context())
+	world := a.withCodesOf(r.Context(), a.automationInstallation(r.Context()), name, 0)
 	var out draftDoc
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
 		row, err := ownAutomation(tx, name)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type lab struct {
 	t   *testing.T
 	st  *store.Store
 	svc *services
+	// scripts are what the script steps run.
+	scripts *programs
 	// changed are the commands declared otherwise than an approval kept them.
 	changed func(declared string, d flow.Definition) []string
 	waited  atomic.Int64 // how often a run's goroutine waited
@@ -66,7 +69,7 @@ func newLab(t *testing.T) *lab {
 	exec(t, runnerStore(t), `CREATE TABLE public.shifted (by interval NOT NULL); INSERT INTO public.shifted VALUES ('0');
 		CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS
 			$$ SELECT pg_catalog.clock_timestamp() + (SELECT by FROM public.shifted) $$`)
-	b := &lab{t: t, st: labStore(t, "")}
+	b := &lab{t: t, st: labStore(t, ""), scripts: &programs{of: map[string]program{}}}
 	b.svc = &services{t: t, st: b.st, kept: map[string]Outcome{}, requests: map[string]string{}, done: map[string]int{}, looks: map[string]int{}}
 	return b
 }
@@ -151,6 +154,9 @@ func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, 
 			return Prepared{}, *o, false
 		}
 	}
+	if c.Script {
+		return Prepared{Request: `{"with":` + with + `,"seen":"` + strings.ReplaceAll(c.Seen, `"`, "") + `"}`, Key: keyOf(c)}, Outcome{}, true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.plans++
@@ -164,6 +170,16 @@ func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, 
 		p.Plan = s.long(ctx)
 	}
 	return p, Outcome{}, true
+}
+
+func (s ofLoop) Plan(ctx context.Context, c Calling, with string) Outcome {
+	// It is the plan of an ordinary call, by itself.
+	c.Script = false
+	p, o, ok := s.Prepare(ctx, c, with)
+	if ok {
+		o = Outcome{Kind: Answered, Answer: p.Plan}
+	}
+	return o
 }
 
 func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
@@ -263,7 +279,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 	if at == nil {
 		at = func(string) error { return nil }
 	}
-	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Gate: NewGate(), Zone: time.UTC,
+	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Scripts: b.scripts.one(), Gate: NewGate(), Zone: time.UTC,
 		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5} },
 		Changed: func(context.Context) func(string, flow.Definition) []string {
 			return func(declared string, d flow.Definition) []string {
@@ -326,6 +342,9 @@ func (b *lab) ends(id string) string {
 	}
 }
 
+// began is what a script is given that differs from run to run.
+var began = regexp.MustCompile(`"run":\{"began":"[^"]*","id":"[^"]*"\}`)
+
 // log is the log of a run, or of all: the entries that are there however often
 // it was taken up, without their times.
 func (b *lab) log(id string) string {
@@ -364,7 +383,7 @@ func (b *lab) log(id string) string {
 		s := fmt.Sprintf("%s %s %s %d %s %s %s %s %s %s", e.Kind, e.Path, strings.TrimPrefix(e.Key, l.run), e.Call, e.Came, e.Code, e.Exit, e.Reason, e.Next, e.State)
 		for _, part := range []string{partGiven, partPlan, partRequest, partAnswer} {
 			if text, err := b.st.RunText(ctx, l.run, l.x.Number, part); err == nil {
-				s += " " + part + "=" + text
+				s += " " + part + "=" + began.ReplaceAllString(text, `"run":{}`)
 			}
 		}
 		out = append(out, strings.Join(strings.Fields(s), " "))
@@ -444,9 +463,16 @@ func (s *services) everything() {
 func TestEndedAnywhere(t *testing.T) {
 	b := newLab(t)
 	b.svc.everything()
-	a := approved(t, b.st, "own.a", flowText(everything))
+	b.endedAnywhere(everything, 3)
+}
+
+// endedAnywhere holds that for a flow whose run ends done, tells once, and makes
+// so many calls.
+func (b *lab) endedAnywhere(steps string, n int) {
+	t := b.t
+	a := approved(t, b.st, "own.a", flowText(steps))
 	a.Settings = M{"n": 5}
-	watched := []string{"placed", "prepared", "write", "written", "send", "service", "sent"}
+	watched := []string{"placed", "prepared", "write", "written", "send", "service", "sent", "scripted"}
 
 	points := []string{}
 	var mu sync.Mutex
@@ -465,7 +491,7 @@ func TestEndedAnywhere(t *testing.T) {
 	l.stop()
 	want, calls := b.log(id), b.svc.took()
 	t.Logf("%d points, the log is\n%s", len(points), want)
-	if len(calls) != 3 {
+	if len(calls) != n {
 		t.Fatalf("done %v", calls)
 	}
 	// The run tells once, whatever happens to it, and it counts once.
@@ -597,7 +623,7 @@ func TestEndedAnywhere(t *testing.T) {
 		nth := count[point]
 		count[point]++
 		for _, mode := range []string{"killed", "stands still", "lost", "away"} {
-			if mode == "lost" && (point == "service" || point == "sent" || point == "send" || point == "prepared") {
+			if mode == "lost" && (point == "service" || point == "sent" || point == "send" || point == "prepared" || point == "scripted") {
 				continue // not a write
 			}
 			scenario(mode, point, nth)

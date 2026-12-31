@@ -334,6 +334,9 @@ type automationWorld struct {
 	unanswered map[string]bool
 	unread     bool
 	missing    []string
+	// codes are the codes of one definition's scripts as they were read, by their
+	// paths, nil where none are (withCodes).
+	codes map[string]codeRead
 }
 
 // automationCommand is a command as a reading declared it: what the palette
@@ -492,7 +495,12 @@ func (w automationWorld) problems(d flow.Definition, lines flow.Lines) []flow.Fo
 			problems[i].Code = "no-answer"
 		}
 	}
-	return flow.Locate(problems, lines)
+	found := flow.Locate(problems, lines)
+	if codes := w.illegible(d, lines); len(codes) > 0 {
+		found = append(found, codes...)
+		slices.SortStableFunc(found, func(a, b flow.Found) int { return a.Line - b.Line })
+	}
+	return found
 }
 
 // blocking are the problems that keep a definition from being published: all
