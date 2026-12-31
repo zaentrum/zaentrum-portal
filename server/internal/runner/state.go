@@ -297,6 +297,9 @@ func (r *Run) Apply(e Entry) error {
 		c.Call, c.Open, c.Flying, c.Request, c.Nothing, c.Doubt, c.From = e.Call, true, true, e.Number, e.Nothing, !e.Nothing, nil
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
 		c.Wait = MostFollow
+		if w := c.wanted(); w != nil {
+			w.Nothing = e.Nothing
+		}
 		if e.Wait != "" {
 			d, err := time.ParseDuration(e.Wait)
 			if err != nil {

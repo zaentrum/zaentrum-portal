@@ -145,16 +145,18 @@ func orEmpty(m map[string]any) map[string]any {
 	return m
 }
 
-// approvedCommands reads what an approval kept of the commands: the kinds of
-// data each answers. What can't be read is held to as saying nothing.
+// approvedCommands reads what an approval kept of the commands: whether each
+// changes something and the kinds of data it answers. What can't be read is held
+// to as saying nothing.
 func approvedCommands(declared string) map[string]flow.Command {
 	var kept map[string]struct {
-		Data []string `json:"data"`
+		Changes bool     `json:"changes"`
+		Data    []string `json:"data"`
 	}
 	_ = json.Unmarshal([]byte(declared), &kept)
 	out := map[string]flow.Command{}
 	for name, c := range kept {
-		out[name] = flow.Command{Data: c.Data}
+		out[name] = flow.Command{Changes: c.Changes, Data: c.Data}
 	}
 	return out
 }

@@ -314,7 +314,7 @@ func TestRC35ACallGoesByThePlanTheScriptSaw(t *testing.T) {
 		if command == "catalog hold" {
 			inputs["id"] = "t1"
 		}
-		return e.api.prepareSeen(ctx, run, command, inputs, seen, may)
+		return e.api.prepareSeen(ctx, run, command, inputs, seen, false, may)
 	}
 
 	prepared, end := prepare("catalog queue", `{"queueable":{"titles":2,"fingerprint":"f7"}}`)
@@ -385,7 +385,7 @@ func TestRC35ACallIsNotMadeWhereASecretWouldStopIt(t *testing.T) {
 			"stop": jsonMap{"path": "token.used", "is": true}}})))
 	invalidateDiscovery()
 	run := e.approved("catalog renew")
-	_, end := e.api.prepareSeen(context.Background(), run, "catalog renew", nil, `{"count":1}`, e.api.automationMayCall)
+	_, end := e.api.prepareSeen(context.Background(), run, "catalog renew", nil, `{"count":1}`, false, e.api.automationMayCall)
 	if end != (callRefused{Code: "refused", Said: "plan: secret"}) {
 		t.Errorf("ended %#v", end)
 	}

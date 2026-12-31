@@ -232,7 +232,7 @@ func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with stri
 	var prepared *preparedCall
 	var end callEnd
 	if c.Script {
-		prepared, end = s.a.prepareSeen(ctx, run, c.Command, inputsOf(with), c.Seen, s.may)
+		prepared, end = s.a.prepareSeen(ctx, run, c.Command, inputsOf(with), c.Seen, c.Stale, s.may)
 	} else {
 		prepared, end = s.a.prepareCall(ctx, run, c.Command, inputsOf(with), s.may)
 	}

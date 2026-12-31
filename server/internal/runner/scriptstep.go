@@ -33,11 +33,12 @@ const (
 type Want struct {
 	Kind    string `json:"kind"`
 	Command string `json:"command"`
-	Entry   int    `json:"entry"`           // with its inputs
-	Seen    int    `json:"seen,omitzero"`   // of a call: the entry of the plan it goes by, 0 for none
-	Answer  int    `json:"answer,omitzero"` // the entry of what came, 0 while nothing has
-	Size    int64  `json:"size,omitzero"`   // of that
-	Used    bool   `json:"used,omitzero"`   // a plan a call went by
+	Entry   int    `json:"entry"`            // with its inputs
+	Seen    int    `json:"seen,omitzero"`    // of a call: the entry of the plan it goes by, 0 for none
+	Answer  int    `json:"answer,omitzero"`  // the entry of what came, 0 while nothing has
+	Size    int64  `json:"size,omitzero"`    // of that
+	Used    bool   `json:"used,omitzero"`    // a plan a call went by
+	Nothing bool   `json:"nothing,omitzero"` // a call that sends nothing
 }
 
 // wanted is what a script waits for, nil where it waits for nothing.
@@ -46,6 +47,20 @@ func (c *Current) wanted() *Want {
 		return &c.Wants[n-1]
 	}
 	return nil
+}
+
+// changedSince says whether the script, since the entry of the plan it was
+// given, has sent a call of a command that changes something. The call that asks
+// is the last it wants, and not one of them.
+func (c *Current) changedSince(plan int, f *Flow) bool {
+	for _, w := range c.Wants[:len(c.Wants)-1] {
+		// A command the flow knows nothing of is taken to change something.
+		is, known := f.Commands[w.Command]
+		if w.Kind == wantsCall && w.Entry > plan && !w.Nothing && (is.Changes || !known) {
+			return true
+		}
+	}
+	return false
 }
 
 // asks takes what a script asks for next: its tries are counted anew.
