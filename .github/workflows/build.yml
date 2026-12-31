@@ -43,6 +43,29 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser
 
+  # The process a script runs in, on both machines and on an older kernel: its
+  # locks hold in portal-api's image, confined as the platform's pod is.
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: server/go.sum
+      - run: uname -r
+      - name: build the image and the tests
+        run: |
+          docker build -t portal-api:ci server
+          mkdir "$RUNNER_TEMP/tests"
+          cd server && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/tests/script.test" ./internal/script
+      - name: the locks in the image
+        run: sh scripts/check-scripts.sh portal-api:ci "$RUNNER_TEMP/tests"
+
   server:
     runs-on: ubuntu-latest
     defaults:
