@@ -341,13 +341,15 @@ func TestAnApprovalThatIsCarriedKeepsThePlace(t *testing.T) {
 		}
 		after := fact(added, "item:2", "", `{"title":"x"}`)
 		b.publish(after)
-		b.start(b.st, nil)
+		l := b.start(b.st, nil)
 		b.dealt()
 		want := []store.Fact{after}
 		if carried {
 			want = []store.Fact{came, after}
 		}
 		b.runsAre("own.a", doneOf(append(want, after), []int{0, 1}[:len(want)]...))
+		// The next round drops the schema: no loop may still have a lock in it.
+		l.stop()
 	}
 }
 
