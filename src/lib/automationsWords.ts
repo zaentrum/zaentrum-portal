@@ -482,6 +482,8 @@ export const words = {
     typed: 'typed',
     past: 'past run',
     answer: 'answer',
+    // The past answer a step took is only partly kept.
+    cut: 'cut',
     notCalled: 'not called',
     goesOn: 'test: running',
     full: 'tests: 3 running',

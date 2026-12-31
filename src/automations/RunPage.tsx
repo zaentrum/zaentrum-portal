@@ -808,7 +808,7 @@ function Opened({ row, began, whole, onRetry, below, again, field }: { row: Step
     ...(uncalled && row.automation ? [{ name: words.field.automation, value: <FullName name={row.automation} /> }] : []),
     // Where an answer was taken from, and that a past one is only partly kept.
     ...(row.answerFrom ? [{ name: words.field.from, value: row.answerFrom === 'run' ? words.test.past : words.test.typed }] : []),
-    ...(row.cut ? [{ name: words.script.then, value: 'cut' }] : []),
+    ...(row.cut ? [{ name: words.script.then, value: words.test.cut }] : []),
     // Under its row of the steps the run inside stands already.
     ...(below && row.inner ? [{ name: words.run.run, value: <Inside inner={row.inner} /> }] : []),
     ...(why ? [why] : []),
