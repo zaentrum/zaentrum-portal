@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
+	"github.com/zaentrum/zaentrum-portal/server/internal/script"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -235,6 +236,114 @@ func TestATestEndsByItself(t *testing.T) {
 	scan(t, b.st, &began, `SELECT count(*) FROM automation_test_log WHERE run = $1 AND kind = 'step'`, id)
 	if state, _ := b.trial(id); state != "failed over-limit" || began != mostStraight {
 		t.Errorf("round and round it is %s after %d steps", state, began)
+	}
+}
+
+// While a call goes on for long, the process says that it still has the test: no
+// other ends it, and it goes on behind the call.
+func TestALongCallKeepsItsTest(t *testing.T) {
+	b := newLab(t)
+	svc := &trialServices{b: b}
+	trials := b.trials(0)
+	beats := make(chan bool)
+	over := make(chan bool)
+	trials.beats = time.Millisecond
+	trials.beaten = func() {
+		select {
+		case beats <- true:
+		case <-over:
+		}
+	}
+	svc.send = func(context.Context, Calling) *Outcome {
+		defer close(over)
+		for range 3 {
+			b.later(50 * time.Second)
+			for range 2 { // the second began after that
+				select {
+				case <-beats:
+				case <-time.After(20 * time.Second):
+					t.Error("nothing says that the test goes on")
+					return nil
+				}
+			}
+			if err := b.st.EndDeadTests(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}
+	code := flowText("  - id: a\n    kind: action\n    command: catalog list\n    next: t\n  - id: t\n    kind: tell\n    show:\n      n: \"{a.n}\"\n")
+	id, err := trials.Begin(context.Background(), b.tested(code, "first", svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials.work.Wait()
+	if state, log := b.trial(id); state != "done" {
+		t.Errorf("behind a call of 150 seconds it is %s: %s", state, log)
+	}
+}
+
+// A campaign ended early where its progress is not whole, but not where something
+// of it was not called.
+func TestATestOfACampaign(t *testing.T) {
+	b := newLab(t)
+	first := "  - id: b\n    kind: action\n    command: catalog do\n    progress:\n      done: \"{b.done}\"\n      of: \"{b.of}\"\n"
+	last := "    next: c\n  - id: c\n    kind: action\n    command: catalog do\n"
+	for name, c := range map[string]struct{ steps, answer, want string }{
+		"whole":                   {first, `{"done":5,"of":5}`, "done"},
+		"not whole":               {first, `{"done":1,"of":5}`, "failed ended-early"},
+		"one that was not called": {first + last, `{"done":1,"of":5}`, "done"},
+	} {
+		trials := b.trials(0)
+		asked := b.tested(strings.Replace(flowText(c.steps, "campaign: true\n"), "next: a\n", "next: b\n", 1), "first", &trialServices{b: b})
+		asked.Answers = map[string]Typed{"b": {Answer: json.RawMessage(c.answer)}}
+		id, err := trials.Begin(context.Background(), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trials.work.Wait()
+		if state, log := b.trial(id); state != c.want {
+			t.Errorf("%s: it is %s, want %s: %s", name, state, c.want, log)
+		}
+	}
+}
+
+// An answer in place of a call is held to the size a call's is held to, and one
+// a script is given to that of a script's.
+func TestWhatIsTakenHasTheSizeOfAnAnswer(t *testing.T) {
+	b := newLab(t)
+	b.scripts.of["asks"] = func(p *play, _ M) M {
+		for range 2 {
+			p.call("catalog do", M{})
+		}
+		return M{}
+	}
+	call := "  - id: a\n    kind: action\n    command: catalog do\n"
+	asks := "  - id: a\n    kind: script\n    calls: [catalog do]\n    code: asks\n"
+	long := func(size int) Typed {
+		return Typed{Answer: json.RawMessage(`{"x":"` + strings.Repeat("x", size-8) + `"}`)}
+	}
+	for name, c := range map[string]struct {
+		steps string
+		typed Typed
+		want  string
+	}{
+		"one as large as may be": {call, long(mostAnswer), "done"},
+		"one that is larger":     {call, long(mostAnswer + 1), "failed answer-too-large"},
+		"a script's":             {asks, Typed{Calls: []Typed{long(script.MostAnswer), long(20)}}, "done"},
+		"a larger one":           {asks, Typed{Calls: []Typed{long(20), long(script.MostAnswer + 1)}}, "failed over-limit"},
+	} {
+		trials := b.trials(0)
+		asked := b.tested(flowText(c.steps), "first", &trialServices{b: b})
+		asked.Answers = map[string]Typed{"a": c.typed}
+		id, err := trials.Begin(context.Background(), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trials.work.Wait()
+		if state, log := b.trial(id); state != c.want {
+			t.Errorf("%s: it is %s, want %s: %s", name, state, c.want, log)
+		}
 	}
 }
 

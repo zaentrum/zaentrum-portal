@@ -93,8 +93,11 @@ type Trials struct {
 	going  map[string]context.CancelCauseFunc
 	closed bool
 	work   sync.WaitGroup
-	// at stands between the steps; a test stops there.
-	at func(point string)
+	// at stands between the steps; a test stops there. beats is trialBeat, but in a
+	// test of this, which hears of each by beaten.
+	at     func(point string)
+	beats  time.Duration
+	beaten func()
 }
 
 // Why a test's work ends before the flow does.
@@ -121,7 +124,7 @@ func NewTrials(c TrialConfig) *Trials {
 	if c.Long == nil {
 		c.Long = make(chan struct{}, 1)
 	}
-	return &Trials{TrialConfig: c, by: random(8), going: map[string]context.CancelCauseFunc{}}
+	return &Trials{TrialConfig: c, by: random(8), going: map[string]context.CancelCauseFunc{}, beats: trialBeat}
 }
 
 func random(n int) string {
@@ -278,7 +281,7 @@ func (g *goingTrial) carryOut(ctx context.Context, cancel context.CancelCauseFun
 
 // beat says that the test goes on here, and hears where it was ended elsewhere.
 func (g *goingTrial) beat(ctx context.Context, cancel context.CancelCauseFunc) {
-	tick := time.NewTicker(trialBeat)
+	tick := time.NewTicker(g.beats)
 	defer tick.Stop()
 	for {
 		select {
@@ -293,6 +296,9 @@ func (g *goingTrial) beat(ctx context.Context, cancel context.CancelCauseFunc) {
 		}); err == nil && !going {
 			cancel(errTrialEnded)
 			return
+		}
+		if g.beaten != nil {
+			g.beaten()
 		}
 	}
 }
