@@ -689,7 +689,7 @@ func (a *RunAgain) Write(tx *store.AutomationTx, by string, inside *Around) (id 
 	id = hex.EncodeToString(random[:])
 	first := Entry{Kind: kindStart, Start: a.Old.Start, By: by, Again: a.Old.ID, Fact: a.fact}
 	n := store.NewAutomationRun{ID: id, Automation: a.Old.Automation, Version: a.Version, Approval: a.Approval, AtOnce: a.flow.AtOnce(),
-		Start: a.Old.Start, StartedBy: by, Code: a.code, Declared: a.Declared, Newer: true, ByFailure: a.Old.ByFailure,
+		Start: a.Old.Start, StartedBy: by, Code: a.code, Declared: a.Declared, Newer: true, Reads: store.ReadsAgain, ByFailure: a.Old.ByFailure,
 		AgainOf: store.AgainOf{Run: a.Old.ID, Step: a.Step}}
 	if inside != nil {
 		first.Outer = &OuterRef{inside.Run, inside.Path}

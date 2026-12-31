@@ -98,9 +98,12 @@ func (s *Store) automationTx(ctx context.Context, level string, fn func(pgx.Tx) 
 // that came with it. One that reads less leaves such a run to one that does.
 const ReadsInner = 33
 
+// ReadsAgain is the same for a run that goes on for one that failed.
+const ReadsAgain = 34
+
 // runnerReads is what this one reads: a later kind of run, or of entry in a log,
 // has a higher number.
-const runnerReads = ReadsInner
+const runnerReads = ReadsAgain
 
 const (
 	onePicture = "REPEATABLE READ READ ONLY"

@@ -361,6 +361,34 @@ func TestAgainAfterOneWasStopped(t *testing.T) {
 	b.did("/a:1/1:1 /b:1/1:2 /c:1/1:1")
 }
 
+// A portal-api that knows of no run again, though of runs inside others, leaves
+// one as it is, whatever its flow has.
+func TestAgainBesideAnOlderInstance(t *testing.T) {
+	b := newLab(t)
+	b.fails("own.a")
+	l := b.start(b.st, nil)
+	id := begin(t, b.st, approved(t, b.st, "own.a", flowText(oneAction)))
+	b.comes(id, "failed refused")
+	l.stop()
+	b.sets(func(s *services) { s.say = nil })
+	one := b.again(id, "", false)
+	for _, says := range []string{"", `SET LOCAL zaentrum.runner_reads = 33`} {
+		if n, held, ends := b.olderFails(one, says); n != 0 || !held || ends {
+			t.Errorf("%q: it counts %d faults, holds it still: %v, ends it: %v", says, n, held, ends)
+		}
+	}
+	// This one reads it, and counts its own.
+	var n int
+	if err := b.st.LetRunsGo(context.Background(), []store.HeldRun{{ID: one}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if scan(t, b.st, &n, `SELECT faults FROM automation_runs WHERE id = $1`, one); n != 1 {
+		t.Errorf("this one counts %d faults, want 1", n)
+	}
+	b.start(b.st, nil)
+	b.comes(one, "done")
+}
+
 // From a step before the one that failed: all from there on is done once more,
 // and what of it may have been done is told.
 func TestAgainFromAStepBefore(t *testing.T) {

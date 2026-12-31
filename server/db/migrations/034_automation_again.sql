@@ -7,8 +7,9 @@
 -- older one may be run again after it.
 --
 -- Idempotent: applied on every boot. An older portal-api beside this one writes
--- neither column. It can't read the log of such a run, and counts no fault
--- against it (newer): one that can goes on.
+-- neither column. It can't read the log of such a run, which says so (reads,
+-- migration 033): it counts no fault against it and doesn't end it, and one that
+-- can read it goes on.
 DO $$
 BEGIN
     PERFORM set_config('lock_timeout', '10s', true);

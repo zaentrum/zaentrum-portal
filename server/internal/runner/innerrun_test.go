@@ -146,15 +146,16 @@ func TestWhatAnOlderInstanceLeaves(t *testing.T) {
 }
 
 // olderFails has a run failed on and ended as an older runner does it, which
-// says that it is a runner and not what it reads. The end is not kept.
-func (b *lab) olderFails(id string) (faults int, held, ends bool) {
+// says that it is a runner and no more than says of what it reads. The end is
+// not kept.
+func (b *lab) olderFails(id string, says ...string) (faults int, held, ends bool) {
 	b.t.Helper()
 	ctx := context.Background()
 	tx, err := b.st.Pool().Begin(ctx)
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on'`); err != nil {
+	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on';`+strings.Join(says, "")); err != nil {
 		b.t.Fatal(err)
 	}
 	if err := tx.QueryRow(ctx, `UPDATE automation_runs SET held_at = NULL, held_by = '', faults = faults + 1 WHERE id = $1
@@ -167,7 +168,7 @@ func (b *lab) olderFails(id string) (faults int, held, ends bool) {
 	if tx, err = b.st.Pool().Begin(ctx); err != nil {
 		b.t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on'`); err != nil {
+	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on';`+strings.Join(says, "")); err != nil {
 		b.t.Fatal(err)
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
