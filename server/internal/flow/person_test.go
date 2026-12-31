@@ -53,4 +53,8 @@ func TestWhoAnsweredIsAPerson(t *testing.T) {
 			t.Errorf("%s as a command's input stays here: %v, want %v", value, got, stays)
 		}
 	}
+	// A script names nothing, and is handed who answered.
+	if handed := asks("s", "  - id: s\n    kind: script\n    code: x\n"); SaysWho(d) || !SaysWho(handed) {
+		t.Errorf("a step without who says it: %v, a script behind the ask: %v", SaysWho(d), SaysWho(handed))
+	}
 }

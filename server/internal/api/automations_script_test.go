@@ -197,6 +197,10 @@ func TestRC35AScriptThatFailsSaysWhere(t *testing.T) {
 	e := newCallEnv(t)
 	e.scripted()
 	e.publishedCode("mine", handFlow("mine", scriptOf("def run(input):\n  if input[\"start\"] == None:\n    return {}\n  return {\"x\": input[\"gone\"]}\n")))
+	e.queueing()
+	e.publishedCode("asks", handFlow("asks", scriptOf("def run(input):\n  plan(\"catalog queue\", {\"search\": \"new\"})\n  return {\"x\": input[\"gone\"]}\n", "catalog queue"),
+		scriptOf("def run(input):\n  return {}\n")))
+	e.publishedCode("calls", handFlow("calls", scriptOf("def run(input):\n  call(\"catalog find\", {\"search\": \"new\"})\n  return {\"x\": input[\"gone\"]}\n", "catalog find")))
 	e.running()
 	id := e.pressed("own.mine", nil)
 	if got := e.ended(id); got != "failed script-error" {
@@ -209,6 +213,18 @@ func TestRC35AScriptThatFailsSaysWhere(t *testing.T) {
 	if out := e.must(200, "POST", "/automations/own.mine/try", jsonMap{"run": id, "step": "s0"}); out["result"] != "same" ||
 		!reflect.DeepEqual(out["past"], jsonMap{"reason": "script-error", "details": row["details"], "line": 4.0}) {
 		t.Errorf("tried %v", out)
+	}
+	// What it asked for before came: the step's mark is its own row's all the same.
+	for _, name := range []string{"own.asks", "own.calls"} {
+		id := e.pressed(name, nil)
+		if got := e.ended(id); got != "failed script-error" {
+			t.Fatalf("%s ended %s", name, got)
+		}
+		page := e.must(200, "GET", "/automation-runs/"+id+"?drawing=marks", nil)
+		marksHold(t, name, page)
+		if mark := page["marks"].([]any)[0].(jsonMap); mark["state"] != "failed" || mark["reason"] != "script-error" {
+			t.Errorf("%s: its mark is %v", name, mark)
+		}
 	}
 }
 
