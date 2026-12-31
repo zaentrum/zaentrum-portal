@@ -154,7 +154,9 @@ func (w automationWorld) unsure(d flow.Definition) bool {
 var mostTrying = 30 * time.Second
 
 // tryBody names a script's step in a run: by its path, or by its id for the last
-// time it began. Text is another code to try there, "" the one that ran.
+// time it began. Text is another code to try there, "" the one that ran: it may
+// ask for the calls of that step in the draft, or in the run where the draft has
+// no such script.
 type tryBody struct {
 	Run  string `json:"run"`
 	Step string `json:"step"`
@@ -249,6 +251,16 @@ func (a *API) tryOf(ctx context.Context, name string, body tryBody) (out tried, 
 		if job, ok = runner.NewFlow(d, nil).ScriptAt(out.Step); !ok {
 			return refusing(http.StatusNotFound, "no-step")
 		}
+		if body.Text != "" {
+			job.Code = body.Text
+			// Another text is the draft's: it may ask for what the draft's step names.
+			if row.Draft != nil {
+				d, _, _ := flow.Parse(*row.Draft)
+				if drafted, ok := runner.NewFlow(d, nil).ScriptAt(out.Step); ok {
+					job.Calls = drafted.Calls
+				}
+			}
+		}
 		part, err := tx.RunStep(run.ID, out.Step)
 		if err != nil {
 			return err
@@ -276,9 +288,6 @@ func (a *API) tryOf(ctx context.Context, name string, body tryBody) (out tried, 
 			return out, err
 		}
 		out.Past.Answer = json.RawMessage(texts[*past.Answer])
-	}
-	if body.Text != "" {
-		job.Code = body.Text
 	}
 	// What it is given is read once it has the place, which it waits for as a run of
 	// its own.

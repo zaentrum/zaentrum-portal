@@ -793,6 +793,60 @@ func TestRC35WhatATryIsOf(t *testing.T) {
 	}
 }
 
+// Another text is the draft's, and may ask for what the draft's step names; where
+// the draft has no such script, and for the code that ran, it is what the run's
+// did. Nothing is called for it.
+func TestRC35WhatATriedTextMayAskFor(t *testing.T) {
+	e := newCallEnv(t)
+	e.scripted()
+	e.queueing()
+	e.publishedCode("mine", handFlow("mine", finding, scriptOf(queues, "catalog queue")))
+	e.running()
+	id := e.pressed("own.mine", nil)
+	if got := e.ended(id); got != "done" {
+		t.Fatalf("ended %s", got)
+	}
+	calls := len(e.calls())
+	const finds = "def run(input):\n  return call(\"catalog find\", {\"search\": \"new\"})\n"
+	asks := jsonMap{"kind": "call", "command": "catalog find", "with": jsonMap{"search": "new"}}
+	notDeclared := func(command string) jsonMap {
+		return jsonMap{"reason": "not-declared", "details": "command: " + command}
+	}
+	for _, c := range []struct {
+		name, draft, text string
+		same              bool
+		now               jsonMap // without its steps and its line
+	}{
+		{"no draft", "", finds, false, notDeclared("catalog find")},
+		{"newly named in the draft", handFlow("mine", finding, scriptOf(queues, "catalog queue", "catalog find")), finds, false, jsonMap{"ask": asks}},
+		{"what the run has too", handFlow("mine", finding, scriptOf(queues, "catalog queue", "catalog find")), queues, true, nil},
+		{"not named in the draft any more", handFlow("mine", finding, scriptOf(queues, "catalog find")), queues, false, notDeclared("catalog queue")},
+		{"no text", handFlow("mine", finding, scriptOf(queues, "catalog find")), "", true, nil},
+		{"no such step in the draft", handFlow("mine", finding), queues, true, nil},
+		{"no such step, and not the run's", handFlow("mine", finding), finds, false, notDeclared("catalog find")},
+		{"no script in the draft", handFlow("mine", finding, finding), queues, true, nil},
+		{"a draft that can't be read", "flow: [", queues, true, nil},
+	} {
+		if c.draft != "" {
+			e.save("own.mine", c.draft)
+		}
+		body := jsonMap{"run": id, "step": "s1"}
+		if c.text != "" {
+			body["text"] = c.text
+		}
+		out := e.must(200, "POST", "/automations/own.mine/try", body)
+		now := out["now"].(jsonMap)
+		delete(now, "steps")
+		delete(now, "line")
+		if c.same != (out["result"] == "same") || !c.same && !reflect.DeepEqual(now, c.now) {
+			t.Errorf("%s: %v", c.name, out)
+		}
+	}
+	if n := len(e.calls()); n != calls {
+		t.Errorf("%d calls for the tries", n-calls)
+	}
+}
+
 // ─── what is not tried ───────────────────────────────────────────────────────
 
 func TestRC35WhatIsNotTried(t *testing.T) {

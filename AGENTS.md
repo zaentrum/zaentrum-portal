@@ -150,6 +150,8 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
   build with cgo, a pod too small) is a code taken unread.
 - **A try** (`POST /api/portal/automations/{name}/try`) starts a step's script with what a run
   gave it. It calls nothing: an ask the run has no answer to ends it and is answered as `ask`.
+  A `text` sent with it may ask for the `calls` of that step in the draft; without a `text`, or
+  where the draft has no such script, those of the run hold.
 
 ## A hosted console's stylesheet
 
