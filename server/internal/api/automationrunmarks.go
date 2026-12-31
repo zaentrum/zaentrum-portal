@@ -37,6 +37,7 @@ type markView struct {
 	Exits  []string `json:"exits"`
 	// Inner is the run inside a step that runs another automation, as it is now.
 	Inner *innerView `json:"inner,omitempty"`
+	*ofTest
 	*frameCounts
 }
 
@@ -208,7 +209,11 @@ func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.Ru
 				c = nil
 			}
 		}
-		out = append(out, markView{Step: m.Step, Times: m.Times, Path: row.Path, State: row.State, Began: stamp(began),
+		// Where a path of a test ended is no exit; an option may have its name.
+		if f.Kind(m.Step) != "choose" {
+			m.Exits = slices.DeleteFunc(m.Exits, func(exit string) bool { return exit == runner.RowNotCalled })
+		}
+		out = append(out, markView{Step: m.Step, ofTest: testedOf(row), Times: m.Times, Path: row.Path, State: row.State, Began: stamp(began),
 			Ended: stampOf(row.Ended), Until: stampOf(row.Until), Reason: row.Reason, Exits: m.Exits, Inner: innerOf(row.Inner, inner), frameCounts: c})
 	}
 	return out, nil

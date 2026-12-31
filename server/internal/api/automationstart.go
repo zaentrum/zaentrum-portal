@@ -204,6 +204,10 @@ func setInput(takes map[string]flow.M, body startBody) (map[string]json.RawMessa
 func (a *API) stopRun(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	going, err := a.autos.StopRun(r.Context(), id, callerName(r))
+	if errors.Is(err, store.ErrNotFound) {
+		a.stopTest(w, r, id)
+		return
+	}
 	if err != nil {
 		automationFailed(w, noRun(err))
 		return

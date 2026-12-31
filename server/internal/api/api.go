@@ -111,8 +111,13 @@ type API struct {
 	// runGate is how much of the database the automations' runner uses at once
 	// (automationruns.go).
 	runGate runner.Gate
+	// runLong is the turn of what is long, of the runs and the tests together.
+	runLong chan struct{}
 	// loop is the runner while it runs, to wake it at a start or a stop.
 	loop atomic.Pointer[runner.Loop]
+	// trials are the tests of flows carried out here while the runner runs
+	// (automationtest.go).
+	trials atomic.Pointer[runner.Trials]
 	// bus is the reading of the facts while the runner runs.
 	bus atomic.Pointer[factbus.Bus]
 	// autos are the automations' tables, nil where the API has no database;
@@ -193,6 +198,7 @@ func New(st *store.Store, cfg config.Config, op *operator.Service, tap *eventtap
 	a.noticeAddon, a.noticePerson = newNoticeLimits()
 	a.pass = pass.NewKeeper(cfg.PassKeyFile, st)
 	a.runGate = runner.NewGate()
+	a.runLong = make(chan struct{}, 1)
 	a.calls = newAppsCalls()
 	a.catalog = catalog.New(cfg.KatalogAPIURL)
 	if cfg.PeopleClientID != "" {

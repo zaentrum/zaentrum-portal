@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -30,13 +31,22 @@ func (a *API) RunRuns(ctx context.Context) {
 		bus := a.newFactBus(loop.Came)
 		a.bus.Store(bus)
 		defer a.bus.Store(nil)
-		read := make(chan struct{})
+		trials := a.newTrials()
+		a.trials.Store(trials)
+		defer a.trials.Store(nil)
+		var beside sync.WaitGroup
+		beside.Add(2)
 		go func() {
-			defer close(read)
+			defer beside.Done()
 			bus.Run(ctx)
 		}()
+		go func() {
+			defer beside.Done()
+			<-ctx.Done()
+			trials.Close()
+		}()
 		loop.Run(ctx)
-		<-read
+		beside.Wait()
 	default:
 		a.endRuns(ctx, endEvery, endAgain)
 	}
@@ -56,6 +66,8 @@ func (a *API) endRuns(ctx context.Context, every, again time.Duration) {
 		err := a.MeetRestore(use)
 		if err == nil {
 			_, err = runner.EndAll(use, a.autos, "switched-off")
+			_, tests := a.autos.EndAllTests(use, "stopped", "switched-off", runner.EndText("stopped", "switched-off", ""))
+			err = errors.Join(err, tests)
 		}
 		cancel()
 		switch {
@@ -88,8 +100,19 @@ func (a *API) newRunner() *runner.Loop {
 	if !ok {
 		log.Printf("automations: PORTAL_TIME_ZONE %q is no zone of the time zone database: the schedules go by UTC", a.cfg.TimeZone)
 	}
-	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a}, Gate: a.runGate, Zone: zone, Settings: settingsOf,
-		Changed: a.changedNow, Scripts: a.scripts})
+	return runner.New(runner.Config{Store: a.autos, Services: runnerServices{a: a}, Gate: a.runGate, Zone: zone, Settings: settingsOf,
+		Changed: a.changedNow, Scripts: a.scripts, Long: a.runLong})
+}
+
+// newTrials carries out the tests of flows, beside the runner and with its
+// bounds.
+func (a *API) newTrials() *runner.Trials {
+	zone, _ := runner.Zone(a.cfg.TimeZone)
+	c := runner.TrialConfig{Store: a.autos, Gate: a.runGate, Zone: zone, Long: a.runLong}
+	if a.scripts != nil {
+		c.Scripts = a.scripts
+	}
+	return runner.NewTrials(c)
 }
 
 // changedNow reads the installation, and answers what says of an approval which
@@ -115,9 +138,20 @@ func settingsOf(d flow.Definition, kept string) map[string]any {
 }
 
 // runnerServices are the services as the runner calls them.
-type runnerServices struct{ a *API }
+type runnerServices struct {
+	a *API
+	// test is set for the calls of a test of a flow (automationtest.go), and
+	// holds them to what one may call.
+	test *testCalls
+}
 
 var _ runner.Services = runnerServices{}
+
+func (s runnerServices) runOf(c runner.Calling) automationRun {
+	run := runOfCall(c)
+	run.Test = s.test != nil
+	return run
+}
 
 func runOfCall(c runner.Calling) automationRun {
 	return automationRun{Automation: c.Automation, Version: c.Version, Approval: c.Approval, Run: c.Run, Step: c.Step, Call: c.Call, Again: c.Again,
@@ -127,6 +161,9 @@ func runOfCall(c runner.Calling) automationRun {
 // may is portal-api's check, which sees a pause, and the runner's own beside it:
 // the run is still held under the number the call names, and nothing ended it.
 func (s runnerServices) may(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
+	if s.test != nil {
+		return s.test.may(ctx, run, world, command)
+	}
 	var end callEnd
 	if err := s.a.runGate.Do(ctx, func(ctx context.Context) error {
 		// The run that calls is held: of a call repeated from an older one, the newer.
@@ -174,7 +211,12 @@ func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
 		case "command-changed", codeRefused:
 			return runner.Outcome{Kind: runner.Never, Reason: end.Why}
 		}
+		if run.Test && end.Why != "stopped" {
+			return runner.Outcome{Kind: runner.Held, Reason: end.Why} // a test ends by that
+		}
 		return runner.Outcome{Kind: runner.Held}
+	case callUnasked:
+		return runner.Outcome{Kind: runner.Unasked}
 	case callUnread:
 		return runner.Outcome{Kind: runner.Silent}
 	case callNotMade:
@@ -186,7 +228,7 @@ func outcomeOf(run automationRun, end callEnd, ours bool) runner.Outcome {
 }
 
 func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with string) (runner.Prepared, runner.Outcome, bool) {
-	run := runOfCall(c)
+	run := s.runOf(c)
 	var prepared *preparedCall
 	var end callEnd
 	if c.Script {
@@ -197,15 +239,20 @@ func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with stri
 	if end != nil {
 		return runner.Prepared{}, outcomeOf(run, end, true), false
 	}
+	if s.test != nil {
+		prepared.Request.Key = "" // it has none, as nothing with one is sent
+	}
 	request, err := json.Marshal(prepared.Request)
 	if err != nil {
 		return runner.Prepared{}, outcomeOf(run, callNotMade{err}, true), false
 	}
-	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan), Nothing: prepared.Request.Done}, runner.Outcome{}, true
+	out := runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan), Nothing: prepared.Request.Done}
+	out.Unsent = s.test != nil && !prepared.Request.Done && !prepared.Request.readsOnly()
+	return out, runner.Outcome{}, true
 }
 
 func (s runnerServices) Plan(ctx context.Context, c runner.Calling, with string) runner.Outcome {
-	run := runOfCall(c)
+	run := s.runOf(c)
 	plan, end := s.a.planAlone(ctx, run, c.Command, inputsOf(with), s.may)
 	if end != nil {
 		return outcomeOf(run, end, true)
@@ -214,7 +261,7 @@ func (s runnerServices) Plan(ctx context.Context, c runner.Calling, with string)
 }
 
 func (s runnerServices) Send(ctx context.Context, c runner.Calling, request string) runner.Outcome {
-	run := runOfCall(c)
+	run := s.runOf(c)
 	var r callRequest
 	if err := json.Unmarshal([]byte(request), &r); err != nil {
 		return outcomeOf(run, callNotMade{err}, false)
@@ -258,7 +305,7 @@ func (s runnerServices) waitOf(ctx context.Context, run automationRun, command s
 }
 
 func (s runnerServices) Limit(ctx context.Context, c runner.Calling) (time.Duration, runner.Outcome, bool) {
-	run := runOfCall(c)
+	run := s.runOf(c)
 	_, _, wait, end := s.waitOf(ctx, run, c.Command)
 	if end != nil {
 		return 0, outcomeOf(run, end, true), false
@@ -281,7 +328,7 @@ func (s runnerServices) Limit(ctx context.Context, c runner.Calling) (time.Durat
 // Look makes the wait's read once, with a pass of its own, and judges it as zae
 // does: failed is asked only where until holds.
 func (s runnerServices) Look(ctx context.Context, c runner.Calling, with string, answered runner.AnsweredAt) (o runner.Outcome, more bool) {
-	run := runOfCall(c)
+	run := s.runOf(c)
 	world, command, wait, end := s.waitOf(ctx, run, c.Command)
 	if end != nil {
 		return outcomeOf(run, end, true), false

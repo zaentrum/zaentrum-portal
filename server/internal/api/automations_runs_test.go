@@ -287,7 +287,7 @@ func TestTheWaitOfACommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Hold, c.Approval = hold.Hold, row.Approval
-	s, ctx := runnerServices{e.api}, context.Background()
+	s, ctx := runnerServices{a: e.api}, context.Background()
 	at := func(path string) (json.RawMessage, error) {
 		if path == "job" {
 			return json.RawMessage(`"j7"`), nil
@@ -402,8 +402,8 @@ func TestTheRunnerIsOff(t *testing.T) {
 	stop := e.running()
 	time.Sleep(100 * time.Millisecond)
 	stop()
-	// Once to look for a restore, once to end them.
-	if n := e.st.Pool().Stat().AcquireCount() - used; n != 2 {
+	// Once to look for a restore, once to end them, once to end the tests.
+	if n := e.st.Pool().Stat().AcquireCount() - used; n != 3 {
 		t.Errorf("the database was used %d times", n)
 	}
 	if got := e.ended(id); got != "stopped switched-off" {

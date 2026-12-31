@@ -56,8 +56,9 @@ type progressView struct {
 
 // runFacts is what a run's page says of it, and a row of the list.
 type runFacts struct {
-	ID        string `json:"id"`
-	Version   int    `json:"version"`
+	ID string `json:"id"`
+	// Version is not there of a test of the draft alone.
+	Version   int    `json:"version,omitempty"`
 	Start     string `json:"start"`
 	StartKind string `json:"startKind"`
 	StartedBy string `json:"startedBy,omitempty"`
@@ -329,12 +330,44 @@ type stepRow struct {
 	// and a row.
 	Automation string     `json:"automation,omitempty"`
 	Inner      *innerView `json:"inner,omitempty"`
+	*ofTest
+}
+
+// ofTest is what a step of a test has beside, and its mark.
+type ofTest struct {
+	// AnswerFrom says that it was not called, and where its answer is from
+	// instead: typed or run.
+	AnswerFrom string `json:"answerFrom,omitempty"`
+	// Cut: it was not called, and of the answer the run had only the beginning is
+	// kept.
+	Cut bool `json:"cut,omitempty"`
+	// Problem is the code of why the step was not begun.
+	Problem string `json:"problem,omitempty"`
+}
+
+func testedOf(r runner.Row) *ofTest {
+	if out := (ofTest{AnswerFrom: r.Taken, Cut: r.Cut, Problem: r.Problem}); out != (ofTest{}) {
+		return &out
+	}
+	return nil
+}
+
+// testFacts are what the page of a test has beside a run's.
+type testFacts struct {
+	Test bool `json:"test"`
+	// Revision is the draft's that is tested, where no version is.
+	Revision int64 `json:"revision,omitempty"`
+	// FromRun is the run whose input and answers it has.
+	FromRun string `json:"fromRun,omitempty"`
+	// NotCalled is how often a path ended as nothing was called.
+	NotCalled int `json:"notCalled"`
 }
 
 type runPage struct {
 	Automation string `json:"automation"`
 	Title      string `json:"title"`
 	runFacts
+	*testFacts
 	Input *shownText `json:"input,omitempty"`
 	// Steps are a page of the rows, newest first; Total is how often a step
 	// began in the run, which the page's limit and offset count. Next is the
@@ -496,12 +529,26 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	var openTotal int
 	var around []store.RunEntry // the frames the open questions stand in
 	var inner map[string]store.InnerNow
+	var tested *store.ShownTest
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
-		if run, err = tx.ShownRun(id); err != nil {
+		run, err = tx.ShownRun(id)
+		switch {
+		case err == nil:
+			if code, err = tx.RunFlow(run.Flow); err != nil {
+				return err
+			}
+		case person && errors.Is(err, store.ErrNotFound):
+			// A test of a flow, which an admin reads as they read a run.
+			is, err := tx.ShownTest(id)
+			if err != nil {
+				return noRun(err)
+			}
+			tested, run, code, tx = &is, is.ShownRun, is.Code, tx.OfTests()
+			if is.Dead {
+				return nil
+			}
+		default:
 			return noRun(err)
-		}
-		if code, err = tx.RunFlow(run.Flow); err != nil {
-			return err
 		}
 		d, _, _ = flow.Parse(code)
 		f = runner.NewFlow(d, nil)
@@ -568,7 +615,17 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	if err != nil {
 		return runPage{}, err
 	}
+	if tested != nil && tested.Dead {
+		// Nobody carries it out any more: it is ended, and read as that.
+		if err := a.autos.EndDeadTests(r.Context()); err != nil {
+			return runPage{}, err
+		}
+		return a.runOf(r, id, drawing, person)
+	}
 	out := runPage{Automation: run.Automation, Title: titleOf(d), runFacts: factsOf(run, d, person), Steps: []stepRow{}, Total: part.Total}
+	if tested != nil {
+		out.testFacts = &testFacts{Test: true, Revision: tested.Revision, FromRun: tested.FromRun, NotCalled: tested.NotCalled}
+	}
 	if step == "" && offset+limit < part.Total {
 		out.Next = offset + limit
 	}
@@ -598,7 +655,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Kept: x.Kept, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
 		row.Items, row.Automation = itemViews(x.Items), x.Automation
-		row.Inner = innerOf(x.Inner, inner)
+		row.Inner, row.ofTest = innerOf(x.Inner, inner), testedOf(x)
 		// What is answered and not in the log yet, as that of a paused run,
 		// stands on its row as the log will say it; the row's state stays.
 		if i := slices.IndexFunc(unwritten, func(q store.AskedQuestion) bool { return q.Path == x.Path }); i >= 0 && x.Kind == "ask" {

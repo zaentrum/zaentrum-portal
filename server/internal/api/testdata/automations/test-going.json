@@ -1,0 +1,110 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000001?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.mine",
+    "title": "mine",
+    "id": "00000000000000000000000000000001",
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "state": "running",
+    "test": true,
+    "revision": 3,
+    "notCalled": 0,
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog find",
+        "command": "catalog find",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z"
+          }
+        ],
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog find\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"query Find($search: String, $kind: Kind, $rules: [Rule!], $limit: Int, $offset: Int, $deep: Boolean) { done: find { total } }\\\",\\\"variables\\\":{\\\"limit\\\":25,\\\"search\\\":\\\"new\\\"}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 323,
+          "cut": false
+        }
+      }
+    ],
+    "total": 1,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "command": "catalog queue",
+          "id": "s1",
+          "kind": "action",
+          "next": "s2",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "flow": "own.inner",
+          "id": "s2",
+          "kind": "flow",
+          "next": "s3",
+          "with": {
+            "title": "{s1.message}"
+          }
+        },
+        {
+          "id": "s3",
+          "kind": "tell",
+          "show": {
+            "x": "after"
+          }
+        }
+      ],
+      "title": "mine"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "running",
+        "began": "2026-03-01T09:00:00Z",
+        "exits": []
+      }
+    ]
+  }
+}

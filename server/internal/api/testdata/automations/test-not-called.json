@@ -1,0 +1,216 @@
+{
+  "method": "GET",
+  "path": "/api/portal/automation-runs/00000000000000000000000000000002?drawing=1",
+  "status": 200,
+  "body": {
+    "automation": "own.mine",
+    "title": "mine",
+    "id": "00000000000000000000000000000002",
+    "start": "by-hand",
+    "startKind": "hand",
+    "startedBy": "first",
+    "startedByLine": "first",
+    "began": "2026-03-01T09:00:00Z",
+    "ended": "2026-03-01T09:00:02Z",
+    "state": "done",
+    "test": true,
+    "revision": 3,
+    "notCalled": 1,
+    "input": {
+      "text": "{}",
+      "size": 2,
+      "cut": false
+    },
+    "steps": [
+      {
+        "path": "s2:1",
+        "step": "s2",
+        "visit": 1,
+        "kind": "flow",
+        "name": "own.inner",
+        "state": "not-called",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "given": {
+          "text": "{\"title\":\"queued 3\"}",
+          "size": 20,
+          "cut": false
+        },
+        "automation": "own.inner"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog queue\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"mutation Queue($search: String, $titles: Int!, $fingerprint: String!) { done: queue { message } }\\\",\\\"variables\\\":{\\\"fingerprint\\\":\\\"f1\\\",\\\"search\\\":\\\"new\\\",\\\"titles\\\":3}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 319,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"message\":\"queued 3\"}",
+          "size": 22,
+          "cut": false
+        },
+        "answerLine": "{\"message\":\"queued 3\"}",
+        "answerFrom": "typed"
+      },
+      {
+        "path": "s1:1",
+        "step": "s1",
+        "visit": 1,
+        "kind": "plan",
+        "name": "catalog queue",
+        "command": "catalog queue",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "answer": {
+          "text": "{\"queueable\":{\"titles\":3,\"fingerprint\":\"f1\"}}",
+          "size": 45,
+          "cut": false
+        },
+        "answerLine": "{\"queueable\":{\"titles\":3,\"fingerprint\":\"f1\"}}"
+      },
+      {
+        "path": "s0:1",
+        "step": "s0",
+        "visit": 1,
+        "kind": "action",
+        "name": "catalog find",
+        "command": "catalog find",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exit": "next",
+        "number": 1,
+        "tries": [
+          {
+            "at": "2026-03-01T09:00:00Z",
+            "ended": "2026-03-01T09:00:02Z",
+            "came": "answered"
+          }
+        ],
+        "given": {
+          "text": "{\"search\":\"new\"}",
+          "size": 16,
+          "cut": false
+        },
+        "request": {
+          "text": "{\"service\":\"catalog\",\"command\":\"catalog find\",\"method\":\"POST\",\"target\":\"/query\",\"body\":\"{\\\"query\\\":\\\"query Find($search: String, $kind: Kind, $rules: [Rule!], $limit: Int, $offset: Int, $deep: Boolean) { done: find { total } }\\\",\\\"variables\\\":{\\\"limit\\\":25,\\\"search\\\":\\\"new\\\"}}\",\"timeout\":60,\"graphql\":true,\"result\":\"done\"}",
+          "size": 323,
+          "cut": false
+        },
+        "answer": {
+          "text": "{\"total\":3,\"ids\":[\"a\",\"b\"]}",
+          "size": 27,
+          "cut": false
+        },
+        "answerLine": "{\"total\":3,\"ids\":[\"a\",\"b\"]}"
+      }
+    ],
+    "total": 3,
+    "definition": {
+      "flow": 1,
+      "starts": [
+        {
+          "id": "by-hand",
+          "kind": "hand",
+          "next": "s0"
+        }
+      ],
+      "steps": [
+        {
+          "command": "catalog find",
+          "id": "s0",
+          "kind": "action",
+          "next": "s1",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "command": "catalog queue",
+          "id": "s1",
+          "kind": "action",
+          "next": "s2",
+          "with": {
+            "search": "new"
+          }
+        },
+        {
+          "flow": "own.inner",
+          "id": "s2",
+          "kind": "flow",
+          "next": "s3",
+          "with": {
+            "title": "{s1.message}"
+          }
+        },
+        {
+          "id": "s3",
+          "kind": "tell",
+          "show": {
+            "x": "after"
+          }
+        }
+      ],
+      "title": "mine"
+    },
+    "marks": [
+      {
+        "step": "s0",
+        "times": 1,
+        "path": "s0:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ]
+      },
+      {
+        "step": "s1",
+        "times": 1,
+        "path": "s1:1",
+        "state": "done",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": [
+          "next"
+        ],
+        "answerFrom": "typed"
+      },
+      {
+        "step": "s2",
+        "times": 1,
+        "path": "s2:1",
+        "state": "not-called",
+        "began": "2026-03-01T09:00:00Z",
+        "ended": "2026-03-01T09:00:02Z",
+        "exits": []
+      }
+    ]
+  }
+}

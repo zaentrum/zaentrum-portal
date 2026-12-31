@@ -33,6 +33,10 @@ type automationDecl struct {
 	// of them holds then. Said says that the command says automation all the
 	// same, so that the palette names it with why it is closed.
 	Bad, Said bool
+	// Test is commands[].test: the service refuses a pass that says test for
+	// whatever changes something, so a test of a flow may ask it what reads. What
+	// is no yes there is none, and closes nothing.
+	Test bool
 }
 
 // The kinds of data a command may name.
@@ -49,6 +53,7 @@ func readAutomationDecls(raw []byte, d *Descriptor) {
 			Data       json.RawMessage `json:"data"`
 			LetsGo     json.RawMessage `json:"letsGo"`
 			Secrets    json.RawMessage `json:"secrets"`
+			Test       json.RawMessage `json:"test"`
 		} `json:"commands"`
 	}
 	if json.Unmarshal(raw, &doc) != nil || len(doc.Commands) != len(d.Commands) {
@@ -74,6 +79,7 @@ func readAutomationDecls(raw []byte, d *Descriptor) {
 		}
 		slices.Sort(decl.Data)
 		decl.Data = slices.Compact(decl.Data)
+		decl.Test = strings.TrimSpace(string(c.Test)) == "true"
 		if !good {
 			decl = &automationDecl{Bad: true, Said: given(c.Automation) && strings.TrimSpace(string(c.Automation)) != "false"}
 		}

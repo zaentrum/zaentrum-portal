@@ -51,6 +51,9 @@ type automationRun struct {
 	// Hold is the number of the hold the runner has on the run: for its
 	// check.
 	Hold int64
+	// Test: Run is a test of the flow (automationtest.go). Its pass says so, and
+	// is signed for a request that reads and for no other.
+	Test bool
 }
 
 // key is the key of the call, which a service keeps.
@@ -130,12 +133,17 @@ type callUnread struct{ Service string }
 // its key.
 type callNotMade struct{ Err error }
 
+// callUnasked, of a test alone: nothing was signed or sent, as the request may
+// change something, or as nothing says that the service would refuse that.
+type callUnasked struct{}
+
 func (callAnswered) callEnded() {}
 func (callRefused) callEnded()  {}
 func (callNoAnswer) callEnded() {}
 func (callBlocked) callEnded()  {}
 func (callUnread) callEnded()   {}
 func (callNotMade) callEnded()  {}
+func (callUnasked) callEnded()  {}
 
 // automationCheck says whether a pass may be signed for command now: nil where
 // it may, else how the call ends. It is asked right before each pass is
@@ -555,6 +563,9 @@ func (a *API) sendCall(ctx context.Context, request callRequest, run automationR
 		return end
 	}
 	changes := !reads(c.Command.Method, c.Command.Body)
+	if run.Test {
+		changes = false // no key goes out, and what is sent is judged by itself
+	}
 	if request.Service != c.Service || changes && request.Key != run.key() {
 		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
 	}
@@ -602,6 +613,11 @@ func (a *API) automationIssuer() (string, error) {
 // it.
 func (a *API) signAndSend(ctx context.Context, run automationRun, world automationWorld, c automationCommand,
 	request callRequest, shape answerForm, may automationCheck) callEnd {
+	// The one place a pass is signed: whatever asked for this, a test sends
+	// nothing that is no read as it stands here.
+	if run.Test && !request.readsOnly() {
+		return callUnasked{}
+	}
 	origin, ok := a.serviceOrigin(c)
 	if !ok {
 		return callUnread{c.Service}
@@ -642,7 +658,7 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 	}
 	token, err := a.pass.SignAutomation(pass.AutomationClaims{
 		Iss: iss, Aud: c.Service, Sub: run.Automation, Run: run.Run, Step: run.Step, Call: run.Call,
-		Command: request.Command, Again: run.Again,
+		Command: request.Command, Again: run.Again, Test: run.Test,
 		Request: pass.RequestHash(out.Method, out.URL.RequestURI(), []byte(request.Body)),
 	})
 	if err != nil {
@@ -653,7 +669,7 @@ func (a *API) signAndSend(ctx context.Context, run automationRun, world automati
 	if request.Body != "" {
 		out.Header.Set("Content-Type", "application/json")
 	}
-	if request.Key != "" {
+	if request.Key != "" && !run.Test {
 		out.Header.Set("Idempotency-Key", request.Key)
 	}
 	if c.Service == portalServiceName && !c.Addon {

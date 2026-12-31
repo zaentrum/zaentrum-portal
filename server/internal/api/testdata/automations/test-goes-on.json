@@ -1,0 +1,11 @@
+{
+  "method": "POST",
+  "path": "/api/portal/automations/own.mine/test",
+  "status": 409,
+  "body": {
+    "error": "test-goes-on",
+    "values": {
+      "id": "00000000000000000000000000000001"
+    }
+  }
+}

@@ -160,7 +160,12 @@ func (a *API) whileItRuns(answer http.HandlerFunc) func(http.ResponseWriter, *ht
 		if run == "" {
 			run = claims.Run
 		}
-		going, err := a.autos.RunGoing(r.Context(), run, claims.Sub)
+		// The pass of a test is of a test, and that of a run of a run.
+		is := a.autos.RunGoing
+		if claims.Test {
+			is = a.autos.TestGoing
+		}
+		going, err := is(r.Context(), run, claims.Sub)
 		switch {
 		case err != nil:
 			serverError(w, err)

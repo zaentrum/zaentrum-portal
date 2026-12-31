@@ -29,6 +29,27 @@ type Schema struct {
 	// Complete: every part of the schema could be read. Where it isn't, no
 	// path can be said to be missing.
 	Complete bool
+	// Example is the body the schema brings as one, the first of examples, nil
+	// where it brings none, or a large one.
+	Example json.RawMessage
+}
+
+// mostExample is how large an example is at most, in bytes.
+const mostExample = 8 << 10
+
+// exampleOf is the example at the root of a schema.
+func exampleOf(root M) json.RawMessage {
+	is := root["example"]
+	if list := items(root["examples"]); len(list) > 0 {
+		is = list[0]
+	}
+	if _, object := is.(M); !object {
+		return nil
+	}
+	if text, err := json.Marshal(is); err == nil && len(text) <= mostExample {
+		return text
+	}
+	return nil
 }
 
 // What is read of one schema at most, so that no document makes the reading go
@@ -56,7 +77,7 @@ func ReadSchema(raw []byte) (Schema, bool) {
 	}
 	r := &schemaRead{root: root, found: map[string]*Field{}, open: map[string]bool{}, whole: true}
 	r.node(root, "", 0, true)
-	out := Schema{Fields: []Field{}, Open: []string{}}
+	out := Schema{Fields: []Field{}, Open: []string{}, Example: exampleOf(root)}
 	for _, f := range r.found {
 		if f.Type == "" {
 			f.Type = "any"

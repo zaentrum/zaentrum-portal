@@ -64,6 +64,8 @@ func (a *API) automationRoutes(r chi.Router) {
 	r.Post(one+"/start", a.keyed("portal automations start", a.startAutomation))
 	r.Get(one+"/runs", a.listRuns)
 	r.Post(one+"/try", a.tryScript)
+	// A test of the flow (automationtest.go): its page is a run's.
+	r.Post(one+"/test", a.testAutomation)
 	const run = "/automation-runs/" + runNamed
 	r.Get(run, a.getRun)
 	r.Post(run+"/stop", a.keyed("portal automations stop", a.stopRun))

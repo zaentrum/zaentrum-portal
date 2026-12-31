@@ -48,7 +48,7 @@ func (e *callEnv) exec(q string, args ...any) {
 func TestHeldBackBeforeThePass(t *testing.T) {
 	e := newCallEnv(t)
 	e.approved("catalog hold")
-	c, s, ctx := e.heldRun(), runnerServices{e.api}, context.Background()
+	c, s, ctx := e.heldRun(), runnerServices{a: e.api}, context.Background()
 	p, o, ok := s.Prepare(ctx, c, `{"id":"x"}`)
 	if !ok {
 		t.Fatalf("%+v", o)

@@ -305,7 +305,7 @@ func TestRC35ACallGoesByThePlanTheScriptSaw(t *testing.T) {
 	run := e.approved("catalog queue", "catalog hold", "catalog find", "catalog rotate")
 	call := runner.Calling{Automation: run.Automation, Version: run.Version, Approval: run.Approval, Run: run.Run, Step: run.Step, Call: 1,
 		Command: "catalog queue", Script: true}
-	services := runnerServices{e.api}
+	services := runnerServices{a: e.api}
 	// The run is not held here: portal-api's own check is asked.
 	ctx, may := context.Background(), e.api.automationMayCall
 	prepare := func(command, seen string) (*preparedCall, callEnd) {

@@ -251,6 +251,7 @@ func TestAutomationsPages(t *testing.T) {
 	drawingPages(p, newCallEnv(t))
 	framePages(p, newCallEnv(t))
 	scriptPages(p, newCallEnv(t))
+	testPages(p, newCallEnv(t))
 
 	// What automations told, on a portal of its own.
 	p.e = newAutoEnv(t)

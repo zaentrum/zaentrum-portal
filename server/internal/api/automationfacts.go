@@ -329,6 +329,8 @@ type paletteFact struct {
 	// Data is null where the fact says none.
 	Data   []string     `json:"data"`
 	Fields []flow.Field `json:"fields"`
+	// Example is a body as the schema brings one, for the form a test is typed in.
+	Example json.RawMessage `json:"example,omitempty"`
 }
 
 // paletteFactUnread is a fact a service declares that isn't read, as the
@@ -373,7 +375,7 @@ func paletteFacts(world automationWorld, titles map[string]string) []paletteFact
 			p.Title = titles[f.Key]
 		}
 		if f.shape != nil {
-			p.Fields = f.shape.Fields
+			p.Fields, p.Example = f.shape.Fields, f.shape.Example
 		}
 		out = append(out, p)
 	}
