@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -471,14 +472,19 @@ func TestTheEndAndTheLimitAtOnce(t *testing.T) {
 // it.
 func TestAnInnerRunIsPaused(t *testing.T) {
 	b := newLab(t)
-	b.start(b.st, nil)
+	l := b.start(b.st, nil)
 	approved(t, b.st, "own.inner", innerText("", "  - id: a\n    kind: wait\n    for: 1h\n"))
 	id := begin(t, b.st, approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner"))))
 	b.is("it waits", `SELECT count(*) = 1 FROM automation_runs WHERE outer_run = $1 AND waits_for = 'clock'`, id)
+	// Another run waits longer: its end says that the time of the inner one is over
+	// for the loop too.
+	mark := begin(t, b.st, approved(t, b.st, "own.mark", flowText("  - id: a\n    kind: wait\n    for: 2h\n")))
+	b.is("the other waits", `SELECT waits_for = 'clock' FROM automation_runs WHERE id = $1`, mark)
 	pauses(t, b.st, "own.inner")
 	b.is("it is paused", `SELECT count(*) = 1 FROM automation_runs WHERE outer_run = $1 AND state = 'paused'`, id)
 	b.later(3 * time.Hour)
-	time.Sleep(100 * time.Millisecond)
+	b.is("the other ended", `SELECT state = 'done' FROM automation_runs WHERE id = $1`, mark)
+	b.looked(l)
 	var state string
 	if scan(t, b.st, &state, `SELECT state || ' ' || waits_for FROM automation_runs WHERE id = $1`, id); state != "waiting flow" {
 		t.Errorf("the outer run is %s", state)
@@ -493,6 +499,123 @@ func TestAnInnerRunIsPaused(t *testing.T) {
 	exec(t, b.st, `DELETE FROM automation_pauses`)
 	if got := b.ends(id); got != "done" {
 		t.Error(got)
+	}
+	// By the logs neither went on before the pause was over.
+	var after bool
+	if scan(t, b.st, &after, `SELECT min(l.at) FILTER (WHERE l.kind = 'resumed') <= min(l.at) FILTER (WHERE l.kind IN ('due', 'exit', 'ran'))
+		FROM automation_run_log l JOIN automation_runs r ON r.id = l.run WHERE $1 IN (r.id, r.outer_run)`, id); !after {
+		t.Errorf("one of them went on in the pause:\n%s", b.log(""))
+	}
+}
+
+// A pause of the outer automation that comes as the inner run is about to begin is
+// before it: none begins until the outer one goes on.
+func TestNoInnerRunBeginsInAPause(t *testing.T) {
+	b := newLab(t)
+	var once sync.Once
+	b.start(b.st, func(point string) (err error) {
+		if point == "enter" {
+			once.Do(func() {
+				_, err = b.st.Pool().Exec(context.Background(), `INSERT INTO automation_pauses (name, by_kind, paused_at) VALUES ('own.outer', 'admin', clock_timestamp())`)
+			})
+		}
+		return err
+	})
+	approved(t, b.st, "own.inner", innerText("", oneAction))
+	id := begin(t, b.st, approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner"))))
+	b.is("it is paused", `SELECT state = 'paused' FROM automation_runs WHERE id = $1`, id)
+	if n := len(b.innerOf(id)); n != 0 {
+		t.Errorf("%d inner runs begin in the pause:\n%s", n, b.log(""))
+	}
+	exec(t, b.st, `DELETE FROM automation_pauses`)
+	if got := b.ends(id); got != "done" || len(b.innerOf(id)) != 1 {
+		t.Errorf("%s:\n%s", got, b.log(""))
+	}
+}
+
+// The limit ends an inner run that still waits for its turn behind another: it
+// never begins, while the run around it goes on.
+func TestTheLimitEndsAnInnerRunThatHasNotBegun(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	inner := approved(t, b.st, "own.inner", innerText("", "  - id: a\n    kind: wait\n    for: 1d\n"))
+	first := begin(t, b.st, inner)
+	b.is("the first has the turn", `SELECT waits_for = 'clock' FROM automation_runs WHERE id = $1`, first)
+	id := begin(t, b.st, approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner", "limit: 10m", "late: b")+"  - id: b\n    kind: wait\n    for: 1h\n")))
+	b.is("it waits for its turn", `SELECT count(*) = 1 FROM automation_runs WHERE outer_run = $1 AND NOT begun`, id)
+	b.later(11 * time.Minute)
+	b.is("the step is late", `SELECT step = 'b:1' AND waits_for = 'clock' FROM automation_runs WHERE id = $1`, id)
+	b.is("it is over", `SELECT ended_at IS NOT NULL FROM automation_runs WHERE outer_run = $1`, id)
+	var says string
+	if scan(t, b.st, &says, `SELECT concat_ws(' ', state, reason, begun) FROM automation_runs WHERE outer_run = $1`, id); says != "stopped outer-ended f" {
+		t.Error(says)
+	}
+	scan(t, b.st, &says, `SELECT string_agg(CASE WHEN ended_at IS NULL THEN 'goes on' ELSE state END, ', ') FROM automation_runs WHERE id IN ($1, $2)`, id, first)
+	if says != "goes on, goes on" {
+		t.Errorf("the others: %s", says)
+	}
+}
+
+// A run that is given up, as its code can't be read any more, takes the one inside
+// it along.
+func TestARunThatIsGivenUpEndsTheOneInside(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	b.chain("c", 3)
+	id := begin(t, b.st, approved(t, b.st, "own.outer", flowText(runsStep("a", "own.c1"))))
+	b.is("it waits inside", `SELECT count(*) = 1 FROM automation_runs WHERE depth = 4 AND waits_for = 'clock'`)
+	exec(t, b.st, `UPDATE automation_run_flows SET code = 'flow: [' WHERE sum = (SELECT flow FROM automation_runs WHERE id = $1)`, id)
+	exec(t, b.st, `UPDATE automation_runs SET hold = hold + 1, held_at = NULL WHERE id = $1`, id)
+	b.is("it is given up", `SELECT state = 'failed' AND reason = 'runner-stopped' FROM automation_runs WHERE id = $1`, id)
+	b.is("all ended", `SELECT count(*) = 0 FROM automation_runs WHERE ended_at IS NULL`)
+	if got := b.going("c"); got != "2 stopped outer-ended, 3 stopped outer-ended, 4 stopped outer-ended" {
+		t.Error(got)
+	}
+}
+
+// What is kept of an inner run stays, however old, until the outer log says how
+// it ended; then it goes as any other.
+func TestAnInnerRunIsKeptUntilItsEndIsTold(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	approved(t, b.st, "own.inner", innerText("", "  - id: a\n    kind: wait\n    for: 1h\n"))
+	id := begin(t, b.st, approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner"))))
+	b.is("it waits inside", `SELECT count(*) = 1 FROM automation_runs WHERE outer_run = $1 AND waits_for = 'clock'`, id)
+	pauses(t, b.st, "own.outer")
+	b.is("the outer one is paused", `SELECT state = 'paused' FROM automation_runs WHERE id = $1`, id)
+	b.later(2 * time.Hour)
+	b.is("it ended inside", `SELECT state = 'done' AND NOT outer_knows FROM automation_runs WHERE outer_run = $1`, id)
+	inside := b.innerOf(id)[0].ID
+	b.endedAgo(inside, 100*day)
+	b.keep(90)
+	if is := b.there(inside); is != "1/1/1" {
+		t.Errorf("before its end is told there is %s of it", is)
+	}
+	exec(t, b.st, `DELETE FROM automation_pauses`)
+	if got := b.ends(id); got != "done" || b.exits(id) != "a:1 next" {
+		t.Errorf("%s: %s", got, b.exits(id))
+	}
+	b.keep(90)
+	if is := b.there(inside); is != "0/0/0" {
+		t.Errorf("after that there is %s of it", is)
+	}
+}
+
+// Where as many runs of the inner automation wait as may, none is added, and the
+// step says why.
+func TestNoRoomForAnInnerRun(t *testing.T) {
+	b := newLab(t)
+	b.start(b.st, nil)
+	b.full(approved(t, b.st, "own.inner", innerText("", oneAction)))
+	outer := approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner")))
+	id := begin(t, b.st, outer)
+	if got := b.ends(id); got != "failed over-limit" || b.exits(id) != "a:1 failed over-limit" || len(b.innerOf(id)) != 0 {
+		t.Errorf("%s, %d inner runs", got, len(b.innerOf(id)))
+	}
+	b.room()
+	id = begin(t, b.st, outer)
+	if got := b.ends(id); got != "done" || len(b.innerOf(id)) != 1 {
+		t.Errorf("with room: %s, %d inner runs", got, len(b.innerOf(id)))
 	}
 }
 

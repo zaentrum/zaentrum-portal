@@ -261,10 +261,24 @@ func (s ofLoop) Look(ctx context.Context, c Calling, with string, answered Answe
 	return Outcome{Kind: Answered, Answer: `{"state":"done"}`}, false
 }
 
-// running is a loop that runs.
+// running is a loop that runs. whole is how often it looked at everything, from
+// the beginning to the end.
 type running struct {
 	*Loop
-	stop func()
+	stop  func()
+	whole *atomic.Int64
+}
+
+// looked waits until the loop has looked at everything twice more: the first look
+// may have begun before this. What it does of what stands now by itself, as a
+// start by a failure, is done then or never.
+func (b *lab) looked(l running) {
+	b.t.Helper()
+	for was, began := l.whole.Load(), time.Now(); l.whole.Load() < was+2; time.Sleep(time.Millisecond) {
+		if time.Since(began) > 30*time.Second {
+			b.t.Fatalf("the loop looked at everything %d times in 30 seconds", l.whole.Load()-was)
+		}
+	}
 }
 
 var quick = pace{look: 10 * time.Millisecond, keep: 10 * time.Millisecond, read: 5 * time.Second, one: 300 * time.Millisecond, calls: 300 * time.Millisecond, end: 5 * time.Second}
@@ -290,7 +304,20 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 				return b.changed(declared, d)
 			}
 		}})
-	l.pace, l.at, l.waits = pace, at, b.waits
+	whole, all := &atomic.Int64{}, false
+	l.pace, l.waits = pace, b.waits
+	l.at = func(point string) error {
+		// The loop's own goroutine alone comes to these two, and to the first only
+		// where it looks at everything.
+		switch {
+		case point == "take up":
+			all = true
+		case point == "turn" && all:
+			all = false
+			whole.Add(1)
+		}
+		return at(point)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -302,7 +329,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 		<-done
 	})
 	b.t.Cleanup(stop)
-	return running{l, stop}
+	return running{l, stop, whole}
 }
 
 // is waits until the database says so.
