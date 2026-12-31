@@ -28,7 +28,7 @@ the tarball in `vendor/`, not from a registry.
 
 ## Test
 
-As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser`, `scripts` and `server`:
+As `.github/workflows/build.yml` runs them, in its jobs `build`, `browser`, `scripts`, `server-list` and `server-tests`:
 
 ```sh
 npm ci --no-audit --no-fund && npm run build && npm test   # node --test src/lib/*.test.ts
@@ -36,6 +36,9 @@ docker build -t zaentrum-portal . && bash scripts/check-image.sh zaentrum-portal
 npx playwright install chromium && npm run test:browser     # browser/*.spec.ts, against the harness
 cd server && export CGO_ENABLED=0 && go build ./... && go vet ./... && go test ./...
 ```
+
+CI runs the server's tests in the groups of `.github/testgroups.py`; `server` is green only if all of them are.
+One group: `cd server && CGO_ENABLED=0 python3 ../.github/testgroups.py run runner-1of4 "$TMPDIR/ran.json"`.
 
 `npm run test:browser` starts the harness's page itself (see Run it) and, for the start-up
 on plain http (`browser/plain-http.spec.ts`), the app's own dev server, on ports 8892 and
