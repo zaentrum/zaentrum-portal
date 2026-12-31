@@ -111,7 +111,19 @@ type Command struct {
 	// Auto is what it says for automations (automationdecl.go), nil where it
 	// says nothing; no part of what discovery or an install passes on.
 	Auto *automationDecl `json:"-"`
+	// Key is commands[].key, true where the call takes an Idempotency-Key: a
+	// CLI sends one then (R.C31). Discovery alone writes it, from Auto, so
+	// that an installed addon's manifest and its hash stay as they were.
+	Key passedKey `json:"key,omitempty"`
 }
+
+// passedKey is Command.Key. It is read from no descriptor: what one says of
+// key is Auto's, and one that says no yes or no there closes that command to
+// automations and is left as readable as before.
+type passedKey bool
+
+// UnmarshalJSON takes nothing of what stands there.
+func (*passedKey) UnmarshalJSON([]byte) error { return nil }
 
 // Param is one input of a command of version 2.
 type Param struct {
@@ -145,7 +157,7 @@ func (d *Descriptor) asVersion1() {
 	for i := range d.Commands {
 		c := &d.Commands[i]
 		c.Params, c.Body, c.Confirm, c.Output, c.Page, c.Wait, c.Timeout = nil, nil, nil, nil, nil, nil, nil
-		c.NeedsOption, c.Auto = nil, nil
+		c.NeedsOption, c.Auto, c.Key = nil, nil, false
 	}
 	for i := range d.Checks {
 		d.Checks[i].Role = ""

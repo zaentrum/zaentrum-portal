@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1241,6 +1242,12 @@ func (rd *readDescriptor) version2Entry() Descriptor {
 	d := rd.d
 	d.CapabilityVersion = rd.version
 	d.Extends = nil
+	// A command that takes a key says so (R.C31): the CLI sends one.
+	d.Commands = slices.Clone(d.Commands)
+	for i := range d.Commands {
+		c := &d.Commands[i]
+		c.Key = c.Auto != nil && passedKey(c.Auto.Key)
+	}
 	if rd.platform != nil {
 		d.Kind, d.ProxyKey, d.Base = "platform", "", rd.platform.base
 		return d

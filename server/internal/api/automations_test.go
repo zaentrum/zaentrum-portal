@@ -226,7 +226,7 @@ func problemCodes(draft jsonMap) string {
 }
 
 // What a command says for automations is read, and no part of what discovery
-// answers a CLI: with the switch unset the platform's answers are as before.
+// answers a CLI, but that it takes a key: a CLI sends one (R.C31).
 func TestAutomationsFieldsStayOutOfDiscovery(t *testing.T) {
 	e := newAutoEnv(t)
 	var doc struct {
@@ -245,7 +245,10 @@ func TestAutomationsFieldsStayOutOfDiscovery(t *testing.T) {
 			if s.Service == "catalog" {
 				commands++
 			}
-			for _, field := range []string{"automation", "key", "data", "letsGo", "secrets"} {
+			if name := c["name"]; s.Service == "catalog" && (c["key"] == true) != (name == "retry all") {
+				t.Errorf("discovery answers key %v of catalog %v", c["key"], name)
+			}
+			for _, field := range []string{"automation", "data", "letsGo", "secrets"} {
 				if _, ok := c[field]; ok {
 					t.Errorf("discovery answers %s of %s %v", field, s.Service, c["name"])
 				}

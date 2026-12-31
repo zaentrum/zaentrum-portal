@@ -74,6 +74,8 @@ func runCommands() []Command {
 			Body:    raw(`{"start": "{start}", "set": "{set}"}`),
 			Confirm: raw(`{}`),
 			Output:  raw(`{"fields": ` + runFields + `}`),
+			// It takes a key, and is open to no automation.
+			Auto: &automationDecl{Key: true},
 		},
 		{
 			Name: "automations stop", Summary: "stops a run",
@@ -81,6 +83,7 @@ func runCommands() []Command {
 			Params:  []Param{id},
 			Confirm: raw(`{}`),
 			Output:  raw(`{"fields": ` + runFields + `}`),
+			Auto:    &automationDecl{Key: true},
 		},
 		answerCommand(),
 	}
