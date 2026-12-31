@@ -28,9 +28,9 @@ const (
 	mostPod = 256<<20 + mostData
 )
 
-// Host runs scripts, one at a time: whoever comes waits for its place.
+// Host runs scripts, one at a time: whoever comes waits for its turn.
 type Host struct {
-	place      chan struct{}
+	turns      turns
 	none       string // why no script runs here, "" where they do
 	path       string // of this program
 	args       []string
@@ -45,7 +45,7 @@ type Host struct {
 
 // New is the one Host of portal-api.
 func New() *Host {
-	h := &Host{place: make(chan struct{}, 1), args: []string{word}, start: mostStart, own: mostTime, between: between, said: map[string]bool{}}
+	h := &Host{args: []string{word}, start: mostStart, own: mostTime, between: between, said: map[string]bool{}}
 	h.path, h.none = self()
 	if room, held := container(cgroups); h.none == "" && held && room < mostPod {
 		h.none = fmt.Sprintf("memory: %d MiB of %d MiB", room>>20, mostPod>>20)
@@ -65,27 +65,34 @@ func (h *Host) Look(ctx context.Context) string {
 	return "scripts: ready"
 }
 
-// Run starts a script and waits for what comes of it. An error is that ctx ended
-// before: nothing came of it. Whatever else goes wrong is a Result.
+// Run starts a script that is of no run, or reads a code, and waits for what comes
+// of it. An error is that ctx ended before: nothing came of it. Whatever else goes
+// wrong is a Result.
 func (h *Host) Run(ctx context.Context, job Job) (Result, error) {
 	if r, ok := job.fits(); h.none == "" && !ok {
 		return r, nil
 	}
-	return h.RunMade(ctx, func() (Job, error) { return job, nil })
+	return h.inTurn(ctx, "", job.Check, func() (Job, error) { return job, nil })
 }
 
-// RunMade is Run for a job that is made once the script has its place: whoever
-// waits for that holds nothing long. An error of made is the answer then.
-func (h *Host) RunMade(ctx context.Context, made func() (Job, error)) (Result, error) {
+// RunMade is Run for a script of a run, whose turn it waits for. Its job is made
+// once it has its place: whoever waits for that holds nothing long. An error of
+// made is the answer then.
+func (h *Host) RunMade(ctx context.Context, run string, made func() (Job, error)) (Result, error) {
+	return h.inTurn(ctx, run, false, made)
+}
+
+func (h *Host) inTurn(ctx context.Context, run string, reading bool, made func() (Job, error)) (Result, error) {
 	if h.none != "" {
-		return broken(h.none), nil
+		r := broken(h.none)
+		r.None = true
+		return r, nil
 	}
-	select {
-	case h.place <- struct{}{}:
-		defer func() { <-h.place }()
-	case <-ctx.Done():
-		return Result{}, ctx.Err()
+	leave, err := h.turns.take(ctx, run, reading)
+	if err != nil {
+		return Result{}, err
 	}
+	defer leave()
 	job, err := made()
 	if err != nil {
 		return Result{}, err
@@ -115,6 +122,9 @@ func (h *Host) RunMade(ctx context.Context, made func() (Job, error)) (Result, e
 type process struct {
 	cmd     *exec.Cmd
 	in, out *os.File // portal-api's ends
+	// locked says that it was locked in time: only then does it get its job, and what
+	// happens before is none of the script's.
+	locked bool
 	// over is the limit portal-api ended it at.
 	over atomic.Pointer[string]
 }
@@ -205,6 +215,7 @@ func (p *process) talk(h *Host, job Job, message []byte) (Result, error) {
 	if !late.Stop() {
 		return Result{}, errors.New("late")
 	}
+	p.locked = true
 	own := time.AfterFunc(h.own, func() { p.end("time: " + h.own.String()) })
 	defer own.Stop()
 	if err := send(p.in, message, mostJob); err != nil {
@@ -268,6 +279,10 @@ func (h *Host) why(p *process, fault error) Result {
 			log.Print("scripts: a process was ended, " + unseen)
 			return broken(unseen)
 		}
+		if !p.locked {
+			log.Print("scripts: a process was ended before its script began, " + *over)
+			return broken(*over)
+		}
 		return failed(OverLimit, *over)
 	}
 	state := p.cmd.ProcessState
@@ -279,6 +294,7 @@ func (h *Host) why(p *process, fault error) Result {
 	case is.Signaled() && is.Signal() == syscall.SIGSYS:
 		log.Print("scripts: a process was ended at a call to the system it may not make")
 		return broken("lock: a call to the system")
+	case !p.locked: // it had no script yet
 	case is.Signaled() && own >= mostTime:
 		return failed(OverLimit, "time: "+mostTime.String())
 	case is.Exited() && is.ExitStatus() == 2:

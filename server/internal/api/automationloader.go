@@ -57,8 +57,9 @@ type automationLoads struct {
 	anew bool
 	// busy are the addons being loaded, each with what waits for that to end.
 	busy map[string]*addonLoad
-	// again is what is tried again, by automation: a file that could not be
-	// read, and one of the platform's that was left out for its problems.
+	// again is what is tried again, by automation: a file that could not be had, a
+	// code that was not read, and one of the platform's that was left out for its
+	// problems.
 	again map[string]*triedAgain
 }
 
@@ -76,10 +77,11 @@ type addonLoad struct {
 }
 
 // triedAgain is one that is tried again: after how many times, when next, and
-// whether it is due at the next loading. sum and installed are what was
-// declared and when the addon was installed, for a file: another of either is
-// asked at once.
+// whether it is due at the next loading. why is what it was left out for; sum and
+// installed are what was declared and when the addon was installed, for an
+// addon's: another of either is asked at once.
 type triedAgain struct {
+	why       string
 	sum       string
 	installed time.Time
 	tries     int
@@ -92,16 +94,20 @@ func (t *triedAgain) next(now time.Time) {
 	t.tries++
 }
 
-// waits says that the file declared so could not be read and isn't due yet.
-func (l *automationLoads) waits(name, sum string, installed time.Time) bool {
+// waits is why the one declared so was left out, where it isn't due yet; "" where
+// it is to be loaded.
+func (l *automationLoads) waits(name, sum string, installed time.Time) (why string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := l.again[name]
-	return t != nil && t.sum == sum && t.installed.Equal(installed) && !t.now
+	if t == nil || t.sum != sum || !t.installed.Equal(installed) || t.now {
+		return ""
+	}
+	return t.why
 }
 
-// failed keeps that it did not come about, to be tried again.
-func (l *automationLoads) failed(name, sum string, installed, now time.Time) {
+// failed keeps that it did not come about, and why, to be tried again.
+func (l *automationLoads) failed(name, why, sum string, installed, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := l.again[name]
@@ -109,7 +115,7 @@ func (l *automationLoads) failed(name, sum string, installed, now time.Time) {
 		t = &triedAgain{sum: sum, installed: installed}
 		l.again[name] = t
 	}
-	t.now = false
+	t.now, t.why = false, why
 	if !now.Before(t.due) {
 		t.next(now)
 	}
@@ -241,7 +247,7 @@ func (a *API) loadFrom(ctx context.Context, found *discovered) {
 		return owner != platformOwner && !slices.ContainsFunc(installed, func(ad model.Addon) bool { return ad.Key == owner })
 	})
 	a.loads.ripen(a.clock())
-	if err := a.loadPlatform(listing, found, w); err != nil {
+	if err := a.loadPlatform(ctx, found, w); err != nil {
 		log.Printf("automations: the platform's own could not be loaded: %v", err)
 	}
 	if found != nil {

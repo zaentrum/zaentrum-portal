@@ -37,13 +37,12 @@ func (a *API) UseScripts(h scriptHost) { a.scripts = h }
 
 // ─── reading the code of a draft ─────────────────────────────────────────────
 
-const (
-	// mostReading is how long the reading of a definition's codes is waited for:
-	// a script that runs has the place first.
-	mostReading = 10 * time.Second
-	// mostRead is how many codes are remembered.
-	mostRead = 1000
-)
+// mostReading is how long the reading of a definition's codes is waited for: a
+// script that runs has the place first. A variable, so that a test is short.
+var mostReading = 10 * time.Second
+
+// mostRead is how many codes are remembered.
+const mostRead = 1000
 
 // readCodes remembers what codes came to, by their sums: a draft is asked for
 // again and again.
@@ -99,7 +98,7 @@ func (a *API) withCodes(ctx context.Context, w automationWorld, text string) aut
 	defer cancel()
 	for _, c := range flow.Codes(d, lines, text) {
 		r, err := a.readCode(ctx, c.Code)
-		w.codes[c.Path] = codeRead{Code: c, came: r, unknown: err != nil}
+		w.codes[c.Path] = codeRead{Code: c, came: r, unknown: err != nil || r.Broken && !r.None}
 	}
 	return w
 }
@@ -127,7 +126,7 @@ func (a *API) withCodesOf(ctx context.Context, w automationWorld, name string, n
 }
 
 // illegible are the problems of the codes that can't be read, as they stand in the
-// definition now. Where no script runs here nothing is said: that is none of the
+// definition now. Of one that was not read nothing is said: that is none of the
 // definition's.
 func (w automationWorld) illegible(d flow.Definition, lines flow.Lines) (out []flow.Found) {
 	for _, c := range flow.Codes(d, nil, "") {
@@ -139,7 +138,8 @@ func (w automationWorld) illegible(d flow.Definition, lines flow.Lines) (out []f
 	return out
 }
 
-// unsure says that a code of the definition was not read, though it could be.
+// unsure says that a code of the definition was not read, though it could be:
+// where no script runs on this system none is ever read.
 func (w automationWorld) unsure(d flow.Definition) bool {
 	return w.codes != nil && slices.ContainsFunc(flow.Codes(d, nil, ""), func(c flow.Code) bool {
 		r, ok := w.codes[c.Path]
@@ -149,8 +149,9 @@ func (w automationWorld) unsure(d flow.Definition) bool {
 
 // ─── trying a script ─────────────────────────────────────────────────────────
 
-// mostTrying is how long a try is waited for, its place among it.
-const mostTrying = 30 * time.Second
+// mostTrying is how long a try is waited for, its place among it. A variable, so
+// that a test is short.
+var mostTrying = 30 * time.Second
 
 // tryBody names a script's step in a run: by its path, or by its id for the last
 // time it began. Text is another code to try there, "" the one that ran.
@@ -279,8 +280,9 @@ func (a *API) tryOf(ctx context.Context, name string, body tryBody) (out tried, 
 	if body.Text != "" {
 		job.Code = body.Text
 	}
-	// What it is given is read once it has the place, as for a run.
-	is, err := a.scripts.RunMade(ctx, func() (script.Job, error) { return a.jobAgain(ctx, body.Run, job, past) })
+	// What it is given is read once it has the place, which it waits for as a run of
+	// its own.
+	is, err := a.scripts.RunMade(ctx, "", func() (script.Job, error) { return a.jobAgain(ctx, body.Run, job, past) })
 	if err != nil {
 		return out, err
 	}

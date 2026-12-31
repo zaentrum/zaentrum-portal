@@ -277,7 +277,7 @@ func (l *Loop) script(h *holding, key string, ln *lane) {
 	l.short(ln)
 	job, on := h.run.jobOf(h.run.State.line(key)), h.light
 	l.beside(h, key, ln, on, func() (func() error, error) {
-		is, err := l.Scripts.RunMade(on, func() (script.Job, error) { return job(l.textsBeside(h.ID, on)) })
+		is, err := l.Scripts.RunMade(on, h.ID, func() (script.Job, error) { return job(l.textsBeside(h.ID, on)) })
 		if at := l.point("scripted"); at != nil {
 			return nil, sorted(at)
 		}
@@ -313,8 +313,8 @@ func (l *Loop) scripted(h *holding, key string, ln *lane, is script.Result) erro
 // noScripts is where no Scripts are given.
 type noScripts struct{}
 
-func (noScripts) RunMade(context.Context, func() (script.Job, error)) (script.Result, error) {
-	return script.Result{Reason: script.ScriptError, Details: "scripts: none", Broken: true}, nil
+func (noScripts) RunMade(context.Context, string, func() (script.Job, error)) (script.Result, error) {
+	return script.Result{Reason: script.ScriptError, Details: "scripts: none", Broken: true, None: true}, nil
 }
 
 // ─── a script of a run that is there ─────────────────────────────────────────

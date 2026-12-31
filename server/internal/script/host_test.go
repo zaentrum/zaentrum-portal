@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -168,7 +169,7 @@ func TestAScriptRunsInAProcess(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 	// The most it can be given: its size is past what a pipe holds.
-	full := Job{Code: body(`return {"n": len(input["s"])}`), Input: json.RawMessage(`{"s":"` + strings.Repeat("x", mostInput-8) + `"}`)}
+	full := Job{Loose: true, Code: body(`return {"n": len(input["s"])}`), Input: json.RawMessage(`{"s":"` + strings.Repeat("x", mostInput-8) + `"}`)}
 	for range 4 {
 		full.Asked = append(full.Asked, Asked{Ask: Ask{Kind: Plan, Command: "a", With: json.RawMessage(`{}`)}, Answer: full.Input})
 	}
@@ -187,16 +188,16 @@ func TestAScriptRunsInAProcess(t *testing.T) {
 // runs as ever.
 func TestAProcessThatBehavesBadly(t *testing.T) {
 	const brief = 1500 * time.Millisecond
-	lost := failed(ScriptError, "process: no result")
+	lost := broken("process: no result")
 	for _, c := range []struct {
 		word string
 		want Result
 	}{
-		{"mute", failed(OverLimit, "start: 1.5s")},
-		{"half-a-start", failed(OverLimit, "start: 1.5s")},
+		{"mute", broken("start: 1.5s")},
+		{"half-a-start", broken("start: 1.5s")},
 		{"gone", lost},
 		{"gone-later", lost},
-		{"a-lock", failed(ScriptError, "lock: sample: not on")},
+		{"a-lock", broken("lock: sample: not on")},
 		{"pours-at-start", lost},
 		{"deaf", failed(OverLimit, "time: 1.5s")},
 		{"half", failed(OverLimit, "time: 1.5s")},
@@ -217,7 +218,7 @@ func TestAProcessThatBehavesBadly(t *testing.T) {
 		job := Job{Code: body(`return {}`), Calls: []string{"a"}, Input: json.RawMessage(`{"q":"` + secret + strings.Repeat("x", 200<<10) + `"}`)}
 		began := time.Now()
 		r := runs(t, h, job)
-		if r.Reason != c.want.Reason || r.Details != c.want.Details || r.Answer != nil || r.Ask != nil {
+		if r.Reason != c.want.Reason || r.Details != c.want.Details || r.Broken != c.want.Broken || r.None || r.Answer != nil || r.Ask != nil {
 			t.Errorf("%s: %+v, not %+v", c.word, r, c.want)
 		}
 		if took := time.Since(began); took > 8*time.Second {
@@ -321,16 +322,100 @@ func TestWhoGivesUpEndsTheProcess(t *testing.T) {
 // waits.
 func TestWhoWaitsHasNoMessage(t *testing.T) {
 	h := host(t)
-	h.place <- struct{}{}
+	leave, err := h.turns.take(context.Background(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	no := Job{Code: body(`return {}`), Input: json.RawMessage(`{`)} // can't be made a message
 	if r, err := h.Run(ctx, no); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("made while it waits: %+v, %v", r, err)
 	}
-	<-h.place
+	leave()
 	if r := runs(t, h, no); r.Reason != ScriptError || r.Details != "input: no JSON" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// The runs wait for their turn at the host, and a code that is only read waits
+// before them.
+func TestWhoseTurnItIs(t *testing.T) {
+	h := host(t)
+	leave, err := h.turns.take(context.Background(), "a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string // whoever has the place writes
+	last := ""
+	h.began = func(int) {
+		if last == "" {
+			last = "read"
+		}
+		order, last = append(order, last), ""
+	}
+	var all sync.WaitGroup
+	starts := func(do func() (Result, error)) {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			if r, err := do(); err != nil || r.Reason != "" {
+				t.Errorf("%+v, %v", r, err)
+			}
+		}()
+	}
+	job := Job{Code: body(`return {}`)}
+	for i, run := range []string{"a", "a", "b", ""} {
+		starts(func() (Result, error) {
+			return h.RunMade(context.Background(), run, func() (Job, error) { last = "of " + run; return job, nil })
+		})
+		waiting(t, &h.turns, i+1)
+	}
+	starts(func() (Result, error) { return h.Run(context.Background(), Job{Code: job.Code, Check: true}) })
+	waiting(t, &h.turns, 5)
+	leave()
+	all.Wait()
+	if want := []string{"read", "of b", "of ", "of a", "of a"}; !slices.Equal(order, want) {
+		t.Errorf("%q, want %q", order, want)
+	}
+}
+
+// A job made in its place is held to its size before a process is started, and an
+// error of whoever makes it is the answer.
+func TestAJobMadeInItsPlace(t *testing.T) {
+	h := host(t)
+	h.began = func(int) { t.Error("a process was started") }
+	r, err := h.RunMade(context.Background(), "a", func() (Job, error) { return Job{Code: strings.Repeat("#", mostCode+1)}, nil })
+	if err != nil || r.Reason != OverLimit || r.Broken {
+		t.Errorf("a code too long: %+v, %v", r, err)
+	}
+	gone := errors.New("gone")
+	if _, err := h.RunMade(context.Background(), "a", func() (Job, error) { return Job{}, gone }); err != gone {
+		t.Errorf("not made: %v", err)
+	}
+	h.began = nil
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != "" {
+		t.Errorf("the place isn't free: %+v", r)
+	}
+}
+
+// A process that can't be started is none of the script's, and another try may
+// start one.
+func TestAProcessThatDoesNotStart(t *testing.T) {
+	h, l := host(t), logs(t)
+	is := h.path
+	h.path = "/nowhere/portal-api"
+	for range 2 {
+		if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != ScriptError || r.Details != "process: not started" || !r.Broken || r.None {
+			t.Errorf("%+v", r)
+		}
+	}
+	if n := strings.Count(l.String(), "could not be started"); n != 1 {
+		t.Errorf("said %d times: %s", n, l)
+	}
+	h.path = is
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != "" {
+		t.Errorf("the next: %+v", r)
 	}
 }
 

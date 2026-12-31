@@ -64,7 +64,7 @@ type onePlace struct {
 
 func (s *programs) one() onePlace { return onePlace{s, make(chan bool, 1)} }
 
-func (s onePlace) RunMade(ctx context.Context, made func() (script.Job, error)) (script.Result, error) {
+func (s onePlace) RunMade(ctx context.Context, run string, made func() (script.Job, error)) (script.Result, error) {
 	select {
 	case s.place <- true:
 		defer func() { <-s.place }()
@@ -74,6 +74,9 @@ func (s onePlace) RunMade(ctx context.Context, made func() (script.Job, error)) 
 	job, err := made()
 	if err != nil {
 		return script.Result{}, err
+	}
+	if !strings.Contains(string(job.Input), `"id":"`+run+`"`) {
+		return script.Result{Reason: script.ScriptError, Details: "turn: of another run"}, nil
 	}
 	if s.before != nil {
 		s.before(ctx)
@@ -98,7 +101,12 @@ func (s *programs) run(job script.Job) (r script.Result) {
 	if err != nil {
 		panic(err)
 	}
-	return script.Result{Answer: json.RawMessage(written(of(&play{job: job}, in.(M))))}
+	p := &play{job: job}
+	answer := of(p, in.(M))
+	if p.n < len(job.Asked) {
+		return script.Result{Reason: script.ScriptError, Details: fmt.Sprintf("asks: %d of %d", p.n, len(job.Asked))}
+	}
+	return script.Result{Answer: json.RawMessage(written(answer))}
 }
 
 // script has the rig's script run once.
@@ -355,6 +363,172 @@ func TestRC35WhyAScriptFailed(t *testing.T) {
 	if got := g.ends(); got != "failed script-error" {
 		t.Errorf("%s: %s", got, g.lines())
 	}
+	// And so is one that asks for less.
+	g = scriptRig(t, func(p *play, _ M) M {
+		if len(p.job.Asked) == 0 {
+			p.call("catalog do", M{"x": 1})
+		}
+		return M{}
+	}, "")
+	g.call(Outcome{Kind: Answered, Answer: "{}"})
+	if got := g.ends(); got != "failed script-error" {
+		t.Errorf("%s: %s", got, g.lines())
+	}
+}
+
+// Each ask is tried by itself: what became of the tries of the one before counts
+// for nothing, neither how many they were, nor that nobody knows of one of them,
+// nor when it was sent first.
+func TestRC35EachAskIsTriedAnew(t *testing.T) {
+	ok, no, none := Outcome{Kind: Answered, Answer: "{}"}, Outcome{Kind: Refused, Code: "no"}, Outcome{Kind: NoAnswer}
+	two := func(t *testing.T) *rig {
+		return scriptRig(t, func(p *play, _ M) M {
+			p.call("catalog do", M{"x": 1})
+			return p.call("catalog do", M{"x": 2})
+		}, "")
+	}
+	t.Run("a refusal", func(t *testing.T) {
+		g := two(t)
+		for _, o := range []Outcome{none, ok, no} {
+			g.call(o)
+		}
+		if got := g.ends(); got != "failed refused" {
+			t.Errorf("%s: %s", got, g.lines())
+		}
+	})
+	t.Run("the tries", func(t *testing.T) {
+		g := two(t)
+		for _, o := range []Outcome{none, none, ok} {
+			g.call(o)
+		}
+		began := g.now
+		for range 3 {
+			if a := g.call(none); a.Number != 2 {
+				t.Fatalf("%+v: %s", a, g.lines())
+			}
+		}
+		if got := g.ends(); got != "failed no-answer" || g.now.Sub(began) != 6*time.Minute {
+			t.Errorf("%s after %s: %s", got, g.now.Sub(began), g.lines())
+		}
+	})
+	t.Run("the six days", func(t *testing.T) {
+		g := two(t)
+		g.call(none)
+		g.now = g.now.Add(4 * 24 * time.Hour)
+		g.call(ok)
+		first := g.now
+		g.call(none)
+		g.now = first.Add(mostSending - time.Second)
+		if a := g.on(); a.Do != Again || a.Number != 2 {
+			t.Fatalf("%+v: %s", a, g.lines())
+		}
+		g.now = first.Add(mostSending)
+		if got := g.ends(); got != "failed no-answer" {
+			t.Errorf("%s: %s", got, g.lines())
+		}
+	})
+}
+
+// A plan holds for a script as long as for any other step: for as long as a pause
+// takes while its call was not sent, and once that was sent, while it may be sent
+// again. What was held is sent as it was written.
+func TestRC35APlanHoldsAsLongAsAnyStepsDoes(t *testing.T) {
+	steps := map[string]func(*testing.T) *rig{
+		"action": func(t *testing.T) *rig { return newRig(t, parsed(t, flowText(oneAction)), nil, nil) },
+		"script": func(t *testing.T) *rig {
+			g := scriptRig(t, func(p *play, _ M) M {
+				p.plan("catalog do", M{"x": 1})
+				return p.call("catalog do", M{"x": 1})
+			}, "")
+			g.call(Outcome{Kind: Answered, Plan: true, Answer: `{"count":7}`})
+			return g
+		},
+	}
+	for name, start := range steps {
+		for _, c := range []struct {
+			came Outcome
+			ends string
+		}{{Outcome{Kind: Held}, ""}, {Outcome{Kind: NoAnswer}, "failed no-answer"}} {
+			g := start(t)
+			g.call(c.came)
+			request := g.texts[fmt.Sprint(g.run.State.Cur.Request, "/", partRequest)]
+			g.write(Paused())
+			g.now = g.now.Add(10 * 24 * time.Hour)
+			g.run = g.again()
+			g.write(Resumed())
+			a := g.on()
+			if c.ends != "" {
+				if got := g.ends(); got != c.ends {
+					t.Errorf("%s, sent before the pause: %s, want %s", name, got, c.ends)
+				}
+				continue
+			}
+			if a.Do != Again || a.Request != request || request == "" {
+				t.Errorf("%s, held by the pause: %+v, not %s again", name, a, request)
+			}
+		}
+	}
+	// And one that is asked for after the pause goes by the plan the script saw.
+	g := steps["script"](t)
+	g.write(Paused())
+	g.now = g.now.Add(10 * 24 * time.Hour)
+	g.run = g.again()
+	g.write(Resumed())
+	if a := g.on(); a.Do != Call || a.Wants != wantsCall || a.Seen != `{"count":7}` {
+		t.Errorf("asked for after the pause: %+v", a)
+	}
+}
+
+// A script begins with a place among the 10, also where a pause took it.
+func TestRC35AScriptNeedsAPlace(t *testing.T) {
+	g := scriptRig(t, callsOnce, "")
+	a := g.next()
+	for ; a.Do == Write || a.Do == AskPlace; a = g.next() {
+		if a.Do == AskPlace {
+			a.Entries = []Entry{{Kind: kindPlace}}
+		}
+		g.write(a.Entries...)
+	}
+	if a.Do != Script {
+		t.Fatalf("%+v", a)
+	}
+	g.write(Paused())
+	g.write(Resumed())
+	if a := g.next(); a.Do != AskPlace {
+		t.Fatalf("after a pause: %+v", a)
+	}
+	g.write(Entry{Kind: kindPlace})
+	if a := g.next(); a.Do != Script {
+		t.Errorf("with its place: %+v", a)
+	}
+}
+
+// waitsForPlace is a script that waits for its place.
+type waitsForPlace struct{ waits func() }
+
+func (s waitsForPlace) RunMade(context.Context, string, func() (script.Job, error)) (script.Result, error) {
+	s.waits()
+	return script.Result{Answer: json.RawMessage("{}")}, nil
+}
+
+// Whoever waits for the scripts' place has not the turn at what is long.
+func TestRC35WhoWaitsForItsPlaceHasNoTurn(t *testing.T) {
+	g := scriptRig(t, callsOnce, "")
+	g.write(Entry{Kind: kindPlace})
+	g.write(g.next().Entries...)
+	var l *Loop
+	taken := -1
+	l = New(Config{Scripts: waitsForPlace{func() { taken = len(l.long) }}})
+	h := &holding{run: g.run, light: context.Background(), mail: mail{there: make(chan struct{}, 1)}, lanes: map[string]*lane{}}
+	ln := l.lane(h, "")
+	if !ln.turn.try() || len(l.long) != 1 {
+		t.Fatal("nobody has the turn")
+	}
+	l.script(h, "", ln)
+	<-h.mail.there
+	if taken != 0 {
+		t.Errorf("%d have the turn while the script waits", taken)
+	}
 }
 
 // ─── its limits ──────────────────────────────────────────────────────────────
@@ -558,6 +732,16 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 		}
 		g := scriptRig(t, func(p *play, _ M) M { return it(p.ask) }, "    next: z\n  - id: z\n    kind: wait\n    for: \"{start.gone}\"\n")
 		answers, sent := []Outcome{}, []string{} // of each ask in turn, as the services said
+		// lost is of the ask that is open: how many of its tries nobody knows of;
+		// before, of each that was answered.
+		lost, before := 0, []int{}
+		said := func(o Outcome, as string) {
+			if o.Kind == NoAnswer {
+				lost++
+				return
+			}
+			answers, sent, before, lost = append(answers, o), append(sent, as), append(before, lost), 0
+		}
 		requests := map[string]string{}
 		answer := func(plan bool) Outcome {
 			o := Outcome{Plan: plan, Kind: []Came{Answered, Answered, Answered, Answered, Answered, Answered, Answered, NoAnswer, NoAnswer, Refused}[r.IntN(10)]}
@@ -594,10 +778,8 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 			case Call, Again:
 				if a.Wants == wantsPlan {
 					o := answer(true)
-					if g.came(o); o.Kind != NoAnswer {
-						answers = append(answers, o)
-						sent = append(sent, fmt.Sprintf("plan %s %s %d", a.Command, a.With, a.Number))
-					}
+					g.came(o)
+					said(o, fmt.Sprintf("plan %s %s %d", a.Command, a.With, a.Number))
 					continue
 				}
 				request := a.Request
@@ -614,13 +796,12 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 				requests[a.Key] = request
 				if r.IntN(8) == 0 {
 					g.run = g.again() // whoever sent it is gone
+					lost++
 					continue
 				}
 				o := answer(false)
-				if g.came(o); o.Kind != NoAnswer {
-					answers = append(answers, o)
-					sent = append(sent, request)
-				}
+				g.came(o)
+				said(o, request)
 			default:
 				t.Fatalf("seed %d: %+v", seed, a)
 			}
@@ -638,6 +819,9 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 			}()
 			sum = it(func(kind, command string, with M) M {
 				if n == len(answers) {
+					if lost != 3 {
+						t.Fatalf("seed %d: over after %d tries: %s", seed, lost, g.lines())
+					}
 					panic(noAnswer)
 				}
 				o, of := answers[n], command+written(with)
@@ -651,7 +835,9 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 					calls++
 				}
 				if want = append(want, line); o.Kind == Refused {
-					// After a try without an answer nobody knows.
+					if kind == wantsCall && before[n-1] > 0 {
+						panic(noAnswer) // nobody knows what became of the try before
+					}
 					panic("refused")
 				}
 				if kind == wantsPlan {
@@ -666,9 +852,6 @@ func TestRC35RandomScriptsAgainstAModel(t *testing.T) {
 			t.Fatalf("seed %d: asked\n%s\nwant\n%s\nof %s", seed, strings.Join(sent, "\n"), strings.Join(want, "\n"), g.lines())
 		}
 		is := g.run.State.Reasons["a"]
-		if reason == "refused" && is == noAnswer {
-			reason = noAnswer
-		}
 		if is != reason {
 			t.Fatalf("seed %d: it ended by %q, want %q: %s", seed, is, reason, g.lines())
 		}

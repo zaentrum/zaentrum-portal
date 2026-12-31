@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
@@ -49,6 +51,7 @@ type saidScripts struct {
 	mu   sync.Mutex
 	says func(ctx context.Context, job script.Job) (script.Result, error)
 	jobs []script.Job
+	of   []string // the runs they were of, in RunMade
 }
 
 func (s *saidScripts) Run(ctx context.Context, job script.Job) (script.Result, error) {
@@ -73,7 +76,10 @@ func (s *saidScripts) to(says func(ctx context.Context, job script.Job) (script.
 	s.says, s.jobs = says, nil
 }
 
-func (s *saidScripts) RunMade(ctx context.Context, made func() (script.Job, error)) (script.Result, error) {
+func (s *saidScripts) RunMade(ctx context.Context, run string, made func() (script.Job, error)) (script.Result, error) {
+	s.mu.Lock()
+	s.of = append(s.of, run)
+	s.mu.Unlock()
 	job, err := made()
 	if err != nil {
 		return script.Result{}, err
@@ -353,6 +359,13 @@ func TestRC35ACallGoesByThePlanTheScriptSaw(t *testing.T) {
 	if n := len(e.calls()); n != 1 {
 		t.Errorf("%d calls", n)
 	}
+	// One that gives nothing to go by is given to no script.
+	for _, nothing := range []string{`null`, `[2]`} {
+		e.saying(saidJSON(200, `{"data":{"done":`+nothing+`}}`))
+		if plan, end := e.api.planAlone(ctx, run, "catalog queue", nil, may); plan != nil && end == nil || end != (callRefused{Code: "refused"}) {
+			t.Errorf("a plan that is %s: %s, %#v", nothing, plan, end)
+		}
+	}
 	// As the runner asks: a run that nobody holds is not called for.
 	if o := services.Plan(ctx, call, `{}`); o.Kind != runner.Held {
 		t.Errorf("the plan of a run that is over: %+v", o)
@@ -440,8 +453,9 @@ func TestRC35ACodeNobodyRead(t *testing.T) {
 		return script.Result{Reason: script.ScriptError, Details: "lock: seccomp", Broken: true}, nil
 	})
 	if p := e.must(200, "GET", "/automations/own.mine/draft", nil)["problems"].([]any); len(p) != 0 {
-		t.Errorf("no script runs, and problems %v", p)
+		t.Errorf("its reading broke, and problems %v", p)
 	}
+	e.refused(503, "unavailable", "POST", "/automations/own.mine/publish", yes(q))
 
 	// What was read is remembered, by the code alone; what a limit ended is not.
 	host.to(func(_ context.Context, job script.Job) (script.Result, error) {
@@ -461,6 +475,116 @@ func TestRC35ACodeNobodyRead(t *testing.T) {
 	}
 	if n := len(host.started()); n != 4 {
 		t.Errorf("%d codes read", n)
+	}
+
+	// Where no script runs on this system at all, none is ever read.
+	e.draft("other", handFlow("other", scriptOf("def run(:\n")))
+	host.to(noneRuns)
+	if p := e.must(200, "GET", "/automations/own.other/draft", nil)["problems"].([]any); len(p) != 0 {
+		t.Errorf("no script runs, and problems %v", p)
+	}
+	e.publish("own.other")
+	e.is("own.other", "on", 1, 0)
+}
+
+// noneRuns is what a system says on which no script runs.
+func noneRuns(context.Context, script.Job) (script.Result, error) {
+	return script.Result{Reason: script.ScriptError, Details: "lock: none on sample", Broken: true, None: true}, nil
+}
+
+// cantBeRead says of a code with "(:" that it can't be read, and of any other that
+// it can.
+func cantBeRead(_ context.Context, job script.Job) (script.Result, error) {
+	if job.Check && strings.Contains(job.Code, "(:") {
+		return script.Result{Reason: script.ScriptError, Details: "got ':'", Line: 1}, nil
+	}
+	return script.Result{}, nil
+}
+
+// A code that was changed after it was read is not published as if it had been.
+func TestRC35ACodeChangedSinceItWasRead(t *testing.T) {
+	e := newCallEnv(t)
+	host := &saidScripts{says: cantBeRead}
+	e.api.UseScripts(host)
+	sound, bad := handFlow("mine", scriptOf("def run(input):\n  return {}\n")), handFlow("mine", scriptOf("def run(:\n"))
+	is := func(code string) {
+		if _, err := e.st.Pool().Exec(context.Background(), `UPDATE automations SET draft = $1 WHERE name = 'own.mine'`, code); err != nil {
+			t.Error(err)
+		}
+	}
+	e.draft("mine", bad)
+	q := e.asked("own.mine", 0)
+	is(sound)
+	host.to(func(ctx context.Context, job script.Job) (script.Result, error) {
+		is(bad)
+		return cantBeRead(ctx, job)
+	})
+	e.refused(503, "unavailable", "POST", "/automations/own.mine/publish", yes(q))
+	if n := e.versions("own.mine"); n != 0 || len(host.started()) != 1 {
+		t.Errorf("%d versions after %d readings", n, len(host.started()))
+	}
+}
+
+// A version is approved with its own code read, which the question shows: what
+// was loaded where no script runs was read by nobody.
+func TestRC35AVersionsCodeIsReadBeforeItsApproval(t *testing.T) {
+	e := newCallEnv(t)
+	host := &saidScripts{says: noneRuns}
+	e.shipped = fstest.MapFS{"sweep.yaml": shippedFile(handFlow("sweep", scriptOf("def run(:\n")))}
+	e.start()
+	e.api.UseScripts(host)
+	e.api.loadNow(context.Background())
+	host.to(cantBeRead)
+	q := e.asked("zaentrum.sweep", 1)
+	if all := q["problems"].([]any); len(all) != 1 || all[0].(jsonMap)["details"] != "got ':'" {
+		t.Errorf("the question of version 1: %v", all)
+	}
+	e.refused(422, "problems", "POST", "/automations/zaentrum.sweep/approve", yes(q))
+	host.to(func(context.Context, script.Job) (script.Result, error) {
+		return script.Result{}, context.DeadlineExceeded
+	})
+	e.api.codesRead.came = nil
+	e.refused(503, "unavailable", "POST", "/automations/zaentrum.sweep/approve", yes(q))
+	host.to(noneRuns)
+	e.approve("zaentrum.sweep", 1)
+	e.is("zaentrum.sweep", "on", 1, 0)
+}
+
+// The reading of a code is waited for so long, and no longer.
+func TestRC35HowLongAReadingAndATryAreWaitedFor(t *testing.T) {
+	e := newCallEnv(t)
+	host := &saidScripts{says: func(_ context.Context, job script.Job) (script.Result, error) {
+		if job.Check {
+			return script.Result{}, nil
+		}
+		return script.Result{Answer: json.RawMessage(`{}`)}, nil
+	}}
+	e.api.UseScripts(host)
+	e.publishedCode("mine", handFlow("mine", scriptOf("def run(input):\n  return {}\n")))
+	e.running()
+	id := e.pressed("own.mine", nil)
+	if got := e.ended(id); got != "done" {
+		t.Fatalf("ended %s", got)
+	}
+	short(t, &mostReading, 50*time.Millisecond)
+	short(t, &mostTrying, 50*time.Millisecond)
+	cut := make(chan bool, 9)
+	host.to(func(ctx context.Context, _ script.Job) (script.Result, error) {
+		select {
+		case <-ctx.Done():
+			cut <- true
+		case <-time.After(5 * time.Second):
+			cut <- false
+		}
+		return script.Result{}, context.DeadlineExceeded
+	})
+	e.draft("other", handFlow("other", scriptOf("def run(input):\n  return {\"x\": 1}\n")))
+	if !<-cut {
+		t.Error("a reading is waited for")
+	}
+	e.refused(503, "unavailable", "POST", "/automations/own.mine/try", jsonMap{"run": id, "step": "s0"})
+	if !<-cut {
+		t.Error("a try is waited for")
 	}
 }
 
@@ -483,6 +607,189 @@ func TestRC35AShippedCodeIsReadToo(t *testing.T) {
 	}
 	if why.Code != "problems" || len(why.Problems) != 1 || why.Problems[0].Code != "code" || why.Problems[0].Details != "got newline" || why.Problems[0].At != 1 {
 		t.Errorf("left out for %+v", why)
+	}
+	// It is read again whenever it is loaded again.
+	e.api.loadNow(context.Background())
+	if n := e.versions("zaentrum.sweep"); n != 0 || e.leftOut("zaentrum.sweep") == "" {
+		t.Errorf("loaded again: %d versions", n)
+	}
+	// An addon's too.
+	e.install(e.code("one", handFlow("one", scriptOf("def run(input)\n"))))
+	e.api.loadNow(context.Background())
+	if left := e.leftOut("example.one"); e.versions("example.one") != 0 || !strings.Contains(left, `"details":"got newline"`) {
+		t.Errorf("an addon's: %d versions, left out for %s", e.versions("example.one"), left)
+	}
+}
+
+// One that ships and whose code was not read is left out for that, and tried
+// again; the version before it goes on.
+func TestRC35AShippedCodeNobodyRead(t *testing.T) {
+	const sound, nobodyRead = "def run(input):\n  return {}\n", `{"code":"unread"}`
+	unread := map[string]func(context.Context, script.Job) (script.Result, error){
+		"not in time": func(context.Context, script.Job) (script.Result, error) {
+			return script.Result{}, context.DeadlineExceeded
+		},
+		"broken": func(context.Context, script.Job) (script.Result, error) {
+			return script.Result{Reason: script.ScriptError, Details: "process: not started", Broken: true}, nil
+		},
+	}
+	for name, says := range unread {
+		for _, bad := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, bad %t", name, bad), func(t *testing.T) {
+				e := newCallEnv(t)
+				e.asleep = true
+				code := map[bool]string{false: sound, true: "def run(:\n"}[bad]
+				old, next := flowOf("sweeping", "example sweep"), handFlow("sweep", scriptOf(code))
+				e.shipped = fstest.MapFS{"sweep.yaml": shippedFile(next)}
+				e.start()
+				host := &saidScripts{says: says}
+				e.api.UseScripts(host)
+				e.install(e.code("sweep", old))
+				loads := func(what, left, addonsLeft string, platform, addon, read int) {
+					t.Helper()
+					invalidateDiscovery()
+					before := len(host.started())
+					e.api.loadNow(context.Background())
+					if p, a := e.versions("zaentrum.sweep"), e.versions("example.sweep"); p != platform || a != addon {
+						t.Errorf("%s: %d versions of the platform's and %d of the addon's", what, p, a)
+					}
+					for name, want := range map[string]string{"zaentrum.sweep": left, "example.sweep": addonsLeft} {
+						if is := e.leftOut(name); (is == "") != (want == "") || !strings.HasPrefix(is, want) {
+							t.Errorf("%s: %s is left out for %q, want %q", what, name, is, want)
+						}
+					}
+					if n := len(host.started()) - before; n != read {
+						t.Errorf("%s: %d readings, want %d", what, n, read)
+					}
+				}
+				loads("at first", nobodyRead, "", 0, 1, 1)
+				e.extend(e.code("sweep", next))
+				loads("the addon's next version", nobodyRead, nobodyRead, 0, 1, 2)
+				// The addon's waits for its time, the platform's is read at each.
+				loads("before it is due", nobodyRead, nobodyRead, 0, 1, 1)
+				host.to(cantBeRead)
+				e.later(time.Minute)
+				if bad {
+					loads("read, and bad", `{"code":"problems"`, `{"code":"problems"`, 0, 1, 1)
+					return
+				}
+				loads("read", "", "", 1, 2, 1)
+				loads("after that", "", "", 1, 2, 0)
+				if due, ok := e.api.loads.due(); ok {
+					t.Errorf("tried again at %s", due)
+				}
+			})
+		}
+	}
+	// Nobody has to ask for the next try.
+	t.Run("by itself", func(t *testing.T) {
+		e := newCallEnv(t)
+		short(t, &discoveryTTL, 50*time.Millisecond)
+		short(t, &automationAgain, []time.Duration{200 * time.Millisecond})
+		e.shipped = fstest.MapFS{"sweep.yaml": shippedFile(handFlow("sweep", scriptOf(sound)))}
+		e.start()
+		host := &saidScripts{says: unread["not in time"]}
+		e.api.UseScripts(host)
+		e.install(e.code("one", handFlow("one", scriptOf(sound))))
+		e.asleep, e.api.now = true, time.Now
+		e.autoEnv.running()
+		await(t, "both are left out", func() bool { return e.keptAsLeftOut("zaentrum.sweep") && e.keptAsLeftOut("example.one") })
+		host.to(cantBeRead)
+		await(t, "both are loaded", func() bool { return e.versions("zaentrum.sweep") == 1 && e.versions("example.one") == 1 })
+	})
+	t.Run("where no script runs", func(t *testing.T) {
+		e := newCallEnv(t)
+		e.shipped = fstest.MapFS{"sweep.yaml": shippedFile(handFlow("sweep", scriptOf(sound)))}
+		e.start()
+		e.api.UseScripts(&saidScripts{says: noneRuns})
+		e.api.loadNow(context.Background())
+		if left := e.leftOut("zaentrum.sweep"); e.versions("zaentrum.sweep") != 1 || left != "" {
+			t.Errorf("left out for %s", left)
+		}
+	})
+}
+
+// The limit for all files of an addon is that of the files: how long their codes
+// wait to be read is none of it.
+func TestRC35AnAddonsFilesAreReadFirst(t *testing.T) {
+	e := newCallEnv(t)
+	short(t, &automationFilesTimeout, 400*time.Millisecond)
+	e.asleep = true
+	files := 0
+	host := &saidScripts{says: func(ctx context.Context, _ script.Job) (script.Result, error) {
+		if files == 0 {
+			files = e.addon.count("/automations/one.yaml") + e.addon.count("/automations/two.yaml")
+		}
+		select {
+		case <-time.After(500 * time.Millisecond):
+			return script.Result{}, nil
+		case <-ctx.Done():
+			return script.Result{}, ctx.Err()
+		}
+	}}
+	e.api.UseScripts(host)
+	e.install(e.code("one", handFlow("one", scriptOf("def run(input):\n  return {}\n"))),
+		e.code("two", handFlow("two", scriptOf("def run(input):\n  return {\"x\": 1}\n"))))
+	e.api.loadNow(context.Background())
+	for _, name := range []string{"example.one", "example.two"} {
+		if n, left := e.versions(name), e.leftOut(name); n != 1 || left != "" {
+			t.Errorf("%s: %d versions, left out for %s", name, n, left)
+		}
+	}
+	if files != 2 {
+		t.Errorf("%d files were read before the first code", files)
+	}
+}
+
+// A try by a step's id is of the last time it began, waits for the place as a run
+// of its own, and tells one reason from another by its details, not by its line.
+func TestRC35WhatATryIsOf(t *testing.T) {
+	e := newCallEnv(t)
+	n := 0
+	host := &saidScripts{says: func(_ context.Context, job script.Job) (script.Result, error) {
+		if job.Check {
+			return script.Result{}, nil
+		}
+		n++
+		return script.Result{Answer: json.RawMessage(fmt.Sprintf(`{"n":%d}`, n))}, nil
+	}}
+	e.api.UseScripts(host)
+	code := scriptOf("def run(input):\n  return {}\n")
+	e.publishedCode("twice", handFlow("twice", code, "kind: choose\nvalue: \"{s0.n}\"\ncases:\n  - name: again\n    most: 1\n    next: s0\notherwise: s2\n",
+		"kind: end\noutcome: done\n"))
+	e.publishedCode("fails", handFlow("fails", code))
+	e.running()
+	id := e.pressed("own.twice", nil)
+	if got := e.ended(id); got != "done" || n != 2 {
+		t.Fatalf("ended %s after %d starts", got, n)
+	}
+	out := e.must(200, "POST", "/automations/own.twice/try", jsonMap{"run": id, "step": "s0"})
+	if out["step"] != "s0:2" || !reflect.DeepEqual(out["past"].(jsonMap)["answer"], jsonMap{"n": 2.0}) || out["result"] != "different" {
+		t.Errorf("tried %v", out)
+	}
+	if want := []string{id, id, ""}; !slices.Equal(host.of, want) {
+		t.Errorf("the turns were %q, want %q", host.of, want)
+	}
+
+	fails := func(details string, line int) {
+		host.to(func(context.Context, script.Job) (script.Result, error) {
+			return script.Result{Reason: script.ScriptError, Details: details, Line: line}, nil
+		})
+	}
+	fails("fail: a", 2)
+	id = e.pressed("own.fails", nil)
+	if got := e.ended(id); got != "failed script-error" {
+		t.Fatalf("ended %s", got)
+	}
+	for _, c := range []struct {
+		details string
+		line    int
+		want    string
+	}{{"fail: a", 2, "same"}, {"fail: a", 3, "same"}, {"fail: b", 2, "different"}} {
+		fails(c.details, c.line)
+		if out := e.must(200, "POST", "/automations/own.fails/try", jsonMap{"run": id, "step": "s0"}); out["result"] != c.want {
+			t.Errorf("%+v: %v", c, out)
+		}
 	}
 }
 

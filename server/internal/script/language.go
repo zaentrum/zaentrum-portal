@@ -96,6 +96,9 @@ func run(job Job) (r Result) {
 	if err != nil {
 		return came(err)
 	}
+	if was := len(job.Asked); !job.Loose && asks.n < was {
+		return failed(ScriptError, fmt.Sprintf("asks: %d of %d", asks.n, was)) // it isn't the script it was
+	}
 	if _, ok := is.(*starlark.Dict); !ok {
 		return failed(NotDeclared, "answer: "+is.Type())
 	}

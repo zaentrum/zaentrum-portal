@@ -68,11 +68,11 @@ type Services interface {
 	Look(ctx context.Context, c Calling, with string, answered AnsweredAt) (o Outcome, more bool)
 }
 
-// Scripts run the code of script steps. RunMade makes the job once the script has
-// its place, and an error says that nothing came of it: made's own, or that ctx
-// ended.
+// Scripts run the code of script steps, the runs in turn. RunMade makes the job
+// once the script has its place, and an error says that nothing came of it: made's
+// own, or that ctx ended.
 type Scripts interface {
-	RunMade(ctx context.Context, made func() (script.Job, error)) (script.Result, error)
+	RunMade(ctx context.Context, run string, made func() (script.Job, error)) (script.Result, error)
 }
 
 // AnsweredAt reads a value of a call's answer, by its path.

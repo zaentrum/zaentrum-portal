@@ -34,7 +34,7 @@ func TestWithoutItsLocksNoScriptRuns(t *testing.T) {
 	}
 	for _, job := range []Job{{Code: body(`return {}`)}, {Code: body(`return {}`), Check: true}} {
 		r, err := h.Run(context.Background(), job)
-		if err != nil || r.Reason != ScriptError || r.Details != why || r.Answer != nil || r.Ask != nil {
+		if err != nil || r.Reason != ScriptError || r.Details != why || !r.Broken || r.None != (os.Getenv("SCRIPT_TEST_NONE") == "") || r.Answer != nil || r.Ask != nil {
 			t.Errorf("%+v, %v", r, err)
 		}
 	}
@@ -52,7 +52,11 @@ func TestAPodTooSmall(t *testing.T) {
 	if why == "" {
 		t.Skip("SCRIPT_TEST_SMALL not set — check-scripts.sh runs it in a smaller container")
 	}
-	if said := New().Look(context.Background()); said != "scripts: none runs, "+why {
+	h := New()
+	if said := h.Look(context.Background()); said != "scripts: none runs, "+why {
 		t.Errorf("it looked and said %q", said)
+	}
+	if r, err := h.Run(context.Background(), Job{Code: body(`return {}`), Check: true}); err != nil || !r.Broken || !r.None {
+		t.Errorf("%+v, %v", r, err)
 	}
 }

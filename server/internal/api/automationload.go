@@ -50,7 +50,7 @@ const (
 )
 
 // leftWhy is why one that ships is not loaded: checksum, unreadable,
-// too-large, fault, problems, name, twice or path.
+// too-large, fault, problems, unread, name, twice or path.
 type leftWhy struct {
 	Code     string       `json:"code"`
 	Line     int          `json:"line,omitempty"`
@@ -64,6 +64,13 @@ func leftOutAs(name, release string, why leftWhy) store.AutomationLeftOut {
 	return store.AutomationLeftOut{Name: name, Release: release, Why: string(b)}
 }
 
+// Two of them pass by themselves, and are tried again: a file that could not be
+// had, and a code that was not read in time or whose reading broke.
+const (
+	whyUnreadable = "unreadable"
+	whyUnread     = "unread"
+)
+
 // shippedOne is one that ships, as it was read.
 type shippedOne struct {
 	name, origin, release, checksum string
@@ -73,7 +80,7 @@ type shippedOne struct {
 // checked is the definition of one that ships, or why it is left out. A service
 // that didn't answer is not a command that is gone, so what it keeps from being
 // told leaves nothing out; strict, for one that was left out for its problems
-// and is loaded again, holds it back.
+// and is loaded again, holds it back. A code nobody read is not taken for sound.
 func checked(s shippedOne, w automationWorld, strict bool) (flow.Definition, *leftWhy, error) {
 	d, lines, err := flow.Parse(string(s.code))
 	var fault flow.Fault
@@ -89,6 +96,9 @@ func checked(s shippedOne, w automationWorld, strict bool) (flow.Definition, *le
 	}
 	if len(found) > 0 {
 		return nil, &leftWhy{Code: "problems", Problems: found}, nil
+	}
+	if w.unsure(d) {
+		return nil, &leftWhy{Code: whyUnread}, nil
 	}
 	return d, nil, nil
 }
@@ -138,17 +148,21 @@ func keep(tx *store.AutomationTx, s shippedOne, d flow.Definition, w automationW
 
 // ─── the platform's own ──────────────────────────────────────────────────────
 
-// leftShipped is one of the platform's that was left out for its problems: what
-// it is, the checksum that was loaded then, and what the page says.
+// leftShipped is one of the platform's that was left out for its problems, or as
+// its code was not read: what it is, the checksum that was loaded then, and what
+// the page says. strict is of one that had problems.
 type leftShipped struct {
 	one         shippedOne
 	after, said string
+	strict      bool
 }
 
 // loadPlatform loads the folder of the image, once a process. After that, each
 // reading of the descriptors loads again those that were left out for their
-// problems: what they call may be there by now. One with a fault or a wrong
-// name waits for the next image.
+// problems, as what they call may be there by now, and those whose code was not
+// read. One with a fault or a wrong name waits for the next image. The files are
+// read first, then the codes, which wait for the scripts' place: each change of
+// the database has its own limit.
 func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationWorld) error {
 	p := &a.loads.platform
 	p.Lock()
@@ -167,7 +181,10 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 	if err != nil {
 		return err
 	}
-	release := a.loads.release(ctx)
+	asking, asked := context.WithTimeout(ctx, automationLoadTimeout)
+	release := a.loads.release(asking)
+	asked()
+	var ones []shippedOne
 	there, left := []string{}, []store.AutomationLeftOut{}
 	p.left = map[string]leftShipped{}
 	for _, e := range entries {
@@ -185,13 +202,16 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 		if err != nil {
 			return err
 		}
-		one := shippedOne{name: name, origin: "platform", release: release, code: code, checksum: checksumOf(code)}
+		ones = append(ones, shippedOne{name: name, origin: "platform", release: release, code: code, checksum: checksumOf(code)})
+	}
+	for _, one := range ones {
+		name := one.name
 		d, why, err := checked(one, a.withCodes(ctx, w, string(one.code)), false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if why == nil {
-			if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+			if err := a.changeLoaded(ctx, func(tx *store.AutomationTx) error {
 				return keep(tx, one, d, w, a.clock(), nil)
 			}); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
@@ -201,7 +221,7 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 		log.Printf("automations: %s is left out: %s", name, why.Code)
 		out := leftOutAs(name, release, *why)
 		left = append(left, out)
-		if why.Code != "problems" {
+		if why.Code != "problems" && why.Code != whyUnread {
 			continue
 		}
 		var row store.Automation
@@ -213,10 +233,10 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 		}); err != nil {
 			return err
 		}
-		p.left[name] = leftShipped{one: one, after: row.Checksum, said: out.Why}
-		a.loads.failed(name, "", time.Time{}, a.clock())
+		p.left[name] = leftShipped{one: one, after: row.Checksum, said: out.Why, strict: why.Code == "problems"}
+		a.loads.failed(name, why.Code, "", time.Time{}, a.clock())
 	}
-	if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+	if err := a.changeLoaded(ctx, func(tx *store.AutomationTx) error {
 		if err := removeGone(tx, a.clock(), func(row store.Automation) bool {
 			return row.Origin == "platform" && !slices.Contains(there, row.Name)
 		}); err != nil {
@@ -230,26 +250,33 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 	return nil
 }
 
+// changeLoaded is one change of the loading, with its limit.
+func (a *API) changeLoaded(ctx context.Context, change func(tx *store.AutomationTx) error) error {
+	ctx, done := context.WithTimeout(ctx, automationLoadTimeout)
+	defer done()
+	return a.autos.ChangeAutomations(ctx, change)
+}
+
 // loadLeft loads again those of the platform's that were left out for their
-// problems; a.loads.platform is held.
+// problems, or as their code was not read; a.loads.platform is held.
 func (a *API) loadLeft(ctx context.Context, w automationWorld) error {
 	for name, l := range a.loads.platform.left {
-		d, why, err := checked(l.one, a.withCodes(ctx, w, string(l.one.code)), true)
+		d, why, err := checked(l.one, a.withCodes(ctx, w, string(l.one.code)), l.strict)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if why != nil {
 			said := leftOutAs(name, l.one.release, *why).Why
-			if why.Code == "problems" && said != l.said {
-				if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error { return tx.SetLeftWhy(name, said) }); err != nil {
+			if said != l.said {
+				if err := a.changeLoaded(ctx, func(tx *store.AutomationTx) error { return tx.SetLeftWhy(name, said) }); err != nil {
 					return err
 				}
-				l.said = said
+				l.said, l.strict = said, l.strict || why.Code == "problems"
 				a.loads.platform.left[name] = l
 			}
 			continue
 		}
-		if err := a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+		if err := a.changeLoaded(ctx, func(tx *store.AutomationTx) error {
 			if err := keep(tx, l.one, d, w, a.clock(), &l.after); err != nil {
 				return err
 			}
@@ -307,8 +334,8 @@ func reservedOwner(key string) bool {
 }
 
 // loadAddon loads what one installed addon declares, as the reading of job
-// says. Its files are read first, with nothing held; then all of it is kept in
-// one change, which also marks as removed what it declares no more. An addon
+// says. Its files are read first, with nothing held, then the codes of their
+// scripts, which wait for the scripts' place; then all of it is kept in one change, which also marks as removed what it declares no more. An addon
 // that didn't answer changes nothing, and neither does a reading that began
 // before the addon was installed or refreshed, or before the reading it was
 // loaded from last.
@@ -347,8 +374,27 @@ func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
 		d   flow.Definition
 	}
 	var next []coming
+	type had struct {
+		name string
+		as   declaredAutomation
+		code []byte
+	}
+	var read []had
 	declared, left := []string{}, []store.AutomationLeftOut{}
 	release := clip(d.Version, 64)
+	// leaves leaves one out. One that may come about by itself is not tried at
+	// every reading.
+	leaves := func(name string, as declaredAutomation, why leftWhy) {
+		if why.Code == whyUnreadable || why.Code == whyUnread {
+			a.loads.failed(name, why.Code, as.SHA256, job.ad.RefreshedAt, a.clock())
+		} else {
+			a.loads.fine(name)
+		}
+		if !slices.ContainsFunc(leftNow, func(l store.AutomationLeftOut) bool { return l.Name == name }) {
+			log.Printf("automations: %s is left out: %s", name, why.Code)
+		}
+		left = append(left, leftOutAs(name, release, why))
+	}
 	// One limit for all of the addon's files together.
 	files, cancel := context.WithTimeout(ctx, automationFilesTimeout)
 	defer cancel()
@@ -368,42 +414,35 @@ func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
 			a.loads.fine(name)
 			continue // loaded as it is
 		}
-		// A file that could not be read is not asked at every reading.
-		if a.loads.waits(name, e.SHA256, job.ad.RefreshedAt) {
-			left = append(left, leftOutAs(name, release, leftWhy{Code: "unreadable"}))
+		if why := a.loads.waits(name, e.SHA256, job.ad.RefreshedAt); why != "" {
+			left = append(left, leftOutAs(name, release, leftWhy{Code: why}))
 			continue
 		}
 		code, why := readShipped(files, got.address, e)
-		if why != nil && why.Code == "unreadable" {
-			a.loads.failed(name, e.SHA256, job.ad.RefreshedAt, a.clock())
-		} else {
-			a.loads.fine(name)
+		if why != nil {
+			leaves(name, e, *why)
+			continue
 		}
-		if why == nil {
-			one := shippedOne{name: name, origin: "addon", release: release, code: code, checksum: checksumOf(code)}
-			var def flow.Definition
-			var err error
-			if def, why, err = checked(one, a.withCodes(ctx, job.w, string(one.code)), false); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			if why == nil {
-				next = append(next, coming{one, def})
-			}
+		read = append(read, had{name, e, code})
+	}
+	for _, r := range read {
+		one := shippedOne{name: r.name, origin: "addon", release: release, code: r.code, checksum: checksumOf(r.code)}
+		def, why, err := checked(one, a.withCodes(ctx, job.w, string(one.code)), false)
+		if err != nil {
+			return fmt.Errorf("%s: %w", r.name, err)
 		}
 		if why != nil {
-			if !slices.ContainsFunc(leftNow, func(l store.AutomationLeftOut) bool { return l.Name == name }) {
-				log.Printf("automations: %s is left out: %s", name, why.Code)
-			}
-			left = append(left, leftOutAs(name, release, *why))
+			leaves(r.name, r.as, *why)
+			continue
 		}
+		a.loads.fine(r.name)
+		next = append(next, coming{one, def})
 	}
 	a.loads.forget(func(name string) bool {
 		return strings.HasPrefix(name, addon+".") && !slices.Contains(declared, name)
 	})
 
-	ctx, done := context.WithTimeout(ctx, automationLoadTimeout)
-	defer done()
-	return a.autos.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+	return a.changeLoaded(ctx, func(tx *store.AutomationTx) error {
 		installed, read, there, err := tx.AddonLoading(addon)
 		if err != nil || !there || job.found.began.Before(installed) || job.found.began.Before(read) {
 			return err
@@ -477,7 +516,7 @@ func readShipped(ctx context.Context, address string, e declaredAutomation) ([]b
 	}()
 	switch {
 	case err != nil:
-		return nil, &leftWhy{Code: "unreadable"}
+		return nil, &leftWhy{Code: whyUnreadable}
 	case len(code) > addonDescriptorLimit:
 		return nil, &leftWhy{Code: "too-large"}
 	case !strings.EqualFold(checksumOf(code), e.SHA256):

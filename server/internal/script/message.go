@@ -77,6 +77,8 @@ type Result struct {
 	// Broken: it is nothing of the script's, as no script runs here or its process
 	// was lost. No process says so.
 	Broken bool `json:"-"`
+	// None: no script runs on this system at all, so none will at another try.
+	None bool `json:"-"`
 }
 
 // broken is a script-error that is none of the script's.

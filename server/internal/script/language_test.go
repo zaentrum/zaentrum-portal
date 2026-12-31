@@ -159,8 +159,8 @@ func TestTheLimitsOfTheLanguage(t *testing.T) {
 	}{
 		{"code", code(mostCode), code(mostCode + 1), "code: 65537 of 65536"},
 		{"input", Job{Code: ok, Input: inside(mostInput)}, Job{Code: ok, Input: inside(mostInput + 1)}, "input: 262145 of 262144"},
-		{"one answer", Job{Code: ok, Asked: asked(mostAnswer)}, Job{Code: ok, Asked: asked(8, mostAnswer+1)}, "answer 2: 262145 of 262144"},
-		{"all answers", Job{Code: ok, Asked: asked(slices.Repeat([]int{mostAnswer}, 4)...)}, Job{Code: ok, Asked: asked(mostAnswer, mostAnswer, mostAnswer, mostAnswer, 8)}, "answers: 1048584 of 1048576"},
+		{"one answer", Job{Loose: true, Code: ok, Asked: asked(mostAnswer)}, Job{Code: ok, Asked: asked(8, mostAnswer+1)}, "answer 2: 262145 of 262144"},
+		{"all answers", Job{Loose: true, Code: ok, Asked: asked(slices.Repeat([]int{mostAnswer}, 4)...)}, Job{Code: ok, Asked: asked(mostAnswer, mostAnswer, mostAnswer, mostAnswer, 8)}, "answers: 1048584 of 1048576"},
 		{"asks", asks(mostAsks), asks(mostAsks + 1), "asks: 20"},
 		{"what it returns", gives(mostGiven), gives(mostGiven + 1), "answer: more than 65536"},
 		{"inputs", with(mostGiven), with(mostGiven + 1), "input: more than 65536"},
@@ -242,6 +242,25 @@ func TestAScriptAsks(t *testing.T) {
 	other.Asked[1].With = json.RawMessage(`{"title":"t9"}`)
 	if r := ran(t, other); r.Reason != ScriptError || r.Details != "ask 2: different" || r.Line != 5 {
 		t.Errorf("another input: %+v", r)
+	}
+	// One that asks for less than it did isn't the one it was either, unless it
+	// is only tried.
+	for n, lines := range [][]string{{`return {}`}, {`x = call("a", {"title": "t1"})`, `return {}`}} {
+		less := Job{Code: body(lines...), Calls: []string{"a"}, Asked: []Asked{
+			{Ask: Ask{Kind: Call, Command: "a", With: json.RawMessage(`{"title":"t1"}`)}, Answer: json.RawMessage(`{}`)},
+			{Ask: Ask{Kind: Call, Command: "a", With: json.RawMessage(`{"title":"t2"}`)}, Answer: json.RawMessage(`{}`)},
+		}}
+		if r := ran(t, less); r.Reason != ScriptError || r.Details != fmt.Sprintf("asks: %d of 2", n) || r.Answer != nil {
+			t.Errorf("%d of 2 asks: %+v", n, r)
+		}
+		if less.Loose = true; string(ran(t, less).Answer) != `{}` {
+			t.Errorf("%d of 2 asks, tried: %+v", n, ran(t, less))
+		}
+		// What it ends by itself keeps its own reason.
+		less.Loose, less.Code = false, body(append(lines[:n:n], `fail("x")`)...)
+		if r := ran(t, less); r.Reason != ScriptError || r.Details != "fail: x" {
+			t.Errorf("failed after %d of 2 asks: %+v", n, r)
+		}
 	}
 	other.Asked[1] = job.Asked[1]
 	other.Asked[1].Kind = Plan
