@@ -271,8 +271,8 @@ inside, missing values and a run beside it, `…204` forty calls of one step,
 `…205` is past its seven days, `…206` was run again (by `…301`), `…207` to
 `…209` are of an automation that is paused, removed or not approved, `…210` is
 done, `…211` failed outside its steps, `…212` is of the version that runs now,
-`…213` is inside another run and `…214` goes on inside a frame. `again=old`, `forbidden`, `changed` or
-`not-told` changes one thing, as the file says.
+`…213` is inside another run and `…214` goes on inside a frame. `again=old`,
+`forbidden`, `changed` or `not-told` changes one thing, as the file says.
 
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files

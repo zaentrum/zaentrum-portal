@@ -171,8 +171,8 @@ document.cookie = `mock-palette=${params.get('palette') ?? ''}; path=/; SameSite
 // ?inner=1: automations inside others and runs begun by a failure
 // (mock-inner.mjs).
 document.cookie = `mock-inner=${params.get('inner') ?? ''}; path=/; SameSite=Lax`;
-// ?again=1|old|forbidden|changed|not-told|off|lost: failed runs that are run
-// again (mock-again.mjs).
+// ?again=1|old|forbidden|changed|not-told: failed runs that are run again
+// (mock-again.mjs).
 document.cookie = `mock-again=${params.get('again') ?? ''}; path=/; SameSite=Lax`;
 // ?alerts=some|ended|unread|older|unmanaged|refused|down|old: what the alerts
 // page and an admin's bell are answered (mock-alerts.mjs).
