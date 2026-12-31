@@ -129,6 +129,8 @@ type API struct {
 	// is what the codes of definitions came to (automationscripts.go).
 	scripts   scriptHost
 	codesRead readCodes
+	// flows are the approved versions as others may run them.
+	flows flowsRead
 }
 
 // addonStore is the part of the registry the addon endpoints and capability

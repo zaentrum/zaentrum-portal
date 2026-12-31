@@ -343,6 +343,10 @@ type automationWorld struct {
 	// codes are the codes of one definition's scripts as they were read, by their
 	// paths, nil where none are (withCodes).
 	codes map[string]codeRead
+	// flows are the automations that are approved now, by name, as the
+	// definition of self may run them, nil where they are not known (withFlows).
+	flows map[string]flowRead
+	self  string
 }
 
 // automationCommand is a command as a reading declared it: what the palette
@@ -502,8 +506,8 @@ func (w automationWorld) problems(d flow.Definition, lines flow.Lines) []flow.Fo
 		}
 	}
 	found := flow.Locate(problems, lines)
-	if codes := w.illegible(d, lines); len(codes) > 0 {
-		found = append(found, codes...)
+	if more := append(w.illegible(d, lines), w.around(d, lines)...); len(more) > 0 {
+		found = append(found, more...)
 		slices.SortStableFunc(found, func(a, b flow.Found) int { return a.Line - b.Line })
 	}
 	return found

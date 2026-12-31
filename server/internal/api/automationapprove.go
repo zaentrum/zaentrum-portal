@@ -101,6 +101,9 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			return err
 		}
+		if world, err = a.withFlows(tx, world, name); err != nil {
+			return err
+		}
 		may := flow.MayDo(d, world.inst)
 		out.Definition, out.MayDo, out.Hash = d, &may, flow.Hash(d)
 		_, out.Declared = world.declared(d)
@@ -219,6 +222,9 @@ func (a *API) publishAutomation(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			return err
 		}
+		if world, err = a.withFlows(tx, world, name); err != nil {
+			return err
+		}
 		declared, declaredHash, err := world.asShown(d, lines, body.shownAs, row.DraftBy, row.DraftAt)
 		if err != nil {
 			return err
@@ -320,6 +326,9 @@ func (a *API) approveAutomation(w http.ResponseWriter, r *http.Request) {
 		if fault, ok := faultOf(err); ok {
 			return refusing(http.StatusUnprocessableEntity, "fault", "line", fault.Line, "code", fault.Code)
 		} else if err != nil {
+			return err
+		}
+		if world, err = a.withFlows(tx, world, name); err != nil {
 			return err
 		}
 		declared, declaredHash, err := world.asShown(d, lines, body.shownAs, "", nil)

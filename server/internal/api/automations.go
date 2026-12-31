@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -153,11 +152,7 @@ func newAutomation(title, key string) (name string, err error) {
 }
 
 // oneLine says that s is one line of at most n characters that can be kept.
-func oneLine(s string, n int) bool {
-	return utf8.RuneCountInString(s) <= n && !strings.ContainsFunc(s, func(r rune) bool {
-		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
-	})
-}
+func oneLine(s string, n int) bool { return flow.OneLine(s, n) }
 
 // ─── what an automation shows ────────────────────────────────────────────────
 
@@ -682,6 +677,9 @@ func (a *API) answerDraft(w http.ResponseWriter, r *http.Request, name string, s
 		}
 		out = draftDoc{Problems: []flow.Found{}, NoAnswer: []string{}}
 		if row.Draft != nil {
+			if world, err = a.withFlows(tx, world, name); err != nil {
+				return err
+			}
 			out = readDraft(*row.Draft, world)
 			if row.DraftAt != nil {
 				out.SavedBy, out.SavedAt = row.DraftBy, stamp(*row.DraftAt)

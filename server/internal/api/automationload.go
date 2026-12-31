@@ -206,7 +206,7 @@ func (a *API) loadPlatform(ctx context.Context, found *discovered, w automationW
 	}
 	for _, one := range ones {
 		name := one.name
-		d, why, err := checked(one, a.withCodes(ctx, w, string(one.code)), false)
+		d, why, err := checked(one, a.withFlowsRead(ctx, a.withCodes(ctx, w, string(one.code)), one.name), false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -261,7 +261,7 @@ func (a *API) changeLoaded(ctx context.Context, change func(tx *store.Automation
 // problems, or as their code was not read; a.loads.platform is held.
 func (a *API) loadLeft(ctx context.Context, w automationWorld) error {
 	for name, l := range a.loads.platform.left {
-		d, why, err := checked(l.one, a.withCodes(ctx, w, string(l.one.code)), l.strict)
+		d, why, err := checked(l.one, a.withFlowsRead(ctx, a.withCodes(ctx, w, string(l.one.code)), name), l.strict)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -427,7 +427,7 @@ func (a *API) loadAddon(ctx context.Context, job addonLoad) error {
 	}
 	for _, r := range read {
 		one := shippedOne{name: r.name, origin: "addon", release: release, code: r.code, checksum: checksumOf(r.code)}
-		def, why, err := checked(one, a.withCodes(ctx, job.w, string(one.code)), false)
+		def, why, err := checked(one, a.withFlowsRead(ctx, a.withCodes(ctx, job.w, string(one.code)), one.name), false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", r.name, err)
 		}

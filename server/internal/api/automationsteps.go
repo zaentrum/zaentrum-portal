@@ -21,11 +21,11 @@ type paletteAnswer struct {
 	// now.
 	Starts []string `json:"starts"`
 	Steps  []string `json:"steps"`
-	// The automations that start by flow, the decision points and the model
-	// adapters come with their slices.
-	Automations []any         `json:"automations"`
-	Points      []any         `json:"points"`
-	Facts       []paletteFact `json:"facts"`
+	// Automations are those that start by flow; the decision points and the
+	// model adapters come with their slices.
+	Automations []paletteAutomation `json:"automations"`
+	Points      []any               `json:"points"`
+	Facts       []paletteFact       `json:"facts"`
 	// FactsUnread are the facts a service declares that aren't read.
 	FactsUnread []paletteFactUnread `json:"factsUnread"`
 	Adapters    []any               `json:"adapters"`
@@ -91,7 +91,7 @@ type paletteLeftOut struct {
 // automationSteps answers GET /api/portal/automation-steps. It waits for no
 // service: it says what was read last.
 func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
-	world := a.automationInstallation(r.Context())
+	world := a.withFlowsRead(r.Context(), a.automationInstallation(r.Context()), "")
 	titles, off := map[string]string{}, map[string]bool{}
 	if apps, err := a.addons.ListApps(r.Context()); err == nil {
 		for _, app := range apps {
@@ -101,7 +101,7 @@ func (a *API) automationSteps(w http.ResponseWriter, r *http.Request) {
 	starts, steps := flow.Kinds(runner.NotYet)
 	out := paletteAnswer{
 		Services: []paletteService{}, Starts: starts, Steps: steps,
-		Automations: []any{}, Points: []any{}, Facts: paletteFacts(world, titles),
+		Automations: paletteAutomations(world.flows), Points: []any{}, Facts: paletteFacts(world, titles),
 		FactsUnread: factsUnreadOf(world.services, titles), Adapters: []any{},
 		LeftOut: []paletteLeftOut{}, NoAnswer: append([]string{}, world.missing...),
 	}
