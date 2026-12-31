@@ -278,7 +278,10 @@ const letFramesGo = (page: Page) =>
 async function addedBeforeFocus(page: Page) {
   await holds(page, TWO);
   await open(page);
+  // A card is hidden, and takes no focus, until the drawing has measured it.
+  await expect(card(page, 'two')).toBeVisible();
   await card(page, 'two').focus();
+  await expect(card(page, 'two')).toBeFocused();
   await page.keyboard.press('a');
   await expect(search(page)).toBeFocused();
   await page.keyboard.type('wait');
@@ -479,6 +482,8 @@ test('R.C48 a frame taken out takes all in it without a question, and one step b
   await holds(page, FRAMES);
   await open(page);
   await expect(cards(page)).toHaveCount(6);
+  // Counted while still hidden, and a hidden card takes no focus.
+  await expect(card(page, 'both')).toBeVisible();
   await card(page, 'both').focus();
   await page.keyboard.press('Delete');
   await expect(cards(page)).toHaveCount(4);
