@@ -34,7 +34,8 @@ echo "only the debugging switches of net/http"
 echo "== files, connections, processes"
 go build -o "$folder/portal-api" ./cmd/server
 strace=$(command -v strace)
-env -i "$strace" -f -o "$folder/trace" "$folder/portal-api" script < /dev/null > "$folder/answer" || true
+# Its answer goes to a pipe: it may write to no file.
+env -i "$strace" -f -o "$folder/trace" "$folder/portal-api" script < /dev/null | cat > "$folder/answer"
 [ "$(wc -c < "$folder/answer")" -eq 4 ] || { echo "it did not come to be locked"; tail -n 5 "$folder/trace"; exit 1; }
 # The runtime's own question, then the two of the locks.
 cat > "$folder/expected" <<'END'

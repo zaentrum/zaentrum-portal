@@ -22,7 +22,8 @@ const (
 )
 
 // aThread is how Go's runtime begins a thread: of this process, never a new one.
-const aThread = unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD
+// On one machine it says in the same call where the thread's own data are.
+const aThread = threadsData | unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD
 
 // calls are those that may be made whatever they are given: only the pipe and
 // the runtime's own two descriptors are open to read, write and wait for.
