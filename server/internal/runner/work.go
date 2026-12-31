@@ -48,6 +48,11 @@ func (l *Loop) workOn(h *holding) {
 	if waits && err == nil {
 		l.mu.Lock()
 		h.busy = false
+		if h.nudged {
+			// What it waits for came after its last look.
+			h.nudged = false
+			l.hand(h)
+		}
 		l.mu.Unlock()
 		// It may wait for a place, or have given its own back.
 		l.Wake()
@@ -58,9 +63,10 @@ func (l *Loop) workOn(h *holding) {
 	l.mu.Unlock()
 	switch {
 	case err == nil, errors.Is(err, store.ErrHoldLost):
-	case errors.Is(err, store.ErrAnswered):
-		// An answer came as its step was to end otherwise, as late: the run is
-		// taken up again, and its log gets the answer first.
+	case errors.Is(err, store.ErrAnswered), errors.Is(err, store.ErrInnerEnded):
+		// An answer, or the end of an inner run, came as its step was to end
+		// otherwise, as late: the run is taken up again, and its log gets that
+		// first.
 		l.letGo([]store.HeldRun{h.HeldRun}, false)
 	default:
 		log.Printf("automations: the work on run %s stopped, and it is taken up again: %v", h.ID, err)
@@ -80,7 +86,7 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 		if h.run, err = l.open(h.ID); err != nil {
 			return false, err
 		}
-		h.run.Values = l.values(h)
+		h.run.Values, h.fresh = l.values(h), true
 	}
 	ctx, cancel := context.WithCancel(l.calls)
 	h.ctx = ctx
@@ -185,6 +191,9 @@ func (l *Loop) carry(h *holding) (waits bool, err error) {
 				return false, err
 			}
 			continue
+		}
+		if err := l.inners(h, word); err != nil {
+			return false, err
 		}
 		h.asks.Store(false)
 		h.next = time.Time{}
@@ -358,6 +367,7 @@ func (l *Loop) flush(h *holding) (wrote bool, err error) {
 		}
 		if s := &h.run.State; s.Ended != "" {
 			ended(h.ID, h.Automation, s.Ended, s.Reason)
+			l.told(h)
 		}
 		wrote = true
 	}
@@ -393,6 +403,7 @@ func (l *Loop) write(h *holding, entries ...Entry) error {
 	}
 	if s := &h.run.State; s.Ended != "" {
 		ended(h.ID, h.Automation, s.Ended, s.Reason)
+		l.told(h)
 	}
 	return nil
 }
@@ -423,7 +434,7 @@ func (l *Loop) giveUp(h *holding) error {
 		return l.Store.WriteRun(ctx, h.HeldRun, func(now time.Time, last int) ([]store.RunEntry, store.RunRow, error) {
 			e := End("failed", runnerStopped, "")
 			e.Number, e.At = last+1, clock(now)
-			return []store.RunEntry{e.stored()}, store.RunRow{State: "failed", Reason: runnerStopped, Begun: true, EndedAt: at(now)}, nil
+			return []store.RunEntry{e.stored()}, store.RunRow{State: "failed", Reason: runnerStopped, Begun: true, EndedAt: at(now), Inner: true}, nil
 		})
 	})
 	if err == nil {
@@ -538,6 +549,11 @@ func (l *Loop) ask(h *holding, key string, ln *lane, now time.Time) error {
 		case Script:
 			l.script(h, key, ln)
 			return nil
+		case Enter:
+			l.enter(h, key, ln, a)
+			return nil
+		case Inner:
+			return l.insideOf(h, key, ln, a, now)
 		case Follow:
 			return l.follow(h, key, ln, a, now)
 		default:

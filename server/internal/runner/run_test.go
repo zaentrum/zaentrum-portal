@@ -606,9 +606,8 @@ func TestTwoCountAtTheSameMoment(t *testing.T) {
 	take("one")
 	becomes(t, st, "the first stands at the row", `SELECT count(*) = 1 FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'`)
 	// That run is stopped meanwhile, so the second chooses the one after it.
-	if _, err := st.StopRun(ctx, first, "x"); err != nil {
-		t.Fatal(err)
-	}
+	// Written as StopRun does, which would wait for the row.
+	exec(t, st, `INSERT INTO automation_run_stops (run, by_name, at) VALUES ($1, 'x', now())`, first)
 	take("two")
 	becomes(t, st, "the second stands at the lock or is through", `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'advisory')
 		OR (SELECT count(*) FROM automation_runs WHERE place) = 10`)

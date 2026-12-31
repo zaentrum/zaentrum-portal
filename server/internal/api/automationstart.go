@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"maps"
-	"math"
+	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -142,72 +140,33 @@ func handStart(d flow.Definition, named string) (flow.M, error) {
 	return nil, refusing(http.StatusBadRequest, "no-start", "start", clip(named, 64))
 }
 
-// startInput is what a start is given, by its takes: all of them, each with what
-// was given or its default. It refuses, in this order, a value the start doesn't
-// take, one that is needed and isn't there, one of another type, and one past
-// its range.
+// startInput is what a start is given (runner.Taken), or the refusal of what is
+// wrong with it.
 func startInput(start flow.M, body startBody) (map[string]any, error) {
-	list, _ := start["takes"].([]any)
-	takes, order := map[string]flow.M{}, []string{}
-	for _, x := range list {
-		take, _ := x.(flow.M)
-		name, _ := take["name"].(string)
-		takes[name], order = take, append(order, name)
-	}
 	given := body.Input
 	if body.Set != nil {
+		takes := map[string]flow.M{}
+		for _, take := range runner.TakesOf(start) {
+			name, _ := take["name"].(string)
+			takes[name] = take
+		}
 		var err error
 		if given, err = setInput(takes, body); err != nil {
 			return nil, err
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(given)) {
-		if takes[name] == nil {
-			return nil, refusing(http.StatusBadRequest, "not-declared", "input", clip(name, 64))
-		}
+	out, err := runner.Taken(start, given)
+	var fault *runner.TakeFault
+	if !errors.As(err, &fault) {
+		return out, err
 	}
-	out, values := map[string]any{}, map[string]any{}
-	for _, name := range order {
-		raw, there := given[name]
-		var v any
-		if there && json.Unmarshal(raw, &v) != nil {
-			// A number no parameter can be.
-			return nil, takeRefused(takes[name], name)
-		}
-		if v == nil {
-			def, has := takes[name]["default"]
-			if !has {
-				return nil, refusing(http.StatusBadRequest, "value-missing", "input", name)
-			}
-			out[name] = def
-			continue
-		}
-		values[name] = v
+	switch fault.Why {
+	case runner.TakeUnknown:
+		return nil, refusing(http.StatusBadRequest, "not-declared", "input", clip(fault.Input, 64))
+	case runner.TakeMissing:
+		return nil, refusing(http.StatusBadRequest, "value-missing", "input", fault.Input)
 	}
-	for _, name := range order {
-		if v, there := values[name]; there && flow.Setting(takes[name], v) == "form" {
-			return nil, takeRefused(takes[name], name)
-		}
-	}
-	for _, name := range order {
-		v, there := values[name]
-		if !there {
-			continue
-		}
-		if !mayBeSet(takes[name], v) {
-			return nil, takeRefused(takes[name], name)
-		}
-		out[name] = v
-		// A whole number is kept with all its digits, and one past those a
-		// number is exact to is none.
-		if n, ok := v.(float64); ok {
-			if math.Abs(n) >= 1<<53 {
-				return nil, takeRefused(takes[name], name)
-			}
-			out[name] = int64(n)
-		}
-	}
-	return out, nil
+	return nil, takeRefused(fault.Take, fault.Input)
 }
 
 func takeRefused(take flow.M, name string) *automationRefusal {

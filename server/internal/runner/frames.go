@@ -294,16 +294,20 @@ func (r *Run) settle(now time.Time) {
 // first is the line that waits and goes on before the others.
 func (s *State) first() (first *Line) {
 	for _, key := range s.keys() {
-		if l := s.line(key); l.Waits != "" && (first == nil || l.goesOn().Before(first.goesOn())) {
+		if l := s.line(key); l.Waits != "" && (first == nil || sooner(l.goesOn(), first.goesOn())) {
 			first = l
 		}
 	}
 	return first
 }
 
-// goesOn is when a line that waits goes on, or is late.
+// sooner says that a comes before b, where no time is one that never comes.
+func sooner(a, b time.Time) bool { return !a.IsZero() && (b.IsZero() || a.Before(b)) }
+
+// goesOn is when a line that waits goes on, or is late: no time where it waits
+// for another run and has no limit.
 func (l *Line) goesOn() time.Time {
-	if l.Cur != nil && !l.Cur.Late.IsZero() && l.Cur.Late.Before(l.Till) {
+	if l.Cur != nil && sooner(l.Cur.Late, l.Till) {
 		return l.Cur.Late
 	}
 	return l.Till

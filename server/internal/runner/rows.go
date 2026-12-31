@@ -50,7 +50,9 @@ type InItem struct {
 // Row is one step at one time, or the plan of its call.
 type Row struct {
 	Path, Step, Kind, Command, Title string
-	Visit                            int
+	// Automation is the one a step runs.
+	Automation string
+	Visit      int
 	// Items are what it stands in, from the outside in.
 	Items []InItem
 
@@ -75,8 +77,19 @@ type Row struct {
 	// Page is the counts of the call's answer, of a command with pages.
 	Page *Paged
 
-	// refused: the call's last try did nothing, and the next is another call.
-	refused bool
+	// Inner is the run of another automation it waits for, or waited for.
+	Inner *InnerRun
+
+	// refused: the call's last try did nothing, and the next is another call; of
+	// an inner run it ended at over. late is when the step's limit is over.
+	refused    bool
+	over, late *time.Time
+}
+
+// InnerRun is a run inside a step: its id, and what it runs.
+type InnerRun struct {
+	Run, Automation string
+	Version         int
 }
 
 // visit is the rows of one time a step began, as far as they are read.
@@ -117,9 +130,11 @@ func (v *visit) next(at time.Time) {
 	was := v.call
 	if was.State, was.Until = rowFailed, nil; len(was.Tries) > 0 {
 		was.Ended = was.Tries[len(was.Tries)-1].Ended
+	} else {
+		was.Ended = was.over
 	}
 	v.call = &Row{Path: was.Path, Step: was.Step, Visit: was.Visit, Items: was.Items, Kind: was.Kind, Command: was.Command, Title: was.Title,
-		Began: at, State: rowRunning, Given: was.Given}
+		Automation: was.Automation, Began: at, State: rowRunning, Given: was.Given, late: was.late}
 	v.rows = append(v.rows, v.call)
 }
 
@@ -133,7 +148,7 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 	if err != nil {
 		return nil, err
 	}
-	changed, err := ChangedAt(around)
+	changed, err := f.ChangedAt(around)
 	if err != nil {
 		return nil, err
 	}
@@ -155,9 +170,10 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			kind, _ := step["kind"].(string)
 			command, _ := step["command"].(string)
 			title, _ := step["title"].(string)
+			automation, _ := step["flow"].(string)
 			n, _ := strconv.Atoi(e.Path[strings.LastIndexByte(e.Path, ':')+1:])
-			row := &Row{Path: e.Path, Step: e.Step, Visit: n, Kind: kind, Command: command, Title: title, Began: e.At,
-				State: rowRunning, Given: text(e.Number, partGiven), Until: e.Until, Items: f.items(e.Path, of)}
+			row := &Row{Path: e.Path, Step: e.Step, Visit: n, Kind: kind, Command: command, Title: title, Automation: automation, Began: e.At,
+				State: rowRunning, Given: text(e.Number, partGiven), Until: e.Until, Items: f.items(e.Path, of), late: e.Late}
 			if e.Until != nil {
 				row.State = rowWaiting
 			}
@@ -264,6 +280,18 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 				c.Code, c.Details = e.Code, e.Details
 			}
 		case kindDue:
+		case kindRuns:
+			v.next(when)
+			c := v.call
+			c.Number, c.State, c.Until = e.Call, rowWaiting, c.late
+			c.Inner = &InnerRun{e.Inner, e.Automation, e.Version}
+		case kindRan:
+			// Another try is another run, with a row of its own.
+			c := v.call
+			c.State, c.Reason, c.Field, c.Until, c.Answer = rowRunning, e.Reason, e.Field, e.Until, text(e.Number, partAnswer)
+			if c.refused, c.over = true, &when; e.Until != nil {
+				c.State = rowWaiting
+			}
 		case kindAwait, kindAsk:
 			v.call.State, v.call.Until = rowWaiting, e.Until
 		case kindMet, kindAnswered:
@@ -337,6 +365,21 @@ func framesHave(around []store.RunEntry) (map[string]int, error) {
 	return of, nil
 }
 
+// InnerOf are the inner runs those entries name.
+func InnerOf(entries []store.RunEntry) ([]string, error) {
+	runs := []string{}
+	for _, x := range entries {
+		e, err := entryOf(x)
+		if err != nil {
+			return nil, err
+		}
+		if e.Kind == kindRuns {
+			runs = append(runs, e.Inner)
+		}
+	}
+	return runs, nil
+}
+
 // PathsOf are the paths of the steps that begin in those entries.
 func PathsOf(entries []store.RunEntry) ([]string, error) {
 	paths := []string{}
@@ -397,14 +440,16 @@ func (f *Flow) items(path string, of map[string]int) (out []InItem) {
 }
 
 // ChangedAt is the path of the step whose exit found its command changed, the
-// first of those in the entries, "" where none did.
-func ChangedAt(entries []store.RunEntry) (string, error) {
+// first of those in the entries, "" where none did. A frame and a step that runs
+// another automation may end with that reason too, of what is inside them.
+func (f *Flow) ChangedAt(entries []store.RunEntry) (string, error) {
 	for _, x := range entries {
 		e, err := entryOf(x)
 		if err != nil {
 			return "", err
 		}
-		if e.Kind == kindExit && e.Reason == commandChanged {
+		// Where the run's code can't be read any more, the first one is taken.
+		if _, id := f.place(e.Path); e.Kind == kindExit && e.Reason == commandChanged && (f.Kind(id) == "" || f.changed(id, e.Reason)) {
 			return e.Path, nil
 		}
 	}

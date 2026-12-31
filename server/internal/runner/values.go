@@ -343,10 +343,12 @@ func (f *Flow) stray(step, name string, x any) bool {
 
 // inputs are the values a command is called with. One that isn't there or is
 // empty, in a list too, and one whose data stays with another service stop the
-// step; so does a map, as no command declares an input of that type.
+// step; so does a map, as no command declares an input of that type. Another
+// automation is given one that is empty as it is, and one that isn't there not at
+// all: what its start needs is held to there.
 func (v *values) inputs(step flow.M) (M, error) {
 	with, _ := step["with"].(M)
-	out := M{}
+	out, inner := M{}, step["kind"] == "flow"
 	names := make([]string, 0, len(with))
 	for name := range with {
 		names = append(names, name)
@@ -367,14 +369,18 @@ func (v *values) inputs(step flow.M) (M, error) {
 				}
 			}
 			is = all
-		} else if is, err = v.needed(field, x); err != nil {
+		} else if is, err = v.value(field, x); err != nil {
 			return nil, err
+		} else if is == nil && inner {
+			continue
+		} else if is == nil {
+			return nil, &fault{"value-missing", field}
 		}
 		one := []any{is}
 		if list, ok := is.([]any); ok {
 			one = list
 		}
-		if len(one) == 0 {
+		if len(one) == 0 && !inner {
 			return nil, &fault{"value-missing", field}
 		}
 		for _, y := range one {
@@ -382,7 +388,7 @@ func (v *values) inputs(step flow.M) (M, error) {
 			case M, []any:
 				return nil, &fault{"not-declared", field}
 			}
-			if y == nil || y == any("") {
+			if y == nil || y == any("") && !inner {
 				return nil, &fault{"value-missing", field}
 			}
 		}

@@ -1051,7 +1051,7 @@ func TestChoose(t *testing.T) {
 // A kind the runner has no code for is an error of its own, never a step passed
 // over.
 func TestNoCodeForAKind(t *testing.T) {
-	for _, step := range []string{"kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n", "kind: flow\n    flow: own.b\n"} {
+	for _, step := range []string{"kind: model\n    question: which\n    answer:\n      - name: a\n        type: text\n"} {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+step)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		if a, err := g.run.Next(g.now, g.load); err == nil {

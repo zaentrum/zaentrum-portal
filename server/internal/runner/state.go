@@ -55,6 +55,7 @@ type Run struct {
 	Flow       *Flow
 	Zone       *time.Location
 	State      State
+	Outer      string // the run it is inside, "" for none
 
 	// Values reads the values of ended items, by their entries, which come to
 	// size bytes. Without it they are loaded one by one.
@@ -70,6 +71,7 @@ const (
 	forAction = "action"
 	forFact   = "fact"
 	forPerson = "person"
+	forFlow   = "flow"
 )
 
 // State is what a run's log comes to. Nothing in it comes from anywhere else,
@@ -139,6 +141,11 @@ type Current struct {
 
 	Answered bool // and what it began is waited for
 
+	// Inner is the run of another automation the step waits for, "" while there
+	// is none. It is Open then.
+	Inner string
+	Given bool // the step was given something
+
 	Frame *Frame // of a step that is one
 
 	// Of a script: what it asked for, in that order. The last one is under way
@@ -186,7 +193,7 @@ func (r *Run) Apply(e Entry) error {
 			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
 		}
 	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet, kindAsk, kindAnswered,
-		kindWants, kindGave:
+		kindWants, kindGave, kindRuns, kindRan:
 		key, _ := r.Flow.place(e.Path)
 		if l = s.line(key); l != nil {
 			c = l.Cur
@@ -206,7 +213,7 @@ func (r *Run) Apply(e Entry) error {
 	case kindPlace:
 		s.Place, s.Begun, s.For, s.Asked = true, true, "", time.Time{}
 	case kindStep:
-		l.Cur = &Current{Step: id, Path: e.Path, Entry: e.Number, Late: timeOf(e.Late)}
+		l.Cur = &Current{Step: id, Path: e.Path, Entry: e.Number, Late: timeOf(e.Late), Given: e.Size > 0}
 		if e.AtOnce > 0 {
 			l.Cur.Frame = &Frame{Of: e.Of, Do: e.Do, AtOnce: e.AtOnce}
 		}
@@ -323,6 +330,28 @@ func (r *Run) Apply(e Entry) error {
 	case kindAnswered:
 		l.answered(c.Step, e.Number)
 		l.Waits = ""
+	case kindRuns:
+		if r.Flow.Kind(c.Step) != "flow" || c.Inner != "" || e.Inner == "" {
+			return fmt.Errorf("run %s: entry %d begins a run in %s", r.ID, e.Number, e.Path)
+		}
+		s.waited(l)
+		// It ends when that does, or by the step's own limit.
+		l.Waits, l.Till = forFlow, time.Time{}
+		c.Call, c.Inner, c.Open, c.First = e.Call, e.Inner, true, e.At
+	case kindRan:
+		if e.Inner != c.Inner {
+			return fmt.Errorf("run %s: entry %d ends the run %q, and %q is waited for", r.ID, e.Number, e.Inner, c.Inner)
+		}
+		if e.Inner != "" {
+			l.answered(c.Step, e.Number)
+		}
+		c.Inner, c.Open, c.First = "", false, time.Time{}
+		c.Tries++
+		if c.Said = e.Reason; c.Said == "" {
+			c.Said = refused // it ended well, or the exit is the next entry
+		}
+		l.Waits = ""
+		l.pause(e)
 	case kindExit:
 		l.Exit = Exit{e.Exit, e.Reason}
 		l.takes(e)
@@ -392,7 +421,9 @@ func (s *State) Row() store.RunRow {
 		if s.For == forPlace {
 			row.AskedAt = at(s.Asked)
 		} else {
-			row.Until = at(s.first().goesOn())
+			if until := s.first().goesOn(); !until.IsZero() {
+				row.Until = at(until)
+			}
 		}
 	}
 	return row

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
@@ -36,6 +37,12 @@ type Asked struct {
 	// Fact is the fact that begins the run, nil where none does: its body is the
 	// input.
 	Fact *Cause
+	// Inside is set for a run inside another, Failure for one a failure begins:
+	// what that was is its input.
+	Inside  *Around
+	Failure bool
+	// Fails is why it is written as one that failed at once, "" where it begins.
+	Fails string
 }
 
 // Begin begins a run, in the change that found it may: it waits for its place.
@@ -76,7 +83,13 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	input := written(orEmpty(a.Input))
 	run := store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
 		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.newer()}
-	end := ""
+	end := a.Fails
+	run.Limited, run.ByFailure = a.Fails == overLimit, a.Failure
+	if in := a.Inside; in != nil {
+		first.Outer = &OuterRef{in.Run, in.Path}
+		run.InnerOf = store.InnerOf{OuterRun: in.Run, OuterPath: in.Path, OuterTry: in.Try, Depth: in.Depth}
+		run.ByFailure = in.ByFailure
+	}
 	if fact := a.Fact; fact != nil {
 		first.Fact = &FactRef{Name: fact.Name, Event: fact.Event, Number: fact.Number, Occurred: at(fact.Occurred)}
 		input = fact.Body
@@ -100,11 +113,12 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	return id, over, tx.AddRun(run, stored, row)
 }
 
-// newer says that a step of the flow waits for a fact or for a person, or is a
-// script: an older portal-api can't read the log of such a run.
+// newer says that a step of the flow waits for a fact or for a person, is a
+// script or runs another automation: an older portal-api can't read the log of
+// such a run.
 func (f *Flow) newer() bool {
 	for _, step := range f.steps {
-		if _, ok := step["fact"]; ok && step["kind"] == "wait" || step["kind"] == "ask" || step["kind"] == "script" {
+		if _, ok := step["fact"]; ok && step["kind"] == "wait" || slices.Contains([]any{"ask", "script", "flow"}, step["kind"]) {
 			return true
 		}
 	}
@@ -143,7 +157,7 @@ func Open(ctx context.Context, st *store.Store, id string, zone *time.Location) 
 		return nil, ownFault{fmt.Errorf("run %s: its code can't be read: %w", id, err)}
 	}
 	r := NewRun(id, NewFlow(d, approvedCommands(declared)), zone)
-	r.Automation, r.Version, r.Approval = row.Automation, row.Version, row.Approval
+	r.Automation, r.Version, r.Approval, r.Outer = row.Automation, row.Version, row.Approval, row.OuterRun
 	if err := st.RunLog(ctx, id, func(x store.RunEntry) error { return own(r.take(x)) }); err != nil {
 		return nil, err
 	}
@@ -178,6 +192,13 @@ func (r *Run) row() store.RunRow {
 	row := r.State.Row()
 	if r.Flow.asksPeople() {
 		row.Asks = r.State.askedPaths()
+	}
+	row.Inner = r.Flow.runsOthers()
+	if s := &r.State; r.Outer != "" && (s.Ended == "done" || s.Ended == "failed") {
+		row.OrStopped = func() string {
+			s.Ended, s.Reason = "stopped", outerEnded
+			return End(s.Ended, s.Reason, "").stored().Entry
+		}
 	}
 	return row
 }

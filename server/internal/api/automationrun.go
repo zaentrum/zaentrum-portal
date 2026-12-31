@@ -18,9 +18,6 @@ import (
 // parameters): pause, resume and a copy's first one, the parameters' values and
 // copy.
 
-// mostText is how many characters the value of a text parameter has.
-const mostText = 200
-
 // pauseAutomation sets an admin's pause. One that was never published has
 // nothing to pause.
 func (a *API) pauseAutomation(w http.ResponseWriter, r *http.Request) {
@@ -265,14 +262,6 @@ func pruneParameters(tx *store.AutomationTx, row store.Automation, d flow.Defini
 	return tx.SetParameters(row.Name, string(b), back)
 }
 
-// mayBeSet says that a value is one the parameter takes.
-func mayBeSet(p flow.M, value any) bool {
-	if s, ok := value.(string); ok && p["type"] == "text" && !oneLine(s, mostText) {
-		return false
-	}
-	return flow.Setting(p, value) == ""
-}
-
 // setParameters changes the values it is given; null takes a parameter back to
 // its default. A save clears what is listed as gone back to default.
 func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +297,7 @@ func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 				return refusing(http.StatusBadRequest, "no-parameter", "parameter", clip(name, 64))
 			case value == nil:
 				delete(values, name)
-			case !mayBeSet(p, value):
+			case !flow.MayBeSet(p, value):
 				return refusing(http.StatusBadRequest, "value", "parameter", name, "least", p["least"], "most", p["most"])
 			default:
 				values[name] = keptValue{Value: value, Shape: parameterShape(p)}

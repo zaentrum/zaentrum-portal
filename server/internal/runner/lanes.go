@@ -53,6 +53,9 @@ type lane struct {
 	seen    int64
 	hit     *store.StoredFact
 	hitFor  string
+
+	// inner is how the inner run ended that is waited for.
+	inner *innerEnd
 }
 
 // mostWith is how long the inputs are that are kept between two reads.

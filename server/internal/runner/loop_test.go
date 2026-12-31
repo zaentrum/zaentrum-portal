@@ -33,6 +33,7 @@ type lab struct {
 	// changed are the commands declared otherwise than an approval kept them.
 	changed func(declared string, d flow.Definition) []string
 	waited  atomic.Int64 // how often a run's goroutine waited
+	list    []any        // the setting list of a run no test begins itself
 }
 
 // labDSN names the test's database, through address where one is given. The
@@ -280,7 +281,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 		at = func(string) error { return nil }
 	}
 	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Scripts: b.scripts.one(), Gate: NewGate(), Zone: time.UTC,
-		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5} },
+		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5, "list": b.list} },
 		Changed: func(context.Context) func(string, flow.Definition) []string {
 			return func(declared string, d flow.Definition) []string {
 				if b.changed == nil {
@@ -336,6 +337,8 @@ func (b *lab) ends(id string) string {
 			exec(b.t, b.st, `UPDATE public.shifted SET by = by + greatest('0', $1 - clock_timestamp())`, *run.Until)
 		case run.WaitsFor == forAction:
 			b.later(5 * time.Second)
+		case run.WaitsFor == forFlow:
+			b.nudge(id)
 		}
 		// Whoever held it may be gone, and told its hold last just before.
 		b.later(100 * time.Millisecond)
@@ -344,6 +347,9 @@ func (b *lab) ends(id string) string {
 
 // began is what a script is given that differs from run to run.
 var began = regexp.MustCompile(`"run":\{"began":"[^"]*","id":"[^"]*"\}`)
+
+// inside is the run a step that runs an automation answers with.
+var inside = regexp.MustCompile(`"run":"[0-9a-f]{32}"`)
 
 // log is the log of a run, or of all: the entries that are there however often
 // it was taken up, without their times.
@@ -383,7 +389,7 @@ func (b *lab) log(id string) string {
 		s := fmt.Sprintf("%s %s %s %d %s %s %s %s %s %s", e.Kind, e.Path, strings.TrimPrefix(e.Key, l.run), e.Call, e.Came, e.Code, e.Exit, e.Reason, e.Next, e.State)
 		for _, part := range []string{partGiven, partPlan, partRequest, partAnswer} {
 			if text, err := b.st.RunText(ctx, l.run, l.x.Number, part); err == nil {
-				s += " " + part + "=" + began.ReplaceAllString(text, `"run":{}`)
+				s += " " + part + "=" + inside.ReplaceAllString(began.ReplaceAllString(text, `"run":{}`), `"run":""`)
 			}
 		}
 		out = append(out, strings.Join(strings.Fields(s), " "))
@@ -472,7 +478,7 @@ func (b *lab) endedAnywhere(steps string, n int) {
 	t := b.t
 	a := approved(t, b.st, "own.a", flowText(steps))
 	a.Settings = M{"n": 5}
-	watched := []string{"placed", "prepared", "write", "written", "send", "service", "sent", "scripted"}
+	watched := []string{"placed", "prepared", "enter", "write", "written", "send", "service", "sent", "scripted"}
 
 	points := []string{}
 	var mu sync.Mutex
@@ -623,7 +629,7 @@ func (b *lab) endedAnywhere(steps string, n int) {
 		nth := count[point]
 		count[point]++
 		for _, mode := range []string{"killed", "stands still", "lost", "away"} {
-			if mode == "lost" && (point == "service" || point == "sent" || point == "send" || point == "prepared" || point == "scripted") {
+			if mode == "lost" && (point == "service" || point == "sent" || point == "send" || point == "prepared" || point == "enter" || point == "scripted") {
 				continue // not a write
 			}
 			scenario(mode, point, nth)
@@ -734,11 +740,14 @@ func (s *services) reset() {
 	s.plans, s.sends = 0, 0
 }
 
-// nudge moves the clock on where the run waits for a time.
+// nudge moves the clock on where the run waits for a time, or one inside it.
 func (b *lab) nudge(id string) {
 	b.t.Helper()
-	exec(b.t, b.st, `UPDATE public.shifted SET by = by + coalesce((SELECT CASE waits_for WHEN 'clock' THEN greatest('0', until - clock_timestamp())
-		WHEN 'action' THEN interval '5 seconds' END FROM automation_runs WHERE id = $1 AND waits_for <> '' AND ended_at IS NULL), '0')`, id)
+	exec(b.t, b.st, `WITH RECURSIVE below AS (
+			SELECT $1::text AS id UNION SELECT r.id FROM below b JOIN automation_runs r ON r.outer_run = b.id WHERE r.outer_run <> ''
+		)
+		UPDATE public.shifted SET by = by + coalesce((SELECT min(CASE waits_for WHEN 'clock' THEN greatest('0', until - clock_timestamp())
+		WHEN 'action' THEN interval '5 seconds' END) FROM automation_runs JOIN below USING (id) WHERE waits_for <> '' AND ended_at IS NULL), '0')`, id)
 }
 
 // proxy is the way to the database, which can be cut.

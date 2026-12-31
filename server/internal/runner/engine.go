@@ -37,6 +37,8 @@ const (
 	answerTooLarge   = "answer-too-large"
 	overLimit        = "over-limit"
 	endedEarly       = "ended-early"
+	notApproved      = "not-approved"
+	outerEnded       = "outer-ended"
 	runnerStopped    = "runner-stopped"
 )
 
@@ -62,6 +64,10 @@ const (
 	// Script: start the step's script, with what it was given and what it got for
 	// what it asked before (jobOf, Scripted).
 	Script
+	// Enter: begin a run of the automation Command inside the step, with With.
+	Enter
+	// Inner: wait for the end of that, until Until where it is set.
+	Inner
 )
 
 // Action is what a run does next, with what that needs.
@@ -178,6 +184,17 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 	err := func() error {
 		switch step["kind"] {
 		case "action":
+			if limit, ok := step["limit"]; ok {
+				d, err := v.duration("limit", limit, mostLimit)
+				if err != nil {
+					return err
+				}
+				e.Late = at(now.Add(d))
+			}
+			with, err := v.inputs(step)
+			given = with
+			return err
+		case "flow":
 			if limit, ok := step["limit"]; ok {
 				d, err := v.duration("limit", limit, mostLimit)
 				if err != nil {
@@ -370,6 +387,9 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	step := r.Flow.steps[c.Step]
 	if c.Frame != nil {
 		return r.goOnIn(l, r.stops(l), now, load)
+	}
+	if step["kind"] == "flow" {
+		return r.goOnFlow(l, step, now, load)
 	}
 	drops := r.drops(l)
 	if step["kind"] == "ask" {

@@ -75,6 +75,30 @@ type runFacts struct {
 	// Fact is the fact that began it, About the title or the extra it is about.
 	Fact  *runFact  `json:"fact,omitempty"`
 	About *runAbout `json:"about,omitempty"`
+	// Outer is the run it is inside, FailedRun the one whose failure began it,
+	// where that is kept.
+	Outer     *otherRun `json:"outer,omitempty"`
+	FailedRun *otherRun `json:"failedRun,omitempty"`
+}
+
+// otherRun is a run that another names. Automation is "" of one that is gone;
+// Path is the step's in it, of an outer run.
+type otherRun struct {
+	ID         string `json:"id"`
+	Automation string `json:"automation,omitempty"`
+	Path       string `json:"path,omitempty"`
+}
+
+// innerView is a run inside a step, as it is now: State is "" of one that is
+// gone. One that waits says for what.
+type innerView struct {
+	ID         string `json:"id"`
+	Automation string `json:"automation"`
+	Version    int    `json:"version"`
+	State      string `json:"state,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	WaitsFor   string `json:"waitsFor,omitempty"`
+	Until      string `json:"until,omitempty"`
 }
 
 // startKind is the kind of the start of that id.
@@ -101,6 +125,12 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 		Ended: stampOf(run.EndedAt), State: run.State, Reason: run.Reason, WaitsFor: run.WaitsFor, Until: stampOf(run.Until),
 		StoppedAt: stampOf(run.StoppedAt)}
 	out.Fact, out.About = causeOf(run)
+	if run.OuterRun != "" {
+		out.Outer = &otherRun{ID: run.OuterRun, Automation: run.OuterAutomation, Path: run.OuterPath}
+	}
+	if run.FailedRun != "" {
+		out.FailedRun = &otherRun{ID: run.FailedRun, Automation: run.FailedAutomation}
+	}
 	out.StartedByLine = out.StartKind
 	if out.StartKind == runner.ByHand {
 		out.StartedByLine = "by hand"
@@ -252,6 +282,10 @@ type stepRow struct {
 	// Page counts the answer of a command with pages, taken as it came: a run
 	// from before has none.
 	Page *runner.Paged `json:"page,omitempty"`
+	// Automation is the one the step runs, and Inner its run: each try has one,
+	// and a row.
+	Automation string     `json:"automation,omitempty"`
+	Inner      *innerView `json:"inner,omitempty"`
 }
 
 type runPage struct {
@@ -418,6 +452,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	var open, unwritten []store.AskedQuestion
 	var openTotal int
 	var around []store.RunEntry // the frames the open questions stand in
+	var inner map[string]store.InnerNow
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
 		if run, err = tx.ShownRun(id); err != nil {
 			return noRun(err)
@@ -439,6 +474,13 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			if changed, err = tx.RunChanged(id); err != nil {
 				return err
 			}
+		}
+		runs, err := runner.InnerOf(part.Entries)
+		if err != nil {
+			return err
+		}
+		if inner, err = tx.InnerNow(runs); err != nil {
+			return err
 		}
 		numbers := []int{1} // the start, with the input
 		for _, e := range part.Entries {
@@ -464,7 +506,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			return err
 		}
 		asked, _ := itemsAsked(q["item"])
-		at, err := runner.ChangedAt(changed)
+		at, err := f.ChangedAt(changed)
 		if err != nil {
 			return err
 		}
@@ -502,7 +544,12 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
 			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
-		row.Items = itemViews(x.Items)
+		row.Items, row.Automation = itemViews(x.Items), x.Automation
+		if x.Inner != nil {
+			now := inner[x.Inner.Run]
+			row.Inner = &innerView{ID: x.Inner.Run, Automation: x.Inner.Automation, Version: x.Inner.Version, State: now.State, Reason: now.Reason,
+				WaitsFor: now.WaitsFor, Until: stampOf(now.Until)}
+		}
 		// What is answered and not in the log yet, as that of a paused run,
 		// stands on its row as the log will say it; the row's state stays.
 		if i := slices.IndexFunc(unwritten, func(q store.AskedQuestion) bool { return q.Path == x.Path }); i >= 0 && x.Kind == "ask" {
@@ -511,6 +558,9 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		if row.Name == "" {
 			row.Name = x.Command
+		}
+		if row.Name == "" {
+			row.Name = x.Automation
 		}
 		if row.Name == "" {
 			row.Name = x.Step

@@ -212,6 +212,9 @@ type holding struct {
 	awaits []string
 	seen   int64
 	broke  bool
+	// fresh: how the runs inside it stand was not looked at since its log was
+	// read. nudged: one ended since it was last handed on; mu guards it.
+	fresh, nudged bool
 	// ctx is that of the work on it, and ends with that. light is of what changes
 	// nothing, a plan, a read and the wait for the turn before one: a stop, a pause
 	// and the end of the process end it too, by cut.
@@ -457,6 +460,7 @@ func (l *Loop) turn() {
 	if l.point("turn") != nil {
 		return
 	}
+	l.nudged()
 	var err error
 	full := time.Since(l.looked) >= l.pace.look
 	l.between = !full
@@ -471,7 +475,7 @@ func (l *Loop) turn() {
 	}
 	if err == nil && l.fresh {
 		l.fresh = false
-		err = errors.Join(l.dealFacts(), l.awaited())
+		err = errors.Join(l.dealFacts(), l.dealFailures(), l.awaited())
 	}
 	if err == nil {
 		err = l.places()
@@ -583,7 +587,7 @@ func (l *Loop) words() error {
 	l.mu.Unlock()
 	l.begin(func(h *holding) bool {
 		w, ok := words[h.ID]
-		return ok && (h.run == nil || w.Over != "" || w.Paused != h.run.State.Paused || w.Answered && !w.Paused ||
+		return ok && (h.run == nil || w.Over != "" || w.Paused != h.run.State.Paused || (w.Answered || w.InnerEnded) && !w.Paused ||
 			!h.due.IsZero() && !now.Before(h.due))
 	})
 	return nil
@@ -704,10 +708,15 @@ type approval struct {
 	def      flow.Definition
 	starts   []timed
 	facts    []factStart
+	failures []failedStart
 	// failing: a fact could not be dealt with at the last look.
 	failing bool
 	// waits: the log says that its automation waits for another.
 	waits bool
+	// failed is how often in a row a failure, by its run, could not be given;
+	// stuck: one couldn't at the last look.
+	failed map[string]int
+	stuck  bool
 }
 
 // times starts the runs whose time is in this minute. A minute that could not
@@ -852,7 +861,7 @@ func (l *Loop) schedules(v store.StandingVersion) (*approval, error) {
 		starts = append(starts, timed{id, s})
 	}
 	slices.SortFunc(starts, func(a, b timed) int { return strings.Compare(a.start, b.start) })
-	a.def, a.starts, a.facts = d, starts, factStarts(d)
+	a.def, a.starts, a.facts, a.failures = d, starts, factStarts(d), failedStarts(d)
 	return a, nil
 }
 
@@ -922,6 +931,9 @@ func Began(a Asked, id string, over bool) {
 	log.Printf("automations: run %s of %s, version %d, begins by %s", id, a.Automation, a.Version, a.Start)
 	if over {
 		reason := overLimit
+		if a.Fails != "" {
+			reason = a.Fails
+		}
 		if a.Fact != nil && a.Fact.Fails != "" {
 			reason = a.Fact.Fails
 		}

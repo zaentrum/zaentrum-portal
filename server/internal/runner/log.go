@@ -36,6 +36,8 @@ const (
 	kindAnswered = "answered" // one said yes or no
 	kindWants    = "wants"    // a script asks for a plan or a call, with its inputs
 	kindGave     = "gave"     // what a script gave
+	kindRuns     = "runs"     // another automation's run began inside the step, and is waited for
+	kindRan      = "ran"      // how that ended, or why there is none
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -109,6 +111,14 @@ type Entry struct {
 
 	State string `json:"state,omitempty"`
 
+	// Inner is a run inside this one, of that automation and version; Call is
+	// which of the step's tries it is.
+	Inner      string `json:"inner,omitempty"`
+	Automation string `json:"automation,omitempty"`
+	Version    int    `json:"version,omitempty"`
+	// Outer is the run and the step's path in it that began this one.
+	Outer *OuterRef `json:"outer,omitempty"`
+
 	// Of a frame's step: how many items or branches there are, how many of them
 	// are done, and how many at once. Branch is the one that ended.
 	Of     int    `json:"of,omitempty"`
@@ -124,6 +134,14 @@ type Entry struct {
 	// IsLate says that the entry ends a question whose time is over.
 	Ask    *store.Question `json:"-"`
 	IsLate bool            `json:"-"`
+	// Stops says that the inner run goes on, and that the entry stops it.
+	Stops bool `json:"-"`
+}
+
+// OuterRef is what a log keeps of the run its own is inside.
+type OuterRef struct {
+	Run  string `json:"run"`
+	Path string `json:"path"`
 }
 
 // FactRef is what a log keeps of a fact: its body is a text of its own, the
@@ -208,6 +226,9 @@ func (e Entry) stored() store.RunEntry {
 	}
 	if e.Kind == kindAnswered {
 		x.Said = e.Path
+	}
+	if e.Kind == kindRan {
+		x.Inner, x.Stops = e.Inner, e.Stops
 	}
 	return x
 }
