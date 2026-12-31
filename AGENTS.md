@@ -204,8 +204,15 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
   `told`, and the press sends that back. Where anything of it changed, nothing begins.
 - **A step that begins anew tells every call it made** that changes something (`againcalls.go`):
   answered ones as `done`, the others as `unknown`. So does an inner run that begins anew, with
-  every run again of it and all inside those. What isn't done again, and what was told and isn't
-  done yet, is handed on in the log (the text `older` of `from`).
+  every run again of it and all inside those. What isn't done again, what was told and isn't done
+  yet, and the runs inside it came from are handed on in the log (the text `older` of `from`).
+- **A run inside whose log was cleared away** closes no way, as keeping goes by each run's own end:
+  where it begins anew the look says that its calls are not known any more (`cleared`, `unknown`).
+  `log-gone` is for the log of the run itself, and of a stopped run again of it.
+- **What was read of the runs below is what holds at the press**: all that were made because of this
+  one or of those before it, however deep, and how each stands (`readsBelow`). `May` holds them and
+  reads them once more: where one is there or stands otherwise the press is refused as `changed`,
+  or as `run-again` where one goes on.
 - **What is missing** is found for each line that goes on, each item and branch that has not begun,
   and in the runs inside (`againmisses.go`): the run, the step and the value's name. What a script
   reads is not known.
@@ -214,7 +221,7 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
 - **An inner run that failed** is run again as the outer one comes to that step, held to what was
   told of it. One that was run again by itself goes on from the last of those. While any goes on, the
   outer one is refused with `run-again`; and by itself an inner run is, once a newer one took its
-  place (`NewerRun`).
+  place (`NewerRun`) in any run again of the same outer one, before that or after, also a stopped one.
 - **Who answered an ask** stays with the values that are kept: the start entry says what each may
   hold by the older version (`holds`, `flow.Keeps`), and every check of the new run asks that too.
 - **It is about what the older one was about**, with the fact's columns, and doesn't count for the
