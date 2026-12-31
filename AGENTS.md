@@ -107,12 +107,16 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
 
 - **One start** (`host.go`, `child.go`): empty environment, a pipe each way. The process puts
   its locks on, says so, is looked at from outside, gets one job, gives one result and is
-  ended. One runs at a time. It waits for no call: a script that asks for a plan or a call has
-  ended with that, and begins again with the answers it got so far.
+  ended. It waits for no call: a script that asks for a plan or a call has ended with that, and
+  begins again with the answers it got so far.
+- **One runs at a time** (`turns.go`), and the runs take turns: whichever had the place comes
+  after all others that wait, however many scripts of its own wait. A try is a run of its own.
+  A code that is only read goes before the runs, but not twice in a row before one that waits.
 - **The locks** (`lock_linux.go`, `filter_linux.go`): no-new-privileges; a seccomp filter on
   every thread that names the calls Go's runtime needs and ends the process at any other;
   limits of the kernel (memory, descriptors, file size, processor time, no dump); from outside
-  5 seconds, 64 MiB and 16 threads (`limits.go`). There is no weaker form: where one lock can't
+  5 seconds, 64 MiB and 16 threads (`limits.go`). One that doesn't have them within 10 seconds
+  never began: `script-error`, `start: 10s`. There is no weaker form: where one lock can't
   be put on or isn't seen from outside, no script runs. They need Linux 5.9, amd64 or arm64.
 - **A new version of Go or of `golang.org/x/sys`** may make a call the filter doesn't name:
   every script then ends with `lock: a call to the system`, and the job `scripts` is red. Add
@@ -131,15 +135,19 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
 - **In a run** what a script asks for stands in the log as `wants`, and is made as an action's
   plan or call is, with its key, its tries and its checks; then the script begins again with
   the answers so far. A restart goes on the same way. A script that asks for something else than
-  the log has ends there: `script-error`. A call of a command that declares a plan goes by the
-  plan the script was given for the same inputs, once; without one it is refused.
+  the log has, or for less, ends there: `script-error`. A call of a command that declares a plan
+  goes by the plan the script was given for the same inputs, once; without one it is refused.
+  The plan has no age: after a pause of any length the call goes by it, as an action's call that
+  the pause held is sent as it was written. What was sent is sent again for 6 days (`mostSending`).
 - **What it is given** is a map: `start`, `setting`, `run` with `id` and `began` (UTC), in a
   loop `item` and `index`, and the answer of each step before it under the step's id. Past
   256 KiB the step fails with `over-limit`, and its details name the size of each part.
 - **A code its language can't read** is the problem `code` of a draft, at its line, and keeps it
-  from being published. The code is read in the same process, one at a time with the runs'
-  scripts; while that takes longer than 10 seconds nothing is said of it, and publishing
-  answers `unavailable`.
+  from being published. The code is read in such a process too. Where that takes longer than 10
+  seconds or its process broke, nothing is said of it, and publishing and approving answer
+  `unavailable`; one that ships is left out as `unread` and tried again after 1, 2, 5 and then
+  every 10 minutes. Only where no script runs on this system (`Result.None`: another system, a
+  build with cgo, a pod too small) is a code taken unread.
 - **A try** (`POST /api/portal/automations/{name}/try`) starts a step's script with what a run
   gave it. It calls nothing: an ask the run has no answer to ends it and is answered as `ask`.
 
@@ -166,8 +174,8 @@ remote's bundle.
   `server/internal/keycloak/kctest`.
 - The cluster and Kafka: the operator console runs against a fake
   (`server/internal/k8s/k8sfake`), the event tap without a broker.
-- `server/cmd/server`'s tests see the process begin and end with its runner of automations,
-  and nothing else of it.
+- `server/cmd/server`'s tests see the process begin and end with its runner of automations and
+  its scripts, and nothing else of it.
 - A script's process: the kernels are those of the workflow's machines, the container is
   docker's with its own profile and one that refuses a call. Not tried: a kernel before 6.8,
   another container runtime, a fault in the kernel itself, and what a script could learn from
