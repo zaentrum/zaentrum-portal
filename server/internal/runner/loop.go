@@ -51,6 +51,8 @@ type Calling struct {
 type Prepared struct {
 	Request, Key, Plan string
 	Nothing            bool
+	// Unsent, of a test alone: it may change something, so it is not sent.
+	Unsent bool
 }
 
 // Services are the one way out of the runner. Each of them asks, right before a
@@ -118,6 +120,9 @@ type Config struct {
 	Scripts  Scripts
 	Gate     Gate
 	Zone     *time.Location
+	// Long is the turn of what is long where others share it, a channel for one;
+	// nil gives the loop its own.
+	Long chan struct{}
 	// Settings are the parameters' values of a definition, by what is kept of
 	// them.
 	Settings func(d flow.Definition, kept string) map[string]any
@@ -243,6 +248,9 @@ func New(c Config) *Loop {
 		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), pages: make(chan struct{}, 1), runs: map[*holding]bool{},
 		copies: make(chan struct{}, 1), known: map[int64]*approval{},
 		slots: slots{of: map[*holding]int{}}}
+	if c.Long != nil {
+		l.long = c.Long
+	}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l
 }

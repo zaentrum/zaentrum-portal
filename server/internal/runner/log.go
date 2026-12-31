@@ -44,6 +44,8 @@ const (
 	kindHeld = "held" // another entry of the older run that is needed on
 	kindFrom = "from" // where the older run stands, and this one goes on
 	kindBack = "back" // an item or a branch that failed there goes on
+	// Of a test (trial.go): the answer of what was not called.
+	kindTaken = "taken"
 )
 
 // The parts of an entry that are long, each a text of its own.
@@ -148,6 +150,16 @@ type Entry struct {
 	Do     int    `json:"do,omitempty"`
 	AtOnce int    `json:"atOnce,omitempty"`
 	Branch string `json:"branch,omitempty"`
+
+	// Of a test: Unsent is of a call that is written and never sent, Taken where
+	// the answer of one is from, TakenTyped or TakenRun, and NotCalled of an exit
+	// where the path ends as there is none. Cut says that the run had one of which
+	// only the beginning is kept, Problem why the step was not begun.
+	Unsent    bool   `json:"unsent,omitempty"`
+	Taken     string `json:"taken,omitempty"`
+	NotCalled bool   `json:"notCalled,omitempty"`
+	Cut       bool   `json:"cut,omitempty"`
+	Problem   string `json:"problem,omitempty"`
 
 	Size  int64             `json:"size,omitempty"` // of its texts together
 	Texts map[string]string `json:"-"`

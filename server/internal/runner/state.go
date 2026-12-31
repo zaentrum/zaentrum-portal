@@ -63,6 +63,8 @@ type Run struct {
 	Values func(entries []int, size int64, fn func(entry int, text string)) error
 	// fixed is what the progress of each frame that goes on names outside it.
 	fixed map[string]map[string]json.RawMessage
+	// test is set of a test of the flow (trial.go), nil of a run.
+	test *trial
 }
 
 // What a run waits for.
@@ -109,6 +111,8 @@ type State struct {
 	Kept     int64
 	Progress *Progress
 	Changed  bool // a step found its command changed: the run ends by that
+	// NotCalled is how many paths of a test ended as nothing was called.
+	NotCalled int
 }
 
 // Exit is how a step ended. Reason is there where it was failed or late.
@@ -206,7 +210,7 @@ func (r *Run) Apply(e Entry) error {
 			return fmt.Errorf("run %s: entry %d begins a step beside %s", r.ID, e.Number, l.Cur.Path)
 		}
 	case kindPlan, kindCall, kindAgain, kindAnswer, kindFollow, kindFollowed, kindDue, kindExit, kindAwait, kindMet, kindAsk, kindAnswered,
-		kindWants, kindGave, kindRuns, kindRan:
+		kindWants, kindGave, kindRuns, kindRan, kindTaken:
 		key, _ := r.Flow.place(e.Path)
 		if l = s.line(key); l != nil {
 			c = l.Cur
@@ -258,7 +262,7 @@ func (r *Run) Apply(e Entry) error {
 			l.waitBegan(id, e.At)
 		}
 		if e.Until != nil {
-			s.waited(l)
+			r.waited(l)
 			l.Waits, l.Till = forClock, timeOf(e.Until)
 		}
 	case kindWants:
@@ -285,6 +289,10 @@ func (r *Run) Apply(e Entry) error {
 		}
 		l.pause(e)
 	case kindCall:
+		if e.Unsent {
+			c.Call = e.Call // and nothing is under way
+			break
+		}
 		l.Waits = ""
 		c.Call, c.Open, c.Flying, c.Request, c.Nothing, c.Doubt, c.From = e.Call, true, true, e.Number, e.Nothing, !e.Nothing, nil
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
@@ -335,13 +343,13 @@ func (r *Run) Apply(e Entry) error {
 		}
 		l.pause(e)
 	case kindFollow:
-		s.waited(l)
+		r.waited(l)
 		l.Waits, l.Till = forAction, timeOf(e.Until)
 	case kindFollowed: // its exit is the next entry
 	case kindDue:
 		l.Waits = ""
 	case kindAwait:
-		s.waited(l)
+		r.waited(l)
 		l.Waits, l.Till = forFact, timeOf(e.Until)
 	case kindMet:
 		if e.Fact == nil {
@@ -351,7 +359,7 @@ func (r *Run) Apply(e Entry) error {
 		l.Met = append(l.Met, e.Fact.Number)
 		l.Waits = ""
 	case kindAsk:
-		s.waited(l)
+		r.waited(l)
 		l.Waits, l.Till = forPerson, timeOf(e.Until)
 	case kindAnswered:
 		l.answered(c.Step, e.Number)
@@ -360,7 +368,7 @@ func (r *Run) Apply(e Entry) error {
 		if r.Flow.Kind(c.Step) != "flow" || c.Inner != "" || e.Inner == "" {
 			return fmt.Errorf("run %s: entry %d begins a run in %s", r.ID, e.Number, e.Path)
 		}
-		s.waited(l)
+		r.waited(l)
 		// It ends when that does, or by the step's own limit.
 		l.Waits, l.Till = forFlow, time.Time{}
 		c.Call, c.Inner, c.Open, c.First, c.Again = e.Call, e.Inner, true, e.At, nil
@@ -378,7 +386,19 @@ func (r *Run) Apply(e Entry) error {
 		}
 		l.Waits = ""
 		l.pause(e)
+	case kindTaken:
+		switch {
+		case e.Size == 0: // it ends without an answer
+		case c.wanted() != nil:
+			c.got(e)
+		default:
+			l.answered(c.Step, e.Number)
+		}
 	case kindExit:
+		if e.NotCalled {
+			l.Left = true
+			s.NotCalled++
+		}
 		l.Exit = Exit{e.Exit, e.Reason}
 		l.takes(e)
 		if e.Reason != "" {

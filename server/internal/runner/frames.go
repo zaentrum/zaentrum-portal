@@ -36,6 +36,7 @@ type Line struct {
 	Next string   `json:"next,omitzero"` // the step that begins next
 	Cur  *Current `json:"cur,omitzero"`  // the step that goes on
 	Exit Exit     `json:"-"`             // of the step that ended last
+	Left bool     `json:"-"`             // of a test: it ended there, as nothing was called
 
 	// Waits is what it waits for, forClock or forAction, and Till until when.
 	Waits string    `json:"-"`
@@ -681,9 +682,14 @@ func (l *Line) failed(id, reason string) {
 	l.Reasons[id] = reason
 }
 
-// waited has a line, and each around it, count its steps anew.
-func (s *State) waited(l *Line) {
+// waited has a line, and each around it, count its steps anew. A test waits for
+// nothing: a loop that a run goes round once an hour would ask its services over
+// and over.
+func (r *Run) waited(l *Line) {
+	if r.test != nil {
+		return
+	}
 	for l.Straight = 0; l.Frame != ""; l.Straight = 0 {
-		l = s.line(l.Up)
+		l = r.State.line(l.Up)
 	}
 }

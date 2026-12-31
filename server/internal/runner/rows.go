@@ -83,6 +83,12 @@ type Row struct {
 	// Inner is the run of another automation it waits for, or waited for.
 	Inner *InnerRun
 
+	// Of a test: Taken is where the answer of what was not called is from, Cut
+	// that the run had one of which only the beginning is kept, and Problem why the
+	// step was not begun.
+	Taken, Problem string
+	Cut            bool
+
 	// refused: the call's last try did nothing, and the next is another call; of
 	// an inner run it ended at over. late is when the step's limit is over.
 	refused    bool
@@ -266,7 +272,14 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 			v.plan = nil
 			c := v.call
 			c.Number, c.Key, c.Request, c.State, c.Until = e.Call, e.Key, text(e.Number, partRequest), rowRunning, nil
-			c.Tries = append(c.Tries, Try{At: when})
+			if !e.Unsent {
+				c.Tries = append(c.Tries, Try{At: when})
+			}
+		case kindTaken:
+			c := v.call
+			if c.Taken, c.Answer, c.Until = e.Taken, text(e.Number, partAnswer), nil; v.own != nil && e.Size > 0 {
+				c.State, c.Ended = rowDone, &when
+			}
 		case kindAgain:
 			c := v.call
 			c.State, c.Until = rowRunning, nil
@@ -325,9 +338,13 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 				c.Answer = text(e.Number, partAnswer)
 			}
 			c.State = rowDone
-			if e.Exit == "failed" || e.Exit == "late" {
+			switch {
+			case e.NotCalled:
+				c.State, c.Exit = RowNotCalled, ""
+			case e.Exit == "failed" || e.Exit == "late":
 				c.State = rowFailed
 			}
+			c.Problem, c.Cut = e.Problem, e.Cut
 			// What else is open of the step ends with it: a plan that waited
 			// for its next try.
 			for _, r := range v.rows {

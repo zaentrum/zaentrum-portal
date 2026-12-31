@@ -143,6 +143,10 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int, losing func(HeldPl
 			return pieces(nil, `DELETE FROM automation_times WHERE (automation, start, at) IN (SELECT automation, start, at
 				FROM automation_times WHERE at < clock_timestamp() - make_interval(days => $1) AND run IS NULL LIMIT $2)`, keptDays, keepRows)
 		},
+		// The tests nobody carries out any more, and those whose day is over.
+		func() error { _, _, err := piece(ctx, conn, endDeadTests, deadEnd); return err },
+		func() error { return pieces(nil, clearTestLogs, keepRows) },
+		func() error { return pieces(nil, clearTests, keepRows) },
 		func() error {
 			return pieces(&done.Notices, `DELETE FROM automation_notices WHERE id IN (SELECT id FROM automation_notices
 				WHERE at < clock_timestamp() - interval '90 days' LIMIT $1)`, keepRows)

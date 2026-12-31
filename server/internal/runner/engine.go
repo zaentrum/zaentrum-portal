@@ -68,6 +68,8 @@ const (
 	Enter
 	// Inner: wait for the end of that, until Until where it is set.
 	Inner
+	// Untold, of a test alone: a step that asks a model or answers a question.
+	Untold
 )
 
 // Action is what a run does next, with what that needs.
@@ -124,7 +126,10 @@ func (r *Run) NextOf(key string, now time.Time, load Load) (Action, error) {
 		return r.finish(), nil
 	case l.Next == "":
 		state := "done"
-		if l.Exit.Reason != "" {
+		switch {
+		case l.Left:
+			state = stateLeft
+		case l.Exit.Reason != "":
 			state = "failed"
 		}
 		e, err := r.ends(l, state, l.Exit.Reason, load)
@@ -156,9 +161,9 @@ func Paused() Entry  { return Entry{Kind: kindPaused} }
 func Resumed() Entry { return Entry{Kind: kindResumed} }
 
 // done is the end of a run that came to it: a campaign's only where its last
-// progress is whole.
+// progress is whole. A test in which something was not called has no such.
 func (r *Run) done() Entry {
-	if r.Flow.Def["campaign"] == true && !r.State.Progress.whole() {
+	if r.Flow.Def["campaign"] == true && r.State.NotCalled == 0 && !r.State.Progress.whole() {
 		return End("failed", endedEarly, "")
 	}
 	return End("done", "", "")
@@ -178,10 +183,19 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 	s := &r.State
 	step, ok := r.Flow.steps[l.Next]
 	if !ok {
+		if r.test != nil {
+			// A draft may name one in its start; of a step it is the step's problem.
+			return write(End("failed", "not-declared", "")), nil
+		}
 		return Action{}, fmt.Errorf("run %s: the flow has no step %q", r.ID, l.Next)
 	}
 	id, v := l.Next, r.values(l, load)
 	e := Entry{Kind: kindStep, Step: id, Path: l.Prefix + id + ":" + strconv.Itoa(l.Visits[id]+1)}
+	if problem := r.test.problem(id); problem != "" {
+		exit := r.failed(step, e.Path, "not-declared", "")
+		exit.Problem = problem
+		return write(e.bare(), exit), nil
+	}
 	given, after := M{}, []Entry(nil)
 	var texts map[string]string // of a frame and a script, in place of given
 	var details string          // of a fault
@@ -276,6 +290,10 @@ func (r *Run) begin(l *Line, now time.Time, load Load) (Action, error) {
 				after = []Entry{r.done()}
 			}
 			return nil
+		case "model", "answer":
+			if r.test != nil {
+				return v.shown(step, given)
+			}
 		}
 		return fmt.Errorf("run %s: step %s is of a kind the runner has no code for: %v", r.ID, id, step["kind"])
 	}()
@@ -396,6 +414,9 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		return r.goOnFlow(l, step, now, load)
 	}
 	drops := r.drops(l)
+	if r.test != nil && (step["kind"] == "model" || step["kind"] == "answer") {
+		return Action{Do: Untold, Path: c.Path}, nil
+	}
 	if step["kind"] == "ask" {
 		if drops {
 			return r.leaves(l, load)
@@ -408,7 +429,7 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 			return r.leaves(l, load)
 		case l.Waits == forFact:
 			return Action{Do: Await, Until: l.Till, Path: c.Path}, nil
-		case now.Before(l.Till):
+		case now.Before(l.Till) && r.test == nil:
 			return Action{Do: Wait, Until: l.Till}, nil
 		}
 		e, err := r.ended(step, c.Path, r.values(l, load))
@@ -569,6 +590,9 @@ const (
 	Silent   // nothing was sent: the service's declaration couldn't be read
 	Held     // nothing was sent: the run may not go on now
 	Never    // nothing was sent, and nothing ever is: Reason says why
+	// Unasked, of a test alone: nothing was sent, as it may change something, or
+	// as nothing says that the service would refuse that.
+	Unasked
 )
 
 // Outcome is what came of a plan, where Plan is set, or of a call.
@@ -670,7 +694,7 @@ func (r *Run) CameOf(l *Line, o Outcome, now time.Time, load Load) ([]Entry, err
 	}
 	late := !c.Late.IsZero() && !now.Before(c.Late)
 	pause, more := tryAgain(step, c.Tries+1, reason == noAnswer)
-	more = more && !over
+	more = more && !over && r.test == nil // a test asks once
 	due := sent.Add(pause)
 	first := c.First
 	if o.Kind == Silent && c.before.IsZero() {
