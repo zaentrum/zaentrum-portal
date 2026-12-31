@@ -151,6 +151,31 @@ func (s *Store) OpenQuestions(ctx context.Context, most int) (all []AskedQuestio
 	return all, total, err
 }
 
+// RunAsked is what the page of a run says of its questions, in the picture the
+// page is read in: those that may be answered, the oldest first, no more than
+// most, and how many there are; and of the steps at those paths, those that are
+// answered while the run's log doesn't say it yet.
+func (t *AutomationTx) RunAsked(run string, most int, paths []string) (open []AskedQuestion, total int, unwritten []AskedQuestion, err error) {
+	of := ` FROM automation_questions q WHERE q.run = $1 AND ` + openQuestion + ` AND ` + atHome
+	if err := t.tx.QueryRow(t.ctx, `SELECT count(*)`+of, run).Scan(&total); err != nil {
+		return nil, 0, nil, err
+	}
+	rows, err := t.tx.Query(t.ctx, `SELECT `+questionCols+of+` ORDER BY q.since, q.path LIMIT $2`, run, most)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if open, err = pgx.CollectRows(rows, scanQuestion); err != nil {
+		return nil, 0, nil, err
+	}
+	rows, err = t.tx.Query(t.ctx, `SELECT `+questionCols+` FROM automation_questions
+		WHERE run = $1 AND path = ANY($2) AND NOT logged AND answer IN ('yes', 'no')`, run, paths)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	unwritten, err = pgx.CollectRows(rows, scanQuestion)
+	return open, total, unwritten, err
+}
+
 // Answering is what an answer met.
 type Answering struct {
 	// Said: this answer is kept, now or the same one of the same admin before.

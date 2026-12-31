@@ -53,9 +53,13 @@ func (r *Run) answers(said []store.AskedQuestion) (out []Entry) {
 // answeredBy is the entry of an answer: who said what, and when.
 func answeredBy(q store.AskedQuestion) Entry {
 	e := Entry{Kind: kindAnswered, Path: q.Path, Exit: q.Answer, By: q.By}
-	e.keep(map[string]string{partAnswer: written(M{"by": q.By, "at": q.At.UTC()})})
+	e.keep(map[string]string{partAnswer: AnswerText(q)})
 	return e
 }
+
+// AnswerText is the text an answered question's entry holds: who said it, and
+// when.
+func AnswerText(q store.AskedQuestion) string { return written(M{"by": q.By, "at": q.At.UTC()}) }
 
 // unwritten are the entries of the answers the run has to write.
 func (l *Loop) unwritten(h *holding, word store.RunWord) ([]Entry, error) {

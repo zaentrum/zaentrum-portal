@@ -87,19 +87,20 @@ export function questionsMock() {
 
   const open = (run) => (over(run) ? [] : run.asks.filter((a) => !answers.has(key(run, a.path))));
 
+  // An open question as the run's page and the bell hold it.
+  const asked = (run, a) => ({
+    path: a.path,
+    step: 'first batch',
+    ...(a.n && { items: [{ frame: 'batches', n: a.n, of: 20, title: 'batches' }] }),
+    shows: shows(SHOWN),
+    since: a.began ?? run.began,
+    until: UNTIL,
+  });
+
   const questions = () =>
     [...held.values()]
       .flatMap((run) =>
-        open(run).map((a) => ({
-          automation: run.automation,
-          title: FLOWS[run.flow].title,
-          step: 'first batch',
-          shows: shows(SHOWN),
-          run: run.id,
-          path: a.path,
-          since: a.began ?? run.began,
-          until: UNTIL,
-        })),
+        open(run).map((a) => ({ automation: run.automation, title: FLOWS[run.flow].title, run: run.id, ...asked(run, a) })),
       )
       .sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
 
@@ -111,7 +112,11 @@ export function questionsMock() {
       const said = answers.get(key(run, a.path));
       const items = a.n ? [{ frame: 'batches', n: a.n, of: 20 }] : undefined;
       const row = askRow(a.path, { began: a.began ?? run.began, ...(items && { items }) });
-      if (said) return { ...row, state: 'done', until: undefined, ended: said.at, exit: said.answer, answer: text({ by: said.by, at: said.at }) };
+      // A paused run's log doesn't say the answer yet: it is laid onto the
+      // row, which stays paused.
+      const answered = said && { exit: said.answer, answer: text({ by: said.by, at: said.at }) };
+      if (run.state === 'paused') return { ...row, state: 'paused', ...answered };
+      if (said) return { ...row, state: 'done', until: undefined, ended: said.at, ...answered };
       return a.stopped ? { ...row, state: 'stopped', until: undefined, ended: run.ended } : row;
     });
   };
@@ -123,6 +128,10 @@ export function questionsMock() {
     const open_ = open(run).length;
     const state = run.state === 'waiting' && run.asks.length > 0 && open_ === 0 ? { state: 'done', waitsFor: undefined, ended: at(10) } : {};
     const out = { title: FLOWS[flow].title, ...facts, ...state, steps: all, total: all.length };
+    const waiting = open(run)
+      .map((a) => asked(run, a))
+      .sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
+    if (waiting.length) Object.assign(out, { questions: waiting.slice(0, 100), questionsTotal: waiting.length });
     if (params.get('drawing')) {
       const mark = (r) => ({ step: r.step, times: 1, path: r.path, state: r.state, began: r.began, until: r.until, ended: r.ended, exits: r.exit ? [r.exit] : [] });
       out.marks = flow === 'each' ? [{ step: 'batches', times: 1, path: 'batches:1', state: 'running', began: at(9), exits: [], total: 20, done: 13, failed: 0, left: 5, running: 2, shown: 14 }] : [];
@@ -155,15 +164,15 @@ export function questionsMock() {
     if (!at_[2]) return send(200, page(run, params));
     const { step, yes } = await readBody(req);
     if (takes && !answers.has(key(run, step))) answers.set(key(run, step), { answer: 'no', by: 'second', at: at(9, 45) });
-    const asked = run.asks.find((a) => a.path === step);
-    const said = asked && answers.get(key(run, step));
+    const found = run.asks.find((a) => a.path === step);
+    const said = found && answers.get(key(run, step));
     const answer = yes ? 'yes' : 'no';
     if (said) {
       if (said.answer === answer && said.by === 'harness') return send(200, page(run, new URLSearchParams()));
-      return send(409, { error: 'answered', values: { by: said.by, answer: said.answer } });
+      return send(409, { error: 'answered', values: { by: said.by, answer: said.answer, at: said.at } });
     }
     if (over(run)) return send(409, { error: 'run-ended', values: { state: run.state } });
-    if (!asked) return send(409, { error: 'not-asked' });
+    if (!found) return send(409, { error: 'not-asked' });
     answers.set(key(run, step), { answer, by: 'harness', at: at(9, 45) });
     return send(200, page(run, new URLSearchParams()));
   }

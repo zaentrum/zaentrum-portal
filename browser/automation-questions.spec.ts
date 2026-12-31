@@ -2,7 +2,7 @@
 // started, in a real browser. The runs are made by the mock (mock-questions.mjs,
 // ?automations=ask): the server's answer files hold none that asks.
 import { createRequire } from 'node:module';
-import { expect, test, type Page } from './test';
+import { expect, test, type Locator, type Page } from './test';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -183,6 +183,9 @@ test('R.C49 the bell: none, one, three and 120 questions', async ({ page }) => {
   await expect(asking(page).first().locator('.nb__asks > *')).toHaveText(['first batch', 'retire originals own.ask', 'frees 412 GB', 'kept 0', 'titles 20', 'until 31 March 2026, 09:00']);
   // One press each, to the run: no yes, no no and no way to put one away.
   await expect(asking(page).getByRole('button')).toHaveCount(4);
+  // A question of a loop says which item, as the run's page does.
+  await expect(asking(page).filter({ hasText: 'item 14 of 20' })).toHaveCount(1);
+  await expect(asking(page).filter({ hasText: 'item 15 of 20' })).toHaveCount(1);
   // With the two notices of one's own.
   await expect(bell(page)).toHaveAttribute('aria-label', 'Notices, 6 unread');
   await asking(page).first().getByRole('button').click();
@@ -195,14 +198,133 @@ test('R.C49 the bell says how many more there are than it holds', async ({ page 
   await expect(bell(page)).toHaveAttribute('aria-label', 'Notices, 122 unread');
   await bell(page).click();
   await expect(asking(page)).toHaveCount(100);
-  await expect(panel(page).locator('.nb__list > li', { hasText: 'further notices' })).toHaveText('further notices 20');
+  // Counted apart from the notices.
+  await expect(panel(page).locator('.nb__list > li', { hasText: 'further questions' })).toHaveText('further questions 20');
+});
+
+// The run's answer as another server, or another moment, would give it.
+async function answering(page: Page, change: (run: Record<string, any>) => void) {
+  await page.route('**/api/portal/automation-runs/*?*', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    change(json);
+    await route.fulfill({ response, json });
+  });
+}
+
+const middle = async (of: Locator) => {
+  const box = (await of.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+const holds = (page: Page, at: readonly [number, number]) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent, at);
+
+test('R.C49 a second press where the next card has come to stand answers nothing', async ({ page }) => {
+  await evening(page);
+  const posts = sent(page);
+  await openRun(page, RUNS.each);
+  await expect(cards(page)).toHaveCount(2);
+  await page.clock.pauseAt(new Date('2026-03-01T10:01:00Z'));
+  const at = await middle(button(page, 'yes'));
+  await page.mouse.click(...at);
+  await expect(cards(page)).toHaveCount(1);
+  // The other card's yes stands there now.
+  expect(await holds(page, at)).toBe('yes');
+  await page.clock.runFor(350);
+  await page.mouse.click(...at);
+  await expect(button(page, 'yes')).toHaveAttribute('aria-disabled', 'true');
+  await expect(button(page, 'no')).toHaveAttribute('aria-disabled', 'true');
+  // It can still be reached with the keys, which press nothing either.
+  await button(page, 'yes').focus();
+  await expect(button(page, 'yes')).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(posts).toHaveLength(1);
+  await page.clock.runFor(300);
+  await expect(button(page, 'yes')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.mouse.click(...at);
+  await expect(cards(page)).toHaveCount(0);
+  expect(posts.map((p) => (p.body as { step: string }).step)).toEqual(['batches:1[14]/first-batch:1', 'batches:1[15]/first-batch:1']);
+});
+
+test('R.C49 a card another read takes away leaves no press behind', async ({ page }) => {
+  await evening(page);
+  const posts = sent(page);
+  let without = false;
+  await answering(page, (run) => {
+    if (without) run.questions = run.questions.slice(1);
+  });
+  await openRun(page, RUNS.each);
+  await expect(cards(page)).toHaveCount(2);
+  await page.clock.pauseAt(new Date('2026-03-01T10:01:00Z'));
+  const at = await middle(button(page, 'yes'));
+  without = true;
+  await page.clock.runFor(5_100);
+  await expect(cards(page)).toHaveCount(1);
+  expect(await holds(page, at)).toBe('yes');
+  await page.mouse.click(...at);
+  await expect(button(page, 'yes')).toHaveAttribute('aria-disabled', 'true');
+  expect(posts).toEqual([]);
+});
+
+test('R.C49 30 seconds without an answer give the buttons back, also where the read after hangs', async ({ page }) => {
+  await evening(page);
+  await openRun(page, RUNS.one);
+  await expect(cards(page)).toHaveCount(1);
+  await page.route('**/api/portal/automation-runs/*/answer', () => {});
+  await page.route('**/api/portal/automation-runs/*?*', () => {});
+  await button(page, 'yes').click();
+  await expect(button(page, 'yes')).toBeDisabled();
+  await page.clock.runFor(31_000);
+  await expect(button(page, 'yes')).toBeEnabled();
+  await expect(button(page, 'no')).toBeEnabled();
+});
+
+test('R.C49 a paused run answered: it stays paused, and read again it says who and when', async ({ page }) => {
+  await evening(page);
+  const posts = sent(page);
+  await openRun(page, RUNS.paused);
+  await button(page, 'yes').click();
+  await expect(cards(page)).toHaveCount(0);
+  expect(posts).toHaveLength(1);
+  await page.reload();
+  await expect(state(page)).toHaveText('paused');
+  await expect(main(page).getByRole('tablist')).toBeVisible();
+  await expect(cards(page)).toHaveCount(0);
+  await main(page).getByRole('tab', { name: 'steps' }).click();
+  const row = main(page).locator('.automations__steps tbody tr[data-key]').first();
+  for (const part of ['paused', 'yes', 'harness', '09:45']) await expect(row).toContainText(part);
+});
+
+test('R.C49 a paused run another admin answered first: who and when', async ({ page }) => {
+  await openRun(page, RUNS.paused, '&answer=taken');
+  await button(page, 'yes').click();
+  await expect(cards(page).getByRole('button')).toHaveCount(0);
+  for (const part of ['no', 'second', '09:45']) await expect(cards(page).locator('dd').last()).toContainText(part);
+});
+
+test('R.C49 the cards come from the run: without its steps, with a long text, a hundred of 120', async ({ page }) => {
+  const long = `${'a long line of text '.repeat(150)}end`;
+  await answering(page, (run) => {
+    const [q] = run.questions;
+    run.steps = [];
+    run.questions = Array.from({ length: 100 }, (_, i) => ({ ...q, path: `made:${i}`, step: `batch ${i + 1}`, shows: i ? [] : [{ name: 'titles', value: long }] }));
+    run.questionsTotal = 120;
+  });
+  await openRun(page, RUNS.one);
+  await expect(cards(page)).toHaveCount(100);
+  await expect(cards(page).first().locator('dd').first()).toHaveText(long);
+  await expect(main(page).getByText('further questions 20')).toBeVisible();
 });
 
 test('R.C49 an older server: no question, and nothing of one', async ({ page }) => {
+  await answering(page, (run) => {
+    delete run.questions;
+    delete run.questionsTotal;
+  });
   await page.route('**/api/portal/automation-notices', (route) => route.fulfill({ json: { notices: [], more: false, unseen: 0 } }));
   await openRun(page, RUNS.one);
   await expect(state(page)).toHaveText('waiting');
   await expect(main(page).getByRole('tablist')).toBeVisible();
+  await expect(main(page).locator('.automations__strip')).toContainText('an answer');
   await expect(cards(page)).toHaveCount(0);
   await bell(page).click();
   await expect(asking(page)).toHaveCount(0);

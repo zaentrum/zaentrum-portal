@@ -168,6 +168,17 @@ export interface ItemLine {
   name?: boolean;
 }
 
+// The frames as the items of a question name them, for where no flow is read.
+export function framesNamed(items: Item[] | undefined): Map<string, FrameInfo> {
+  return new Map(
+    (items ?? []).map((i) => {
+      const branches: string[] = [];
+      if (i.branch !== undefined && i.n !== undefined) branches[i.n - 1] = i.branch;
+      return [i.frame, { kind: i.branch === undefined ? 'each' : 'parallel', title: i.title, branches }];
+    }),
+  );
+}
+
 // In which items and branches a row was, a line each, from the outside in. What
 // the flow can't say, as it can't be read, is left out.
 export function itemLines(items: Item[] | undefined, frames: Map<string, FrameInfo>): ItemLine[] {

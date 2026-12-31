@@ -1,6 +1,7 @@
 // The runs of an automation as the pages read them (R.C38, R.C33): the list of
 // them, one with its steps, and what a start takes. Pure, so npm test runs it
 // under node.
+import type { Shown } from './automationNotices.ts';
 import { refusalOf, shown, type Parameter } from './automations.ts';
 import { words } from './automationsWords.ts';
 import { isTime } from './date.ts';
@@ -64,6 +65,10 @@ export interface Item {
   frame: string;
   n?: number;
   of: number;
+  // Of a question alone, where no flow says them: the frame's title, and of a
+  // parallel the branch's name.
+  title?: string;
+  branch?: string;
 }
 
 export interface StepRow {
@@ -112,6 +117,21 @@ export interface RunPage extends RunFacts {
   // alone with drawing=marks.
   definition?: Definition | null;
   marks?: RunMark[];
+  // For an admin, the open questions of the run, the oldest first, at most 100,
+  // and how many there are. Left out where there is none.
+  questions?: RunQuestion[];
+  questionsTotal?: number;
+}
+
+// An open question as the page of its run holds it, its text whole.
+export interface RunQuestion {
+  // What an answer names as its step; step is the step's title.
+  path: string;
+  step: string;
+  items?: Item[];
+  shows: Shown[];
+  since: string;
+  until: string;
 }
 
 // One step of a run on its drawing. path, state, began, ended, until and reason

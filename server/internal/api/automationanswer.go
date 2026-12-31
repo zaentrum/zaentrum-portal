@@ -55,7 +55,8 @@ func (a *API) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	case several != nil:
 		err = refusing(http.StatusConflict, "step-needed", "steps", several)
 	case q != nil && (q.Answer == "yes" || q.Answer == "no"):
-		err = refusing(http.StatusConflict, "answered", "by", q.By, "answer", q.Answer)
+		// With when, which a paused run's rows don't say yet.
+		err = refusing(http.StatusConflict, "answered", "by", q.By, "answer", q.Answer, "at", stampOf(q.At))
 	case out.Ended:
 		run, _, _, read := a.autos.AutomationRun(r.Context(), id)
 		switch {

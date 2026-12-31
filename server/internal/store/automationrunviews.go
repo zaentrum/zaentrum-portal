@@ -196,14 +196,33 @@ func (t *AutomationTx) stepsOf(id string, began []beganAt, until int, out *Shown
 	if out.Entries, err = t.runPaths(id, paths, from); err != nil || len(frames) == 0 {
 		return err
 	}
+	out.Around, err = t.framesBegun(id, frames)
+	return err
+}
+
+// FramesAround are the entries with which the frames began that the steps at
+// those paths stand in: none for steps that stand in none.
+func (t *AutomationTx) FramesAround(id string, paths []string) ([]RunEntry, error) {
+	frames := []string{}
+	for _, p := range paths {
+		frames = append(frames, framesOf(p)...)
+	}
+	if len(frames) == 0 {
+		return nil, nil
+	}
+	return t.framesBegun(id, frames)
+}
+
+// framesBegun are the entries with which the steps at those paths of frames
+// began.
+func (t *AutomationTx) framesBegun(id string, frames []string) ([]RunEntry, error) {
 	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
 		WHERE run = $1 AND kind = 'step' AND `+levelOf+` = ANY($2) AND `+pathOf+` = ANY($3) ORDER BY number`,
 		id, levels(frames), frames)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	out.Around, err = pgx.CollectRows(rows, scanEntry)
-	return err
+	return pgx.CollectRows(rows, scanEntry)
 }
 
 // RunChanged are the exits of a run that may have found their command changed,

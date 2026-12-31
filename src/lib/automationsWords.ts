@@ -448,7 +448,7 @@ export const words = {
   timeZone: 'time zone',
   refused: 'refused',
   // automations.told.*, what an automation told in the bell.
-  told: { more: 'further notices', from: 'automation' },
+  told: { more: 'further notices', moreQuestions: 'further questions', from: 'automation' },
   // What a restore paused, on the backups page: “Words of backups and
   // restoring”, with R.C38.
   restored: { paused: 'automations paused', resume: 'resume automations' },

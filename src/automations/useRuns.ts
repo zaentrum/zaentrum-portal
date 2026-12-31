@@ -22,8 +22,6 @@ import {
 } from '../lib/automationRuns';
 import type { Definition } from '../lib/flow/form';
 import { problemOf, type Problem } from '../lib/mail';
-import { toldListOf } from '../lib/automationNotices';
-import { askedOf, asks, type AskedOf } from '../lib/questions';
 import { readAs } from '../lib/runDrawing';
 import { Items, framesOf, itemQuery, type Choice, type FrameInfo } from '../lib/runItems';
 import { useSend } from './parts';
@@ -104,8 +102,6 @@ export interface Run {
   // can't be read, and the newest marks.
   definition?: Definition | null;
   marks?: RunMark[];
-  // Its open questions, read with the run while it goes on and may ask.
-  asked?: AskedOf;
 }
 
 // useRun is one run with its steps. While the page is seen and the run goes on
@@ -208,20 +204,9 @@ export function useRun(id: string) {
     const what = first.marks ? items.current.answered(ticket, frames.current, now ?? [], first.marks) : 'drop';
     const marks = what === 'take' || !now ? first.marks : now;
     const visits = mergeNewest(read, before?.visits ?? [], visitKey);
-    // The questions that are open, read with the run so that both say the
-    // same. Where they can't be read, what was read stays.
-    let asked = held.current?.asked;
-    if (!isOver(first.state) && (asks(flow) || (!flow && visits.some((v) => v.rows.some((r) => r.kind === 'ask'))))) {
-      try {
-        asked = askedOf(first.id, toldListOf(await get<unknown>('/automation-notices')));
-      } catch {
-        // asked stays
-      }
-      if (!alive.current) return;
-    }
-    commit({ facts: first, visits, total: first.total, next: cursor, definition: flow, marks, asked });
+    commit({ facts: first, visits, total: first.total, next: cursor, definition: flow, marks });
     if (what === 'again') void readItems();
-  }, [page, commit, alive, readItems, get]);
+  }, [page, commit, alive, readItems]);
 
   const read = useCallback(() => {
     setReading(true);

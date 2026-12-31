@@ -7,6 +7,7 @@ import type { Question } from '../lib/automationNotices';
 import { shown } from '../lib/automations';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
+import { framesNamed, itemLines } from '../lib/runItems';
 import { flat, valueOf } from './toldValue';
 import './told.css';
 
@@ -24,6 +25,11 @@ export default function QuestionEntry({ question: q, age, onOpen }: { question: 
           <span>
             <bdi className="nb__tname">{shown(flat(q.title))}</bdi> <code className="nb__full">{shown(q.automation)}</code>
           </span>
+          {itemLines(q.items, framesNamed(q.items)).map((line, i) => (
+            <span className="nb__key" key={`in ${i}`}>
+              {line.of !== undefined && <bdi>{line.of}</bdi>} {line.name ? <bdi>{line.text}</bdi> : line.text}
+            </span>
+          ))}
           {q.shows.map((v, i) => (
             <span className="nb__value" key={i}>
               <bdi className="nb__key">{shown(flat(v.name))}</bdi>{' '}
@@ -45,7 +51,7 @@ export default function QuestionEntry({ question: q, age, onOpen }: { question: 
 export function QuestionsMore({ count }: { count: number }) {
   return (
     <li className="nb__row nb__note">
-      <span className="nb__key">{words.told.more}</span> {count}
+      <span className="nb__key">{words.told.moreQuestions}</span> {count}
     </li>
   );
 }

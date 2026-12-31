@@ -112,15 +112,9 @@ func (v *visit) next(at time.Time) {
 // frames began that the steps stand in, for how many items there are, and,
 // where the run ended as a command was changed, the exit that found it.
 func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) bool, around ...store.RunEntry) ([]Row, error) {
-	of := map[string]int{}
-	for _, x := range around {
-		e, err := entryOf(x)
-		if err != nil {
-			return nil, err
-		}
-		if e.Kind == kindStep {
-			of[e.Path] = e.Of
-		}
+	of, err := framesHave(around)
+	if err != nil {
+		return nil, err
 	}
 	changed, err := ChangedAt(around)
 	if err != nil {
@@ -278,6 +272,60 @@ func (v *visit) end(e Entry) {
 		}
 		r.State, r.Reason, r.Ended, r.Until = e.State, e.Reason, &at, nil
 	}
+}
+
+// framesHave is how many items or branches each of the frames has, by its path,
+// as the entries say with which they began.
+func framesHave(around []store.RunEntry) (map[string]int, error) {
+	of := map[string]int{}
+	for _, x := range around {
+		e, err := entryOf(x)
+		if err != nil {
+			return nil, err
+		}
+		if e.Kind == kindStep {
+			of[e.Path] = e.Of
+		}
+	}
+	return of, nil
+}
+
+// PathsOf are the paths of the steps that begin in those entries.
+func PathsOf(entries []store.RunEntry) ([]string, error) {
+	paths := []string{}
+	for _, x := range entries {
+		e, err := entryOf(x)
+		if err != nil {
+			return nil, err
+		}
+		if e.Kind == kindStep {
+			paths = append(paths, e.Path)
+		}
+	}
+	return paths, nil
+}
+
+// Named is what names an item's frame, its title else its id, and of a parallel
+// the branch's name.
+func (f *Flow) Named(i InItem) (title, branch string) {
+	title, _ = f.steps[i.Frame]["title"].(string)
+	if title == "" {
+		title = i.Frame
+	}
+	if f.Kind(i.Frame) == "parallel" && i.N > 0 {
+		branch, _ = f.branch(i.Frame, i.N)["name"].(string)
+	}
+	return title, branch
+}
+
+// ItemsOf are the items and branches the step at path stands in, from the
+// outside in. around are the entries with which its frames began.
+func (f *Flow) ItemsOf(path string, around []store.RunEntry) ([]InItem, error) {
+	of, err := framesHave(around)
+	if err != nil {
+		return nil, err
+	}
+	return f.items(path, of), nil
 }
 
 // items are the items and branches a path stands in. of is how many there are,

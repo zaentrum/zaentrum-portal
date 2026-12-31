@@ -211,7 +211,7 @@ function Run({ id }: { id: string }) {
         </Banner>
       )}
 
-      <Questions id={id} run={run} asked={data.asked} rows={rows} frames={frames} onRead={read} onAnswered={() => stateRef.current?.focus()} />
+      <Questions id={id} run={run} frames={frames} onRead={read} onAnswered={() => stateRef.current?.focus()} />
 
       {definition !== null && view === 'flow' && <Strip run={run} cause={cause} />}
       {definition !== null && (

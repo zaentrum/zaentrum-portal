@@ -207,6 +207,10 @@ type itemView struct {
 	Frame string `json:"frame"`
 	N     int    `json:"n,omitempty"`
 	Of    int    `json:"of"`
+	// Of a question alone, as the bell has no flow to say it from: the frame's
+	// title, its id where it has none, and of a parallel the branch's name.
+	Title  string `json:"title,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type stepRow struct {
@@ -261,6 +265,40 @@ type runPage struct {
 	// mark for each step of it the run came to.
 	Definition *flow.Definition `json:"definition,omitempty"`
 	Marks      *[]markView      `json:"marks,omitempty"`
+	// Questions are the open ones of the run, the oldest first, at most
+	// questionsShown, and QuestionsTotal how many there are: for an admin
+	// alone, so neither is there for an automation's pass.
+	Questions      []askedView `json:"questions,omitempty"`
+	QuestionsTotal int         `json:"questionsTotal,omitempty"`
+}
+
+// askedView is an open question as the page of its run holds it: its text
+// whole, with the values.
+type askedView struct {
+	// Path is what an answer names as its step, Step the step's title.
+	Path  string          `json:"path"`
+	Step  string          `json:"step"`
+	Items []itemView      `json:"items,omitempty"`
+	Shows json.RawMessage `json:"shows"`
+	Since time.Time       `json:"since"`
+	Until time.Time       `json:"until"`
+}
+
+func itemViews(in []runner.InItem) (out []itemView) {
+	for _, i := range in {
+		out = append(out, itemView{Frame: i.Frame, N: i.N, Of: i.Of})
+	}
+	return out
+}
+
+// askedIn are the items and branches a question is asked in, each with what
+// names it.
+func askedIn(f *runner.Flow, in []runner.InItem) []itemView {
+	out := itemViews(in)
+	for i := range out {
+		out[i].Title, out[i].Branch = f.Named(in[i])
+	}
+	return out
 }
 
 // getRun answers a run's page, and with drawing what its drawing is made from.
@@ -372,6 +410,9 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	var changed []store.RunEntry // the exit that ended the run as its command was changed
 	var d flow.Definition        // nil where it can't be read any more
 	var f *runner.Flow
+	var open, unwritten []store.AskedQuestion
+	var openTotal int
+	var around []store.RunEntry // the frames the open questions stand in
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) (err error) {
 		if run, err = tx.ShownRun(id); err != nil {
 			return noRun(err)
@@ -397,6 +438,22 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		numbers := []int{1} // the start, with the input
 		for _, e := range part.Entries {
 			numbers = append(numbers, e.Number)
+		}
+		if person {
+			paths, err := runner.PathsOf(part.Entries)
+			if err != nil {
+				return err
+			}
+			if open, openTotal, unwritten, err = tx.RunAsked(id, questionsShown, paths); err != nil {
+				return err
+			}
+			asking := []string{}
+			for _, q := range open {
+				asking = append(asking, q.Path)
+			}
+			if around, err = tx.FramesAround(id, asking); err != nil {
+				return err
+			}
 		}
 		if texts, err = tx.RunTexts(id, numbers, most, mostShown); err != nil || drawing == "" {
 			return err
@@ -439,8 +496,12 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
 			Field: x.Field, Code: x.Code, Details: x.Details, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
-		for _, in := range x.Items {
-			row.Items = append(row.Items, itemView(in))
+		row.Items = itemViews(x.Items)
+		// What is answered and not in the log yet, as that of a paused run,
+		// stands on its row as the log will say it; the row's state stays.
+		if i := slices.IndexFunc(unwritten, func(q store.AskedQuestion) bool { return q.Path == x.Path }); i >= 0 && x.Kind == "ask" {
+			said := runner.AnswerText(unwritten[i])
+			row.Exit, row.Answer = unwritten[i].Answer, shown(store.ShownText{Text: said, Size: int64(len(said))})
 		}
 		if row.Name == "" {
 			row.Name = x.Command
@@ -460,6 +521,15 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			row.AnswerLine = oneLineOf(row.Code)
 		}
 		out.Steps = append(out.Steps, row)
+	}
+	out.QuestionsTotal = openTotal
+	for _, q := range open {
+		items, err := f.ItemsOf(q.Path, around)
+		if err != nil {
+			return runPage{}, fmt.Errorf("run %s: %w", id, err)
+		}
+		out.Questions = append(out.Questions, askedView{Path: q.Path, Step: q.Step, Items: askedIn(f, items),
+			Shows: json.RawMessage(q.Shows), Since: q.Since, Until: q.Until})
 	}
 	if drawing != "" {
 		of, err := marksOf(marks, f, run.RunRow, changed)

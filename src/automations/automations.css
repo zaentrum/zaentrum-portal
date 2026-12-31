@@ -799,6 +799,11 @@ button.flow-list__row {
 .automations .automations__answer .nc-btn {
   justify-content: center;
 }
+/* for a moment after the cards moved: it keeps the focus, and takes no press */
+.automations .automations__answer .nc-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
 @media (max-width: 767.98px) {
   .automations .automations__answer .nc-btn {
     min-height: 44px;

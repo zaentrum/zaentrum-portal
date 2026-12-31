@@ -4,7 +4,8 @@ import { markTold, toldListOf, type Question } from './automationNotices.ts';
 import type { StepRow } from './automationRuns.ts';
 import type { Definition } from './flow/form.ts';
 import type { Palette } from './palette.ts';
-import { answeredOf, askedOf, asks, cardOf, factLabel, factsWaited, occurredBefore, openQuestions, shownOf } from './questions.ts';
+import { answeredOf, factLabel, factsWaited, moved, occurredBefore } from './questions.ts';
+import { framesNamed, itemLines } from './runItems.ts';
 
 const question = (path: string, since: string, run = 'r1'): Question => ({
   automation: 'own.ask',
@@ -39,45 +40,32 @@ test('R.C49 the bell reads the open questions, and an older portal-api has none'
   assert.deepEqual([old.questions, old.questionsTotal], [[], 0]);
 });
 
-test('R.C49 a run has its own questions, the oldest first, and none once it ended', () => {
-  const asked = askedOf('r1', { questions: [question('b:1', '2026-03-01T09:02:00Z'), question('x:1', '2026-03-01T09:00:00Z', 'r2'), question('a:1', '2026-03-01T09:01:00Z')], questionsTotal: 3 });
-  assert.equal(asked.complete, true);
-  assert.deepEqual(openQuestions('waiting', asked, []).map((q) => q.path), ['a:1', 'b:1']);
-  // A paused run keeps them.
-  assert.equal(openQuestions('paused', asked, []).length, 2);
-  for (const state of ['done', 'failed', 'stopped']) assert.deepEqual(openQuestions(state, asked, [row('a:1')]), []);
-  // The list holds every open one: a row that was held from before says nothing.
-  assert.deepEqual(openQuestions('waiting', asked, [row('z:1')]).map((q) => q.path), ['a:1', 'b:1']);
-  assert.deepEqual(openQuestions('waiting', undefined, [row('z:1')]), []);
+test('R.C49 the buttons hold where a card left or stands elsewhere, not where one is added after', () => {
+  assert.equal(moved(['a', 'b'], ['a', 'b']), false);
+  assert.equal(moved(['a'], ['a', 'b']), false);
+  assert.equal(moved([], ['a']), false);
+  assert.equal(moved(['a', 'b'], ['b']), true);
+  assert.equal(moved(['a', 'b'], ['a']), true);
+  assert.equal(moved(['a'], []), true);
+  assert.equal(moved(['a', 'b'], ['b', 'a']), true);
+  assert.equal(moved(['b'], ['a', 'b']), true);
 });
 
-test('R.C49 where the list holds only some, the steps that wait add theirs', () => {
-  const asked = askedOf('r1', { questions: [question('b:1', '2026-03-01T09:30:00Z')], questionsTotal: 101 });
-  assert.equal(asked.complete, false);
-  const rows = [row('b:1'), row('c:1'), row('d:1', { state: 'done' }), row('e:1', { kind: 'wait' })];
-  assert.deepEqual(openQuestions('waiting', asked, rows).map((q) => q.path), ['c:1', 'b:1']);
-});
-
-test('R.C49 a card says what the list says, else what the step was given', () => {
-  const asked = askedOf('r1', { questions: [question('a:1', '2026-03-01T09:00:00Z')], questionsTotal: 1 });
-  const items = [{ frame: 'batches', n: 15, of: 20 }];
-  assert.deepEqual(cardOf('a:1', asked, row('a:1', { items })), {
-    path: 'a:1',
-    title: 'first batch',
-    shows: [{ name: 'titles', value: 20 }],
-    until: '2026-03-31T09:00:00Z',
-    items,
-  });
-  const given = { text: '{"frees":"412 GB","kept":0}', size: 27, cut: false };
-  assert.deepEqual(cardOf('z:1', asked, row('z:1', { given, until: 'u', title: 'second' })), {
-    path: 'z:1',
-    title: 'second',
-    shows: [{ name: 'frees', value: '412 GB' }, { name: 'kept', value: 0 }],
-    until: 'u',
-    items: undefined,
-  });
-  assert.equal(cardOf('z:1', asked, undefined), null);
-  assert.deepEqual(shownOf(row('a:1', { given: { text: '{"a', size: 9, cut: true } })), []);
+test('R.C49 the items of a question name their frames themselves', () => {
+  const items = [
+    { frame: 'all', n: 2, of: 2, title: 'all', branch: 'two' },
+    { frame: 'batches', n: 15, of: 20, title: 'batches' },
+  ];
+  assert.deepEqual(itemLines(items, framesNamed(items)), [{ text: 'two', name: true }, { text: 'item 15 of 20' }]);
+  const loops = [
+    { frame: 'o', n: 1, of: 3, title: 'outer' },
+    { frame: 'i', n: 2, of: 5, title: 'inner' },
+  ];
+  assert.deepEqual(itemLines(loops, framesNamed(loops)), [
+    { of: 'outer', text: 'item 1 of 3' },
+    { of: 'inner', text: 'item 2 of 5' },
+  ]);
+  assert.deepEqual(itemLines(undefined, framesNamed(undefined)), []);
 });
 
 test('R.C49 what was answered: the exit, and who and when from the answer', () => {
@@ -97,12 +85,6 @@ const flow: Definition = {
     { id: 'e', kind: 'wait', for: '5m' },
   ],
 };
-
-test('R.C49 whether a flow asks, at any depth', () => {
-  assert.equal(asks(flow), true);
-  assert.equal(asks({ flow: 1, steps: [{ id: 'a', kind: 'wait', for: '1m' }] }), false);
-  assert.equal(asks(null), false);
-});
 
 test('R.C49 the facts a run waits for, each once, and their labels', () => {
   const mark = (step: string, state: string) => ({ step, times: 1, path: `${step}:1`, state, began: '', exits: [] });

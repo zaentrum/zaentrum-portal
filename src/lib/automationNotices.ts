@@ -3,6 +3,7 @@
 // its first page, so it holds no words and nothing of the automations' pages;
 // what an entry looks like is shell/ToldEntry.tsx. Pure, so npm test runs it
 // under node.
+import type { Item } from './automationRuns.ts';
 
 export interface Shown {
   name: string;
@@ -36,6 +37,8 @@ export interface Question {
   run: string;
   // What an answer names as its step.
   path: string;
+  // Which item and which branch it is asked in.
+  items?: Item[];
   since: string;
   until: string;
 }
