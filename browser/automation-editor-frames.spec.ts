@@ -244,6 +244,77 @@ test('R.C48 by keyboard alone: both frames from an empty editor, published, the 
   await published(page, (of) => of.press('Enter'));
 });
 
+// A new card takes the focus some frames after it is added, once it is drawn
+// and measured. The page's frames are held, so that a person can be there first.
+async function holdFrames(page: Page) {
+  await page.evaluate(() => {
+    const { requestAnimationFrame: ask, cancelAnimationFrame: drop } = window;
+    const held = new Map<number, FrameRequestCallback>();
+    let n = 1e9;
+    window.requestAnimationFrame = (frame) => (held.set(++n, frame), n);
+    window.cancelAnimationFrame = (of) => void (held.delete(of) || drop(of));
+    Object.assign(window, {
+      letFramesGo: () => {
+        Object.assign(window, { requestAnimationFrame: ask, cancelAnimationFrame: drop });
+        for (const frame of held.values()) ask(frame);
+        held.clear();
+      },
+    });
+  });
+}
+// Let go, and frames enough for all that waited on them.
+const letFramesGo = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        (window as unknown as { letFramesGo: () => void }).letFramesGo();
+        let left = 10;
+        const next = () => (left-- ? requestAnimationFrame(next) : done());
+        next();
+      }),
+  );
+
+// A wait added after the step “two”, its card not yet given the focus.
+async function addedBeforeFocus(page: Page) {
+  await holds(page, TWO);
+  await open(page);
+  await card(page, 'two').focus();
+  await page.keyboard.press('a');
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.type('wait');
+  await holdFrames(page);
+  await page.keyboard.press('Enter');
+  await expect(textbox(page, 'after')).toHaveValue('');
+}
+
+test('R.C46 a field taken before the new card has the focus keeps it, and what is typed', async ({ page }) => {
+  await addedBeforeFocus(page);
+  await textbox(page, 'after').focus();
+  await letFramesGo(page);
+  await expect(textbox(page, 'after')).toBeFocused();
+  await page.keyboard.type('5');
+  await expect(textbox(page, 'after')).toHaveValue('5');
+  await page.keyboard.press('Tab');
+  await expect.poll(() => code(page)).toMatch(/- id: wait\n\s+kind: wait\n\s+for: 5m/);
+});
+
+test('R.C46 what is typed on in the search before the new card has the focus stays there', async ({ page }) => {
+  await addedBeforeFocus(page);
+  await page.keyboard.type('note');
+  await letFramesGo(page);
+  await expect(search(page)).toBeFocused();
+  await page.keyboard.type('s');
+  await expect(search(page)).toHaveValue('notes');
+});
+
+test('R.C46 a key that types nothing leaves the new card to take the focus', async ({ page }) => {
+  await addedBeforeFocus(page);
+  await search(page).evaluate((el) => el.blur());
+  await page.keyboard.press('a');
+  await letFramesGo(page);
+  await expect(card(page, 'wait')).toBeFocused();
+});
+
 // A loop over a command's list and a side by side with one branch empty.
 const FRAMES = `flow: 1
 title: my sweep
