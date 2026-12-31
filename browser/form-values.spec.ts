@@ -83,14 +83,16 @@ test('R.C46 every form of a flow of every kind and field, opened, gone through a
 test('R.C46 what a form has no control for stands below as written, with its problem, and can be taken out', async ({ page }) => {
   await holds(page, readFileSync(new URL('./vectors/every-field.yaml', import.meta.url), 'utf8'));
   await open(page);
-  // A choice's limit, a hand start's schedule, a flow start's takes.
+  // A choice's limit and a hand start's schedule. A flow start's takes have
+  // their form.
   await row(page, 'some').click();
   await expect(left(page).filter({ hasText: 'limit' })).toContainText('5m');
   await expect(left(page).filter({ hasText: 'limit' })).toContainText('field: not used');
   await row(page, 'by-hand').click();
   await expect(left(page).filter({ hasText: 'written form' })).toContainText('0 3 * * *');
   await row(page, 'inner').click();
-  await expect(left(page).filter({ hasText: 'takes' })).toContainText('word');
+  await expect(written(page, 'takes').getByRole('textbox', { name: 'name', exact: true })).toHaveValue('word');
+  await expect(left(page).filter({ hasText: 'takes' })).toHaveCount(0);
   // A wait for a time of day that holds a time besides.
   await row(page, 'hold').click();
   await expect(left(page).filter({ hasText: 'after' })).toContainText('10m');
@@ -118,7 +120,7 @@ test('R.C46 what a form has no control for stands below as written, with its pro
   await row(page, 'inner').click();
   // The flow start's own, not the case called “words”.
   expect(await code(page)).toContain('- name: word\n');
-  await form(page).getByRole('button', { name: 'takes: remove' }).click();
+  await written(page, 'takes').getByRole('button', { name: 'word: remove', exact: true }).click();
   await saved(page).not.toContain('- name: word\n');
 });
 

@@ -280,6 +280,11 @@ func TestAPageNamesTheOtherRun(t *testing.T) {
 	// And the other way: an outer run that is gone is named, with no run of an
 	// automation to lead to.
 	other := inner(second)["id"].(string)
+	// Only a run that has ended goes.
+	e.must(200, "POST", "/automation-runs/"+second+"/stop", nil)
+	if got := e.ended(second); got != "stopped by-admin" {
+		t.Error(got)
+	}
 	e.exec(`UPDATE automation_runs SET swept = true WHERE id = $1`, second)
 	b, _ = json.Marshal(e.must(200, "GET", "/automation-runs/"+other, nil))
 	if want := fmt.Sprintf(`"outer":{"id":"%s","path":"s0:1"}`, second); !strings.Contains(string(b), want) {

@@ -136,7 +136,7 @@ test('R.C46 a new automation: a title, a name made from it, then the editor with
   await expect(main(page).getByRole('button', { name: /problems/ })).toHaveCount(0);
   // The empty drawing has the starts, as figure 9.
   const starts = main(page).getByRole('region', { name: 'start', exact: true });
-  await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule']);
+  await expect(starts.getByRole('button')).toHaveText(['by hand', 'schedule', 'an automation', 'a failed run']);
   await starts.getByRole('button', { name: 'by hand' }).press('Enter');
   await expect(main(page).locator('[data-nc-card="hand"]')).toBeFocused();
   await view(page, 'list');
