@@ -64,6 +64,8 @@ export interface PaletteFact {
   title?: string;
   data?: string[] | null;
   fields?: PaletteField[] | null;
+  // A body as the fact's schema brings one, where it brings one.
+  example?: unknown;
 }
 // What a start by another automation takes: a line of its takes[].
 export interface PaletteTake {

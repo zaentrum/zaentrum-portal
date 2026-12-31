@@ -424,6 +424,8 @@ export const words = {
       stopped: 'stopped',
       failed: 'failed',
       kept: 'kept',
+      // Of a step of a test.
+      'not-called': 'not called',
     } as Record<string, string>,
     // automations.run.again.*: running a failed run again from a step; `of` of
     // the table is run.run. The table has none for beside, calls, log, cleared,
@@ -472,6 +474,21 @@ export const words = {
     untilDone: 'until done',
     // automations.edit.start, the word for the start that is chosen.
     start: 'start',
+  },
+  // automations.test.*: testing a flow (R.C51). The table has none of these.
+  test: {
+    test: 'test',
+    input: 'input',
+    typed: 'typed',
+    past: 'past run',
+    answer: 'answer',
+    notCalled: 'not called',
+    goesOn: 'test: running',
+    full: 'tests: 3 running',
+    tooLarge: 'input: too large',
+    where: 'where: not met',
+    dropped: 'answers dropped',
+    of: (title: string) => `test ${title}`,
   },
   // automations.script.*: trying a script.
   script: {

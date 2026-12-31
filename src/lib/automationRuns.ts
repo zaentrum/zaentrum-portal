@@ -112,6 +112,12 @@ export interface StepRow {
   details?: string;
   // Where in a script's code its reason is.
   line?: number;
+  // Of a test (R.C51): from where the answer of a call that wasn't made was
+  // taken, that a past answer is only partly kept, and the problem of the draft
+  // that stopped the step.
+  answerFrom?: 'typed' | 'run';
+  cut?: boolean;
+  problem?: string;
   // A script asked for this plan or this call: the step's own row is another.
   asked?: boolean;
   // Of a step that runs another automation: its full name, and the run inside.
@@ -141,6 +147,13 @@ export interface RunPage extends RunFacts {
   next?: number;
   // What the run was given.
   input?: ShownText;
+  // Of a test (R.C51): the draft's revision it was of, where it was of no
+  // version, and then there is no version; the past run whose input it had; and
+  // how many paths ended as not called.
+  test?: boolean;
+  revision?: number;
+  fromRun?: string;
+  notCalled?: number;
   // Asked for with drawing=1: the flow this run runs, null where it can't be
   // read any more; and a mark for each step the run came to, also asked for
   // alone with drawing=marks.
@@ -215,6 +228,8 @@ export const STATE_STATUS: Record<string, 'success' | 'error' | 'information' | 
   failed: 'error',
   // Of a step alone: done in the run this one goes on for.
   kept: 'neutral',
+  // Of a step of a test.
+  'not-called': 'neutral',
 };
 
 // A reason's word: why a run or a step failed, or why a run was stopped.
