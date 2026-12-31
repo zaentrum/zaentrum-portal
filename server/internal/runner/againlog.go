@@ -83,8 +83,10 @@ type RunAgain struct {
 	Step, Path string
 	Steps      []string
 	// Inside is where in the frame at Path it goes on, a step for each item and
-	// each branch.
-	Inside []string
+	// each branch. InsideTotal is how many there are, of which the first
+	// mostInside are named.
+	Inside      []string
+	InsideTotal int
 	// Repeated are the calls it makes once more that were done or may have been,
 	// and Missing the values its steps name that aren't there, in it and in the
 	// runs inside it.
@@ -252,7 +254,8 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int, s
 	if a.Step, a.Path = l.Next, l.Prefix+l.Next+":"+strconv.Itoa(l.Visits[l.Next]+1); l.Cur != nil {
 		a.Step, a.Path = l.Cur.Step, l.Cur.Path
 	}
-	a.Inside, a.Steps = whereInside(l, nil), p.mayBegin(a.Step)
+	a.goesInside(l)
+	a.Steps = p.mayBegin(a.Step)
 	step, in := l.goesOnAt()
 	needs := flow.NewNeeds(a.Def)
 	if err := a.repeats(ctx, st, p, inside, func(id string) bool { return needs.Reaches("", "", step, in, id) }); err != nil {
@@ -317,15 +320,19 @@ func settingsChanged(ctx context.Context, st *store.Store, run string, now map[s
 	return out, nil
 }
 
+// goesInside sets where inside the line's frame it goes on: the places that are
+// named, and how many there are.
+func (a *RunAgain) goesInside(l *Line) {
+	all := whereInside(l, nil)
+	a.Inside, a.InsideTotal = all[:min(len(all), mostInside)], len(all)
+}
+
 // whereInside are the steps the items and branches of a frame go on at.
 func whereInside(l *Line, out []string) []string {
 	if l.Cur == nil || l.Cur.Frame == nil {
 		return out
 	}
 	for _, later := range l.Cur.Frame.Later {
-		if len(out) == mostInside {
-			break
-		}
 		if later.Cur != nil {
 			out = append(out, later.Cur.Path)
 			out = whereInside(later, out)

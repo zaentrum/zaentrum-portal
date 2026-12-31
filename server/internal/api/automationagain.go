@@ -41,7 +41,10 @@ type againView struct {
 	Step   string   `json:"step"`
 	Path   string   `json:"path"`
 	Inside []string `json:"inside,omitempty"`
-	Steps  []string `json:"steps"`
+	// InsideTotal is how many places inside there are, of which Inside names the
+	// first hundred.
+	InsideTotal int      `json:"insideTotal,omitempty"`
+	Steps       []string `json:"steps"`
 	// Repeated are the calls it makes once more that may have been done, or were,
 	// and Missing the values its steps name that aren't there, or those of a run
 	// inside it.
@@ -73,7 +76,7 @@ type repeatedView struct {
 }
 
 func againViewOf(p *runner.RunAgain) againView {
-	v := againView{Run: p.Old.ID, Automation: p.Old.Automation, Version: p.Version, Step: p.Step, Path: p.Path, Inside: p.Inside, Steps: p.Steps,
+	v := againView{Run: p.Old.ID, Automation: p.Old.Automation, Version: p.Version, Step: p.Step, Path: p.Path, Inside: p.Inside, InsideTotal: p.InsideTotal, Steps: p.Steps,
 		Repeated: []repeatedView{}, Missing: p.Missing, Told: p.Told}
 	if v.Missing == nil {
 		v.Missing = []runner.Missing{}
