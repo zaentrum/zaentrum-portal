@@ -30,6 +30,25 @@ const OVER = ['.nc-canvas__bar', '.react-flow__minimap', '.flow__fold'];
 
 const overlaps = (a: DOMRect, left: number, right: number) => a.width > 0 && a.left < right && a.right > left;
 
+// What takes what is typed.
+const TYPED_IN = 'input, textarea, select, [contenteditable]';
+
+// Calls off once the person is somewhere else: the focus is put anywhere, or a
+// key is pressed where it types. Listens from the next event on; returns how
+// to stop.
+function unlessElsewhere(off: () => void): () => void {
+  const moved = () => off();
+  const typed = (event: KeyboardEvent) => {
+    if ((event.target as Element).closest?.(TYPED_IN)) off();
+  };
+  window.addEventListener('focusin', moved, true);
+  window.addEventListener('keydown', typed, true);
+  return () => {
+    window.removeEventListener('focusin', moved, true);
+    window.removeEventListener('keydown', typed, true);
+  };
+}
+
 // Stands among the canvas's tools, where the flow library's own hooks reach.
 export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight>; handle: RefObject<CanvasHandle | null>; ids: string[]; middle?: string | null }) {
   const flow = useReactFlow();
@@ -39,6 +58,8 @@ export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight
   const fitted = useRef(ids.length === 0);
   const down = useRef(false);
   const frame = useRef({ fit: 0, show: 0, focus: 0 });
+  // Stops listening for the person, while a focus waits.
+  const heard = useRef(() => {});
   const all = useRef(ids);
   all.current = ids;
 
@@ -88,7 +109,7 @@ export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight
     return () => {
       cancelAnimationFrame(frame.current.fit);
       cancelAnimationFrame(frame.current.show);
-      cancelAnimationFrame(frame.current.focus);
+      dropFocus();
       element.removeEventListener('pointerdown', press, true);
       element.removeEventListener('wheel', taken, true);
       element.removeEventListener('keydown', touched, true);
@@ -142,6 +163,12 @@ export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight
     frame.current[of] = requestAnimationFrame(look);
   }
 
+  // The focus that still waits for its card is not given.
+  function dropFocus() {
+    cancelAnimationFrame(frame.current.focus);
+    heard.current();
+  }
+
   useImperativeHandle(sight, () => ({
     show: (id) => when('show', id, move),
     // Once the canvas has put back what the browser scrolled for the focus.
@@ -153,8 +180,13 @@ export default function Reach({ sight, handle, ids, middle }: { sight: Ref<Sight
       });
     },
     focus: (id, moving = true) => {
+      dropFocus();
       if (moving) {
+        // Frames pass until the card can have it, and the person doesn't wait
+        // for them: what they took or type in by then stays theirs.
+        heard.current = unlessElsewhere(dropFocus);
         return when('focus', id, (element, node) => {
+          heard.current();
           move(element, node);
           node.focus({ preventScroll: true });
         });

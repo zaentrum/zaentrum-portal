@@ -488,6 +488,34 @@ test('R.C33 after a refused start the automation and its runs are read again', a
   await expect.poll(() => [read.facts, read.runs]).toEqual([facts + 1, lists + 1]);
 });
 
+test('R.C33 a run’s page that comes late leaves the focus where the person took it', async ({ page }) => {
+  let come = () => {};
+  const coming = new Promise<void>((done) => (come = done));
+  await page.route(
+    RUN,
+    outlasting(async (route) => {
+      await coming;
+      await route.fallback();
+    }),
+  );
+  await open(page, 'own.done');
+  await button(page, 'run now').click();
+  await dialog(page).getByLabel('how many').fill('3');
+  await inDialog(page, 'run now').click();
+  // The run's page is on its way; the person is in the top bar's search by then.
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(h1(page)).toHaveCount(0);
+  // A searchbox, and a combobox once it lists what it found.
+  const search = page.getByRole('banner').locator('input[aria-label="search apps"]');
+  await search.focus();
+  await page.keyboard.type('pe');
+  come();
+  await expect(h1(page)).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('o');
+  await expect(search).toHaveValue('peo');
+});
+
 test('R.C33 the question of run now stays with its refusal where no start by hand is left', async ({ page }) => {
   let gone = false;
   await page.route(
