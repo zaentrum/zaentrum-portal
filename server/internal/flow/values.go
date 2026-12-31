@@ -428,8 +428,8 @@ func (t *tracer) value(v any, each string) flows {
 }
 
 // SaysWho says whether a value anywhere in the flow may hold who answered an
-// ask, as it names the ask's answer whole or its by: what a run keeps of its
-// steps may then hold a person. A definition that can't be read may.
+// ask, as it names the ask's answer whole or its by, or a script is handed it:
+// what a run keeps of its steps may then hold a person. A definition that can't be read may.
 func SaysWho(d Definition) bool {
 	if d == nil {
 		return true
@@ -438,7 +438,11 @@ func SaysWho(d Definition) bool {
 	t := g.tracer(nil, false)
 	for _, id := range sorted(g.at) {
 		s := g.at[id]
-		for o := range t.value(s.step, s.each).from {
+		named := t.value(s.step, s.each).from
+		if s.step["kind"] == "script" {
+			named = t.of(t.given(id)).from // it names nothing, and is handed all there is
+		}
+		for o := range named {
 			if o.person {
 				return true
 			}

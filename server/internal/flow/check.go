@@ -1192,6 +1192,10 @@ type Found struct {
 	Step string `json:"step,omitempty"`
 	Path string `json:"path"`
 	Code string `json:"code"`
+	// Of a script that can't be read: the line of its own code, 0 where that is
+	// nowhere, and what the language says.
+	At      int    `json:"at,omitempty"`
+	Details string `json:"details,omitempty"`
 }
 
 // Locate places each problem in the code the definition was read from.
