@@ -65,6 +65,8 @@ func ownDatabase(t *testing.T) string {
 
 const waits = "flow: 1\ntitle: sample\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: a\n\nsteps:\n  - id: a\n    kind: wait\n    for: 1h\n"
 
+const runsAScript = "flow: 1\ntitle: sample\n\nstarts:\n  - id: by-hand\n    kind: hand\n    next: a\n\nsteps:\n  - id: a\n    kind: script\n    code: |\n      def run(input):\n        return {}\n"
+
 // The process begins the runner. On its signal the runner is stopped before
 // anything else is waited for, and the process waits until its runs are let go.
 func TestTheProcessAndItsRunner(t *testing.T) {
@@ -81,29 +83,31 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 	if _, _, err := runner.Meet(ctx, st); err != nil {
 		t.Fatal(err)
 	}
-	d, _, err := flow.Parse(waits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
-		now := time.Now()
-		if err := tx.Ensure("own.a", "own", "sample", now); err != nil {
-			return err
-		}
-		if _, err := tx.AddVersion(store.AutomationVersion{Name: "own.a", Code: waits, Hash: "h", CreatedAt: now}); err != nil {
-			return err
-		}
-		if err := tx.Approve(store.AutomationApproval{Name: "own.a", Number: 1, Declared: "{}", DeclaredHash: "d", By: "first", At: now}); err != nil {
-			return err
-		}
-		id, _, err := tx.StandingApproval("own.a")
+	for name, code := range map[string]string{"own.a": waits, "own.b": runsAScript} {
+		d, _, err := flow.Parse(code)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		_, _, err = runner.Begin(tx, runner.Asked{Automation: "own.a", Approval: id, Version: 1, Code: waits, Declared: "{}", Def: d, Start: "by-hand", By: "first"})
-		return err
-	}); err != nil {
-		t.Fatal(err)
+		if err := st.ChangeAutomations(ctx, func(tx *store.AutomationTx) error {
+			now := time.Now()
+			if err := tx.Ensure(name, "own", "sample", now); err != nil {
+				return err
+			}
+			if _, err := tx.AddVersion(store.AutomationVersion{Name: name, Code: code, Hash: "h", CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.Approve(store.AutomationApproval{Name: name, Number: 1, Declared: "{}", DeclaredHash: "d", By: "first", At: now}); err != nil {
+				return err
+			}
+			id, _, err := tx.StandingApproval(name)
+			if err != nil {
+				return err
+			}
+			_, _, err = runner.Begin(tx, runner.Asked{Automation: name, Approval: id, Version: 1, Code: code, Declared: "{}", Def: d, Start: "by-hand", By: "first"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -146,7 +150,17 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 			}
 		}
 	}
-	is("the runner has the run", `SELECT waits_for = 'clock' AND held_at IS NOT NULL FROM automation_runs`)
+	is("the runner has the run", `SELECT waits_for = 'clock' AND held_at IS NOT NULL FROM automation_runs WHERE automation = 'own.a'`)
+	// It has the process's scripts: one runs, or the reason is that none does here.
+	is("the script's run is over", `SELECT state IN ('done', 'failed') FROM automation_runs WHERE automation = 'own.b'`)
+	var state, details string
+	if err := st.Pool().QueryRow(ctx, `SELECT r.state, coalesce(max(l.entry::json->>'details'), '') FROM automation_runs r
+		JOIN automation_run_log l ON l.run = r.id WHERE r.automation = 'own.b' GROUP BY r.state`).Scan(&state, &details); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[bool]string{true: "done ", false: "failed lock: none on " + runtime.GOOS}[runtime.GOOS == "linux"]; state+" "+details != want {
+		t.Errorf("the script's run ended %s %s, want %s", state, details, want)
+	}
 
 	// A request that keeps the server from closing, and the run's row, which
 	// keeps the runner from letting go.
@@ -165,7 +179,7 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = row.Rollback(ctx) }()
-	if _, err := row.Exec(ctx, `SELECT 1 FROM automation_runs FOR UPDATE`); err != nil {
+	if _, err := row.Exec(ctx, `SELECT 1 FROM automation_runs WHERE automation = 'own.a' FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Process.Signal(syscall.SIGTERM); err != nil {
@@ -190,7 +204,7 @@ func TestTheProcessAndItsRunner(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the process goes on")
 	}
-	is("the run is free", `SELECT held_at IS NULL FROM automation_runs`)
+	is("the run is free", `SELECT held_at IS NULL FROM automation_runs WHERE automation = 'own.a'`)
 
 	// It looked at its start whether scripts run here.
 	want := "scripts: ready"
