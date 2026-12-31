@@ -91,6 +91,10 @@ func sorted[T any](m map[string]T) []string {
 	return keys
 }
 
+// StepCount is how many steps a definition has, with those that stand in
+// others; its starts are none.
+func StepCount(d Definition) int { return len(stepIDs(d)) - len(items(d["starts"])) }
+
 // stepIDs are the ids of a definition in the order of its code: the starts,
 // then the steps with what stands in them.
 func stepIDs(d Definition) []string {

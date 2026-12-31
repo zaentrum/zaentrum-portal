@@ -7,10 +7,11 @@ import (
 
 // automationCommands are what portal-api declares of its automations'
 // interface (chapter 23): pausing one and resuming it and reading its runs, to
-// zae and to an automation itself, and starting a run and stopping one, to zae
-// alone. The rest of what a terminal does with them comes with its own slice.
+// zae and to an automation itself; starting a run, stopping one and what the
+// pages show (automationreading.go), to zae alone. The rest of what a terminal
+// does with them comes with its own slice.
 func automationCommands() []Command {
-	return slices.Concat(pauseCommands(), runCommands())
+	return slices.Concat(pauseCommands(), runCommands(), readingCommands())
 }
 
 // The words a run's state and reason have (section Words).

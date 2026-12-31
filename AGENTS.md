@@ -275,6 +275,20 @@ the same as in a run (`engine.go`); a driver of its own carries them out (`trial
   there say the services' own routes and fields (`tookCall.changes`), not the lock's words: a new
   command of `testCatalog` that changes something has its field in `changing`.
 
+## Automations from a terminal
+
+What `zae` does with automations is declared in `server/internal/api/automationcommands.go` and
+`automationreading.go`, on the routes the pages use (R.C40). None of these is open to an
+automation unless `portalOpen` names it.
+
+- **A refusal** has `error`, `values`, `{}` where it has none, and `message`, the page's words as an
+  attribute and its value (`automationmessages.go`), with no person's name. A new code needs its
+  words there (`TestEveryRefusalHasWords`).
+- **What the page composes** of several members a terminal prints from one: `text` and `showsLine`
+  (`automationtext.go`), written as `src/lib/automations.ts` writes them. A change there is a
+  change here.
+- **`key`** is passed on by discovery alone and stays out of an addon's manifest and its hash.
+
 ## A hosted console's stylesheet
 
 A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell

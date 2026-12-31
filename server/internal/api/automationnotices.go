@@ -31,10 +31,12 @@ type toldView struct {
 	Title      string          `json:"title"`
 	Step       string          `json:"step"`
 	Shows      json.RawMessage `json:"shows"`
-	Run        *string         `json:"run"`
-	At         time.Time       `json:"at"`
-	Count      int             `json:"count"`
-	Seen       bool            `json:"seen"`
+	// ShowsLine is what it shows, on one line (automationtext.go).
+	ShowsLine string    `json:"showsLine"`
+	Run       *string   `json:"run"`
+	At        time.Time `json:"at"`
+	Count     int       `json:"count"`
+	Seen      bool      `json:"seen"`
 }
 
 // toldSince is from when a notice is still kept.
@@ -52,7 +54,8 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 	size := 128 // what stands around them
 	for _, n := range all {
 		b, err := json.Marshal(toldView{ID: n.ID, Automation: n.Automation, Title: n.Title, Step: n.Step, Shows: n.Shows, Run: n.Run,
-			At: n.At, Count: n.Count, Seen: n.Seen})
+			ShowsLine: showsLine(n.Shows),
+			At:        n.At, Count: n.Count, Seen: n.Seen})
 		if err != nil {
 			automationFailed(w, err)
 			return
@@ -70,7 +73,7 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notices": out, "more": more, "unseen": unseen,
-		"questions": questions, "questionsTotal": total})
+		"questions": questions, "questionsTotal": total, "moreQuestions": total > len(questions)})
 }
 
 func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {

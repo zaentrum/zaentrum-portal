@@ -26,7 +26,9 @@ type questionView struct {
 	Title      string          `json:"title"`
 	Step       string          `json:"step"`
 	Shows      json.RawMessage `json:"shows"`
-	Run        string          `json:"run"`
+	// ShowsLine is what it shows, on one line (automationtext.go).
+	ShowsLine string `json:"showsLine"`
+	Run       string `json:"run"`
 	// Path is what an answer names as its step.
 	Path string `json:"path"`
 	// Items say which item and which branch it is asked in.
@@ -103,7 +105,8 @@ func (a *API) openQuestions(ctx context.Context) ([]json.RawMessage, int, error)
 	size := 0
 	for i, q := range all {
 		b, err := json.Marshal(questionView{Automation: q.Automation, Title: q.Title, Step: q.Step, Shows: json.RawMessage(q.Shows),
-			Run: q.Run, Path: q.Path, Items: items[i], Since: q.Since, Until: q.Until})
+			ShowsLine: showsLine(json.RawMessage(q.Shows)),
+			Run:       q.Run, Path: q.Path, Items: items[i], Since: q.Since, Until: q.Until})
 		if err != nil {
 			return nil, 0, err
 		}

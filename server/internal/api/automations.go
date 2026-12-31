@@ -264,6 +264,9 @@ type automationRow struct {
 	NextRun any          `json:"nextRun"`
 	// Fault is there where the version's code can't be read.
 	Fault *flow.Fault `json:"fault,omitempty"`
+	// Text is what the page composes of these, for a terminal
+	// (automationtext.go).
+	Text *pageText `json:"text,omitempty"`
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -327,6 +330,7 @@ type leftOutRow struct {
 	From    string          `json:"from"`
 	Release string          `json:"release"`
 	Why     json.RawMessage `json:"why"`
+	Text    *pageText       `json:"text,omitempty"`
 }
 
 type automationList struct {
@@ -399,7 +403,9 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 			if from == "addon" {
 				from = l.Addon
 			}
-			out.LeftOut = append(out.LeftOut, leftOutRow{Name: l.Name, From: from, Release: l.Release, Why: json.RawMessage(l.Why)})
+			why := json.RawMessage(l.Why)
+			out.LeftOut = append(out.LeftOut, leftOutRow{Name: l.Name, From: from, Release: l.Release, Why: why,
+				Text: &pageText{From: from, Why: leftOutText(why)}})
 		}
 		return nil
 	})
@@ -416,6 +422,10 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(x.Name, y.Name)
 	})
+	now := a.clock()
+	for i := range out.Automations {
+		out.Automations[i].Text = rowText(out.Automations[i], now)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -428,6 +438,8 @@ type versionRow struct {
 	Note    string `json:"note"`
 	Release string `json:"release"`
 	Hash    string `json:"hash"`
+	// Text says of the list of versions which one runs.
+	Text *pageText `json:"text,omitempty"`
 }
 
 func versionOf(v store.AutomationVersion) versionRow {
@@ -593,6 +605,7 @@ func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name stri
 	for _, add := range more {
 		add(&out)
 	}
+	out.Text = docText(out, a.clock())
 	writeJSON(w, status, out)
 }
 
@@ -869,26 +882,48 @@ func (a *API) removeAutomation(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listVersions(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
-	offset := 0
-	if s := r.URL.Query().Get("offset"); s != "" {
+	// limit is how many of them, versionsShown where none is asked for and at
+	// most; offset how many to leave out.
+	limit, offset := versionsShown, 0
+	for param, into := range map[string]*int{"limit": &limit, "offset": &offset} {
+		s := r.URL.Query().Get(param)
+		if s == "" {
+			continue
+		}
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || param == "limit" && (n < 1 || n > versionsShown) {
 			automationFailed(w, refusing(http.StatusBadRequest, "body"))
 			return
 		}
-		offset = n
+		*into = n
 	}
 	out := struct {
 		Versions []versionRow `json:"versions"`
 		Total    int          `json:"total"`
 	}{Versions: []versionRow{}}
+	world := a.automationInstallation(r.Context())
 	err := a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
-		if _, err := tx.Get(name); err != nil {
+		row, err := tx.Get(name)
+		if err != nil {
 			return err
 		}
-		versions, total, err := tx.Versions(name, versionsShown, offset)
+		// The one that runs is the approved one, while it is on or paused.
+		view, err := automationViewOf(tx, row, nil, world)
+		if err != nil {
+			return err
+		}
+		runs := 0
+		if state := view.state(); state == "on" || state == "paused" {
+			runs = view.approval.Number
+		}
+		versions, total, err := tx.Versions(name, limit, offset)
 		for _, v := range versions {
-			out.Versions = append(out.Versions, versionOf(v))
+			one := versionOf(v)
+			one.Text = &pageText{Runs: "—"}
+			if v.Number == runs {
+				one.Text.Runs = "yes"
+			}
+			out.Versions = append(out.Versions, one)
 		}
 		out.Total = total
 		return err
