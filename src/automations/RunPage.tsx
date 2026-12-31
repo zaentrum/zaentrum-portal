@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, createContext, lazy, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Tabs } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useParams } from 'react-router-dom';
+import { Play } from 'lucide-react';
 import { refusalOf, shown, type Doc } from '../lib/automations';
 import {
   asText,
@@ -54,6 +55,11 @@ import { useRun, useStep, useWhole } from './useRuns';
 
 // The canvas is loaded with the view drawing alone.
 const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
+// And the script's field with try alone.
+const RunTry = lazy(() => loadedAnew(import('./RunTry')));
+
+// Asked for try on a script step's row: that row.
+const Trying = createContext<(row: StepRow) => void>(() => {});
 
 // The rows with more of their texts, as far as they were read.
 type WholeOf = ReturnType<typeof useWhole>['wholeOf'];
@@ -77,6 +83,7 @@ function Run({ id }: { id: string }) {
   // For the paths each command names of its answer, and their labels.
   const palette = useLoad<Palette>('/automation-steps');
   const [stopping, setStopping] = useState(false);
+  const [trying, setTrying] = useState<StepRow | null>(null);
   const [asked, setAsked] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const pageRef = useHeadingFocus(!!data && !stopping);
@@ -179,6 +186,7 @@ function Run({ id }: { id: string }) {
   }
 
   return (
+    <Trying.Provider value={setTrying}>
     <div className={drawn && view === 'flow' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
       <KeptPlace box={box} />
       <header className="automations__head">
@@ -361,7 +369,20 @@ function Run({ id }: { id: string }) {
           />
         </Dialog>
       )}
+      {trying && (
+        <LoadBoundary instead={<Banner state="error">{words.failed}</Banner>}>
+          <Suspense fallback={null}>
+            <RunTry
+              name={run.automation}
+              run={{ id, began: run.began }}
+              step={{ id: trying.step, path: trying.path, title: trying.title || trying.name }}
+              onClose={() => setTrying(null)}
+            />
+          </Suspense>
+        </LoadBoundary>
+      )}
     </div>
+    </Trying.Provider>
   );
 }
 
@@ -561,6 +582,15 @@ const says = (row: StepRow) => !!(answeredOf(row) || row.reason || detailsOf(row
 // Below the drawing there is no row beside it: the command, why and when it
 // started stand at the left (figure 12), the rest at the right.
 function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void; below?: boolean }) {
+  const onTry = useContext(Trying);
+  // A script step's own row, not the plans and calls it asked for.
+  const script = row.kind === 'script' && !row.asked && (
+    <div>
+      <Button size="sm" variant="default" leading={<Play aria-hidden size={14} />} onClick={() => onTry(row)}>
+        {words.script.try}
+      </Button>
+    </div>
+  );
   const details = detailsOf(row);
   const tries = triesOf(row);
   const given = fuller(row.given, whole.row?.given);
@@ -624,12 +654,16 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const said = facts.length > 0 && <Facts items={facts} />;
   return below ? (
     <div className="automations__stepcols">
-      <div>{said}</div>
+      <div>
+        {said}
+        {script}
+      </div>
       <div className="automations__opened">{rest}</div>
     </div>
   ) : (
     <div className="automations__opened">
       {said}
+      {script}
       {rest}
     </div>
   );
