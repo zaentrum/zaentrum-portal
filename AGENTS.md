@@ -202,10 +202,25 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
   `null` also where the portal-api that was to make it went, and is never told as repeated.
 - **What is told is what is done**: `GET …/again` answers `repeated`, `missing` and the digest
   `told`, and the press sends that back. Where anything of it changed, nothing begins.
+- **A step that begins anew tells every call it made** that changes something (`againcalls.go`):
+  answered ones as `done`, the others as `unknown`. So does an inner run that begins anew, with
+  every run again of it and all inside those. What isn't done again, and what was told and isn't
+  done yet, is handed on in the log (the text `older` of `from`).
+- **What is missing** is found for each line that goes on, each item and branch that has not begun,
+  and in the runs inside (`againmisses.go`): the run, the step and the value's name. What a script
+  reads is not known.
 - **One run again for one run**: the index `automation_runs_again` holds it. One that was stopped
   doesn't count, and what it did is told to the next.
 - **An inner run that failed** is run again as the outer one comes to that step, held to what was
-  told of it.
+  told of it. One that was run again by itself goes on from the last of those. While any goes on, the
+  outer one is refused with `run-again`; and by itself an inner run is, once a newer one took its
+  place (`NewerRun`).
+- **Who answered an ask** stays with the values that are kept: the start entry says what each may
+  hold by the older version (`holds`, `flow.Keeps`), and every check of the new run asks that too.
+- **It is about what the older one was about**, with the fact's columns, and doesn't count for the
+  day's limit of starts by facts. `beside` names a run about the same that goes on.
+- **Before a step that asks a model ships** (`model` is closed): approving an inner automation with
+  `letsGo` under an outer one that asks a model is not refused yet.
 
 ## A hosted console's stylesheet
 
