@@ -122,6 +122,9 @@ test('R.C50 a failure’s start gives the run that failed, and a flow step its r
   const of = (id: string) => valuesFor(after, id, fieldAt.shown('x'), palette).filter((v) => v.group === 'steps').map((v) => v.value);
   assert.deepEqual(of('a'), ['{i.run}', '{i.state}']);
   assert.deepEqual(of('f'), ['{i.run}', '{i.state}', '{i.reason}']);
+  // The step itself has neither to count its own progress by.
+  const own = valuesFor(after, 'i', fieldAt.progress('done'), palette).filter((v) => v.group === 'steps').map((v) => v.value);
+  assert.deepEqual(own, []);
   // The list says the full name the step runs, and of which a failure starts.
   assert.deepEqual(listOf(after, namer(after, palette))[1].calls, ['own.inner']);
   assert.deepEqual(listOf(failed)[0].calls, ['own.inner']);

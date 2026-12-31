@@ -28,10 +28,12 @@ export function FormBody({ children }: { children: ReactNode }) {
     const { list, at } = goal;
     setGoal(null);
     const form = box.current;
-    const of = form.querySelector(`[data-lines="${CSS.escape(list)}"]`) ?? form;
+    const found = form.querySelector(`[data-lines="${CSS.escape(list)}"]`);
+    const of = found ?? form;
     const lines = of.querySelectorAll<HTMLElement>(':scope > [data-line]');
-    const first = (line: Element | undefined) => line?.querySelector<HTMLElement>(FIELD) ?? line?.querySelector<HTMLElement>(ANY);
-    (first(lines[at]) ?? of.querySelector<HTMLElement>(':scope > [data-add]') ?? first(lines[at - 1]) ?? first(of) ?? first(form))?.focus();
+    const first = (line: Element | null | undefined) => line?.querySelector<HTMLElement>(FIELD) ?? line?.querySelector<HTMLElement>(ANY);
+    const home = form.querySelector('[data-home]');
+    (first(lines[at]) ?? of.querySelector<HTMLElement>(':scope > [data-add]') ?? first(lines[at - 1]) ?? first(found) ?? first(home) ?? first(form))?.focus();
   }, [goal]);
   return (
     <Landing.Provider value={(list, at) => setGoal({ list, at })}>

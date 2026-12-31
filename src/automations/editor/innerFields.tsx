@@ -33,6 +33,7 @@ export function FlowFields(form: Form) {
       <ChoiceValue
         label={words.fieldOf.flow}
         required
+        home
         value={own(entry, 'flow')}
         error={form.error('flow')}
         onLeave={form.leftField}

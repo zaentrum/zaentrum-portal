@@ -24,6 +24,9 @@ export interface FieldProps {
   required?: boolean;
   // values: what may stand there from before; the button lists them.
   values?: () => Given[];
+  // Where the focus goes once a list of the form is gone, or empty with no
+  // button that adds to it.
+  home?: boolean;
 }
 
 const isValue = (v: unknown): v is string => typeof v === 'string' && /^\{[^{}]+\}$/.test(v);
@@ -130,7 +133,7 @@ function AsText({ value, values }: { value: unknown; values?: () => Given[] }): 
 
 // A field's label and, where one may name a value from before, its button.
 // asRead: the value's text, where it isn't the value as it is written.
-function Framed({ label, value, error, required, values, onSet, under, asRead, children }: FieldProps & { under?: ReactNode; asRead?: ReactNode; children: (id: string, remove: () => void) => ReactNode }) {
+function Framed({ label, value, error, required, values, home, onSet, under, asRead, children }: FieldProps &{ under?: ReactNode; asRead?: ReactNode; children: (id: string, remove: () => void) => ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const { key, land } = useLines();
@@ -153,6 +156,7 @@ function Framed({ label, value, error, required, values, onSet, under, asRead, c
     <div
       className="flow-field"
       data-lines={key}
+      data-home={home || undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !open) return;
         e.preventDefault();

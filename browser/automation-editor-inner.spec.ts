@@ -6,6 +6,7 @@
 import { createRequire } from 'node:module';
 import { innerId } from '../harness/mock-inner.mjs';
 import { parse } from '../src/lib/flow/read';
+import type { Locator } from '@playwright/test';
 import { expect, test, type Page } from './test';
 
 const main = (page: Page) => page.getByRole('main');
@@ -235,6 +236,187 @@ test('R.C50 a run begun by a failure leads to the run that failed; one that is g
     await expect(main(page).getByRole('link', { name: /^run: / })).toHaveCount(0);
   }
   await expect(main(page)).toContainText('own.whole');
+});
+
+const flowList = (page: Page) => main(page).getByRole('list', { name: 'flow' });
+const inside = (page: Page) => main(page).locator('.automations__inside');
+const phone = (page: Page) => page.setViewportSize({ width: 390, height: 844 });
+
+test('R.C48 a run inside is read until it is over, though the run around it is', async ({ page }) => {
+  let reads = 0;
+  page.on('request', (r) => {
+    if (r.url().includes(`/automation-runs/${innerId(111)}`)) reads++;
+  });
+  await page.clock.install();
+  await page.goto(run('own.whole', 111));
+  await tab(page, 'steps').click();
+  await expect(inside(page)).toContainText('running');
+  await expect(async () => {
+    await page.clock.runFor(5_000);
+    await expect(inside(page)).toContainText('stopped', { timeout: 500 });
+  }).toPass();
+  // And no more once it is over.
+  const then = reads;
+  await page.clock.runFor(60_000);
+  await expect(inside(page)).toContainText('stopped');
+  expect(reads).toBe(then);
+});
+
+test('R.C48 a closed step leads to the run inside it, however old the step’s row is', async ({ page }) => {
+  await phone(page);
+  await page.goto(run('own.whole', 110));
+  // Its row is below the 50 newest, which are what the page holds.
+  await expect(row(page, 'first')).toHaveAttribute('aria-expanded', 'false');
+  await expect(flowList(page).getByRole('link', { name: 'run: own.copy' })).toHaveCount(1);
+  await flowList(page).getByRole('link', { name: 'run: own.copy' }).click();
+  await expect(heading(page)).toContainText('copy a title');
+});
+
+test('R.C48 the phone’s list names the automation of a step once', async ({ page }) => {
+  await phone(page);
+  await page.goto(run('own.whole', 101));
+  // One gone, one done, one waiting.
+  const entry = (step: string) => flowList(page).getByRole('listitem').filter({ has: page.locator(`[data-flow-id="${step}"]`) });
+  for (const step of ['first', 'second', 'third']) await expect(entry(step).getByText('own.copy', { exact: true })).toHaveCount(1);
+  await row(page, 'third').click();
+  await expect(flowList(page).getByRole('region')).toContainText('own.copy');
+  await expect(entry('third').getByText('own.copy', { exact: true })).toHaveCount(1);
+});
+
+test('R.C48 what a run inside answered is that run alone, not a text as well', async ({ page }) => {
+  await page.goto(run('own.whole', 101));
+  await tab(page, 'steps').click();
+  const at = steps(page).getByRole('row').filter({ has: page.getByRole('rowheader', { name: /^second copy/ }) });
+  await at.getByRole('rowheader').click();
+  await expect(main(page)).not.toContainText(innerId(102));
+  await expect(main(page).locator('pre[aria-label="answer"]')).toHaveCount(0);
+});
+
+test('R.C48 an inner run in a loop of two rounds: a run at each round’s row', async ({ page }) => {
+  await page.goto(run('own.whole', 113));
+  await tab(page, 'steps').click();
+  const at = (round: string) => steps(page).getByRole('row').filter({ hasText: round });
+  await expect(at('1 of 2').getByRole('link', { name: 'run: own.copy' })).toHaveAttribute('href', new RegExp(`${innerId(120)}$`));
+  await expect(at('1 of 2')).toContainText('done');
+  await expect(at('2 of 2').getByRole('link', { name: 'run: own.copy' })).toHaveAttribute('href', new RegExp(`${innerId(121)}$`));
+  await expect(at('2 of 2')).toContainText('waits for a place');
+  // The list shows the round that is chosen.
+  await phone(page);
+  const link = flowList(page).getByRole('link', { name: 'run: own.copy' });
+  await tab(page, 'list').click();
+  await expect(link).toHaveAttribute('href', new RegExp(`${innerId(121)}$`));
+  const item = flowList(page).getByRole('spinbutton', { name: 'each' });
+  await item.fill('1');
+  await item.press('Enter');
+  await expect(link).toHaveAttribute('href', new RegExp(`${innerId(120)}$`));
+});
+
+test('R.C48 a step tried twice has a run for each try; the list has the newest', async ({ page }) => {
+  await page.goto(run('own.whole', 114));
+  await tab(page, 'steps').click();
+  const links = steps(page).getByRole('link', { name: 'run: own.copy' });
+  await expect(links).toHaveCount(2);
+  await expect(links.first()).toHaveAttribute('href', new RegExp(`${innerId(131)}$`));
+  await expect(links.last()).toHaveAttribute('href', new RegExp(`${innerId(130)}$`));
+  await phone(page);
+  await tab(page, 'list').click();
+  await expect(flowList(page).getByRole('link', { name: 'run: own.copy' })).toHaveCount(1);
+  await expect(flowList(page).getByRole('link', { name: 'run: own.copy' })).toHaveAttribute('href', new RegExp(`${innerId(131)}$`));
+});
+
+for (const [flow, taken] of [
+  ['own.note', 'takes nothing'],
+  ['own.copy', 'takes inputs'],
+] as const) {
+  test(`R.C48 the last input the inner one doesn’t know goes and the focus is on automation: it ${taken}`, async ({ page }) => {
+    await open(page, RUNS(flow, '    with:\n      gone: x\n'));
+    await row(page, 'copy').click();
+    await form(page).getByRole('button', { name: /gone/ }).click();
+    await expect.poll(() => code(page)).not.toContain('gone:');
+    await expect(combo(page, 'automation')).toBeFocused();
+  });
+}
+
+test('R.C48 while what the inner one takes is unknown, its inputs stay', async ({ page }) => {
+  await open(page, RUNS('own.nowhere', '    with:\n      item: t1\n'));
+  await row(page, 'copy').click();
+  await expect(form(page).getByRole('group', { name: 'inputs' })).toContainText('t1');
+  await expect(form(page).getByRole('group', { name: 'inputs' }).getByRole('button')).toHaveCount(0);
+});
+
+test('R.C48 an input without a default is marked as needed, one with a default is not', async ({ page }) => {
+  await open(page, RUNS('own.copy'));
+  await row(page, 'copy').click();
+  const mark = (name: string) => form(page).locator('.nc-field__label').filter({ hasText: new RegExp(`^${name}`) }).locator('.nc-field__req');
+  await expect(mark('item')).toHaveCount(1);
+  await expect(textbox(page, 'batch')).toBeVisible();
+  await expect(mark('batch')).toHaveCount(0);
+});
+
+test('R.C48 a switch stands as its input’s default where nothing is written', async ({ page }) => {
+  await page.route('**/api/portal/automation-steps', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.automations.find((a: { name: string }) => a.name === 'own.copy').takes.find((t: { name: string }) => t.name === 'force').default = true;
+    await route.fulfill({ response, json: body });
+  });
+  await open(page, RUNS('own.copy'));
+  await row(page, 'copy').click();
+  await expect(form(page).getByRole('switch', { name: 'force' })).toBeChecked();
+});
+
+test('R.C50 where the automations can’t be read, their names are typed', async ({ page }) => {
+  await page.route(/\/api\/portal\/automations$/, (route) => route.fulfill({ status: 500, json: { error: 'internal' } }));
+  await open(page, 'flow: 1\ntitle: my sweep\n\nstarts:\n  - id: failed\n    kind: failed\n\nsteps: []\n');
+  await row(page, 'failed').click();
+  const of = form(page).getByRole('group', { name: 'automations' });
+  await of.getByRole('button', { name: 'automations: new' }).click();
+  await of.getByRole('textbox', { name: 'automations 1' }).fill('own.copy');
+  await of.getByRole('textbox', { name: 'automations 1' }).press('Tab');
+  await expect.poll(() => code(page)).toContain('own.copy');
+});
+
+test('R.C48 by Tab and arrow keys: the inner automation is chosen and an input filled', async ({ page }) => {
+  await open(page, RUNS('own.note'));
+  const tabTo = async (target: Locator) => {
+    for (let i = 0; i < 30 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(target).toBeFocused();
+  };
+  await row(page, 'copy').focus();
+  await page.keyboard.press('Enter');
+  await tabTo(combo(page, 'automation'));
+  // The one above it in the list is the one that takes an item. An arrow on a
+  // closed list opens it on a Mac, where its first letter chooses instead.
+  await page.keyboard.press(process.platform === 'darwin' ? 'c' : 'ArrowUp');
+  await expect(combo(page, 'automation')).toHaveValue('own.copy');
+  await expect(combo(page, 'automation')).toBeFocused();
+  await tabTo(textbox(page, 'item'));
+  await page.keyboard.type('t1');
+  await page.keyboard.press('Tab');
+  await expect.poll(() => code(page)).toContain('item: t1');
+  expect(await code(page)).toContain('flow: own.copy');
+});
+
+test('R.C48 by Tab and arrow keys: into the inner run and back', async ({ page }) => {
+  await page.goto(run('own.whole', 101));
+  const tabTo = async (target: Locator) => {
+    await expect(target).toBeVisible();
+    for (let i = 0; i < 60 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(target).toBeFocused();
+  };
+  // From the drawing's tab to the steps' with an arrow.
+  await tabTo(tab(page, 'drawing'));
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(tab(page, 'steps')).toHaveAttribute('aria-selected', 'true');
+  await tabTo(steps(page).getByRole('link', { name: 'run: own.copy' }).first());
+  await page.keyboard.press('Enter');
+  await expect(heading(page)).toContainText('copy a title');
+  await expect(heading(page)).toBeFocused();
+  await tabTo(link(page, 'own.whole').first());
+  await page.keyboard.press('Enter');
+  await expect(heading(page)).toContainText('whole night');
+  await expect(heading(page)).toBeFocused();
 });
 
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
