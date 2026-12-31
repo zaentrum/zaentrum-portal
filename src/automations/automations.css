@@ -129,6 +129,30 @@
 .automations__heading > .automations__name {
   flex-basis: 100%;
 }
+/* A test's page: what a press was refused with, on a line of its own. */
+.automations__headrefused {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.automations__going {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3, 12px);
+}
+/* The fields of a fact as one answer. */
+.automations__answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2, 8px);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.automations__answer legend {
+  padding: 0;
+}
 .automations__actions {
   display: flex;
   flex-wrap: wrap;

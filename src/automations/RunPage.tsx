@@ -1,6 +1,6 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Tabs } from '@nalet/design-system';
+import { Banner, Button, DataTable, EmptyState, Facts, Heading, ProgressBar, Status, Tabs } from '@nalet/design-system';
 import type { DataTableColumn } from '@nalet/design-system';
 import { Link, useParams } from 'react-router-dom';
 import { Play } from 'lucide-react';
@@ -9,6 +9,7 @@ import {
   asText,
   failedRows,
   fuller,
+  isOver,
   keyed,
   kindWordOf,
   labelled,
@@ -34,7 +35,7 @@ import {
   type Try,
   type Visit,
 } from '../lib/automationRuns';
-import { words } from '../lib/automationsWords';
+import { problemWord, words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
 import { drawing } from '../lib/flow/drawing';
 import { listOf } from '../lib/flowList';
@@ -56,6 +57,9 @@ import { KeptPlace } from './useKeptPlace';
 import { stepTitle, useRunAgain } from './useRunAgain';
 import { useNarrow } from './useNarrow';
 import { useRun, useStep, useWhole } from './useRuns';
+import { useStopTest } from './Test';
+import { TestAnswer, TestOf } from './TestAnswer';
+import { PastRun, TestActions, useTestKey } from './TestRun';
 
 // The canvas is loaded with the view drawing alone.
 const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
@@ -94,7 +98,10 @@ function Run({ id }: { id: string }) {
   // run again, of a failed run.
   const [again, setAgain] = useState(false);
   const [refusals, setRefusals] = useState(0);
-  const offered = useRunAgain(id, data?.facts, refusals);
+  // A test (R.C51) is drawn as a run is; it is no run.
+  const testing = data?.facts.test === true;
+  const testKey = useTestKey(data?.facts.automation ?? '');
+  const offered = useRunAgain(id, testing ? undefined : data?.facts, refusals);
   const pageRef = useHeadingFocus(!!data && !stopping && !again);
   const landing = useRef(false);
   const stateRef = useRef<HTMLSpanElement>(null);
@@ -123,7 +130,9 @@ function Run({ id }: { id: string }) {
   const opening = useRef<string | null>(null);
   if (drawn && shape && data && opening.current === null) opening.current = openingStep(data.facts.state, rows, shape, data.marks);
   const [chosen, setChosen] = useState<string | null>(null);
-  const selected = chosen ?? opening.current;
+  // Of a test, the step a path ended at for want of an answer.
+  const uncalledAt = testing ? data?.marks?.find((m) => m.state === 'not-called' && shape?.cards.concat(shape.frames).some((c) => c.id === m.step))?.step : undefined;
+  const selected = chosen ?? uncalledAt ?? opening.current;
   // In the list one step is open under its row, at first the one that failed
   // where the run had by then; undefined until a press.
   const failedThen = useRef<string | null | undefined>(undefined);
@@ -132,19 +141,21 @@ function Run({ id }: { id: string }) {
     failedThen.current = data.marks?.some((m) => m.step === at && m.state === 'failed') ? at : null;
   }
   const [pressed, setPressed] = useState<string | null>();
-  const opened = pressed === undefined ? (failedThen.current ?? null) : pressed;
+  const opened = pressed === undefined ? (uncalledAt ?? failedThen.current ?? null) : pressed;
   // The step whose texts are read: below the drawing, or under its row.
   const shownStep = drawn ? selected : listed ? opened : null;
   const mark = data?.marks?.find((m) => m.step === shownStep);
   const step = useStep(id, mark);
 
-  // The step that failed is open when the page opens.
+  // The step that failed is open when the page opens, and of a test each that
+  // wasn't called, once it is over.
   const first = useRef(true);
   useEffect(() => {
-    if (!data || !first.current) return;
+    if (!data || !first.current || (data.facts.test && !isOver(data.facts.state))) return;
     first.current = false;
     const failed = data.facts.state === 'failed' ? failedRows(rows) : [];
-    if (failed.length) setOpen(new Set(failed.map((r) => r.key)));
+    const uncalled = data.facts.test ? rows.filter((r) => r.row.state === 'not-called') : [];
+    if (failed.length + uncalled.length) setOpen(new Set([...failed, ...uncalled].map((r) => r.key)));
   }, [data, rows]);
 
   // The focus is not left on the page's body once stop is gone.
@@ -180,7 +191,10 @@ function Run({ id }: { id: string }) {
   const run: Answer = data.facts;
   // What a fact's label adds to what started the run and to what it waits for,
   // the run this one came from, and the one it goes on for.
+  // Where a problem of the draft stopped a test's step, the editor's word for it.
+  const atProblem = rows.find((r) => r.row.problem)?.row.problem;
   const cause: Cause = {
+    problem: atProblem && problemWord(atProblem),
     other: otherRunOf(data.facts),
     fact: run.fact && factLabel(palette.data, run.fact.name),
     waits: run.waitsFor === 'fact' ? factsWaited(definition, data.marks, data.visits.flatMap((v) => v.rows)).map((f) => shown(factLabel(palette.data, f))) : [],
@@ -213,6 +227,7 @@ function Run({ id }: { id: string }) {
 
   return (
     <Trying.Provider value={setTrying}>
+    <TestOf.Provider value={testing ? { held: testKey, definition, palette: palette.data ?? null } : null}>
     <div className={drawn && view === 'flow' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
       <KeptPlace box={box} />
       <header className="automations__head">
@@ -223,21 +238,26 @@ function Run({ id }: { id: string }) {
           <span ref={stateRef} tabIndex={-1} className="automations__state">
             <RunStatus state={run.state} />
           </span>
+          {testing && <Status state="neutral">{words.test.test}</Status>}
         </div>
-        <div className="automations__actions">
-          {mayStop(run) && (
-            <Button
-              variant="default"
-              onClick={() => {
-                landing.current = true;
-                setStopping(true);
-              }}
-            >
-              {words.run.stop}
-            </Button>
-          )}
-          {place === 'head' && control}
-        </div>
+        {testing ? (
+          <TestActions run={data.facts} definition={definition} onRead={read} onStopped={() => stateRef.current?.focus()} />
+        ) : (
+          <div className="automations__actions">
+            {mayStop(run) && (
+              <Button
+                variant="default"
+                onClick={() => {
+                  landing.current = true;
+                  setStopping(true);
+                }}
+              >
+                {words.run.stop}
+              </Button>
+            )}
+            {place === 'head' && control}
+          </div>
+        )}
       </header>
 
       {problem && (
@@ -246,7 +266,7 @@ function Run({ id }: { id: string }) {
         </Banner>
       )}
 
-      <Questions id={id} run={run} frames={frames} onRead={read} onAnswered={() => stateRef.current?.focus()} />
+      {!testing && <Questions id={id} run={run} frames={frames} onRead={read} onAnswered={() => stateRef.current?.focus()} />}
 
       {definition !== null && view === 'flow' && <Strip run={run} cause={cause} />}
       {definition !== null && (
@@ -365,12 +385,21 @@ function Run({ id }: { id: string }) {
                   rowKey={(r) => r.key}
                   rowLabel={(r) => r.row.title || r.row.name}
                   stickyHeader={false}
-                  rowDetails={(r) => <Opened row={r.row} began={run.began} whole={wholeOf(r)} onRetry={() => retry(r.row.path)} again={place === 'steps' && r.key === failedRow?.key ? control : null} />}
-                  hasRowDetails={(r) => says(r.row)}
+                  rowDetails={(r) => (
+                    <Opened
+                      row={r.row}
+                      began={run.began}
+                      whole={wholeOf(r)}
+                      onRetry={() => retry(r.row.path)}
+                      again={place === 'steps' && r.key === failedRow?.key ? control : null}
+                      field={testing && <RowAnswer rows={rows} of={r} wholeOf={wholeOf} />}
+                    />
+                  )}
+                  hasRowDetails={(r) => says(r.row, testing)}
                   openRows={open}
                   onOpenRowsChange={setOpen}
                   onRowPress={(r) => {
-                    if (!says(r.row)) return;
+                    if (!says(r.row, testing)) return;
                     const next = new Set(open);
                     if (!next.delete(r.key)) next.add(r.key);
                     setOpen(next);
@@ -437,11 +466,14 @@ function Run({ id }: { id: string }) {
         </LoadBoundary>
       )}
     </div>
+    </TestOf.Provider>
     </Trying.Provider>
   );
 }
 
 interface Cause {
+  // The draft's problem that stopped a test's step.
+  problem?: string;
   fact?: string;
   waits: string[];
   other: ReturnType<typeof otherRunOf>;
@@ -499,22 +531,38 @@ function InsideLine({ inner }: { inner: InnerRun }) {
   );
 }
 
+// How many paths of a test ended as not called, once it is over, and the past
+// run whose input it had.
+const testFacts = (run: Answer) =>
+  run.test
+    ? [
+        ...(isOver(run.state) ? [{ name: words.test.notCalled, value: run.notCalled ?? 0 }] : []),
+        ...(run.fromRun ? [{ name: words.test.past, value: <PastRun name={run.automation} id={run.fromRun} /> }] : []),
+      ]
+    : [];
+
+// A test of the draft is of no version.
+const versionOf = (run: Answer) => (run.test && !run.version ? words.field.draft : run.version);
+
+const whyOf = (run: Answer, cause: Cause) => (cause.problem ? { word: cause.problem, person: undefined } : reasonOf(run));
+
 const startedBy = (run: Answer, cause: Cause) => <StartedBy run={run} fact={cause.fact} other={cause.other ? <OtherRun {...cause.other} /> : null} />;
 
 const waitsFor = (run: Answer, cause: Cause) =>
   run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: <Under value={waitsWord(run.waitsFor)} under={cause.waits} /> }] : [];
 
 function RunCard({ run, cause }: { run: Answer; cause: Cause }) {
-  const why = reasonOf(run);
+  const why = whyOf(run, cause);
   return (
-    <Card name="run" heading={words.run.run}>
+    <Card name="run" heading={run.test ? words.test.test : words.run.run}>
       <Facts
         items={[
           ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
           { name: words.field.automation, value: <AutomationName name={run.automation} /> },
-          { name: words.field.version, value: run.version },
+          { name: words.field.version, value: versionOf(run) },
           { name: words.run.started, value: dateText(run.began) },
           { name: words.run.startedBy, value: startedBy(run, cause) },
+          ...testFacts(run),
           ...againFacts(cause),
           ...waitsFor(run, cause),
           ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
@@ -527,7 +575,7 @@ function RunCard({ run, cause }: { run: Answer; cause: Cause }) {
 
 // Above the drawing, what the run is, side by side (figure 12).
 function Strip({ run, cause }: { run: Answer; cause: Cause }) {
-  const why = reasonOf(run);
+  const why = whyOf(run, cause);
   const took = tookText(run.began, run.ended);
   return (
     <Facts
@@ -536,11 +584,12 @@ function Strip({ run, cause }: { run: Answer; cause: Cause }) {
       items={[
         { name: words.field.automation, value: <AutomationName name={run.automation} /> },
         ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
-        { name: words.field.version, value: run.version },
+        { name: words.field.version, value: versionOf(run) },
         { name: words.run.started, value: dateText(run.began) },
         { name: words.run.startedBy, value: startedBy(run, cause) },
         ...againFacts(cause),
         ...(took ? [{ name: words.run.took, value: took }] : []),
+        ...testFacts(run),
         ...waitsFor(run, cause),
         ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
         ...(run.progress ? [{ name: words.run.progress, value: progressOf(run.progress).text }] : []),
@@ -593,12 +642,27 @@ function StepTexts({ listed, read, problem, began, onRetry }: StepTextsProps) {
   // The list's page may end inside a step: its own read then holds more of it.
   const inTurn = [...(held.length && held.length >= own.length ? held : own)].reverse();
   if (inTurn.length === 0) return problem ? <Trouble problem={problem} onRetry={onRetry} /> : <Loading blocks={[3]} />;
+  // The newest first, each with the whole of its answer, for a test's fields.
+  const newest = [...inTurn].reverse().map((k) => ({ ...k.row, answer: fuller(k.row.answer, whole.get(k.key)?.answer) }));
   return inTurn.map(({ key, row }, i) => (
     <div key={key} className="automations__box">
       {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
-      <Opened below row={row} began={began} whole={{ row: whole.get(key), problem: i === 0 ? problem : undefined }} onRetry={onRetry} />
+      <Opened
+        below
+        row={row}
+        began={began}
+        whole={{ row: whole.get(key), problem: i === 0 ? problem : undefined }}
+        onRetry={onRetry}
+        field={<TestAnswer rows={newest} place={inTurn.length - 1 - i} />}
+      />
     </div>
   ));
+}
+
+// The same field in an opened row of the steps.
+function RowAnswer({ rows, of, wholeOf }: { rows: Keyed[]; of: Keyed; wholeOf: WholeOf }) {
+  const time = rows.filter((r) => r.row.path === of.row.path);
+  return <TestAnswer rows={time.map((r) => ({ ...r.row, answer: fuller(r.row.answer, wholeOf(r).row?.answer) }))} place={time.findIndex((r) => r.key === of.key)} />;
 }
 
 function Trouble({ problem, onRetry }: { problem: NonNullable<ReturnType<WholeOf>['problem']>; onRetry: () => void }) {
@@ -707,16 +771,20 @@ const triesOf = (row: StepRow) => (row.tries && row.tries.length > 1 ? row.tries
 // What the run inside a step answered, its id and how it ended, stands as that
 // run itself, and not once more as text.
 const answerOf = (row: StepRow) => (row.inner ? undefined : row.answer);
-const says = (row: StepRow) => !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || answerOf(row) || row.followed || triesOf(row).length);
+const says = (row: StepRow, testing?: boolean) =>
+  !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || answerOf(row) || row.followed || triesOf(row).length || (testing && (row.state === 'not-called' || row.answerFrom)));
 
 // What a step's row opens: why, its tries, what it was given, what it answered
 // and what its wait brought. The texts are the whole ones once they are read.
 // Below the drawing there is no row beside it: the command, why and when it
 // started stand at the left (figure 12), the rest at the right.
-function Opened({ row, began, whole, onRetry, below, again }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void; below?: boolean; again?: ReactNode }) {
+function Opened({ row, began, whole, onRetry, below, again, field }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void; below?: boolean; again?: ReactNode; field?: ReactNode }) {
   const onTry = useContext(Trying);
-  // A script step's own row, not the plans and calls it asked for.
-  const script = row.kind === 'script' && !row.asked && (
+  const testing = useContext(TestOf) !== null;
+  const uncalled = testing && row.state === 'not-called';
+  // A script step's own row, not the plans and calls it asked for. try goes by
+  // a run's answers, which a test is none of.
+  const script = !testing && row.kind === 'script' && !row.asked && (
     <div className="automations__try">
       <Button size="sm" variant="default" leading={<Play aria-hidden size={14} />} onClick={() => onTry(row)}>
         {words.script.try}
@@ -731,11 +799,16 @@ function Opened({ row, began, whole, onRetry, below, again }: { row: StepRow; be
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
   const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
-  const why = row.reason && { name: words.run.reason, value: <Under value={reasonWord(row.reason)} under={row.field ?? (row.line ? words.reasonLine(row.line) : undefined)} /> };
+  const why = row.reason && { name: words.run.reason, value: <Under value={row.problem ? problemWord(row.problem) : reasonWord(row.reason)} under={row.field ?? (row.line ? words.reasonLine(row.line) : undefined)} /> };
   const verdict = answeredOf({ ...row, answer });
   const facts = [
     ...(verdict ? [{ name: words.run.answer, value: <Said of={verdict} /> }] : []),
-    ...(below && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),
+    ...((below || uncalled) && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),
+    // A step that runs another automation and wasn't called: which.
+    ...(uncalled && row.automation ? [{ name: words.field.automation, value: <FullName name={row.automation} /> }] : []),
+    // Where an answer was taken from, and that a past one is only partly kept.
+    ...(row.answerFrom ? [{ name: words.field.from, value: row.answerFrom === 'run' ? words.test.past : words.test.typed }] : []),
+    ...(row.cut ? [{ name: words.script.then, value: 'cut' }] : []),
     // Under its row of the steps the run inside stands already.
     ...(below && row.inner ? [{ name: words.run.run, value: <Inside inner={row.inner} /> }] : []),
     ...(why ? [why] : []),
@@ -770,6 +843,7 @@ function Opened({ row, began, whole, onRetry, below, again }: { row: StepRow; be
       {below ? (
         <>
           {passed}
+          {field}
           {sentence}
           {tried}
         </>
@@ -779,6 +853,7 @@ function Opened({ row, began, whole, onRetry, below, again }: { row: StepRow; be
           {sentence}
           {!whole.row && trouble}
           {passed}
+          {field}
         </>
       )}
       {until}

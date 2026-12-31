@@ -12,6 +12,8 @@ import { mayPublish, shown, type Doc, type Said } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import { dateText } from '../../lib/date';
 import { entryAt, lineOfEntry, normalized } from '../../lib/codeText';
+import { testOff } from '../../lib/automationTest';
+import { unsavedOf } from '../../lib/draft';
 import { seenBy, Session } from '../../lib/editing';
 import { entries, own, str, type Definition } from '../../lib/flow/form';
 import { Refused as NotTaken, removeStep, setField } from '../../lib/flow/model';
@@ -43,6 +45,7 @@ import { Publish } from './Publish';
 import type { Sight } from './reach';
 import { StepForm } from './StepForm';
 import { keptTexts } from '../keptTexts';
+import { TestPress, useTestOffered, type Ready } from '../Test';
 import { TryDialog } from '../TryDialog';
 import './editor.css';
 
@@ -566,6 +569,30 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     codeView().go(line, true);
   }
 
+  // test (R.C51): what is tested is what is seen. A draft that isn't saved is
+  // saved first, and the test is of the revision the page then shows. null where
+  // there is none to test, and the page says why.
+  const testOffered = useTestOffered(doc.name, !toRead);
+  async function prepareTest(): Promise<Ready | null> {
+    setSaid(null);
+    session.leftField();
+    session.readNow();
+    // A save already under way may be of what stood before: then the next.
+    for (let n = 0; n < 3 && unsavedOf(session.draft.get()) && !session.draft.get().conflict; n++) await session.draft.retry();
+    const now = session.draft.get();
+    // Changed elsewhere: the page asks whose draft stays.
+    if (now.conflict) return null;
+    if (unsavedOf(now)) {
+      setSaid({ message: words.edit.saveFailed });
+      return null;
+    }
+    const flow = parse(now.code);
+    if (flow.fault) return null;
+    // Without a draft it is the version that runs.
+    const target = now.drafted || doc.version === null ? { revision: now.revision } : { version: doc.version };
+    return { target, definition: flow.definition };
+  }
+
   const settle = (action: string, run: () => Promise<void>) => {
     setSaid(null);
     run().catch((e: unknown) => setSaid(refused(action, e)));
@@ -709,6 +736,18 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
                   <Redo2 aria-hidden size={18} />
                 </IconButton>
               </>
+            )}
+            {testOffered && (
+              <TestPress
+                name={doc.name}
+                title={title}
+                who={who}
+                button={!narrow}
+                off={testOff({ fault: !!fault, blank, untaken })}
+                prepare={prepareTest}
+                // Changed elsewhere meanwhile: what the server holds is read.
+                onRefused={() => void session.draft.poll().catch(() => {})}
+              />
             )}
             <Publish
               doc={{ ...doc, title }}

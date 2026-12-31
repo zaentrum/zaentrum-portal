@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { ActionMenu, Banner, Button, EmptyState, Facts, Heading, Status, Toaster, toast } from '@nalet/design-system';
 import { handStarts, relativeText, type HandStart } from '../lib/automationRuns';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from 'react-oidc-context';
 import {
   actionName,
   actionsOf,
@@ -38,6 +39,7 @@ import { Card, FullName, Loading, Paused, Rows, StateStatus, useHeadingFocus, us
 import { RunNow, RunQuestion } from './RunNow';
 import { RunsCard } from './RunsCard';
 import { TakeDraft } from './TakeDraft';
+import { TestPress, useTestOffered } from './Test';
 
 export function AutomationPage() {
   const { name = '' } = useParams();
@@ -134,6 +136,10 @@ function Automation({ name }: { name: string }) {
     }
   }
 
+  // test of the version this page shows (R.C51), where portal-api has one.
+  const who = useAuth().user?.profile.sub ?? '';
+  const testable = useTestOffered(name, !!doc && doc.version !== null && doc.state !== 'removed');
+
   if (!doc) {
     return (
       <div className="automations">
@@ -188,6 +194,16 @@ function Automation({ name }: { name: string }) {
             </Button>
           )}
           {runs && <RunNow doc={doc} onSaid={setSaid} onRefused={refusedHere} onAsk={(starts) => ask({ of: 'run', starts })} />}
+          {testable && doc.version !== null && (
+            <TestPress
+              name={doc.name}
+              title={doc.title}
+              who={who}
+              off={!doc.definition}
+              prepare={async () => ({ target: { version: doc.version! }, definition: doc.definition })}
+              onRefused={refusedHere}
+            />
+          )}
           {can.pause && (
             <Button variant="default" loading={busy === 'pause'} onClick={() => void act('pause')}>
               {words.action.pause}

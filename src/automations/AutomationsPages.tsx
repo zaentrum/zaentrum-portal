@@ -25,6 +25,8 @@ export default function AutomationsPages() {
       <Route index element={<ListPage />} />
       <Route path=":name" element={<AutomationPage />} />
       <Route path=":name/runs/:id" element={<RunPage />} />
+      {/* A test of the flow is read as a run is (R.C51). */}
+      <Route path=":name/tests/:id" element={<RunPage />} />
       <Route
         path=":name/edit"
         element={

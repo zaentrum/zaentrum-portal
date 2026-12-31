@@ -1,0 +1,489 @@
+// test (R.C51): the press, the form that opens where there is something to fill
+// in, and what a test is asked with.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Banner, Button, Facts, Field, Input, Modal, Select, Textarea } from '@nalet/design-system';
+import { Link, useNavigate } from 'react-router-dom';
+import { refusalOf, shown, type Parameter } from '../lib/automations';
+import { press, stateWord, type RunFacts, type RunList, type RunPage } from '../lib/automationRuns';
+import {
+  BODY,
+  FAILURE_FIELDS,
+  bodyText,
+  droppedCount,
+  fieldRaw,
+  fieldText,
+  goneAnswers,
+  parsedJSON,
+  sentAnswers,
+  slot,
+  takeRead,
+  takeText,
+  testBody,
+  testSaid,
+  testStarts,
+  testsAt,
+  typedInput,
+  type Target,
+  type TestSaid,
+  type TestStart,
+} from '../lib/automationTest';
+import { words } from '../lib/automationsWords';
+import { dateText } from '../lib/date';
+import { factOf, fieldsOfFact } from '../lib/factForm';
+import { own, str, type Definition } from '../lib/flow/form';
+import { problemOf } from '../lib/mail';
+import type { Palette, PaletteFact, PaletteField } from '../lib/palette';
+import { entryOfID } from '../lib/steps';
+import { Control } from './Parameters';
+import { FullName, Loading, Seen, useLoad, useSend } from './parts';
+import { wait } from './runParts';
+import { heldKey, heldOf, keep, sentInputs, useHeld, type HeldTest } from './testHeld';
+
+// What a test is made of, as the page stands: the draft once it is saved, or a
+// version.
+export interface Ready {
+  target: Target;
+  definition: Definition | null;
+}
+
+const testPath = (name: string, id: string) => `/automations/${encodeURIComponent(name)}/tests/${encodeURIComponent(id)}`;
+
+// Whether portal-api tests this automation: an older one has no test.
+export function useTestOffered(name: string, ask: boolean): boolean {
+  const send = useSend();
+  const latest = useRef(send);
+  latest.current = send;
+  const [offered, setOffered] = useState(false);
+  useEffect(() => {
+    if (!ask) return;
+    let left = false;
+    latest.current(`/automations/${encodeURIComponent(name)}/test`).then(
+      () => !left && setOffered(true),
+      (e) => !left && setOffered(testsAt(e)),
+    );
+    return () => {
+      left = true;
+    };
+  }, [name, ask]);
+  return offered;
+}
+
+function useHere() {
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  return here;
+}
+
+// Asks for a test, which then opens its page; one whose answer comes after the
+// page was left leads nowhere.
+export function useAskTest() {
+  const send = useSend();
+  const navigate = useNavigate();
+  const here = useHere();
+  return useCallback(
+    async (name: string, body: string, input?: string) => {
+      const run = await send<RunPage>(`/automations/${encodeURIComponent(name)}/test`, { method: 'POST', body });
+      if (input !== undefined) sentInputs.set(run.id, input);
+      if (here.current) navigate(testPath(name, run.id), { state: { heading: true } });
+    },
+    [send, navigate, here],
+  );
+}
+
+// Stops a test; one that is over by now is stopped.
+export function useStopTest() {
+  const send = useSend();
+  return useCallback(
+    async (id: string) => {
+      try {
+        await press((key) => send(`/automation-runs/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Idempotency-Key': key } }), wait);
+      } catch (e) {
+        const code = refusalOf(e)?.code;
+        if (code !== 'run-ended' && code !== 'no-run') throw e;
+      }
+    },
+    [send],
+  );
+}
+
+// The start, the past run and the input as the form shows them.
+function chosenOf(held: HeldTest, starts: TestStart[], runs: RunFacts[]) {
+  const past = held.from === 'past' && runs.length > 0 ? (runs.find((r) => r.id === held.past) ?? runs[0]) : null;
+  const start = starts.find((s) => s.id === held.start) ?? starts.find((s) => s.id === past?.start) ?? starts[0];
+  return { past, start };
+}
+
+// Drops what was typed for steps the flow doesn't have any more, and says how
+// many of them held something.
+function prune(key: string, definition: Definition | null): number {
+  const gone = goneAnswers(heldOf(key).answers, definition);
+  const dropped = droppedCount(heldOf(key).answers, gone);
+  if (gone.length) keep(key, (now) => ({ answers: Object.fromEntries(Object.entries(now.answers).filter(([id]) => !gone.includes(id))) }));
+  return dropped;
+}
+
+// Whether a start asks for nothing to be typed.
+const nothingToType = (start: TestStart | undefined) => !start || start.kind === 'schedule' || ((start.kind === 'hand' || start.kind === 'flow') && start.takes.length === 0);
+
+interface Open extends Ready {
+  runs: RunFacts[];
+  dropped: number;
+  said: TestSaid | null;
+}
+
+interface Props {
+  name: string;
+  title: string;
+  who: string;
+  off?: boolean;
+  // The button is left out where the page is only read; an open form stays.
+  button?: boolean;
+  // null where there is nothing to test, and the page says why.
+  prepare: () => Promise<Ready | null>;
+  onRefused?: () => void;
+}
+
+export function TestPress({ name, title, who, off, button = true, prepare, onRefused }: Props) {
+  const send = useSend();
+  const ask = useAskTest();
+  const here = useHere();
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<Open | null>(null);
+  const pressing = useRef(false);
+  const key = heldKey(who, name);
+
+  async function pressed() {
+    if (pressing.current) return;
+    pressing.current = true;
+    setBusy(true);
+    try {
+      const ready = await prepare();
+      if (!ready || !here.current) return;
+      const dropped = prune(key, ready.definition);
+      let runs: RunFacts[] = [];
+      let said: TestSaid | null = null;
+      try {
+        runs = (await send<RunList>(`/automations/${encodeURIComponent(name)}/runs?limit=50&offset=0`)).runs;
+      } catch (e) {
+        const problem = problemOf(e);
+        said = { message: words.run.runsFailed, detail: `${problem.message}\n${problem.detail ?? ''}`.trim() };
+      }
+      if (!here.current) return;
+      const starts = testStarts(ready.definition);
+      // Nothing to fill in: one press asks.
+      if (!said && !dropped && runs.length === 0 && starts.length <= 1 && nothingToType(starts[0])) {
+        try {
+          const input = starts[0] ? (typedInput(starts[0], undefined, {}) ?? undefined) : undefined;
+          await ask(name, testBody({ target: ready.target, input, answers: sentAnswers(heldOf(key).answers, ready.definition) }), input);
+          return;
+        } catch (e) {
+          if (!here.current) return;
+          said = testSaid(e, ready.definition);
+          onRefused?.();
+        }
+      }
+      setOpen({ ...ready, runs, dropped, said });
+    } finally {
+      pressing.current = false;
+      if (here.current) setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {button && (
+        <Button variant="default" loading={busy} disabled={off} onClick={() => void pressed()}>
+          {words.test.test}
+        </Button>
+      )}
+      {open && <TestForm name={name} title={title} held={key} open={open} prepare={prepare} onRefused={onRefused} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+interface FormProps {
+  name: string;
+  title: string;
+  held: string;
+  open: Open;
+  prepare: () => Promise<Ready | null>;
+  onRefused?: () => void;
+  onClose: () => void;
+}
+
+function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }: FormProps) {
+  const ask = useAskTest();
+  const here = useHere();
+  const held = useHeld(key);
+  const palette = useLoad<Palette>('/automation-steps');
+  const [definition, setDefinition] = useState(open.definition);
+  const [dropped, setDropped] = useState(open.dropped);
+  const [said, setSaid] = useState<TestSaid | null>(open.said);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const submitter = useRef<HTMLButtonElement>(null);
+
+  const starts = testStarts(definition);
+  const { past, start } = chosenOf(held, starts, open.runs);
+  const fact = start?.kind === 'fact' ? factOf(palette.data, start.fact) : undefined;
+  // A fact's fields come with the palette.
+  const unread = !past && start?.kind === 'fact' && !palette.data && !palette.problem;
+  const off = !past && !!start && (unread || typedInput(start, fact, held.input) === null);
+  const gone = new Set(goneAnswers(held.answers, definition));
+  const wrong = Object.entries(held.answers).filter(([id, a]) => a.wrong && !gone.has(id));
+  const titleOf = (id: string) => {
+    const entry = definition ? entryOfID(definition, id) : null;
+    return shown((entry && str(own(entry.entry, 'title'))) || id);
+  };
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (sending.current || off) return;
+    sending.current = true;
+    setBusy(true);
+    setSaid(null);
+    let flow = definition;
+    try {
+      const ready = await prepare();
+      if (!here.current) return;
+      // The page says why nothing can be tested.
+      if (!ready) return onClose();
+      flow = ready.definition;
+      setDefinition(flow);
+      // What is gone is said before anything is sent without it.
+      const now = prune(key, flow);
+      setDropped(now);
+      if (now > 0) return;
+      const held = heldOf(key);
+      const at = testStarts(flow);
+      const { past, start } = chosenOf(held, at, open.runs);
+      const input = past || !start ? undefined : typedInput(start, start.kind === 'fact' ? factOf(palette.data, start.fact) : undefined, held.input);
+      // The flow is another by now: the form shows what it takes.
+      if (input === null) return;
+      await ask(
+        name,
+        testBody({
+          target: ready.target,
+          start: at.length > 1 ? start?.id : undefined,
+          run: past?.id,
+          input,
+          answers: sentAnswers(held.answers, flow),
+        }),
+        input,
+      );
+    } catch (failure) {
+      if (!here.current) return;
+      setSaid(testSaid(failure, flow));
+      onRefused?.();
+    } finally {
+      sending.current = false;
+      if (here.current) setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      width={720}
+      className="automations__dialog"
+      // What is being sent is waited for: nothing closes the form.
+      onClose={busy ? () => {} : onClose}
+      closeOnBackdrop={false}
+      title={<span className="automations__data">{words.test.of(title)}</span>}
+      footer={
+        <>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            {words.action.cancel}
+          </Button>
+          <Button ref={submitter} type="submit" variant="primary" form="automations-test" loading={busy} disabled={off}>
+            {words.test.test}
+          </Button>
+        </>
+      }
+    >
+      <form id="automations-test" className="automations__body" noValidate onSubmit={(e) => void submit(e)}>
+        <FullName name={name} />
+        <TestRefused
+          name={name}
+          said={said}
+          definition={definition}
+          onSaid={(next) => {
+            setSaid(next);
+            if (!next) submitter.current?.focus();
+          }}
+          onOpen={onClose}
+        />
+
+        {(dropped > 0 || wrong.length > 0) && (
+          <Facts
+            items={[
+              ...(dropped > 0 ? [{ id: 'dropped', name: words.test.dropped, value: dropped }] : []),
+              ...wrong.map(([id]) => ({ id: `wrong ${id}`, name: titleOf(id), value: words.problem.form })),
+            ]}
+          />
+        )}
+        {starts.length > 1 && (
+          <Field label={words.run.start}>
+            <Select value={start?.id ?? ''} options={starts.map((s) => ({ value: s.id, label: shown(s.title) }))} onChange={(e) => keep(key, () => ({ start: e.target.value }))} />
+          </Field>
+        )}
+        {open.runs.length > 0 && (
+          <Field label={words.test.input}>
+            <Select
+              value={past ? 'past' : 'typed'}
+              options={[
+                { value: 'typed', label: words.test.typed },
+                { value: 'past', label: words.test.past },
+              ]}
+              // A past run brings its start with it, until another is chosen.
+              onChange={(e) => keep(key, () => (e.target.value === 'past' ? { from: 'past' as const, start: '' } : { from: 'typed' as const, start: start?.id ?? '' }))}
+            />
+          </Field>
+        )}
+        {past && (
+          <Field label={words.test.past}>
+            <Select
+              value={past.id}
+              options={open.runs.map((r) => ({
+                value: r.id,
+                label: `${dateText(r.began)}, ${shown(starts.find((s) => s.id === r.start)?.title ?? r.start)}, ${stateWord(r.state)}`,
+              }))}
+              onChange={(e) => keep(key, () => ({ past: e.target.value, start: '' }))}
+            />
+          </Field>
+        )}
+        {!past && start && (unread ? <Loading blocks={[3]} /> : <Typed start={start} fact={fact} input={held.input} onTyped={(name, text) => keep(key, (now) => ({ input: { ...now.input, [slot(start, name)]: text } }))} />)}
+      </form>
+    </Modal>
+  );
+}
+
+// A refusal of a test, brought into view; of the test of one's own that goes
+// on, with the way to it and its stop.
+export function TestRefused({ name, said, definition, onSaid, onOpen }: { name: string; said: TestSaid | null; definition: Definition | null; onSaid: (said: TestSaid | null) => void; onOpen?: () => void }) {
+  const stop = useStopTest();
+  const here = useHere();
+  const [stopping, setStopping] = useState(false);
+  if (!said) return null;
+  const { going } = said;
+
+  async function stopIt(id: string) {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await stop(id);
+      if (here.current) onSaid(null);
+    } catch (failure) {
+      if (here.current) onSaid({ ...testSaid(failure, definition), going: id });
+    } finally {
+      if (here.current) setStopping(false);
+    }
+  }
+
+  return (
+    <Seen of={said}>
+      <Banner
+        state="error"
+        details={said.detail}
+        actions={
+          going && (
+            <div className="automations__going">
+              <Link to={testPath(name, going)} state={{ heading: true }} onClick={onOpen}>
+                {words.action.open}
+              </Link>
+              <Button size="sm" variant="default" loading={stopping} onClick={() => void stopIt(going)}>
+                {words.run.stop}
+              </Button>
+            </div>
+          )
+        }
+      >
+        {said.message}
+      </Banner>
+    </Seen>
+  );
+}
+
+const FAILURE_WORDS = {
+  run: words.run.run,
+  automation: words.field.automation,
+  reason: words.run.reason,
+  step: words.run.step,
+  ended: words.run.ended,
+};
+
+interface TypedProps {
+  start: TestStart;
+  fact: PaletteFact | undefined;
+  input: Record<string, string>;
+  onTyped: (name: string, text: string) => void;
+}
+
+// The start's own form: what it takes, the fields of its fact, or what a
+// failure says. A schedule gives nothing.
+function Typed({ start, fact, input, onTyped }: TypedProps) {
+  const of = (name: string) => input[slot(start, name)];
+  if (start.kind === 'schedule') return null;
+  if (start.kind === 'hand' || start.kind === 'flow') {
+    return start.takes.map((t) => {
+      const value = of(t.name) ?? takeText(t);
+      return (
+        <Control
+          key={slot(start, t.name)}
+          p={{ ...t, value: t.default, values: t.type === 'choice' && t.default === undefined ? ['', ...(t.values ?? [])] : t.values } as Parameter}
+          typed={value}
+          wrong={value !== '' && takeRead(t, value) === null}
+          onTyped={(v) => onTyped(t.name, v)}
+        />
+      );
+    });
+  }
+  if (start.kind === 'failed') {
+    return FAILURE_FIELDS.map((name) => (
+      <Field key={slot(start, name)} label={FAILURE_WORDS[name]}>
+        <Input value={of(name) ?? ''} onChange={(e) => onTyped(name, e.target.value)} />
+      </Field>
+    ));
+  }
+  const fields = fieldsOfFact(fact);
+  if (fields.length === 0) {
+    const text = of(BODY) ?? bodyText(fact);
+    const read = parsedJSON(text)?.v;
+    return (
+      <Field label={words.test.input} error={typeof read === 'object' && read !== null && !Array.isArray(read) ? undefined : words.problem.form}>
+        <Textarea rows={6} value={text} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => onTyped(BODY, e.target.value)} />
+      </Field>
+    );
+  }
+  return fields.map((field) => <FactField key={slot(start, field.path)} field={field} value={of(field.path) ?? fieldText(field, fact?.example)} onTyped={(v) => onTyped(field.path, v)} />);
+}
+
+// One field of a fact, in the form its value has.
+export function FactField({ field, value, onTyped }: { field: PaletteField; value: string; onTyped: (v: string) => void }) {
+  const error = fieldRaw(field, value) === null ? words.problem.form : undefined;
+  const choices = field.values?.length
+    ? field.values.map((v) => ({ value: JSON.stringify(v), label: shown(String(v)) }))
+    : field.type === 'bool'
+      ? [
+          { value: 'true', label: words.approve.yes },
+          { value: 'false', label: words.approve.no },
+        ]
+      : null;
+  return (
+    <Field label={shown(field.path)} error={error}>
+      {choices ? (
+        <Select value={value} options={[{ value: '', label: '—' }, ...choices]} onChange={(e) => onTyped(e.target.value)} />
+      ) : field.type === 'list' || field.type === 'map' || field.type === 'any' ? (
+        <Textarea rows={3} value={value} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => onTyped(e.target.value)} />
+      ) : (
+        <Input value={value} inputMode={field.type === 'int' ? 'numeric' : field.type === 'number' ? 'decimal' : undefined} onChange={(e) => onTyped(e.target.value)} />
+      )}
+    </Field>
+  );
+}
