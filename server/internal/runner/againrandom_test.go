@@ -2,10 +2,12 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,8 +17,11 @@ import (
 
 // Random automations with frames in frames, loops, scripts and automations inside,
 // whose calls are refused, never seen, or done with every answer lost, and which
-// are run again until they are through. In the end they did what one does that
-// nothing happens to, each once: but for what was told before, and that exactly.
+// are run again until they are through: from where they failed or from a step
+// before, by their own version or by one that was changed meanwhile. Between, the
+// runs inside are run again by themselves, again and again, and some of the runs
+// again are stopped. In the end they did what one does that nothing happens to,
+// each once: but for what was told before, and that exactly.
 
 // maker writes such an automation.
 type maker struct {
@@ -103,6 +108,44 @@ func (m *maker) line(frames int, reads []string, item bool) (text, first string)
 	return text, steps[0].id
 }
 
+// mostVersions is how often such an automation is changed.
+const mostVersions = 12
+
+var (
+	inputs    = regexp.MustCompile(`(?m)^( +)with:\n( +)x: `)
+	scripts   = regexp.MustCompile(`code: "calls (\d)[^"]*"`)
+	mended    = regexp.MustCompile(`(?m)^ +m: "\d+"\n`)
+	ofVersion = regexp.MustCompile(`"m":"\d+",`)
+)
+
+// changed is the code as another version: some of its actions are given something
+// more, which no service minds, and some of its scripts are written otherwise. By
+// it a step isn't the same one, and does the same.
+func changed(r *rand.Rand, code string, version int) string {
+	code = inputs.ReplaceAllStringFunc(mended.ReplaceAllString(code, ""), func(s string) string {
+		if r.IntN(2) == 0 {
+			return s
+		}
+		in := inputs.FindStringSubmatch(s)
+		return fmt.Sprintf("%swith:\n%sm: \"%d\"\n%sx: ", in[1], in[2], version, in[2])
+	})
+	return scripts.ReplaceAllStringFunc(code, func(s string) string {
+		if r.IntN(2) == 0 {
+			return s
+		}
+		return fmt.Sprintf(`code: "calls %s v%d"`, scripts.FindStringSubmatch(s)[1], version)
+	})
+}
+
+// failedInside are the runs inside one, however deep, that failed.
+func (b *lab) failedInside(id string) (ids []string) {
+	b.t.Helper()
+	var all string
+	scan(b.t, b.st, &all, `WITH RECURSIVE below (id) AS (SELECT $1::text UNION SELECT r.id FROM below b JOIN automation_runs r ON r.outer_run = b.id AND r.outer_run <> '')
+		SELECT coalesce(string_agg(r.id, ' ' ORDER BY r.number), '') FROM below b JOIN automation_runs r ON r.id = b.id WHERE r.id <> $1 AND r.state = 'failed'`, id)
+	return strings.Fields(all)
+}
+
 // lot is what comes of a call as one run makes it.
 type lot int
 
@@ -128,12 +171,16 @@ func TestRandomRunsAgain(t *testing.T) {
 	t.Logf("seeds %d to %d", from, from+rounds-1)
 	b.scripts.others = true
 	for n := 1; n <= 4; n++ {
-		b.scripts.of[fmt.Sprintf("calls %d", n)] = func(p *play, _ M) M {
+		does := func(p *play, _ M) M {
 			x := any("0")
 			for range n {
 				x = p.call("catalog do", M{"x": x})["n"]
 			}
 			return M{"n": x}
+		}
+		b.scripts.of[fmt.Sprintf("calls %d", n)] = does
+		for version := 2; version < mostVersions; version++ {
+			b.scripts.of[fmt.Sprintf("calls %d v%d", n, version)] = does
 		}
 	}
 	var mu sync.Mutex
@@ -150,7 +197,9 @@ func TestRandomRunsAgain(t *testing.T) {
 			return at
 		}
 		if err := b.st.Pool().QueryRow(ctx, `WITH RECURSIVE up (id, at, n) AS (SELECT $1::text, ''::text, 0
-				UNION ALL SELECT r.outer_run, r.outer_path || '>' || up.at, n + 1 FROM up JOIN automation_runs r ON r.id = up.id WHERE r.outer_run <> '')
+				UNION ALL SELECT CASE WHEN r.outer_run <> '' THEN r.outer_run ELSE r.again_of END,
+					CASE WHEN r.outer_run <> '' THEN r.outer_path || '>' ELSE '' END || up.at, n + 1
+				FROM up JOIN automation_runs r ON r.id = up.id WHERE r.outer_run <> '' OR r.again_of <> '')
 			SELECT at FROM up ORDER BY n DESC LIMIT 1`, run).Scan(&at); err != nil {
 			t.Error(err)
 		}
@@ -184,7 +233,7 @@ func TestRandomRunsAgain(t *testing.T) {
 	b.svc.lost = func(c Calling, _ int) bool { return of(c) == answerLost }
 	b.svc.say = func(c Calling) Outcome {
 		request := b.svc.request(c.Run, c.Step, c.Call)
-		request, _, script := strings.Cut(request, `,"seen"`)
+		request, _, script := strings.Cut(ofVersion.ReplaceAllString(request, ""), `,"seen"`)
 		does := place(c.Run) + c.Automation + " " + c.Step + " " + request
 		mu.Lock()
 		what[keyOf(c)] = does
@@ -210,10 +259,11 @@ func TestRandomRunsAgain(t *testing.T) {
 	}
 	b.list = []any{"p", "q", "r"}
 	b.start(b.st, nil)
-	runs, told, deepest := 0, 0, 0
+	runs, told, deepest, alones, versions, stops, before := 0, 0, 0, 0, 0, 0, 0
 	for seed := from; seed < from+rounds; seed++ {
 		r := rand.New(rand.NewPCG(uint64(seed), 49))
-		names := []string{}
+		b.more.Store(0)
+		names, all := []string{}, []Asked{}
 		var root Asked
 		texts := ""
 		for n := range 3 {
@@ -223,7 +273,7 @@ func TestRandomRunsAgain(t *testing.T) {
 			code := strings.ReplaceAll(innerText("", steps, "runs:\n  at-once: 20\n"), "next: a\n", "next: "+first+"\n")
 			root = approved(t, b.st, name, code)
 			root.Settings = b.settings()
-			names = append(names, name)
+			names, all = append(names, name), append(all, root)
 			texts += name + "\n" + code + "\n"
 		}
 		mu.Lock()
@@ -242,8 +292,8 @@ func TestRandomRunsAgain(t *testing.T) {
 		harm = 5 + r.IntN(40)
 		mu.Unlock()
 		id := begin(t, b.st, root)
-		chain := []string{id}
-		saids := map[string]Repeated{}
+		chain, late := []string{id}, ""
+		saids, stopped := map[string]Repeated{}, stops
 		fatal := func(format string, args ...any) {
 			t.Helper()
 			logs := ""
@@ -252,29 +302,88 @@ func TestRandomRunsAgain(t *testing.T) {
 			}
 			t.Fatalf("seed %d: %s\nthe runs %v, told %+v\n%s\n%s", seed, fmt.Sprintf(format, args...), chain, saids, texts, logs)
 		}
-		for {
-			runs++
-			got := b.ends(id)
-			if held(t, b.st, id); got == "done" {
-				break
-			}
-			if !strings.HasPrefix(got, "failed ") {
-				fatal("%s", got)
-			}
-			was := b.whole(id)
-			if r.IntN(6) == 0 {
-				b.later(mostSending)
-			}
-			p, err := b.plans(id, "", r.IntN(3) == 0)
-			if err != nil {
-				fatal("%v", err)
-			}
+		notes := func(p *RunAgain) {
+			t.Helper()
 			if len(p.Missing) > 0 {
 				fatal("missing %v", p.Missing)
 			}
 			for _, x := range p.Repeated {
 				saids[x.Key] = x
 			}
+		}
+		ended := func(id string) string {
+			t.Helper()
+			runs++
+			got := b.ends(id)
+			held(t, b.st, id)
+			if got != "done" && !strings.HasPrefix(got, "failed ") && !strings.HasPrefix(got, "stopped") {
+				fatal("%s", got)
+			}
+			return got
+		}
+		change := func() {
+			t.Helper()
+			if r.IntN(3) == 0 {
+				b.more.Add(1)
+			}
+			if n := r.IntN(len(all)); all[n].Version+1 < mostVersions && r.IntN(3) == 0 {
+				versions++
+				all[n] = newer(t, b.st, all[n], changed(r, all[n].Code, all[n].Version+1))
+				texts += fmt.Sprintf("%s, version %d\n%s\n", all[n].Automation, all[n].Version, all[n].Code)
+			}
+		}
+		for got := ended(id); got != "done"; {
+			was := b.whole(id)
+			if in := b.failedInside(id); len(in) > 0 && r.IntN(2) == 0 {
+				alone := in[r.IntN(len(in))]
+				for range 1 + r.IntN(3) {
+					change()
+					p, err := b.plans(alone, "", r.IntN(3) == 0)
+					var no *NoAgain
+					if errors.As(err, &no) && no.Code == "run-again" {
+						break // another one took its place, that was stopped
+					}
+					if err != nil {
+						fatal("%s by itself: %v", alone, err)
+					}
+					notes(p)
+					if alone, err = b.presses(p); err != nil {
+						fatal("%v", err)
+					}
+					alones++
+					chain = append(chain, alone)
+					// While it goes on the one around it isn't run again.
+					_, err = b.plans(id, "", false)
+					var ends bool
+					scan(t, b.st, &ends, `SELECT ended_at IS NOT NULL FROM automation_runs WHERE id = $1`, alone)
+					if err == nil && !ends || err != nil && (!errors.As(err, &no) || no.Code != "run-again" || no.By.ID != alone) {
+						fatal("beside %s: %v", alone, err)
+					}
+					if ended(alone) == "done" {
+						break
+					}
+				}
+			}
+			change()
+			if r.IntN(6) == 0 && late != id { // twice is more than a week
+				late = id
+				b.later(mostSending)
+			}
+			now := r.IntN(3) == 0
+			p, err := b.plans(id, "", now)
+			if err == nil && r.IntN(5) == 0 {
+				before++
+				was := p
+				p, err = b.plans(id, p.Steps[r.IntN(len(p.Steps))], now)
+				if log := b.log(id); err == nil && len(p.Missing) > 0 && strings.Contains(log, "kept ") && strings.Contains(log, ":2 ") {
+					// Of a round before the last one it is given no values.
+					p = was
+				}
+			}
+			if err != nil {
+				fatal("%v", err)
+			}
+			notes(p)
 			mu.Lock()
 			if harm -= 4; len(chain) > 12 {
 				harm = 0
@@ -287,8 +396,17 @@ func TestRandomRunsAgain(t *testing.T) {
 			if b.whole(id) != was {
 				fatal("the older run %s is changed", id)
 			}
+			chain = append(chain, next)
+			if r.IntN(8) == 0 {
+				if _, err := b.st.StopRun(ctx, next, "second"); err != nil {
+					fatal("%v", err)
+				}
+			}
+			if got = ended(next); strings.HasPrefix(got, "stopped") {
+				stops++
+				continue // from the same one
+			}
 			id = next
-			chain = append(chain, id)
 		}
 		deepest = max(deepest, len(chain))
 		is := did()
@@ -304,7 +422,8 @@ func TestRandomRunsAgain(t *testing.T) {
 					}
 				}
 			}
-			if len(is[does]) != 1+more {
+			// But where one was stopped before it came to that.
+			if n := len(is[does]); n == 0 || n > 1+more || n < 1+more && stops == stopped {
 				fatal("%s is done by %v, and %d of them were told", does, is[does], more)
 			}
 			delete(is, does)
@@ -321,8 +440,9 @@ func TestRandomRunsAgain(t *testing.T) {
 			fatal("the last step is\n%s\nwant\n%s", two, one)
 		}
 	}
-	t.Logf("%d rounds, %d runs, up to %d for one; %d done twice, as told", rounds, runs, deepest, told)
-	if rounds >= 60 && (runs < 2*rounds || told == 0) {
+	t.Logf("%d rounds, %d runs, up to %d for one; %d done twice, as told; %d by themselves, %d stopped, %d from a step before, %d changed versions",
+		rounds, runs, deepest, told, alones, stops, before, versions)
+	if rounds >= 60 && (runs < 2*rounds || told == 0 || alones == 0 || stops == 0 || before == 0 || versions == 0) {
 		t.Error("too little happens to them")
 	}
 }
