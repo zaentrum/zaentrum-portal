@@ -243,9 +243,13 @@ const inside = (page: Page) => main(page).locator('.automations__inside');
 const phone = (page: Page) => page.setViewportSize({ width: 390, height: 844 });
 
 test('R.C48 a run inside is read until it is over, though the run around it is', async ({ page }) => {
+  // The reads of the page, which go on while something of the run does. The
+  // read of one step's texts follows a page that changed, whenever that is
+  // drawn: it is none of them.
   let reads = 0;
   page.on('request', (r) => {
-    if (r.url().includes(`/automation-runs/${innerId(111)}`)) reads++;
+    const url = new URL(r.url());
+    if (url.pathname.endsWith(`/automation-runs/${innerId(111)}`) && !url.searchParams.has('step')) reads++;
   });
   await page.clock.install();
   await page.goto(run('own.whole', 111));
