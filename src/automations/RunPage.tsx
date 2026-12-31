@@ -55,8 +55,9 @@ import { useRun, useStep, useWhole } from './useRuns';
 
 // The canvas is loaded with the view drawing alone.
 const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
-// And the script's field with try alone.
-const RunTry = lazy(() => loadedAnew(import('./RunTry')));
+// try comes with the editor's files, which hold the script's field: files of its
+// own would split what the first page loads into more of them.
+const RunTry = lazy(() => loadedAnew(import('./editor/EditorPage')).then((m) => ({ default: m.RunTry })));
 
 // Asked for try on a script step's row: that row.
 const Trying = createContext<(row: StepRow) => void>(() => {});

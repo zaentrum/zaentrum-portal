@@ -45,6 +45,9 @@ import { StepForm } from './StepForm';
 import { TryDialog } from '../TryDialog';
 import './editor.css';
 
+// A run's page tries a script step with these files.
+export { default as RunTry } from '../RunTry';
+
 // A second admin's save shows within this long.
 const POLL_MS = 5000;
 
