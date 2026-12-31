@@ -125,6 +125,9 @@ type pastStep struct {
 // pastOf reads that from the entries of the one time the step began. ok is false
 // where it didn't come to an end that says anything.
 func pastOf(kind string, entries []store.RunEntry) (p pastStep, ok bool, err error) {
+	// inner: another automation ended there. Of one that never began, or whose run
+	// is gone, a reason says nothing of that automation.
+	inner := false
 	for _, x := range entries {
 		e, err := shownOf(x)
 		if err != nil {
@@ -138,13 +141,15 @@ func pastOf(kind string, entries []store.RunEntry) (p pastStep, ok bool, err err
 		case kindMet, kindAnswered:
 			p.At = &TextAt{e.Number, partAnswer}
 		case kindRan:
-			if p.At = nil; e.Inner != "" {
+			p.At, inner = nil, e.Inner != "" && e.State != ""
+			if e.Inner != "" {
 				p.At = &TextAt{e.Number, partAnswer}
 			}
 		case kindKept:
 			if e.Over == nil {
 				return p, false, nil
 			}
+			inner = e.Inner != "" && e.State != ""
 			if p.Exit, p.Reason = e.Exit, e.Reason; e.Size > 0 {
 				p.At = &TextAt{e.Number, partAnswer}
 			}
@@ -156,8 +161,8 @@ func pastOf(kind string, entries []store.RunEntry) (p pastStep, ok bool, err err
 	switch p.Exit {
 	case "failed":
 		// What another automation ended with is its own word.
-		if ok = kind == "flow" && p.Reason != commandChanged || slices.Contains(pastExits, p.Reason); kind != "flow" {
-			p.At = nil
+		if ok = inner && p.Reason != commandChanged; kind != "flow" {
+			ok, p.At = slices.Contains(pastExits, p.Reason), nil
 		}
 	case "late":
 		ok, p.At = true, nil
