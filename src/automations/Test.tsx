@@ -157,6 +157,18 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
   const [open, setOpen] = useState<Open | null>(null);
   const pressing = useRef(false);
   const key = heldKey(who, name);
+  // The button is off while it is asked, and the focus leaves it: it comes back
+  // where nothing else took it.
+  const opener = useRef<HTMLButtonElement>(null);
+  const away = useRef(false);
+  useEffect(() => {
+    if (busy || open) {
+      away.current = true;
+    } else if (away.current) {
+      away.current = false;
+      if (document.activeElement === document.body) opener.current?.focus();
+    }
+  }, [busy, open]);
 
   async function pressed() {
     if (pressing.current) return;
@@ -198,7 +210,7 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
   return (
     <>
       {button && (
-        <Button variant="default" loading={busy} disabled={off} onClick={() => void pressed()}>
+        <Button ref={opener} variant="default" loading={busy} disabled={off} onClick={() => void pressed()}>
           {words.test.test}
         </Button>
       )}
