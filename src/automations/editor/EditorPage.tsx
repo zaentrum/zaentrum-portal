@@ -183,7 +183,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     if (!toRead && !read.fault) keptTexts.prune(who, doc.name, (id) => !!entryOfID(read.definition!, id));
   }, [toRead, who, doc.name, read]);
   // A flow with neither a start nor a step is new, not wrong.
-  const blank =entries(own(definition, 'starts')).length === 0 && entries(own(definition, 'steps')).length === 0;
+  const blank = entries(own(definition, 'starts')).length === 0 && entries(own(definition, 'steps')).length === 0;
 
   // The check's problems at each change; the server's take their place once
   // the save has answered.

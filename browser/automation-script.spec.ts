@@ -619,6 +619,13 @@ test('another saved while the dialog held a text: nothing is taken until theirs 
   expect(await code(page)).toBe(flowOf(THEIRS));
   expect(await violations(page)).toEqual([]);
 
+  // Closed with nothing chosen: it still stands on what it was begun from.
+  await dialog(page).getByRole('button', { name: 'cancel' }).click();
+  await trying(page);
+  expect(await textOf(dialog(page))).toBe(MINE);
+  await expect(clash(page)).toBeVisible();
+  await expect(take(page)).toBeDisabled();
+
   await choose(page, 'keep mine').click();
   await expect(clash(page)).toHaveCount(0);
   await take(page).click();
