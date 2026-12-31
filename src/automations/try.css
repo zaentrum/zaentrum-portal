@@ -3,6 +3,14 @@
 .try-wrap {
   container-type: inline-size;
 }
+.try-wrap > .nc-strip {
+  margin-bottom: var(--s-3, 12px);
+}
+/* try and take keep the focus while they can't be pressed. */
+.try-dialog .nc-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
 .try {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 23rem);

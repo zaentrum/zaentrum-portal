@@ -2,23 +2,25 @@
 // tried with, what that run answered and what it answers now, and take, which
 // writes the text into the draft and nothing else. Read alone there is the run's
 // own code and no take. An answer is shown only for the run and the text it was
-// asked with.
+// asked with, and a text is not taken over a code it was not begun from.
 import { useEffect, useState } from 'react';
-import { Banner, Button, Facts, Field, Modal, Select, Status } from '@nalet/design-system';
+import { Banner, Button, Facts, Field, Modal, Select, Spinner, Status } from '@nalet/design-system';
 import { Play } from 'lucide-react';
+import { usePortalText } from '../lib/api';
 import { refusalOf, shown, type Said } from '../lib/automations';
 import { countText, reasonWord, type RunList, type RunPage } from '../lib/automationRuns';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
 import { back, editing, forth, left, typed } from '../lib/editing';
-import { KeptTexts, openedText, sameAsk, scriptOf, triable, triedRefusal, tryBody, verdictOf, answerText, type Asked, type Came, type Tried } from '../lib/tryScript';
+import { openedText, overtaken, sameAsk, scriptOf, triable, triedOf, triedRefusal, tryBody, verdictOf, answerText, type Asked, type Came, type Tried } from '../lib/tryScript';
 import { Refused, refused } from './Dialogs';
-import { Data, Loading, useLoad, useSend } from './parts';
+import { keptTexts } from './keptTexts';
+import { Data, Loading, SEND_MS, useLoad } from './parts';
 import { ScriptCode, type ScriptCodeProps } from './ScriptCode';
 import './try.css';
 
-// What was typed and not taken: kept past the dialog, and past the page.
-const kept = new KeptTexts(() => window.sessionStorage);
+// The server waits half a minute for a try; its answer to that is waited for too.
+const TRY_MS = SEND_MS + 10_000;
 
 export interface TryDialogProps {
   name: string;
@@ -34,28 +36,35 @@ export interface TryDialogProps {
   run?: { id: string; began: string };
   // Why the draft takes nothing.
   why?: string;
-  onTake: (text: string) => Said | null | Promise<Said | null>;
+  // Given where the draft itself waits for its person's word: theirs or mine.
+  theirs?: { take: () => void; keep: () => void };
+  // stays: nothing was taken, and the dialog says why by itself.
+  onTake: (text: string) => Said | null | 'stays' | Promise<Said | null | 'stays'>;
   onClose: () => void;
 }
 
-export function TryDialog({ name, title, step, id, who, draft, writable, run: from, why, onTake, onClose }: TryDialogProps) {
+export function TryDialog({ name, title, step, id, who, draft, writable, run: from, why, theirs, onTake, onClose }: TryDialogProps) {
   const runs = useLoad<RunList>(`/automations/${encodeURIComponent(name)}/runs?limit=50`);
-  const send = useSend();
+  // As text: an answer's numbers are read as they were written.
+  const send = usePortalText();
   const [picked, setPicked] = useState(from?.id ?? '');
-  const [edit, setEdit] = useState(() => openedText(draft ?? '', writable ? kept.get(who, name, id) : null));
-  const [base, setBase] = useState(draft);
+  const [kept] = useState(() => (writable ? keptTexts.get(who, name, id) : null));
+  const [edit, setEdit] = useState(() => openedText(draft ?? '', kept?.text ?? null));
+  // The code the text was begun from.
+  const [base, setBase] = useState(kept?.from ?? draft ?? '');
   const [busy, setBusy] = useState<'try' | 'take' | null>(null);
   const [answer, setAnswer] = useState<{ asked: Asked; tried?: Tried; said?: Said } | null>(null);
   const [untaken, setUntaken] = useState<Said | null>(null);
-  // The draft changed under the dialog: a text that wasn't changed follows it.
-  if (draft !== null && draft !== base) {
-    setBase(draft);
-    if (edit.history.now === (base ?? '')) setEdit(editing(draft));
-  }
   const text = edit.history.now;
+  // The draft changed under the dialog: a text that wasn't changed follows it.
+  if (busy !== 'take' && draft !== null && draft !== base) {
+    if (text === base) setEdit(editing(draft));
+    if (text === base || text === draft) setBase(draft);
+  }
   useEffect(() => {
-    if (writable && draft !== null) kept.set(who, name, id, text === draft ? null : text);
-  }, [writable, who, name, id, text, draft]);
+    if (writable && draft !== null && busy !== 'take') keptTexts.set(who, name, id, text === draft ? null : { text, from: base });
+  }, [writable, who, name, id, text, base, draft, busy]);
+  const clash = writable && (theirs !== undefined || (busy !== 'take' && overtaken(text, base, draft)));
 
   const list = runs.data?.runs ?? [];
   const options = from && !list.some((r) => r.id === from.id) ? [from, ...list] : list;
@@ -64,18 +73,29 @@ export function TryDialog({ name, title, step, id, who, draft, writable, run: fr
   const now = answer && sameAsk(answer.asked, asked) ? answer : null;
   const tried = now?.tried;
   const verdict = tried ? verdictOf(tried) : null;
-  const at = tried?.now.reason && tried.now.line ? { line: tried.now.line, word: reasonWord(tried.now.reason) } : undefined;
+  const failed = tried?.now.reason ? reasonWord(tried.now.reason) : undefined;
+  const at = failed && tried!.now.line ? { line: tried!.now.line, word: failed } : undefined;
+  const mayTry = busy === null && triable(run, asked.text);
+  const mayTake = busy === null && draft !== null && why === undefined && text !== '' && !clash;
 
   async function tryIt() {
     setBusy('try');
     setAnswer(null);
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => stop.abort(), TRY_MS);
     try {
-      const got = await send<Tried>(`/automations/${encodeURIComponent(name)}/try`, { method: 'POST', body: JSON.stringify(tryBody(asked.run, step, asked.text)) });
-      setAnswer({ asked, tried: got });
+      const got = await send(`/automations/${encodeURIComponent(name)}/try`, {
+        method: 'POST',
+        body: JSON.stringify(tryBody(asked.run, step, asked.text)),
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        signal: stop.signal,
+      });
+      setAnswer({ asked, tried: triedOf(got) });
     } catch (e) {
       const refusal = refusalOf(e);
-      setAnswer({ asked, said: refusal ? triedRefusal(refusal) : refused(words.script.try, e) });
+      setAnswer({ asked, said: refusal ? triedRefusal(refusal, draft !== null) : refused(words.script.try, e) });
     } finally {
+      window.clearTimeout(timer);
       setBusy(null);
     }
   }
@@ -85,10 +105,23 @@ export function TryDialog({ name, title, step, id, who, draft, writable, run: fr
     setUntaken(null);
     const said = await onTake(text);
     setBusy(null);
+    if (said === 'stays') return;
     if (said) return setUntaken(said);
-    kept.set(who, name, id, null);
+    keptTexts.set(who, name, id, null);
     onClose();
   }
+
+  // Theirs: the text is the draft's again, its history anew. Where the draft
+  // itself waits, what was typed is left and the draft's answer followed.
+  function takeTheirs() {
+    if (theirs) {
+      setBase(text);
+      return theirs.take();
+    }
+    setEdit(editing(draft!));
+    setBase(draft!);
+  }
+  const keepMine = () => (theirs ? theirs.keep() : setBase(draft!));
 
   // Ctrl or ⌘ with Z outside the field, which reads its own.
   useEffect(() => {
@@ -117,8 +150,15 @@ export function TryDialog({ name, title, step, id, who, draft, writable, run: fr
           <Button variant="ghost" disabled={busy !== null} onClick={onClose}>
             {words.action.cancel}
           </Button>
+          {/* Not disabled outright: the focus stays on it. */}
           {writable && (
-            <Button variant="primary" loading={busy === 'take'} disabled={busy !== null || draft === null || why !== undefined || text === ''} onClick={() => void take()}>
+            <Button
+              variant="primary"
+              leading={busy === 'take' ? <Spinner size={14} /> : undefined}
+              aria-busy={busy === 'take' || undefined}
+              aria-disabled={!mayTake || undefined}
+              onClick={() => mayTake && void take()}
+            >
               {words.script.take}
             </Button>
           )}
@@ -126,6 +166,23 @@ export function TryDialog({ name, title, step, id, who, draft, writable, run: fr
       }
     >
       <div className="try-wrap">
+        {clash && (
+          <Banner
+            state="warning"
+            actions={
+              <>
+                <Button size="sm" onClick={takeTheirs}>
+                  {words.edit.theirs}
+                </Button>
+                <Button size="sm" onClick={keepMine}>
+                  {words.edit.mine}
+                </Button>
+              </>
+            }
+          >
+            {words.edit.changed}
+          </Banner>
+        )}
         <div className="try">
           <div className="try__code">
             {writable ? (
@@ -177,16 +234,16 @@ export function TryDialog({ name, title, step, id, who, draft, writable, run: fr
             )}
             <Button
               variant="default"
-              leading={<Play aria-hidden size={14} />}
-              loading={busy === 'try'}
-              disabled={busy !== null || !triable(run, asked.text)}
-              onClick={() => void tryIt()}
+              leading={busy === 'try' ? <Spinner size={14} /> : <Play aria-hidden size={14} />}
+              aria-busy={busy === 'try' || undefined}
+              aria-disabled={!mayTry || undefined}
+              onClick={() => mayTry && void tryIt()}
             >
               {words.script.try}
             </Button>
             {now?.said && <Refused said={now.said} />}
             <span role="status" className="automations__hidden">
-              {[verdict?.word, verdict?.command].filter(Boolean).join(' ')}
+              {[verdict?.word, verdict?.command, failed, at && words.reasonLine(at.line)].filter(Boolean).join(' ')}
             </span>
             {tried && (
               <>

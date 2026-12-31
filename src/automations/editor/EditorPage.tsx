@@ -42,6 +42,7 @@ import { Palette } from './Palette';
 import { Publish } from './Publish';
 import type { Sight } from './reach';
 import { StepForm } from './StepForm';
+import { keptTexts } from '../keptTexts';
 import { TryDialog } from '../TryDialog';
 import './editor.css';
 
@@ -177,8 +178,12 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
   if (!read.fault) last.current = read.definition;
   const definition = read.fault ? last.current : read.definition;
   const fault = read.fault ?? answer?.fault ?? null;
+  // A try dialog's text goes with its step.
+  useEffect(() => {
+    if (!toRead && !read.fault) keptTexts.prune(who, doc.name, (id) => !!entryOfID(read.definition!, id));
+  }, [toRead, who, doc.name, read]);
   // A flow with neither a start nor a step is new, not wrong.
-  const blank = entries(own(definition, 'starts')).length === 0 && entries(own(definition, 'steps')).length === 0;
+  const blank =entries(own(definition, 'starts')).length === 0 && entries(own(definition, 'steps')).length === 0;
 
   // The check's problems at each change; the server's take their place once
   // the save has answered.
@@ -936,6 +941,11 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
           draft={scriptOf(definition, trying)}
           writable={!toRead}
           why={fault ? `${words.field.draft}: ${words.edit.fault}` : scriptOf(definition, trying) === null ? words.problem['no-step'] : undefined}
+          theirs={
+            draft.conflict
+              ? { take: () => settle(words.edit.theirs, () => session.draft.takeTheirs()), keep: () => settle(words.edit.mine, () => session.draft.keepMine()) }
+              : undefined
+          }
           onTake={(text) => take(trying, text)}
           onClose={() => setTrying(null)}
         />

@@ -7,11 +7,13 @@ import { Banner, Button, Modal } from '@nalet/design-system';
 import { words } from '../lib/automationsWords';
 import type { Doc, Said } from '../lib/automations';
 import { seenBy, type Session } from '../lib/editing';
-import { Refused as NotTaken, setField } from '../lib/flow/model';
+import { Refused as NotTaken } from '../lib/flow/model';
 import { parse } from '../lib/flow/read';
 import { problemOf, type Problem } from '../lib/mail';
-import { scriptOf } from '../lib/tryScript';
+import { entryOfID } from '../lib/steps';
+import { scriptOf, takeInto } from '../lib/tryScript';
 import { drafts, pathOf, readSession, useSignedIn } from './editor/held';
+import { keptTexts } from './keptTexts';
 import { Data, Loading, useLoad } from './parts';
 import { TryDialog } from './TryDialog';
 
@@ -83,22 +85,22 @@ function OfDraft({ name, run, step, onClose, who, session }: RunTryProps & { who
   const code = read.fault ? null : scriptOf(read.definition, step.id);
   const why = read.fault ? `${words.field.draft}: ${words.edit.fault}` : code === null ? words.problem['no-step'] : undefined;
 
+  useEffect(() => {
+    if (!read.fault) keptTexts.prune(who, name, (id) => !!entryOfID(read.definition!, id));
+  }, [who, name, read]);
+
   // take writes the text into the draft and saves it; what was not saved is
-  // said, and the draft keeps it.
-  async function take(text: string): Promise<Said | null> {
+  // said, and nothing of it stays in the draft.
+  async function take(text: string): Promise<Said | null | 'stays'> {
+    drafts.keep(who, name, session);
     try {
-      session.change((d) => setField(d, step.id, 'code', text));
+      const took = await takeInto(session, step.id, text);
+      if (took === 'taken') return null;
+      return took === 'changed' ? 'stays' : { message: words.edit.saveFailed };
     } catch (e) {
       if (!(e instanceof NotTaken)) throw e;
       return { message: words.fault[e.code] ?? `${words.script.take}: ${words.runFailed}`, detail: e.code };
     }
-    drafts.keep(who, name, session);
-    // A save on its way may be of what stood before.
-    await session.draft.retry();
-    if (session.draft.unsaved) await session.draft.retry();
-    if (!session.draft.unsaved) return null;
-    const { conflict } = session.draft.get();
-    return conflict ? { message: words.edit.changed, detail: `${words.edit.by} ${conflict.by}` } : { message: words.edit.saveFailed };
   }
 
   return (
@@ -111,6 +113,7 @@ function OfDraft({ name, run, step, onClose, who, session }: RunTryProps & { who
       draft={code}
       writable={why === undefined}
       why={why}
+      theirs={draft.conflict ? { take: () => void session.draft.takeTheirs().catch(() => {}), keep: () => void session.draft.keepMine().catch(() => {}) } : undefined}
       run={run}
       onTake={take}
       onClose={onClose}
