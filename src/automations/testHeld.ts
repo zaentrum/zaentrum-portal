@@ -1,6 +1,7 @@
 // What was typed for the tests of an automation, held while the page is open:
-// the start, the input, and the answers by step. It outlives the editor and a
-// test's page, which lead to each other; a reload forgets it.
+// the start and the input, and the answers by step, those of the draft apart
+// from those of each version. It outlives the editor and a test's page, which
+// lead to each other; a reload forgets it.
 import { useCallback, useSyncExternalStore } from 'react';
 import type { HeldAnswer } from '../lib/automationTest';
 
@@ -24,6 +25,16 @@ export const sentInputs = new Map<string, string>();
 
 // Of one person and one automation.
 export const heldKey = (who: string, name: string): string => JSON.stringify([who, name]);
+
+// What answers are typed for: the draft, as the editor has it, or a version, as
+// the automation's page shows it.
+export const DRAFT = 'draft';
+export const versionScope = (version: number): string => `v${version}`;
+// Where the answers for that are held.
+export const answersKey = (who: string, name: string, scope: string): string => JSON.stringify([who, name, scope]);
+// What each test was asked for, by the test's id.
+export const sentScopes = new Map<string, string>();
+export const scopeOf = (run: { id: string; version?: number }): string => sentScopes.get(run.id) ?? (run.version ? versionScope(run.version) : DRAFT);
 
 export const heldOf = (key: string): HeldTest => held.get(key) ?? NOTHING;
 

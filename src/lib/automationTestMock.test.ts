@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { FLOW, PALETTE, STARTS, testRows } from '../../harness/mock-test.mjs';
+import { FLOW, PALETTE, STARTS, refusedAnswer, testRows } from '../../harness/mock-test.mjs';
 import { write } from './flow/write.ts';
 import { parse } from './flow/read.ts';
 import { problemsOf } from './palette.ts';
@@ -20,6 +20,41 @@ test('R.C51: the harness’s flow is one the editor takes, with every kind of st
     assert.equal(read.fault, undefined);
     assert.deepEqual(problemsOf(read.definition!, read.lines, PALETTE), []);
   }
+});
+
+// automationtest.go: testAnswers and typedAnswer.of.
+test('R.C51: the harness refuses a typed answer as the server does', () => {
+  const of = (step: string, typed: object) => (refusedAnswer(FLOW, { [step]: typed }) as { error: string } | null)?.error ?? null;
+  const taken: [string, object][] = [
+    ['queue', { answer: {} }],
+    ['queue', { exit: 'late' }],
+    ['queue', { exit: 'failed' }],
+    ['queue', { exit: 'failed', reason: 'answer-too-large' }],
+    ['sure', { exit: 'no' }],
+    ['ready', { exit: 'late' }],
+    ['ready', { answer: { a: 1 } }],
+    ['label', { exit: 'failed', reason: 'own-word' }],
+    ['hold', { answer: 1 }],
+    ['sweep', { calls: [{ answer: 1 }, { exit: 'late' }] }],
+  ];
+  for (const [step, typed] of taken) assert.equal(of(step, typed), null, `${step} ${JSON.stringify(typed)}`);
+  const refused: [string, object][] = [
+    ['queue', {}],
+    ['queue', { exit: 'yes' }],
+    ['queue', { exit: 'late', reason: 'refused' }],
+    ['queue', { exit: 'failed', reason: 'own-word' }],
+    ['queue', { answer: 1, exit: 'late' }],
+    ['queue', { calls: [] }],
+    ['sure', { answer: 1 }],
+    ['ready', { exit: 'failed' }],
+    ['label', { exit: 'failed', reason: 'command-changed' }],
+    ['sweep', { answer: 1 }],
+    ['sweep', { calls: [{}] }],
+    ['sweep', { calls: [{ exit: 'yes' }] }],
+    ['split', { answer: 1 }],
+  ];
+  for (const [step, typed] of refused) assert.equal(of(step, typed), 'value', `${step} ${JSON.stringify(typed)}`);
+  assert.equal(of('gone', { answer: 1 }), 'not-declared');
 });
 
 test('R.C51: the rows and marks of the harness’s tests have no field the server’s answers don’t', () => {

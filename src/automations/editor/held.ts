@@ -82,14 +82,19 @@ export function aloneDraft(name: string, code: string): Draft {
 
 export function draftIo(name: string, who: string): DraftIo {
   const path = pathOf(name);
+  // The version each code of base was of; of two with one code, the later read.
+  const versions = new Map<string, number>();
   return {
+    versionOf: (code) => versions.get(code) ?? null,
     get: () => call<DraftDoc>(`${path}/draft`),
     put: (code, revision, signal) => call<DraftDoc>(`${path}/draft`, { method: 'PUT', body: JSON.stringify({ code, revision }), signal }),
     drop: (revision) => call<DraftDoc>(`${path}/draft?revision=${revision}`, { method: 'DELETE' }),
     base: async () => {
       const now = await call<Doc>(path);
       if (now.version === null) return write({ flow: 1, title: now.title, starts: [], steps: [] });
-      return (await call<{ code: string }>(`${path}/versions/${now.version}`)).code;
+      const { code } = await call<{ code: string }>(`${path}/versions/${now.version}`);
+      versions.set(code, now.version);
+      return code;
     },
     refusal: refusalOf,
     keep: (kept) => {

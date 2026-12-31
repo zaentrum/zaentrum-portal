@@ -59,6 +59,8 @@ import { useNarrow } from './useNarrow';
 import { useRun, useStep, useWhole } from './useRuns';
 import { TestAnswer, TestOf } from './TestAnswer';
 import { PastRun, TestActions, useTestKey } from './TestRun';
+import { useHeld } from './testHeld';
+import { holdsAnswer } from '../lib/automationTest';
 
 // The canvas is loaded with the view drawing alone.
 const RunDrawing = lazy(() => loadedAnew(import('./RunDrawing')));
@@ -99,7 +101,7 @@ function Run({ id }: { id: string }) {
   const [refusals, setRefusals] = useState(0);
   // A test (R.C51) is drawn as a run is; it is no run.
   const testing = data?.facts.test === true;
-  const testKey = useTestKey(data?.facts.automation ?? '');
+  const testKey = useTestKey(data?.facts.automation ?? '', data?.facts.id ?? '', data?.facts.version);
   const offered = useRunAgain(id, testing ? undefined : data?.facts, refusals);
   const pageRef = useHeadingFocus(!!data && !stopping && !again);
   const landing = useRef(false);
@@ -226,7 +228,7 @@ function Run({ id }: { id: string }) {
 
   return (
     <Trying.Provider value={setTrying}>
-    <TestOf.Provider value={testing ? { held: testKey, definition, palette: palette.data ?? null } : null}>
+    <TestOf.Provider value={testing ? { held: testKey, definition, palette: palette.data ?? null, run: id } : null}>
     <div className={drawn && view === 'flow' ? 'automations automations__run automations__run--wide' : 'automations automations__run'} ref={pageRef}>
       <KeptPlace box={box} />
       <header className="automations__head">
@@ -641,8 +643,8 @@ function StepTexts({ listed, read, problem, began, onRetry }: StepTextsProps) {
   // The list's page may end inside a step: its own read then holds more of it.
   const inTurn = [...(held.length && held.length >= own.length ? held : own)].reverse();
   if (inTurn.length === 0) return problem ? <Trouble problem={problem} onRetry={onRetry} /> : <Loading blocks={[3]} />;
-  // The newest first, each with the whole of its answer, for a test's fields.
-  const newest = [...inTurn].reverse().map((k) => ({ ...k.row, answer: fuller(k.row.answer, whole.get(k.key)?.answer) }));
+  // The newest first, each with the whole of its texts, for a test's fields.
+  const newest = [...inTurn].reverse().map((k) => ({ ...k.row, given: fuller(k.row.given, whole.get(k.key)?.given), answer: fuller(k.row.answer, whole.get(k.key)?.answer) }));
   return inTurn.map(({ key, row }, i) => (
     <div key={key} className="automations__box">
       {inTurn.length > 1 && <span className="automations__label">{kindWordOf(row.kind)}</span>}
@@ -661,7 +663,7 @@ function StepTexts({ listed, read, problem, began, onRetry }: StepTextsProps) {
 // The same field in an opened row of the steps.
 function RowAnswer({ rows, of, wholeOf }: { rows: Keyed[]; of: Keyed; wholeOf: WholeOf }) {
   const time = rows.filter((r) => r.row.path === of.row.path);
-  return <TestAnswer rows={time.map((r) => ({ ...r.row, answer: fuller(r.row.answer, wholeOf(r).row?.answer) }))} place={time.findIndex((r) => r.key === of.key)} />;
+  return <TestAnswer rows={time.map((r) => ({ ...r.row, given: fuller(r.row.given, wholeOf(r).row?.given), answer: fuller(r.row.answer, wholeOf(r).row?.answer) }))} place={time.findIndex((r) => r.key === of.key)} />;
 }
 
 function Trouble({ problem, onRetry }: { problem: NonNullable<ReturnType<WholeOf>['problem']>; onRetry: () => void }) {
@@ -782,8 +784,10 @@ const says = (row: StepRow, testing?: boolean) =>
 // started stand at the left (figure 12), the rest at the right.
 function Opened({ row, began, whole, onRetry, below, again, field }: { row: StepRow; began: string; whole: ReturnType<WholeOf>; onRetry: () => void; below?: boolean; again?: ReactNode; field?: ReactNode }) {
   const onTry = useContext(Trying);
-  const testing = useContext(TestOf) !== null;
+  const tested = useContext(TestOf);
+  const testing = tested !== null;
   const uncalled = testing && row.state === 'not-called';
+  const held = useHeld(tested?.held ?? '').answers[row.step];
   // A script step's own row, not the plans and calls it asked for. try goes by
   // a run's answers, which a test is none of.
   const script = !testing && row.kind === 'script' && !row.asked && (
@@ -796,13 +800,17 @@ function Opened({ row, began, whole, onRetry, below, again, field }: { row: Step
   const details = detailsOf(row);
   const tries = triesOf(row);
   const given = fuller(row.given, whole.row?.given);
-  const answer = fuller(answerOf(row), whole.row?.answer);
+  const got = fuller(answerOf(row), whole.row?.answer);
+  // Where the field below holds the very answer that was typed, it stands there
+  // alone.
+  const inField = testing && holdsAnswer(held, { ...row, answer: got });
+  const answer = inField ? undefined : got;
   const followed = fuller(row.followed, whole.row?.followed);
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
   const trouble = whole.problem && <Trouble problem={whole.problem} onRetry={onRetry} />;
   const why = row.reason && { name: words.run.reason, value: <Under value={row.problem ? problemWord(row.problem) : reasonWord(row.reason)} under={row.field ?? (row.line ? words.reasonLine(row.line) : undefined)} /> };
-  const verdict = answeredOf({ ...row, answer });
+  const verdict = inField ? null : answeredOf({ ...row, answer });
   const facts = [
     ...(verdict ? [{ name: words.run.answer, value: <Said of={verdict} /> }] : []),
     ...((below || uncalled) && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),

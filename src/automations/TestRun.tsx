@@ -4,19 +4,20 @@ import { useRef, useState } from 'react';
 import { Button } from '@nalet/design-system';
 import { useAuth } from 'react-oidc-context';
 import { Link, useNavigate } from 'react-router-dom';
-import { shown, type Doc } from '../lib/automations';
+import type { Doc } from '../lib/automations';
 import { isOver, mayStop, type RunPage } from '../lib/automationRuns';
-import { sentAnswers, testBody, testSaid, testStarts, type TestSaid } from '../lib/automationTest';
+import { testBody, testSaid, testStarts, wrongAnswers, type TestSaid } from '../lib/automationTest';
 import { words } from '../lib/automationsWords';
 import { dateText } from '../lib/date';
-import { own, str, type Definition } from '../lib/flow/form';
-import { entryOfID } from '../lib/steps';
+import type { Definition } from '../lib/flow/form';
 import { useLoad } from './parts';
-import { TestRefused, useAskTest, useStopTest } from './Test';
-import { heldKey, heldOf, sentInputs } from './testHeld';
+import { TestRefused, useAskTest, useSendAnswers, useStopTest } from './Test';
+import { answersKey, scopeOf, sentInputs, useHeld } from './testHeld';
 import { useNarrow } from './useNarrow';
 
-export const useTestKey = (name: string): string => heldKey(useAuth().user?.profile.sub ?? '', name);
+// Where the answers of a test's page are held: with those of what it was asked
+// for, the draft or a version.
+export const useTestKey = (name: string, id: string, version?: number): string => answersKey(useAuth().user?.profile.sub ?? '', name, scopeOf({ id, version }));
 
 interface Props {
   run: RunPage;
@@ -31,8 +32,9 @@ interface Props {
 // them was refused with.
 export function TestActions({ run, definition, onRead, onStopped }: Props) {
   const name = run.automation;
-  const key = useTestKey(name);
+  const key = useTestKey(name, run.id, run.version);
   const ask = useAskTest();
+  const sendAnswers = useSendAnswers();
   const stop = useStopTest();
   const navigate = useNavigate();
   const narrow = useNarrow();
@@ -40,6 +42,8 @@ export function TestActions({ run, definition, onRead, onStopped }: Props) {
   const [said, setSaid] = useState<TestSaid | null>(null);
   const [busy, setBusy] = useState<'test' | 'stop' | null>(null);
   const sending = useRef(false);
+  // An answer with a fault is never sent, and never left out: no test meanwhile.
+  const wrong = wrongAnswers(useHeld(key).answers, definition).length > 0;
 
   // The input of this test: a past run's, or the typed one, whole.
   const input = run.fromRun ? undefined : (sentInputs.get(run.id) ?? (run.input && !run.input.cut ? run.input.text : undefined));
@@ -64,11 +68,9 @@ export function TestActions({ run, definition, onRead, onStopped }: Props) {
 
   const again = () =>
     once('test', async () => {
-      const answers = heldOf(key).answers;
-      const wrong = Object.keys(answers).find((id) => answers[id].wrong && definition && entryOfID(definition, id));
-      if (wrong) {
-        const entry = entryOfID(definition!, wrong)!.entry;
-        setSaid({ message: `${shown(str(own(entry, 'title')) || wrong)}: ${words.problem.form}` });
+      const answers = await sendAnswers(key, definition, run.fromRun);
+      if (answers.said) {
+        setSaid(answers.said);
         return;
       }
       await ask(
@@ -78,8 +80,9 @@ export function TestActions({ run, definition, onRead, onStopped }: Props) {
           start: testStarts(definition).length > 1 ? run.start : undefined,
           run: run.fromRun,
           input,
-          answers: sentAnswers(answers, definition),
+          answers: answers.sent,
         }),
+        scopeOf(run),
         input,
       );
     });
@@ -109,7 +112,7 @@ export function TestActions({ run, definition, onRead, onStopped }: Props) {
           </Button>
         )}
         {isOver(run.state) && (
-          <Button variant="default" loading={busy === 'test'} disabled={lost} onClick={() => void again()}>
+          <Button variant="default" loading={busy === 'test'} disabled={lost || wrong} onClick={() => void again()}>
             {words.test.test}
           </Button>
         )}

@@ -482,6 +482,10 @@ export const words = {
     typed: 'typed',
     past: 'past run',
     answer: 'answer',
+    // The choice beside an answer: the exit a step ends by.
+    exit: 'exit',
+    // A typed call of a script that can't be sent.
+    unsent: 'not sent',
     // The past answer a step took is only partly kept.
     cut: 'cut',
     notCalled: 'not called',

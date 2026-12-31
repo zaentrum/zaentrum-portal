@@ -40,6 +40,7 @@ import { RunNow, RunQuestion } from './RunNow';
 import { RunsCard } from './RunsCard';
 import { TakeDraft } from './TakeDraft';
 import { TestPress, useTestOffered } from './Test';
+import { versionScope } from './testHeld';
 
 export function AutomationPage() {
   const { name = '' } = useParams();
@@ -200,7 +201,7 @@ function Automation({ name }: { name: string }) {
               title={doc.title}
               who={who}
               off={!doc.definition}
-              prepare={async () => ({ target: { version: doc.version! }, definition: doc.definition })}
+              prepare={async () => ({ target: { version: doc.version! }, definition: doc.definition, scope: versionScope(doc.version!) })}
               onRefused={refusedHere}
             />
           )}

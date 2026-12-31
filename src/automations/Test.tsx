@@ -5,17 +5,19 @@ import type { FormEvent } from 'react';
 import { Banner, Button, Facts, Field, Input, Modal, Select, Textarea } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import { refusalOf, shown, type Parameter } from '../lib/automations';
-import { press, stateWord, type RunFacts, type RunList, type RunPage } from '../lib/automationRuns';
+import { press, stateWord, type RunFacts, type RunList, type RunPage, type StepRow } from '../lib/automationRuns';
 import {
   BODY,
   FAILURE_FIELDS,
+  answersToSend,
   bodyText,
+  callTyped,
   droppedCount,
-  fieldRaw,
   fieldText,
   goneAnswers,
+  jsonAnswer,
   parsedJSON,
-  sentAnswers,
+  sameOf,
   slot,
   takeRead,
   takeText,
@@ -23,7 +25,12 @@ import {
   testSaid,
   testStarts,
   testsAt,
+  typedCalls,
   typedInput,
+  untold,
+  wrongAnswers,
+  type Answerable,
+  type HeldAnswer,
   type Target,
   type TestSaid,
   type TestStart,
@@ -33,19 +40,27 @@ import { dateText } from '../lib/date';
 import { factOf, fieldsOfFact } from '../lib/factForm';
 import { own, str, type Definition } from '../lib/flow/form';
 import { problemOf } from '../lib/mail';
-import type { Palette, PaletteFact, PaletteField } from '../lib/palette';
+import type { Palette, PaletteFact } from '../lib/palette';
 import { entryOfID } from '../lib/steps';
+import { FactField } from './FactField';
 import { Control } from './Parameters';
 import { FullName, Loading, Seen, useLoad, useSend } from './parts';
 import { wait } from './runParts';
-import { heldKey, heldOf, keep, sentInputs, useHeld, type HeldTest } from './testHeld';
+import { Answer } from './TestAnswer';
+import { answersKey, heldKey, heldOf, keep, sentInputs, sentScopes, useHeld, type HeldTest } from './testHeld';
 
 // What a test is made of, as the page stands: the draft once it is saved, or a
-// version.
+// version, and what its answers are typed for.
 export interface Ready {
   target: Target;
   definition: Definition | null;
+  scope: string;
 }
+
+const titleOf = (definition: Definition | null, id: string) => {
+  const entry = definition ? entryOfID(definition, id) : null;
+  return shown((entry && str(own(entry.entry, 'title'))) || id);
+};
 
 const testPath = (name: string, id: string) => `/automations/${encodeURIComponent(name)}/tests/${encodeURIComponent(id)}`;
 
@@ -87,12 +102,44 @@ export function useAskTest() {
   const navigate = useNavigate();
   const here = useHere();
   return useCallback(
-    async (name: string, body: string, input?: string) => {
+    async (name: string, body: string, scope: string, input?: string) => {
       const run = await send<RunPage>(`/automations/${encodeURIComponent(name)}/test`, { method: 'POST', body });
+      sentScopes.set(run.id, scope);
       if (input !== undefined) sentInputs.set(run.id, input);
       if (here.current) navigate(testPath(name, run.id), { state: { heading: true } });
     },
     [send, navigate, here],
+  );
+}
+
+// The answers as they are sent, and what is to be said first: a typed call that
+// can't be sent is said at its field before anything is sent without it.
+export function useSendAnswers() {
+  const send = useSend();
+  return useCallback(
+    async (key: string, definition: Definition | null, past: string | undefined) => {
+      // The rows of one time a step began, the newest first; none of a run that
+      // is gone, or didn't come there.
+      const read = (run: string, path: string) =>
+        send<RunPage>(`/automation-runs/${encodeURIComponent(run)}?step=${encodeURIComponent(path)}`).then(
+          (page) => page.steps,
+          (e: unknown): StepRow[] => {
+            if ((e as { status?: number }).status === 404) return [];
+            throw e;
+          },
+        );
+      const answers = heldOf(key).answers;
+      const { sent, unsent } = await answersToSend(answers, definition, past, read);
+      const news = untold(answers, unsent, past);
+      keep(key, (now) => ({
+        answers: Object.fromEntries(
+          Object.entries(now.answers).map(([id, a]) => [id, a.of.kind === 'script' ? { ...a, unsent: unsent[id] && { past: past ?? '', calls: unsent[id] } } : a]),
+        ),
+      }));
+      const said: TestSaid | null = news.length ? { message: `${titleOf(definition, news[0])}: ${words.test.unsent}` } : null;
+      return { sent, said };
+    },
+    [send],
   );
 }
 
@@ -152,11 +199,11 @@ interface Props {
 export function TestPress({ name, title, who, off, button = true, prepare, onRefused }: Props) {
   const send = useSend();
   const ask = useAskTest();
+  const sendAnswers = useSendAnswers();
   const here = useHere();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
   const pressing = useRef(false);
-  const key = heldKey(who, name);
   // The button is off while it is asked, and the focus leaves it: it comes back
   // where nothing else took it.
   const opener = useRef<HTMLButtonElement>(null);
@@ -177,6 +224,7 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
     try {
       const ready = await prepare();
       if (!ready || !here.current) return;
+      const key = answersKey(who, name, ready.scope);
       const dropped = prune(key, ready.definition);
       let runs: RunFacts[] = [];
       let said: TestSaid | null = null;
@@ -188,12 +236,17 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
       }
       if (!here.current) return;
       const starts = testStarts(ready.definition);
-      // Nothing to fill in: one press asks.
-      if (!said && !dropped && runs.length === 0 && starts.length <= 1 && nothingToType(starts[0])) {
+      // Nothing to fill in, and nothing typed to be said first: one press asks.
+      if (!said && !dropped && runs.length === 0 && starts.length <= 1 && nothingToType(starts[0]) && wrongAnswers(heldOf(key).answers, ready.definition).length === 0) {
         try {
           const input = starts[0] ? (typedInput(starts[0], undefined, {}) ?? undefined) : undefined;
-          await ask(name, testBody({ target: ready.target, input, answers: sentAnswers(heldOf(key).answers, ready.definition) }), input);
-          return;
+          const answers = await sendAnswers(key, ready.definition, undefined);
+          if (!here.current) return;
+          if (answers.said) said = answers.said;
+          else {
+            await ask(name, testBody({ target: ready.target, input, answers: answers.sent }), ready.scope, input);
+            return;
+          }
         } catch (e) {
           if (!here.current) return;
           said = testSaid(e, ready.definition);
@@ -214,25 +267,51 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
           {words.test.test}
         </Button>
       )}
-      {open && <TestForm name={name} title={title} held={key} open={open} prepare={prepare} onRefused={onRefused} onClose={() => setOpen(null)} />}
+      {open && <TestForm name={name} title={title} who={who} open={open} prepare={prepare} onRefused={onRefused} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
+interface Fault {
+  step: string;
+  what: Answerable;
+}
+
+// The fields of the answers that have a fault, to be put right in the form: the
+// test is off while one stands.
+function faultsOf(answers: Record<string, HeldAnswer>, definition: Definition | null): Fault[] {
+  return wrongAnswers(answers, definition).flatMap((step): Fault[] => {
+    const a = answers[step];
+    const of = sameOf(entryOfID(definition!, step)!.entry);
+    if (of.kind === 'script') {
+      return typedCalls(a.typed)
+        .filter((i) => !callTyped(a.typed, i).exit && jsonAnswer(of, { text: callTyped(a.typed, i).text }).wrong)
+        .map((index) => ({ step, what: { form: 'call', of, index } }));
+    }
+    return [{ step, what: of.kind === 'wait' ? { form: 'fact', of, given: '' } : { form: 'json', of } }];
+  });
+}
+
+const faultKey = (f: Fault) => JSON.stringify([f.step, f.what.form === 'call' ? f.what.index : null]);
+
 interface FormProps {
   name: string;
   title: string;
-  held: string;
+  who: string;
   open: Open;
   prepare: () => Promise<Ready | null>;
   onRefused?: () => void;
   onClose: () => void;
 }
 
-function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }: FormProps) {
+function TestForm({ name, title, who, open, prepare, onRefused, onClose }: FormProps) {
   const ask = useAskTest();
+  const sendAnswers = useSendAnswers();
   const here = useHere();
+  const key = heldKey(who, name);
+  const answersAt = answersKey(who, name, open.scope);
   const held = useHeld(key);
+  const { answers } = useHeld(answersAt);
   const palette = useLoad<Palette>('/automation-steps');
   const [definition, setDefinition] = useState(open.definition);
   const [dropped, setDropped] = useState(open.dropped);
@@ -246,13 +325,13 @@ function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }:
   const fact = start?.kind === 'fact' ? factOf(palette.data, start.fact) : undefined;
   // A fact's fields come with the palette.
   const unread = !past && start?.kind === 'fact' && !palette.data && !palette.problem;
-  const off = !past && !!start && (unread || typedInput(start, fact, held.input) === null);
-  const gone = new Set(goneAnswers(held.answers, definition));
-  const wrong = Object.entries(held.answers).filter(([id, a]) => a.wrong && !gone.has(id));
-  const titleOf = (id: string) => {
-    const entry = definition ? entryOfID(definition, id) : null;
-    return shown((entry && str(own(entry.entry, 'title'))) || id);
-  };
+  const faulty = faultsOf(answers, definition);
+  const off = faulty.length > 0 || (!past && !!start && (unread || typedInput(start, fact, held.input) === null));
+  // A field that had a fault stays once it is right: it is being typed in.
+  const [faults, setFaults] = useState<Fault[]>(faulty);
+  const fresh = faulty.filter((f) => !faults.some((g) => faultKey(g) === faultKey(f)));
+  if (fresh.length) setFaults([...faults, ...fresh]);
+  const unsent = Object.keys(answers).filter((id) => answers[id].unsent && !goneAnswers(answers, definition).includes(id));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -269,7 +348,8 @@ function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }:
       flow = ready.definition;
       setDefinition(flow);
       // What is gone is said before anything is sent without it.
-      const now = prune(key, flow);
+      const answersKept = answersKey(who, name, ready.scope);
+      const now = prune(answersKept, flow);
       setDropped(now);
       if (now > 0) return;
       const held = heldOf(key);
@@ -277,7 +357,10 @@ function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }:
       const { past, start } = chosenOf(held, at, open.runs);
       const input = past || !start ? undefined : typedInput(start, start.kind === 'fact' ? factOf(palette.data, start.fact) : undefined, held.input);
       // The flow is another by now: the form shows what it takes.
-      if (input === null) return;
+      if (input === null || wrongAnswers(heldOf(answersKept).answers, flow).length) return;
+      const typed = await sendAnswers(answersKept, flow, past?.id);
+      if (!here.current) return;
+      if (typed.said) return setSaid(typed.said);
       await ask(
         name,
         testBody({
@@ -285,8 +368,9 @@ function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }:
           start: at.length > 1 ? start?.id : undefined,
           run: past?.id,
           input,
-          answers: sentAnswers(held.answers, flow),
+          answers: typed.sent,
         }),
+        ready.scope,
         input,
       );
     } catch (failure) {
@@ -332,14 +416,20 @@ function TestForm({ name, title, held: key, open, prepare, onRefused, onClose }:
           onOpen={onClose}
         />
 
-        {(dropped > 0 || wrong.length > 0) && (
+        {(dropped > 0 || unsent.length > 0) && (
           <Facts
             items={[
               ...(dropped > 0 ? [{ id: 'dropped', name: words.test.dropped, value: dropped }] : []),
-              ...wrong.map(([id]) => ({ id: `wrong ${id}`, name: titleOf(id), value: words.problem.form })),
+              ...unsent.map((id) => ({ id: `unsent ${id}`, name: titleOf(definition, id), value: words.test.unsent })),
             ]}
           />
         )}
+        {faults.map((f) => (
+          <fieldset key={faultKey(f)} className="automations__factanswer">
+            <legend className="automations__label">{titleOf(definition, f.step)}</legend>
+            <Answer test={{ held: answersAt, definition, palette: palette.data ?? null, run: '' }} step={f.step} path="" what={f.what} />
+          </fieldset>
+        ))}
         {starts.length > 1 && (
           <Field label={words.run.start}>
             <Select value={start?.id ?? ''} options={starts.map((s) => ({ value: s.id, label: shown(s.title) }))} onChange={(e) => keep(key, () => ({ start: e.target.value }))} />
@@ -474,28 +564,4 @@ function Typed({ start, fact, input, onTyped }: TypedProps) {
     );
   }
   return fields.map((field) => <FactField key={slot(start, field.path)} field={field} value={of(field.path) ?? fieldText(field, fact?.example)} onTyped={(v) => onTyped(field.path, v)} />);
-}
-
-// One field of a fact, in the form its value has.
-export function FactField({ field, value, onTyped }: { field: PaletteField; value: string; onTyped: (v: string) => void }) {
-  const error = fieldRaw(field, value) === null ? words.problem.form : undefined;
-  const choices = field.values?.length
-    ? field.values.map((v) => ({ value: JSON.stringify(v), label: shown(String(v)) }))
-    : field.type === 'bool'
-      ? [
-          { value: 'true', label: words.approve.yes },
-          { value: 'false', label: words.approve.no },
-        ]
-      : null;
-  return (
-    <Field label={shown(field.path)} error={error}>
-      {choices ? (
-        <Select value={value} options={[{ value: '', label: '—' }, ...choices]} onChange={(e) => onTyped(e.target.value)} />
-      ) : field.type === 'list' || field.type === 'map' || field.type === 'any' ? (
-        <Textarea rows={3} value={value} spellCheck={false} autoCapitalize="none" autoComplete="off" onChange={(e) => onTyped(e.target.value)} />
-      ) : (
-        <Input value={value} inputMode={field.type === 'int' ? 'numeric' : field.type === 'number' ? 'decimal' : undefined} onChange={(e) => onTyped(e.target.value)} />
-      )}
-    </Field>
-  );
 }

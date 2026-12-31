@@ -33,6 +33,8 @@ export interface DraftIo {
   drop(revision: number): Promise<DraftDoc>;
   // The code of the version that runs: what an automation without a draft holds.
   base(): Promise<string>;
+  // The number of the version whose code base read as this, where it did.
+  versionOf?(code: string): number | null;
   // A refusal's code and values, null for anything else that went wrong.
   refusal(e: unknown): { code: string; values: Record<string, unknown> } | null;
   keep(kept: Kept | null): void;
@@ -128,6 +130,12 @@ export class Draft {
 
   get unsaved(): boolean {
     return unsavedOf(this.state);
+  }
+
+  // Of a flow without a draft: the version whose code the server was last said
+  // to hold, which is what the page shows.
+  versionShown(): number | null {
+    return this.io.versionOf?.(this.state.saved) ?? null;
   }
 
   private set(next: Partial<DraftState>): void {

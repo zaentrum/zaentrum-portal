@@ -111,9 +111,44 @@ export const STARTS = [
 // The answers the services give what only reads, and what a plan answers.
 const READ = { 'catalog find': { total: 2, ids: ['title-1', 'title-2'] } };
 const PLAN = { queueable: { titles: 2, fingerprint: 'f1' } };
-// What the past runs' steps answered.
+// What the past runs' steps answered, and what their scripts' calls did, in
+// their order: the older run's script made the first of its two calls alone.
 const PAST = { [pastId(1)]: { queue: { message: 'queued 2' }, noted: { message: 'noted' } }, [pastId(2)]: {} };
+const PAST_CALLS = { [pastId(1)]: [{ message: 'past one' }] };
 const SCRIPT_ASKS = ['catalog queue', 'catalog queue'];
+// Where the script of the flow stands, and what a call of it is given.
+export const SCRIPT_PATH = 'split:1[4]/sweep:1';
+const callGiven = (n) => text({ search: `${n + 1}` });
+
+// ─── what may be typed ───────────────────────────────────────────────────────
+
+// As the server holds a typed answer (automationtest.go, typedAnswer.of).
+const EXITS = { action: ['failed', 'late'], flow: ['failed', 'late'], ask: ['yes', 'no', 'late'], wait: ['late'], model: ['failed'], script: [], call: ['failed', 'late'] };
+const FAILED_REASONS = ['refused', 'no-answer', 'selection-changed', 'answer-too-large'];
+
+function typedOk(t, kind) {
+  const exits = EXITS[kind];
+  if (!exits || (kind !== 'script') !== (t.calls === undefined)) return false;
+  if (Object.keys(t).some((name) => !['answer', 'exit', 'reason', 'calls'].includes(name))) return false;
+  if (kind === 'script') return t.answer === undefined && !t.exit && !t.reason && t.calls.every((c) => typedOk(c, 'call'));
+  if (!t.exit) return t.answer !== undefined && !t.reason && kind !== 'ask';
+  if (t.answer !== undefined || !exits.includes(t.exit)) return false;
+  if (t.exit !== 'failed') return !t.reason;
+  if (!t.reason) return true;
+  return kind === 'flow' ? /^[a-z0-9-]+$/.test(t.reason) && t.reason !== 'command-changed' : FAILED_REASONS.includes(t.reason);
+}
+
+const stepsOf = (steps) => (steps ?? []).flatMap((s) => [s, ...stepsOf(s.steps), ...(s.branches ?? []).flatMap((b) => stepsOf(b.steps))]);
+
+// The refusal of the first answer that can't be taken, else null.
+export function refusedAnswer(definition, answers = {}) {
+  for (const [id, typed] of Object.entries(answers)) {
+    const step = stepsOf(definition.steps).find((s) => s.id === id);
+    if (!step) return { error: 'not-declared', values: { step: id } };
+    if (!typedOk(typed, step.kind)) return { error: 'value', values: { step: id } };
+  }
+  return null;
+}
 
 export function testRows(definition, asked) {
   const rows = [];
@@ -194,21 +229,23 @@ export function testRows(definition, asked) {
         id = step[exit];
       } else if (step.kind === 'wait') {
         const given = text({ fact: step.fact, where: step.where });
-        const is = answers[step.id] ? { from: 'typed', answer: answers[step.id].answer } : null;
-        const meets = is && Object.entries(step.where ?? {}).every(([name, value]) => is.answer?.[name] === value);
+        const is = answers[step.id] ? taken(step.id) : null;
+        const meets = is && (is.exit || Object.entries(step.where ?? {}).every(([name, value]) => is.answer?.[name] === value));
         if (!meets) return notMade(step, at, { given });
-        ended(step, at, is, { given });
+        if (!ended(step, at, is, { given })) return;
       } else if (step.kind === 'script') {
         const calls = answers[step.id]?.calls ?? [];
         for (let n = 0; n < SCRIPT_ASKS.length; n++) {
           const asks = { id: step.id, kind: 'action', title: step.title, command: SCRIPT_ASKS[n] };
-          const facts = { asked: true, number: n + 1, given: text({ search: `${n + 1}` }) };
-          const one = calls[n];
+          const facts = { asked: true, number: n + 1, given: callGiven(n) };
+          // The typed one, else what the past run's script got at this call.
+          const before = PAST_CALLS[asked.run]?.[n];
+          const one = calls[n] ?? (before === undefined ? null : { answer: before, from: 'run' });
           if (!one) {
             push(asks, { ...at, prefix: at.prefix }, { ...facts, state: 'not-called' });
             return notMade(step, at, {});
           }
-          push(asks, at, { ...facts, answerFrom: 'typed', ...(one.exit ? { state: 'failed', exit: one.exit, reason: one.reason ?? 'refused' } : { answer: text(one.answer) }) });
+          push(asks, at, { ...facts, answerFrom: one.from ?? 'typed', ...(one.exit ? { state: 'failed', exit: one.exit, reason: one.reason ?? 'refused' } : { answer: text(one.answer) }) });
           if (one.exit) {
             failed = one.reason ?? 'refused';
             return mark(step.id, push(step, at, { state: 'failed', exit: 'failed', reason: failed }), 'failed');
@@ -367,7 +404,14 @@ export function testMock() {
       }
       if (test) return send(200, page(test, searchParams));
       const before = [past(1), past(2)].find((r) => r.id === id);
-      if (before && !run[2]) return send(200, { automation: 'own.flow', title: 'weekly tidy', ...before, steps: [], total: 0 });
+      if (before && !run[2]) {
+        // The rows of its script's time, where one time is asked for.
+        const calls = searchParams.get('step') === SCRIPT_PATH ? (PAST_CALLS[id] ?? []) : [];
+        const steps = calls
+          .map((answer, n) => ({ path: SCRIPT_PATH, step: 'sweep', visit: 1, kind: 'action', name: SCRIPT_ASKS[n], command: SCRIPT_ASKS[n], title: 'sweep', asked: true, number: n + 1, state: 'done', began: before.began, ended: before.ended, given: callGiven(n), answer: text(answer) }))
+          .reverse();
+        return send(200, { automation: 'own.flow', title: 'weekly tidy', ...before, steps, total: steps.length });
+      }
       return refused(404, 'no-run');
     }
 
@@ -431,6 +475,8 @@ export function testMock() {
       definition = parse(d.code).definition;
     } else definition = of.definition;
     if (definition.starts.length > 1 && !body.start) return refused(400, 'start-needed', { starts: [] });
+    const unfit = refusedAnswer(definition, body.answers);
+    if (unfit) return send(400, unfit);
     const answer = () => {
       const test = begin(definition, name, body, mode);
       send(201, page(test, new URLSearchParams('drawing=1')));

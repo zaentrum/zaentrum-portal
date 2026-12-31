@@ -4,25 +4,33 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { STATE_STATUS, stateWord, type StepRow } from './automationRuns.ts';
 import {
+  REASONS,
   answerable,
+  answersToSend,
   callsAnswer,
+  callsWire,
   droppedCount,
-  exitAnswer,
+  exitsOf,
   factAnswer,
+  fieldKey,
   fieldRaw,
   fieldText,
   goneAnswers,
+  holdsAnswer,
   jsonAnswer,
-  sentAnswers,
-  shownWire,
+  sameOf,
   testBody,
   testOff,
   testSaid,
   testStarts,
   testsAt,
+  typedCalls,
   typedInput,
+  unmet,
+  untold,
   wrongAnswers,
   type HeldAnswer,
+  type Same,
   type TestStart,
 } from './automationTest.ts';
 import type { Definition } from './flow/form.ts';
@@ -143,51 +151,150 @@ test('R.C51: a failed run gives what is typed of its five fields, a schedule not
   assert.equal(typedInput({ ...failed, kind: 'schedule' }, undefined, {}), undefined);
 });
 
+const of = (kind: string, more: Partial<Same> = {}): Same => ({ kind, command: '', flow: '', fact: '', ...more });
+// The steps of the flow above, as answers are typed for them.
+const S0 = of('action', { command: 'catalog queue' });
+const INNER = of('flow', { flow: 'own.inner' });
+const S2 = of('wait', { fact: 'catalog.package.ready' });
+const json = (step: Same, typed: string) => jsonAnswer(step, { text: typed });
+
 test('R.C51: an answer typed as JSON is sent as it stands, one with a fault is not', () => {
-  assert.equal(jsonAnswer('action', '{"n": 12345678901234567890}').wire, '{"answer":{"n": 12345678901234567890}}');
-  assert.deepEqual([jsonAnswer('action', '{').wire, jsonAnswer('action', '{').wrong], [null, true]);
-  assert.deepEqual([jsonAnswer('action', '  ').wire, jsonAnswer('action', '  ').wrong], [null, false]);
+  assert.equal(json(S0, '{"n": 12345678901234567890}').wire, '{"answer":{"n": 12345678901234567890}}');
+  assert.deepEqual([json(S0, '{').wire, json(S0, '{').wrong], [null, true]);
+  assert.deepEqual([json(S0, '  ').wire, json(S0, '  ').wrong], [null, false]);
   // Nothing of the answer can be another field of the request.
-  assert.equal(jsonAnswer('action', '1},"x":{').wire, null);
-  assert.equal(exitAnswer('late').wire, '{"exit":"late"}');
-  assert.equal(exitAnswer('').wire, null);
+  assert.equal(json(S0, '1},"x":{').wire, null);
+  assert.equal(jsonAnswer(of('ask'), { exit: 'late' }).wire, '{"exit":"late"}');
+  assert.equal(jsonAnswer(of('ask'), { exit: '' }).wire, null);
+});
+
+test('R.C51: an exit in place of an answer, those the server takes of the step, a failure with its reason', () => {
+  assert.deepEqual(['action', 'flow', 'ask', 'wait', 'model', 'call', 'script', 'tell'].map(exitsOf), [
+    ['failed', 'late'],
+    ['failed', 'late'],
+    ['yes', 'no', 'late'],
+    ['late'],
+    ['failed'],
+    ['failed', 'late'],
+    [],
+    [],
+  ]);
+  assert.deepEqual(REASONS, ['refused', 'no-answer', 'selection-changed', 'answer-too-large']);
+  // The text typed before stays beside the exit, and is no part of what is sent.
+  assert.equal(jsonAnswer(S0, { text: '{', exit: 'failed' }).wire, '{"exit":"failed","reason":"refused"}');
+  assert.equal(jsonAnswer(S0, { text: '{', exit: 'failed' }).wrong, false);
+  assert.equal(jsonAnswer(S0, { exit: 'failed', reason: 'no-answer' }).wire, '{"exit":"failed","reason":"no-answer"}');
+  assert.equal(jsonAnswer(S0, { text: '1', exit: 'late', reason: 'refused' }).wire, '{"exit":"late"}');
+  assert.equal(factAnswer(S2, fact.fields!, { exit: 'late', [fieldKey('bytes')]: 'x' }).wire, '{"exit":"late"}');
+  assert.equal(factAnswer(S2, fact.fields!, { exit: 'late', [fieldKey('bytes')]: 'x' }).wrong, false);
 });
 
 test('R.C51: the answer of a wait for a fact is its typed fields', () => {
-  assert.equal(factAnswer(fact.fields!, { itemId: 'a', 'file.size': '2' }).wire, '{"answer":{"itemId":"a","file":{"size":2}}}');
-  assert.equal(factAnswer(fact.fields!, { itemId: '' }).wire, null);
-  assert.deepEqual([factAnswer(fact.fields!, { itemId: 'a', bytes: 'x' }).wire, factAnswer(fact.fields!, { itemId: 'a', bytes: 'x' }).wrong], [null, true]);
+  const typed = (values: Record<string, string>) => factAnswer(S2, fact.fields!, Object.fromEntries(Object.entries(values).map(([path, v]) => [fieldKey(path), v])));
+  assert.equal(typed({ itemId: 'a', 'file.size': '2' }).wire, '{"answer":{"itemId":"a","file":{"size":2}}}');
+  assert.equal(typed({ itemId: '' }).wire, null);
+  assert.deepEqual([typed({ itemId: 'a', bytes: 'x' }).wire, typed({ itemId: 'a', bytes: 'x' }).wrong], [null, true]);
 });
 
-test('R.C51: a script’s calls are sent in their order, one before a typed one with the answer the test has', () => {
-  const asks = [{ shown: '{"answer":1}' }, { shown: null }, { shown: null }];
-  assert.equal(callsAnswer(asks, { 1: '2' }).wire, '{"calls":[{"answer":1},{"answer":2}]}');
-  assert.equal(callsAnswer(asks, { 0: '"a"' }).wire, '{"calls":[{"answer":"a"}]}');
-  // The second can't be had: the third is not sent in its place.
-  assert.equal(callsAnswer(asks, { 2: '3' }).wire, '{"calls":[{"answer":1}]}');
-  assert.equal(callsAnswer(asks, { 0: '' }).wire, null);
-  assert.deepEqual([callsAnswer(asks, { 0: '{' }).wire, callsAnswer(asks, { 0: '{' }).wrong], [null, true]);
+test('R.C51: a typed answer of a wait that does not meet its where', () => {
+  const given = JSON.stringify({ fact: 'f', where: { itemId: 'a', 'file.size': [1, 2], tags: 'x' } });
+  const meets = '{"answer":{"itemId":"a","file":{"size":2},"tags":["y","x"]}}';
+  assert.deepEqual(unmet(given, meets), []);
+  assert.deepEqual(unmet(given, '{"answer":{"itemId":"b","file":{"size":3},"tags":[]}}'), ['itemId', 'file.size', 'tags']);
+  // A value of another type is not the same, and one that isn't there meets nothing.
+  assert.deepEqual(unmet('{"where":{"n":1,"m":null}}', '{"answer":{"n":"1","m":null}}'), ['n', 'm']);
+  // Nothing to judge: no answer, an exit, no where, or only its beginning.
+  assert.deepEqual([unmet(given, null), unmet(given, '{"exit":"late"}'), unmet('{"fact":"f"}', meets), unmet('', meets)], [[], [], [], []]);
 });
 
-test('R.C51: what a call that was answered is sent with again', () => {
-  assert.equal(shownWire(row('s4', { answerFrom: 'run', state: 'done', answer: text('{"a":1}') })), '{"answer":{"a":1}}');
-  assert.equal(shownWire(row('s4', { answerFrom: 'typed', state: 'failed', exit: 'failed', reason: 'refused' })), '{"exit":"failed","reason":"refused"}');
-  assert.equal(shownWire(row('s4', { answerFrom: 'typed', state: 'failed', exit: 'late', reason: 'no-answer' })), '{"exit":"late"}');
-  assert.equal(shownWire(row('s4', { answerFrom: 'run', state: 'done', answer: { text: '{"a":', size: 9000, cut: true } })), null);
-  assert.equal(shownWire(row('s4', { state: 'done', answer: text('1') })), null);
+const call = (facts: Partial<StepRow>) => row('s4', { asked: true, command: 'catalog queue', given: text('{"n":1}'), ...facts });
+const ran = (n: number, answer: string, facts: Partial<StepRow> = {}) => call({ state: 'done', given: text(`{"n":${n}}`), answer: text(answer), ...facts });
+const AT = { run: 't1', path: 's4:1' };
+
+test('R.C51: of a script only what was typed is kept, by the call it answers', () => {
+  const held = callsAnswer(of('script'), { '1.text': '2', '2.exit': 'late', '0.text': ' ', '3.reason': 'refused' }, AT);
+  assert.deepEqual([held.wire, held.wrong, held.at], [null, false, AT]);
+  assert.deepEqual(typedCalls(held.typed), [1, 2]);
+  assert.equal(callsAnswer(of('script'), { '0.text': '{' }, AT).wrong, true);
+  assert.equal(callsAnswer(of('script'), { '0.text': '{', '0.exit': 'late' }, AT).wrong, false);
+});
+
+test('R.C51: a script’s calls are sent in their order, one before a typed one with the answer of the past run chosen', () => {
+  const asked = [call({ given: text('{"n":1}') }), call({ given: text('{"n":2}') }), call({ given: text('{"n":3}') })];
+  const past = [ran(2, '"two"'), ran(1, '"one"')];
+  assert.deepEqual(callsWire({ '2.text': '3' }, asked, past), { wire: '{"calls":[{"answer":"one"},{"answer":"two"},{"answer":3}]}', unsent: [] });
+  // All typed: nothing of a past run is needed.
+  assert.deepEqual(callsWire({ '0.text': '1', '1.exit': 'failed', '1.reason': 'no-answer' }, asked, []), { wire: '{"calls":[{"answer":1},{"exit":"failed","reason":"no-answer"}]}', unsent: [] });
+  // A call before that can't be had: what stands after it is not sent, and named.
+  assert.deepEqual(callsWire({ '2.text': '3' }, asked, []), { wire: null, unsent: [2] });
+  assert.deepEqual(callsWire({ '0.text': '0', '2.text': '3' }, asked, [ran(1, '"one"')]), { wire: '{"calls":[{"answer":0}]}', unsent: [2] });
+  // Asked with other inputs, or of another kind or command, or kept in part, or
+  // failed: not the answer of this call.
+  for (const other of [ran(9, '1'), ran(1, '1', { kind: 'plan' }), ran(1, '1', { command: 'catalog note' }), ran(1, '1', { state: 'failed' })]) {
+    assert.deepEqual(callsWire({ '1.text': '2' }, asked, [other]), { wire: null, unsent: [1] });
+  }
+  assert.deepEqual(callsWire({ '1.text': '2' }, asked, [call({ state: 'done', answer: { text: '{"a":', size: 90000, cut: true } })]), { wire: null, unsent: [1] });
+  assert.deepEqual(callsWire({ '1.text': '2' }, [call({ given: { text: '{"n":', size: 90000, cut: true } })], past), { wire: null, unsent: [1] });
+  // Two alike take two answers, each its own.
+  const twice = [call({}), call({}), call({})];
+  assert.equal(callsWire({ '2.text': '3' }, twice, [ran(1, '"b"'), ran(1, '"a"')]).wire, '{"calls":[{"answer":"b"},{"answer":"a"},{"answer":3}]}');
+});
+
+test('R.C51: the answers are put together as they are sent, from the past run chosen then', async () => {
+  const reads: string[] = [];
+  const runs: Record<string, StepRow[]> = {
+    // The newest first, as the server lists them.
+    't1 s4:1': [call({ given: text('{"n":2}') }), call({ given: text('{"n":1}'), state: 'done', answerFrom: 'run', answer: text('"of the test"') })],
+    'p1 s4:1': [ran(1, '"of the first"')],
+    'p2 s4:1': [ran(1, '"of the second"')],
+  };
+  const read = async (run: string, path: string) => {
+    reads.push(`${run} ${path}`);
+    return runs[`${run} ${path}`] ?? [];
+  };
+  const answers = { s0: json(S0, '1'), s4: callsAnswer(of('script'), { '1.text': '2' }, AT), gone: json(S0, '4') };
+  const sent = (past?: string) => answersToSend(answers, flow, past, read);
+  assert.deepEqual(await sent('p1'), { sent: [['s0', '{"answer":1}'], ['s4', '{"calls":[{"answer":"of the first"},{"answer":2}]}']], unsent: {} });
+  assert.equal((await sent('p2')).sent[1][1], '{"calls":[{"answer":"of the second"},{"answer":2}]}');
+  // Without a past run, and with one that didn't come there: named, not left
+  // out silently.
+  assert.deepEqual(await sent(), { sent: [['s0', '{"answer":1}']], unsent: { s4: [1] } });
+  assert.deepEqual((await sent('p3')).unsent, { s4: [1] });
+  // Nothing is read where every call before a typed one was typed.
+  reads.length = 0;
+  await answersToSend({ s4: callsAnswer(of('script'), { '0.text': '1', '1.text': '2' }, AT) }, flow, 'p1', read);
+  assert.deepEqual(reads, []);
+  // Said once with each past run, then sent without.
+  const unsent = { s4: [1] };
+  assert.deepEqual(untold(answers, unsent, undefined), ['s4']);
+  const told = { ...answers, s4: { ...answers.s4, unsent: { past: '', calls: [1] } } };
+  assert.deepEqual([untold(told, unsent, undefined), untold(told, unsent, 'p3'), untold(told, { s4: [2] }, undefined)], [[], ['s4'], ['s4']]);
+});
+
+test('R.C51: the field of a typed answer holds the very answer of the row, which then stands there alone', () => {
+  const answered = (answer: string) => row('s0', { state: 'done', answerFrom: 'typed', answer: text(answer) });
+  assert.equal(holdsAnswer(json(S0, '{"b": 2, "a": 1}'), answered('{"a":1,"b":2}')), true);
+  assert.equal(holdsAnswer(json(S0, '{"a":2}'), answered('{"a":1}')), false);
+  assert.equal(holdsAnswer(undefined, answered('1')), false);
+  assert.equal(holdsAnswer(json(S0, '1'), { ...answered('1'), answerFrom: 'run' }), false);
+  assert.equal(holdsAnswer(jsonAnswer(of('ask'), { exit: 'no' }), row('s1', { answerFrom: 'typed', exit: 'no' })), true);
+  assert.equal(holdsAnswer(jsonAnswer(of('ask'), { exit: 'yes' }), row('s1', { answerFrom: 'typed', exit: 'no' })), false);
+  assert.equal(holdsAnswer(callsAnswer(of('script'), { '0.text': '"x"', '1.text': '"y"' }, AT), answered('"y"')), true);
+  assert.equal(holdsAnswer(callsAnswer(of('script'), { '0.text': '"x"' }, AT), answered('"y"')), false);
 });
 
 test('R.C51: a field stands at a step that was not called and at one whose answer was taken, in the form of its value', () => {
   const at = (r: StepRow) => answerable([r], 0, flow);
-  assert.deepEqual(at(row('s0')), { form: 'json', kind: 'action' });
-  assert.deepEqual(at(row('s0', { state: 'done', answerFrom: 'run' })), { form: 'json', kind: 'action' });
+  assert.deepEqual(at(row('s0')), { form: 'json', of: S0 });
+  assert.deepEqual(at(row('s0', { state: 'done', answerFrom: 'run' })), { form: 'json', of: S0 });
   assert.equal(at(row('s0', { state: 'done' })), null);
   assert.equal(at(row('s0', { state: 'failed' })), null);
   assert.equal(at(row('s0', { kind: 'plan' })), null);
-  assert.deepEqual(at(row('s1', { kind: 'ask' })), { form: 'exit' });
-  assert.deepEqual(at(row('s2', { kind: 'wait', given: text('{"a":1}') })), { form: 'fact', fact: 'catalog.package.ready', given: '{"a":1}' });
+  assert.deepEqual(at(row('s1', { kind: 'ask' })), { form: 'exit', of: of('ask') });
+  assert.deepEqual(at(row('s2', { kind: 'wait', given: text('{"a":1}') })), { form: 'fact', of: S2, given: '{"a":1}' });
+  assert.deepEqual(at(row('s2', { kind: 'wait', given: { text: '{"a":', size: 90000, cut: true } })), { form: 'fact', of: S2, given: '' });
   assert.equal(at(row('s3', { kind: 'wait' })), null);
-  assert.deepEqual(at(row('inner', { kind: 'flow' })), { form: 'json', kind: 'flow' });
+  assert.deepEqual(at(row('inner', { kind: 'flow' })), { form: 'json', of: INNER });
   assert.equal(at(row('gone')), null);
   assert.equal(at(row('by-hand')), null);
 });
@@ -202,30 +309,38 @@ test('R.C51: of a script each call that was not made has a field, counted in the
     row('s4', { kind: 'script' }),
   ];
   const at = (i: number) => answerable(rows, i, flow);
-  assert.deepEqual(at(0), { form: 'call', index: 2, asks: [{ shown: '{"answer":1}' }, { shown: '{"answer":2}' }, { shown: null }] });
+  assert.deepEqual(at(0), { form: 'call', of: of('script'), index: 2 });
   assert.equal((at(1) as { index: number }).index, 1);
   assert.equal(at(2), null);
   assert.equal((at(3) as { index: number }).index, 0);
   assert.equal(at(4), null);
 });
 
-test('R.C51: an answer of a step that is gone, or is of another kind now, is dropped and counted', () => {
+test('R.C51: an answer of a step that is gone, or is another step now, is dropped and counted', async () => {
   const answers: Record<string, HeldAnswer> = {
-    s0: jsonAnswer('action', '1'),
-    inner: jsonAnswer('flow', '2'),
-    s1: jsonAnswer('action', '3'),
-    gone: jsonAnswer('action', '4'),
-    empty: jsonAnswer('action', ''),
-    s2: jsonAnswer('wait', '{'),
+    s0: json(S0, '1'),
+    inner: json(INNER, '2'),
+    s1: json(S0, '3'),
+    gone: json(S0, '4'),
+    empty: json(S0, ''),
+    s2: json(S2, '{'),
   };
   assert.deepEqual(goneAnswers(answers, flow), ['s1', 'gone', 'empty']);
   assert.equal(droppedCount(answers, goneAnswers(answers, flow)), 2);
-  assert.deepEqual(sentAnswers(answers, flow), [
+  assert.deepEqual((await answersToSend(answers, flow, undefined, async () => [])).sent, [
     ['s0', '{"answer":1}'],
     ['inner', '{"answer":2}'],
   ]);
-  assert.equal(wrongAnswers(answers, flow), true);
-  assert.equal(wrongAnswers({ gone: jsonAnswer('action', '{') }, flow), false);
+  assert.deepEqual(wrongAnswers(answers, flow), ['s2']);
+  assert.deepEqual(wrongAnswers({ gone: json(S0, '{') }, flow), []);
+});
+
+test('R.C51: a step is the same by the server’s measure: its kind, command, flow and fact', () => {
+  assert.deepEqual(sameOf({ id: 's', kind: 'action', command: 'catalog queue', title: 't', with: { a: 1 } }), S0);
+  for (const other of [of('flow', { command: 'catalog queue' }), of('action', { command: 'catalog note' }), of('action', { command: 'catalog queue', flow: 'x' }), of('action', { command: 'catalog queue', fact: 'x' })]) {
+    assert.deepEqual(goneAnswers({ s0: json(other, '1') }, flow), ['s0'], JSON.stringify(other));
+  }
+  assert.deepEqual(goneAnswers({ s0: json(S0, '1'), inner: json(of('flow', { flow: 'own.other' }), '1'), s2: json(of('wait', { fact: 'catalog.original.settled' }), '1') }, flow), ['inner', 's2']);
 });
 
 test('R.C51: the request names the revision or the version, the start only where asked, a past run or the typed input, and the answers', () => {
@@ -271,5 +386,5 @@ test('R.C51: a step that was not called says so', () => {
   assert.equal(STATE_STATUS['not-called'], 'neutral');
   const doc = sample('test-not-called').body as { steps: StepRow[]; definition: Definition };
   const at = doc.steps.findIndex((s) => s.state === 'not-called');
-  assert.deepEqual(answerable(doc.steps, at, doc.definition), { form: 'json', kind: 'flow' });
+  assert.deepEqual(answerable(doc.steps, at, doc.definition), { form: 'json', of: INNER });
 });

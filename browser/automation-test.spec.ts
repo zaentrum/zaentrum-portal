@@ -173,10 +173,8 @@ test('R.C51: an answer typed at a step that wasn’t called goes with the next t
   await choose(page, 'queue');
   await answerField(page).fill('{"message": "typed"');
   await expect(stepCard(page)).toContainText('value: not allowed');
-  // What has a fault isn't sent: it is said, and nothing is asked.
-  await testButton(page).click();
-  await expect(refusal(page)).toContainText('queue them: value: not allowed');
-  expect(tests()).toHaveLength(1);
+  // What has a fault isn't sent: there is no test while it stands.
+  await expect(testButton(page)).toBeDisabled();
   await answerField(page).fill('{"message": "typed", "n": 12345678901234567890}');
   await expect(stepCard(page)).not.toContainText('value: not allowed');
   await testButton(page).click();
@@ -196,6 +194,11 @@ test('R.C51: an answer typed at a step that wasn’t called goes with the next t
   await testButton(page).click();
   await onTest(page, 3);
   expect(Object.keys(tests()[2].answers).sort()).toEqual(['noted', 'queue']);
+  // What was typed stands in its field alone: the card says it once.
+  await choose(page, 'noted');
+  await expect(stepFact(page, 'from')).toHaveText('typed');
+  await expect(stepCard(page).getByLabel('answer', { exact: true })).toHaveCount(1);
+  await expect(answerField(page)).toHaveValue('1');
 });
 
 test('R.C51: the number typed keeps all of its digits', async ({ page }) => {
@@ -701,6 +704,372 @@ test('R.C51: an open form stays where the window narrows under the editor', asyn
   await onTest(page, 1);
 });
 
+// A flow of the draft's own, put into the editor's code field.
+async function typeCode(page: Page, text: string) {
+  await main(page).getByRole('tab', { name: 'code', exact: true }).click();
+  await main(page).getByRole('textbox', { name: 'code' }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText(text);
+}
+const flowOf = (...steps: string[]) => `flow: 1\ntitle: weekly tidy\nstarts:\n  - id: by-hand\n    kind: hand\n    next: queue\nsteps:\n${steps.join('')}`;
+const action = (id: string, command: string, next?: string) => `  - id: ${id}\n    kind: action\n    command: ${command}\n${next ? `    next: ${next}\n` : ''}`;
+const dropped = (page: Page) => dialog(page).locator('dt', { hasText: 'answers dropped' }).locator('xpath=following-sibling::dd[1]');
+const combo = (page: Page, name: string) => stepCard(page).getByRole('combobox', { name, exact: true });
+const DRAFT = '**/api/portal/automations/own.flow/draft';
+
+test('R.C51: without a draft the version the page shows at the press is tested', async ({ page }) => {
+  const { tests } = sending(page);
+  // No draft; then another publishes a version, which the page reads.
+  let version = 2;
+  await changed(page, DRAFT, (body) => Object.assign(body, { code: null, definition: null, revision: version + 1 }));
+  await changed(page, '**/api/portal/automations/own.flow', (body) => (body.version = version));
+  await page.route(
+    '**/api/portal/automations/own.flow/versions/3',
+    outlasting(async (route: Route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, number: 3, code: body.code.replace('title: weekly tidy', 'title: weekly tidy, later') } });
+    }),
+  );
+  await open(page);
+  await expect(h1(page)).toHaveAccessibleName('weekly tidy');
+  version = 3;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(h1(page)).toHaveAccessibleName('weekly tidy, later');
+  await testButton(page).click();
+  await send(page).click();
+  await onTest(page, 1);
+  expect(tests()).toEqual([{ version: 3, input: {} }]);
+});
+
+test('R.C51: the draft’s answers and a version’s are each their own', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  // A step the running version doesn't have.
+  await typeCode(page, flowOf(action('queue', 'catalog queue', 'extra'), action('extra', 'catalog queue')));
+  await testDraft(page);
+  await choose(page, 'queue');
+  await answerField(page).fill('1');
+  await testButton(page).click();
+  await onTest(page, 2);
+  await choose(page, 'extra');
+  await answerField(page).fill('2');
+  await testButton(page).click();
+  await onTest(page, 3);
+
+  // The running version, from its automation's page: none of the draft's.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(page, 'open').click();
+  await testButton(page).click();
+  await expect(send(page)).toBeEnabled();
+  await expect(dropped(page)).toHaveCount(0);
+  await send(page).click();
+  await onTest(page, 4);
+  expect(tests()[3]).toEqual({ version: 2, input: {} });
+  await answerField(page).fill('9');
+  await testButton(page).click();
+  await onTest(page, 5);
+  expect(tests()[4]).toEqual({ version: 2, input: {}, answers: { queue: { answer: 9 } } });
+
+  // The draft's answers stand as they were typed.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button(page, 'edit').click();
+  await testButton(page).click();
+  await expect(send(page)).toBeEnabled();
+  await expect(dropped(page)).toHaveCount(0);
+  await send(page).click();
+  await onTest(page, 6);
+  expect(tests()[5]).toEqual({ revision: 4, input: {}, answers: { queue: { answer: 1 }, extra: { answer: 2 } } });
+});
+
+test('R.C51: an answer goes with the step it was typed for, not with another of its id', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await testDraft(page);
+  await choose(page, 'queue');
+  await answerField(page).fill('1');
+  await button(page, 'edit').click();
+  // The same id calls another command now.
+  await typeCode(page, flowOf(action('queue', 'catalog note')));
+  await testButton(page).click();
+  await expect(dropped(page)).toHaveText('1');
+  await send(page).click();
+  await onTest(page, 2);
+  expect(tests()[1]).toEqual({ revision: 4, input: {} });
+  await choose(page, 'queue');
+  await expect(answerField(page)).toHaveValue('');
+});
+
+test('R.C51: a script’s typed call goes by its place, the calls before it from the past run chosen now', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await testButton(page).click();
+  await dialog(page).getByLabel('input').selectOption('past');
+  await dialog(page).getByLabel('past run').selectOption(pastId(1));
+  await send(page).click();
+  await onTest(page, 1);
+  // The past run's script made the first call alone: the second is typed.
+  await choose(page, 'sweep');
+  await expect(answerField(page)).toHaveCount(2);
+  await answerField(page).nth(1).fill('{"message":"two"}');
+  await testButton(page).click();
+  await onTest(page, 2);
+  expect(tests()[1]).toEqual({ revision: 3, run: pastId(1), answers: { sweep: { calls: [{ answer: { message: 'past one' } }, { answer: { message: 'two' } }] } } });
+
+  // The past run's answer is only a beginning, wherever it is read: the typed
+  // call isn't sent, which is said before anything is sent without it.
+  await changed(page, `**/api/portal/automation-runs/${pastId(1)}?step=*`, (body) => {
+    for (const row of body.steps) row.answer.cut = true;
+  });
+  await choose(page, 'sweep');
+  await expect(answerField(page).first()).toHaveValue('');
+  await testButton(page).click();
+  await expect(refusal(page)).toContainText('sweep: not sent');
+  await expect(stepCard(page)).toContainText('not sent');
+  await expect(answerField(page).nth(1)).toHaveValue('{"message":"two"}');
+  expect(tests()).toHaveLength(2);
+  await testButton(page).click();
+  await onTest(page, 3);
+  expect(tests()[2]).toEqual({ revision: 3, run: pastId(1) });
+
+  // Another past run is chosen, whose script asked for nothing.
+  await button(page, 'edit').click();
+  await testButton(page).click();
+  await dialog(page).getByLabel('past run').selectOption(pastId(2));
+  await send(page).click();
+  await expect(refusal(page)).toContainText('sweep: not sent');
+  await expect(dialog(page).locator('dt', { hasText: 'sweep' }).locator('xpath=following-sibling::dd[1]')).toHaveText('not sent');
+  expect(tests()).toHaveLength(3);
+  await send(page).click();
+  await onTest(page, 4);
+  expect(tests()[3]).toEqual({ revision: 3, run: pastId(2) });
+});
+
+test('R.C51: a faulty answer is neither sent nor left out: the form shows it, and there is no test until it is right', async ({ page }) => {
+  const { tests } = sending(page);
+  // Nothing to fill in: one press would ask.
+  await changed(page, DRAFT, (body) => {
+    body.code = body.code.replace(/ {4}takes:\n(?: {6}.*\n)+/, '');
+  });
+  await open(page, EDIT, 'none');
+  await testButton(page).click();
+  await expect(state(page)).toHaveText('done');
+  await choose(page, 'queue');
+  await answerField(page).fill('{"a":');
+  await expect(stepCard(page)).toContainText('value: not allowed');
+  await expect(testButton(page)).toBeDisabled();
+  await button(page, 'edit').click();
+  await testButton(page).click();
+  await expect(dialog(page)).toContainText('queue them');
+  await expect(dialog(page).getByRole('textbox', { name: 'answer' })).toHaveValue('{"a":');
+  await expect(send(page)).toBeDisabled();
+  await dialog(page).getByRole('textbox', { name: 'answer' }).press('Enter');
+  expect(tests()).toHaveLength(1);
+  await dialog(page).getByRole('textbox', { name: 'answer' }).fill('{"a":1}');
+  await expect(send(page)).toBeEnabled();
+  // The field stays once it is right: it is being typed in.
+  await expect(dialog(page).getByRole('textbox', { name: 'answer' })).toHaveValue('{"a":1}');
+  await send(page).click();
+  await onTest(page, 2);
+  expect(tests()[1].answers).toEqual({ queue: { answer: { a: 1 } } });
+});
+
+test('R.C51: where a step may end by another exit, it is chosen in place of an answer', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await testDraft(page);
+
+  await choose(page, 'queue');
+  await expect(combo(page, 'exit').locator('option')).toHaveText(['next', 'failed', 'late']);
+  await expect(combo(page, 'reason')).toHaveCount(0);
+  await combo(page, 'exit').selectOption('failed');
+  await expect(answerField(page)).toHaveCount(0);
+  await expect(combo(page, 'reason').locator('option')).toHaveCount(4);
+  await combo(page, 'reason').selectOption('no-answer');
+
+  await choose(page, 'ready');
+  await expect(combo(page, 'exit').locator('option')).toHaveText(['next', 'late']);
+  await combo(page, 'exit').selectOption('late');
+  await expect(stepCard(page).getByLabel('itemId')).toHaveCount(0);
+
+  await choose(page, 'sweep');
+  await expect(combo(page, 'exit').locator('option')).toHaveText(['next', 'failed', 'late']);
+  await combo(page, 'exit').selectOption('failed');
+
+  await choose(page, 'label');
+  await combo(page, 'exit').selectOption('late');
+
+  await testButton(page).click();
+  await onTest(page, 2);
+  expect(tests()[1].answers).toEqual({
+    queue: { exit: 'failed', reason: 'no-answer' },
+    ready: { exit: 'late' },
+    sweep: { calls: [{ exit: 'failed', reason: 'refused' }] },
+    label: { exit: 'late' },
+  });
+  await expect(state(page)).toHaveText(/failed$/);
+  await choose(page, 'queue');
+  await expect(stepFact(page, 'from')).toHaveText('typed');
+  await expect(combo(page, 'exit')).toHaveValue('failed');
+  await expect(combo(page, 'reason')).toHaveValue('no-answer');
+  // And back to an answer.
+  await combo(page, 'exit').selectOption('');
+  await expect(answerField(page)).toBeVisible();
+});
+
+test('R.C51: a test that failed is no run: nothing is run again from it and nothing tried', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (req) => {
+    if (/\/automation-runs\/[^/]+\/again/.test(req.url())) asked.push(req.url());
+  });
+  await open(page);
+  await testDraft(page);
+  await choose(page, 'sweep');
+  await combo(page, 'exit').selectOption('failed');
+  await testButton(page).click();
+  await onTest(page, 2);
+  await expect(state(page)).toHaveText(/failed$/);
+  await choose(page, 'sweep');
+  await expect(stepCard(page)).toContainText('catalog queue');
+  await expect(button(page, 'try')).toHaveCount(0);
+  await expect(button(page, 'run again')).toHaveCount(0);
+  await main(page).getByRole('tab', { name: 'steps' }).click();
+  await expect(main(page).locator('.automations__steps tbody tr[data-key]').first()).toBeVisible();
+  await expect(button(page, 'try')).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
+test('R.C51: a typed answer the wait doesn’t wait for is said at its field', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await testDraft(page);
+  await choose(page, 'ready');
+  await stepCard(page).getByLabel('rungs').fill('2');
+  await expect(stepCard(page)).toContainText('where: not met');
+  await stepCard(page).getByLabel('itemId').fill('another');
+  await expect(stepCard(page)).toContainText('where: not met');
+  await testButton(page).click();
+  await onTest(page, 2);
+  expect(tests()[1].answers).toEqual({ ready: { answer: { itemId: 'another', rungs: 2 } } });
+  await choose(page, 'ready');
+  await expect(stepCard(page)).toContainText('not called');
+  await stepCard(page).getByLabel('itemId').fill('title-1');
+  await expect(stepCard(page)).not.toContainText('where: not met');
+});
+
+test('R.C51: a save already on its way is waited for, then what was typed since is saved, then tested', async ({ page }) => {
+  const { sent } = sending(page);
+  let puts = 0;
+  let letGo: () => void = () => {};
+  const held = new Promise<void>((done) => (letGo = done));
+  await page.route(
+    DRAFT,
+    outlasting(async (route: Route) => {
+      if (route.request().method() === 'PUT' && ++puts === 1) await held;
+      await route.fallback();
+    }),
+  );
+  await open(page);
+  await main(page).getByRole('tab', { name: 'code', exact: true }).click();
+  await main(page).getByRole('textbox', { name: 'code' }).click();
+  await page.keyboard.press('ControlOrMeta+ArrowUp');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('# one');
+  await expect.poll(() => puts).toBe(1);
+  await page.keyboard.type(' two');
+  await testButton(page).click();
+  letGo();
+  await send(page).click();
+  await onTest(page, 1);
+  expect(sent.map((s) => s.method)).toEqual(['PUT', 'PUT', 'POST']);
+  expect(JSON.parse(sent[1].body!).code).toContain('# one two');
+  expect(JSON.parse(sent[2].body!).revision).toBe(5);
+});
+
+test('R.C51: where the save before a test meets another’s, nothing is tested and the editor asks whose stays', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await expect(testButton(page)).toBeEnabled();
+  await page.evaluate(
+    (code) => fetch('/api/portal/automations/own.flow/draft', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: 3, code }) }),
+    flowOf(action('queue', 'catalog queue')),
+  );
+  await main(page).getByRole('tab', { name: 'code', exact: true }).click();
+  await main(page).getByRole('textbox', { name: 'code' }).click();
+  await page.keyboard.press('ControlOrMeta+ArrowUp');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('# mine');
+  await testButton(page).click();
+  await expect(button(page, 'take theirs')).toBeVisible();
+  await expect(testButton(page)).not.toHaveAttribute('aria-busy', 'true');
+  await expect(main(page)).not.toContainText('draft: not saved');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(tests()).toEqual([]);
+});
+
+test('R.C51: test is off while a field holds what the flow didn’t take', async ({ page }) => {
+  await open(page);
+  await expect(testButton(page)).toBeEnabled();
+  await main(page).getByRole('tab', { name: 'list' }).click();
+  await main(page).locator('button[data-flow-id="queue"]').click();
+  const id = main(page).locator('aside.flow__form').getByRole('textbox', { name: 'id', exact: true });
+  await id.fill('find');
+  await id.press('Tab');
+  await expect(testButton(page)).toBeDisabled();
+  await id.fill('queue');
+  await id.press('Tab');
+  await expect(testButton(page)).toBeEnabled();
+});
+
+test('R.C51: a test made once more has the start, and the version, of the first', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page, 'zaentrum.tidy', '1', '&starts=1');
+  await testButton(page).click();
+  await dialog(page).getByLabel('start', { exact: true }).selectOption('nightly');
+  await send(page).click();
+  await onTest(page, 1);
+  await testButton(page).click();
+  await expect.poll(() => tests().length).toBe(2);
+  // A schedule gives nothing: the input of the first stands empty.
+  expect(tests()[1]).toEqual({ version: 2, start: 'nightly', input: {} });
+  await onTest(page, 2);
+});
+
+test('R.C51: one press asks nothing where an answer was dropped: the form says it first', async ({ page }) => {
+  const { tests } = sending(page);
+  await changed(page, DRAFT, (body) => {
+    body.code = body.code.replace(/ {4}takes:\n(?: {6}.*\n)+/, '');
+  });
+  await open(page, EDIT, 'none');
+  await testButton(page).click();
+  await expect(state(page)).toHaveText('done');
+  await choose(page, 'queue');
+  await answerField(page).fill('1');
+  await button(page, 'edit').click();
+  await typeCode(page, flowOf(action('queue', 'catalog note')));
+  await testButton(page).click();
+  await expect(dropped(page)).toHaveText('1');
+  expect(tests()).toHaveLength(1);
+  await send(page).click();
+  await onTest(page, 2);
+  expect(tests()[1]).toEqual({ revision: 4, input: {} });
+});
+
+test('R.C51: stop on a test that has just ended shows how it ended, and no refusal', async ({ page }) => {
+  await page.clock.install();
+  await open(page, EDIT, 'slow');
+  await testButton(page).click();
+  await send(page).click();
+  await expect(state(page)).toHaveText('running');
+  // Over at the server, which the page hasn't read yet.
+  await release(page);
+  await button(page, 'stop').click();
+  await expect(state(page)).toHaveText('done');
+  await expect(page.locator('.automations__seen')).toHaveCount(0);
+});
+
 // The focus, reached by Tab alone.
 async function tabTo(page: Page, name: RegExp | string, most = 80) {
   for (let i = 0; i < most; i++) {
@@ -815,7 +1184,16 @@ test('R.C51: axe finds nothing in the form, in a refusal or on a test’s page',
   await open(page);
   await testDraft(page);
   await choose(page, 'ready');
+  await stepCard(page).getByLabel('itemId').fill('another');
+  await expect(stepCard(page)).toContainText('where: not met');
   expect(await wrong(page)).toEqual([]);
+  await choose(page, 'queue');
+  await combo(page, 'exit').selectOption('failed');
+  expect(await wrong(page)).toEqual([]);
+  await combo(page, 'exit').selectOption('');
+  await answerField(page).fill('{');
+  expect(await wrong(page)).toEqual([]);
+  await answerField(page).fill('');
   await main(page).getByRole('tab', { name: 'steps' }).click();
   expect(await wrong(page)).toEqual([]);
 });

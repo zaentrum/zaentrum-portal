@@ -2,7 +2,7 @@
 // input and for a step that wasn't called, what is sent, and what a refusal
 // says. Pure, so npm test runs it under node.
 import { refusalOf, saidOf, typedValue, type Parameter, type Said } from './automations.ts';
-import { reasonWord, type StepRow, type Take } from './automationRuns.ts';
+import { reasonWord, type ShownText, type StepRow, type Take } from './automationRuns.ts';
 import { problemWord, words } from './automationsWords.ts';
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
 import { fieldsOfFact } from './factForm.ts';
@@ -55,6 +55,9 @@ export function parsedJSON(text: string): { v: unknown } | null {
     return null;
   }
 }
+
+// A value as one text, whatever the order its fields were written in.
+const canon = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (isMap(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
 // An object as JSON, each value as the JSON text it already is: what was typed
 // is sent as it was typed, a long number with all of its digits.
@@ -158,77 +161,136 @@ export function typedInput(start: TestStart, fact: PaletteFact | undefined, type
 
 // ─── the typed answers ───────────────────────────────────────────────────────
 
-export interface HeldAnswer {
-  // The kind of the step it was typed for.
+// What a step is by the server's own measure (sameStep): two flows call the
+// same thing with a step of one id.
+export interface Same {
   kind: string;
+  command: string;
+  flow: string;
+  fact: string;
+}
+
+export const sameOf = (entry: M): Same => ({ kind: str(own(entry, 'kind')), command: str(own(entry, 'command')), flow: str(own(entry, 'flow')), fact: str(own(entry, 'fact')) });
+
+export const sameStep = (a: Same, b: Same): boolean => a.kind === b.kind && a.command === b.command && a.flow === b.flow && a.fact === b.fact;
+
+export interface HeldAnswer {
+  // The step it was typed for.
+  of: Same;
   // What stands in its fields.
   typed: Record<string, string>;
-  // What is sent for the step; null where nothing is.
+  // What is sent for the step; null where nothing is, and of a script, whose
+  // calls are put together as they are sent.
   wire: string | null;
   // What is typed can't be sent.
   wrong: boolean;
+  // Of a script: the test and the time its calls were typed at.
+  at?: { run: string; path: string };
+  // The typed calls that couldn't be sent, and with which past run.
+  unsent?: { past: string; calls: number[] };
 }
 
-export const exitAnswer = (exit: string): HeldAnswer => ({ kind: 'ask', typed: { exit }, wire: exit ? JSON.stringify({ exit }) : null, wrong: false });
-
-// An answer typed as JSON.
-export function jsonAnswer(kind: string, text: string): HeldAnswer {
-  const empty = text.trim() === '';
-  const wrong = !empty && !parsedJSON(text);
-  return { kind, typed: { text }, wire: empty || wrong ? null : `{"answer":${text}}`, wrong };
+// The exits a step of a kind may end by in place of an answer, and 'call' for
+// what a script asks for (the server's typedAnswer.of).
+export function exitsOf(kind: string): string[] {
+  if (kind === 'action' || kind === 'flow' || kind === 'call') return ['failed', 'late'];
+  if (kind === 'ask') return ['yes', 'no', 'late'];
+  if (kind === 'wait') return ['late'];
+  return kind === 'model' ? ['failed'] : [];
 }
+
+// Why a call fails that its service answered, or didn't.
+export const REASONS = ['refused', 'no-answer', 'selection-changed', 'answer-too-large'];
+
+const exitWire = (exit: string, reason: string) => JSON.stringify(exit === 'failed' ? { exit, reason: reason || REASONS[0] } : { exit });
+
+const faulty = (text: string) => text.trim() !== '' && !parsedJSON(text);
+
+// An answer typed as JSON, or the exit chosen in its place.
+export function jsonAnswer(of: Same, typed: Record<string, string>): HeldAnswer {
+  const { text = '', exit = '', reason = '' } = typed;
+  if (exit) return { of, typed, wire: exitWire(exit, reason), wrong: false };
+  return { of, typed, wire: text.trim() === '' || faulty(text) ? null : `{"answer":${text}}`, wrong: faulty(text) };
+}
+
+// A fact's field among what stands in an answer's fields: its path may be any.
+export const fieldKey = (path: string): string => `=${path}`;
 
 // The answer of a wait for a fact, by the fact's fields: what is left empty is
 // no part of it.
-export function factAnswer(fields: PaletteField[], typed: Record<string, string>): HeldAnswer {
+export function factAnswer(of: Same, fields: PaletteField[], typed: Record<string, string>): HeldAnswer {
+  if (typed.exit) return { of, typed, wire: exitWire(typed.exit, ''), wrong: false };
   const out: Tree = new Map();
   let wrong = false;
   for (const field of fields) {
-    const raw = fieldRaw(field, typed[field.path] ?? '');
+    const raw = fieldRaw(field, typed[fieldKey(field.path)] ?? '');
     if (raw === null) wrong = true;
     else if (raw !== undefined) put(out, field.path.split('.'), raw);
   }
-  return { kind: 'wait', typed, wire: wrong || out.size === 0 ? null : `{"answer":${written(out)}}`, wrong };
+  return { of, typed, wire: wrong || out.size === 0 ? null : `{"answer":${written(out)}}`, wrong };
 }
 
-// A call a script asked for that wasn't made, in the order it asked. shown is
-// its answer as the test has it, where that is whole.
-export interface Ask {
-  shown: string | null;
+// What stands in the fields of one call of a script, by its place.
+export const callTyped = (typed: Record<string, string>, index: number) => ({
+  text: typed[`${index}.text`] ?? '',
+  exit: typed[`${index}.exit`] ?? '',
+  reason: typed[`${index}.reason`] ?? '',
+});
+
+// The places of the calls something was typed for, or an exit chosen.
+export function typedCalls(typed: Record<string, string>): number[] {
+  const places = new Set(Object.keys(typed).map((key) => Number(key.split('.')[0])));
+  return [...places].filter((i) => Number.isInteger(i) && (callTyped(typed, i).exit !== '' || callTyped(typed, i).text.trim() !== '')).sort((a, b) => a - b);
 }
 
-export function shownWire(row: StepRow): string | null {
-  if (!row.answerFrom) return null;
-  if (row.state === 'failed') return JSON.stringify(row.exit === 'late' ? { exit: 'late' } : { exit: 'failed', reason: row.reason });
-  return row.answer && !row.answer.cut && parsedJSON(row.answer.text) ? `{"answer":${row.answer.text}}` : null;
+export function callsAnswer(of: Same, typed: Record<string, string>, at: { run: string; path: string }): HeldAnswer {
+  const wrong = typedCalls(typed).some((i) => !callTyped(typed, i).exit && faulty(callTyped(typed, i).text));
+  return { of, typed, wire: null, wrong, at };
 }
 
-// The answers of a script's calls, by their place. A call before a typed one
-// is sent with the answer the test has, as they are taken in their order; where
-// that can't be had, what stands after it is not sent.
-export function callsAnswer(asks: Ask[], typed: Record<string, string>): HeldAnswer {
-  const given = Object.entries(typed).filter(([, text]) => text.trim() !== '');
-  const wrong = given.some(([, text]) => !parsedJSON(text));
-  const last = Math.max(-1, ...given.map(([i]) => Number(i)));
+const uncalled = (row: StepRow) => row.state === 'not-called' || !!row.answerFrom;
+
+// The rows of the calls a script asked for at one time, in its order. rows are
+// the newest first. unmade: those a test didn't make, which alone are counted
+// where an answer is typed.
+export const askedRows = (rows: StepRow[], unmade: boolean): StepRow[] => rows.filter((r) => r.asked && (!unmade || uncalled(r))).reverse();
+
+// The text a row has, null where only its beginning is here.
+const wholeText = (t: ShownText | undefined): string | null => (t?.cut ? null : (t?.text ?? ''));
+
+// A script's typed calls as they are sent. They are taken in their order, so a
+// call before a typed one is sent with the answer of the past run chosen now:
+// that of the same command, asked with the same inputs, that no call before it
+// took. Where one of them isn't there whole, what stands after it is not sent,
+// and is named as unsent.
+export function callsWire(typed: Record<string, string>, asked: StepRow[], past: StepRow[]): { wire: string | null; unsent: number[] } {
+  const given = typedCalls(typed);
   const calls: string[] = [];
-  for (let i = 0; i <= last; i++) {
-    const text = typed[i] ?? '';
-    const one = text.trim() ? `{"answer":${text}}` : (asks[i]?.shown ?? null);
-    if (one === null) break;
-    calls.push(one);
+  const used = new Set<StepRow>();
+  for (let i = 0; i <= (given.at(-1) ?? -1); i++) {
+    if (given.includes(i)) {
+      const c = callTyped(typed, i);
+      calls.push(c.exit ? exitWire(c.exit, c.reason) : `{"answer":${c.text}}`);
+      continue;
+    }
+    const ask = asked[i];
+    const inputs = ask ? wholeText(ask.given) : null;
+    const was = inputs === null ? undefined : past.find((p) => !used.has(p) && p.kind === ask.kind && p.command === ask.command && wholeText(p.given) === inputs);
+    if (!was || was.state !== 'done' || !was.answer || was.answer.cut || !parsedJSON(was.answer.text)) break;
+    used.add(was);
+    calls.push(`{"answer":${was.answer.text}}`);
   }
-  return { kind: 'script', typed, wire: wrong || calls.length === 0 ? null : `{"calls":[${calls.join(',')}]}`, wrong };
+  return { wire: calls.length ? `{"calls":[${calls.join(',')}]}` : null, unsent: given.filter((i) => i >= calls.length) };
 }
 
 // ─── which field a step's row has ────────────────────────────────────────────
 
-const uncalled = (row: StepRow) => row.state === 'not-called' || !!row.answerFrom;
-
 export type Answerable =
-  | { form: 'exit' }
-  | { form: 'json'; kind: string }
-  | { form: 'fact'; fact: string; given: string }
-  | { form: 'call'; index: number; asks: Ask[] };
+  | { form: 'exit'; of: Same }
+  | { form: 'json'; of: Same }
+  // given: what the wait was given, '' where only its beginning is here.
+  | { form: 'fact'; of: Same; given: string }
+  | { form: 'call'; of: Same; index: number };
 
 // What may be typed at a row: at a step that wasn't called or whose answer was
 // taken. rows are those of the same time the step began, the newest first, and
@@ -237,47 +299,108 @@ export function answerable(rows: StepRow[], place: number, definition: Definitio
   const row = rows[place];
   const entry = row && definition ? entryOfID(definition, row.step) : null;
   if (!entry || entry.start || !uncalled(row)) return null;
-  const kind = str(own(entry.entry, 'kind'));
-  if (kind === 'script') {
-    if (!row.asked) return null;
-    // The calls in the order the script asked: the oldest first.
-    const asked = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.asked && uncalled(r)).reverse();
-    return { form: 'call', index: asked.findIndex(({ i }) => i === place), asks: asked.map(({ r }) => ({ shown: shownWire(r) })) };
-  }
+  const of = sameOf(entry.entry);
+  if (of.kind === 'script') return row.asked ? { form: 'call', of, index: askedRows(rows, true).indexOf(row) } : null;
   if (row.asked || row.kind === 'plan') return null;
-  if (kind === 'ask') return { form: 'exit' };
-  if (kind === 'wait') {
-    const fact = str(own(entry.entry, 'fact'));
-    return fact ? { form: 'fact', fact, given: row.given?.text ?? '' } : null;
-  }
-  return kind === 'action' || kind === 'flow' || kind === 'model' ? { form: 'json', kind } : null;
+  if (of.kind === 'ask') return { form: 'exit', of };
+  if (of.kind === 'wait') return of.fact ? { form: 'fact', of, given: wholeText(row.given) ?? '' } : null;
+  return of.kind === 'action' || of.kind === 'flow' || of.kind === 'model' ? { form: 'json', of } : null;
+}
+
+// ─── what a wait waits for ───────────────────────────────────────────────────
+
+const oneOf = (is: unknown, want: unknown): boolean => {
+  const have = Array.isArray(is) ? is : [is];
+  const wanted = Array.isArray(want) ? want : [want];
+  return have.some((h) => h !== null && h !== undefined && wanted.some((w) => w !== null && canon(h) === canon(w)));
+};
+
+// The paths of a wait's where that a typed answer doesn't meet, by the server's
+// measure (facts.go, meets). given is what the wait was given.
+export function unmet(given: string, wire: string | null): string[] {
+  const where = (parsedJSON(given)?.v as { where?: unknown } | undefined)?.where;
+  const body = wire === null ? undefined : (parsedJSON(wire)?.v as { answer?: unknown }).answer;
+  if (!isMap(where) || body === undefined) return [];
+  return Object.entries(where)
+    .filter(([path, want]) => !oneOf(at(body, path.split('.')), want))
+    .map(([path]) => path);
 }
 
 // ─── the steps that are gone ─────────────────────────────────────────────────
 
 const holds = (a: HeldAnswer) => Object.values(a.typed).some((v) => v !== '');
 
-// The answers of steps the flow doesn't have any more, or has of another kind.
+// The answers of steps the flow doesn't have any more, or has as another step
+// by the server's measure.
 export function goneAnswers(answers: Record<string, HeldAnswer>, definition: Definition | null): string[] {
   return Object.keys(answers).filter((id) => {
     const entry = definition ? entryOfID(definition, id) : null;
-    return !entry || entry.start || str(own(entry.entry as M, 'kind')) !== answers[id].kind;
+    return !entry || entry.start || !sameStep(sameOf(entry.entry), answers[id].of);
   });
 }
 
 // How many of those hold something a person typed.
 export const droppedCount = (answers: Record<string, HeldAnswer>, gone: string[]): number => gone.filter((id) => holds(answers[id])).length;
 
-// What is sent of the answers: of the steps of the flow that is tested.
-export function sentAnswers(answers: Record<string, HeldAnswer>, definition: Definition | null): [string, string][] {
+// The steps of the flow whose typed answer has a fault: while there is one,
+// nothing is tested.
+export function wrongAnswers(answers: Record<string, HeldAnswer>, definition: Definition | null): string[] {
   const gone = new Set(goneAnswers(answers, definition));
-  return Object.entries(answers).flatMap(([id, a]) => (a.wire !== null && !gone.has(id) ? [[id, a.wire] as [string, string]] : []));
+  return Object.keys(answers).filter((id) => answers[id].wrong && !gone.has(id));
 }
 
-export const wrongAnswers = (answers: Record<string, HeldAnswer>, definition: Definition | null): boolean => {
+// What is sent of the answers, of the steps of the flow that is tested, and the
+// calls of each script that can't be. past: the past run chosen now. read
+// answers the rows of one time of a run, the newest first.
+export async function answersToSend(
+  answers: Record<string, HeldAnswer>,
+  definition: Definition | null,
+  past: string | undefined,
+  read: (run: string, path: string) => Promise<StepRow[]>,
+): Promise<{ sent: [string, string][]; unsent: Record<string, number[]> }> {
   const gone = new Set(goneAnswers(answers, definition));
-  return Object.entries(answers).some(([id, a]) => a.wrong && !gone.has(id));
-};
+  const sent: [string, string][] = [];
+  const unsent: Record<string, number[]> = {};
+  for (const [id, a] of Object.entries(answers)) {
+    if (gone.has(id)) continue;
+    if (a.of.kind !== 'script') {
+      if (a.wire !== null) sent.push([id, a.wire]);
+      continue;
+    }
+    const given = typedCalls(a.typed);
+    if (given.length === 0 || !a.at) continue;
+    // Only a call before a typed one that nothing was typed for is looked up.
+    const earlier = past !== undefined && given.at(-1)! >= given.length;
+    const asked = earlier ? askedRows(await read(a.at.run, a.at.path), true) : [];
+    const before = earlier ? askedRows(await read(past, a.at.path), false) : [];
+    const calls = callsWire(a.typed, asked, before);
+    if (calls.wire !== null) sent.push([id, calls.wire]);
+    if (calls.unsent.length) unsent[id] = calls.unsent;
+  }
+  return { sent, unsent };
+}
+
+// The scripts whose unsent calls weren't said yet, with this past run: they are
+// said before anything is sent without them.
+export const untold = (answers: Record<string, HeldAnswer>, unsent: Record<string, number[]>, past: string | undefined): string[] =>
+  Object.keys(unsent).filter((id) => JSON.stringify(answers[id]?.unsent) !== JSON.stringify({ past: past ?? '', calls: unsent[id] }));
+
+// Whether the field of a typed answer holds the very answer the row has, which
+// then stands in the field alone.
+export function holdsAnswer(held: HeldAnswer | undefined, row: StepRow): boolean {
+  if (!held || row.answerFrom !== 'typed') return false;
+  if (held.of.kind === 'ask') return !!row.exit && held.typed.exit === row.exit;
+  const said = row.answer && !row.answer.cut ? parsedJSON(row.answer.text) : null;
+  if (!said) return false;
+  const typed =
+    held.of.kind === 'script'
+      ? typedCalls(held.typed).map((i) => parsedJSON(callTyped(held.typed, i).exit ? '' : callTyped(held.typed, i).text))
+      : [held.wire === null ? null : parsedJSON(held.wire)];
+  return typed.some((t) => {
+    const value = held.of.kind === 'script' ? t?.v : (t?.v as { answer?: unknown } | undefined)?.answer;
+    return value !== undefined && canon(value) === canon(said.v);
+  });
+}
 
 // ─── what is sent ────────────────────────────────────────────────────────────
 

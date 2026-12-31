@@ -46,6 +46,7 @@ import type { Sight } from './reach';
 import { StepForm } from './StepForm';
 import { keptTexts } from '../keptTexts';
 import { TestPress, useTestOffered, type Ready } from '../Test';
+import { DRAFT } from '../testHeld';
 import { TryDialog } from '../TryDialog';
 import './editor.css';
 
@@ -588,9 +589,11 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     }
     const flow = parse(now.code);
     if (flow.fault) return null;
-    // Without a draft it is the version that runs.
-    const target = now.drafted || doc.version === null ? { revision: now.revision } : { version: doc.version };
-    return { target, definition: flow.definition };
+    // Without a draft it is the version whose code the page shows, which may be
+    // another by now than the page was loaded with.
+    const version = now.drafted ? null : session.draft.versionShown();
+    const target = version === null ? { revision: now.revision } : { version };
+    return { target, definition: flow.definition, scope: DRAFT };
   }
 
   const settle = (action: string, run: () => Promise<void>) => {
