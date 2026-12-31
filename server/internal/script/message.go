@@ -73,6 +73,15 @@ type Result struct {
 	Line    int    `json:"line,omitempty"`
 
 	Steps uint64 `json:"steps,omitempty"` // of the language
+
+	// Broken: it is nothing of the script's, as no script runs here or its process
+	// was lost. No process says so.
+	Broken bool `json:"-"`
+}
+
+// broken is a script-error that is none of the script's.
+func broken(details string) Result {
+	return Result{Reason: ScriptError, Details: details, Broken: true}
 }
 
 func failed(reason, details string) Result { return Result{Reason: reason, Details: details} }

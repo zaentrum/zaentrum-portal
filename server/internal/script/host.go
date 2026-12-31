@@ -68,11 +68,17 @@ func (h *Host) Look(ctx context.Context) string {
 // Run starts a script and waits for what comes of it. An error is that ctx ended
 // before: nothing came of it. Whatever else goes wrong is a Result.
 func (h *Host) Run(ctx context.Context, job Job) (Result, error) {
-	if h.none != "" {
-		return failed(ScriptError, h.none), nil
-	}
-	if r, ok := job.fits(); !ok {
+	if r, ok := job.fits(); h.none == "" && !ok {
 		return r, nil
+	}
+	return h.RunMade(ctx, func() (Job, error) { return job, nil })
+}
+
+// RunMade is Run for a job that is made once the script has its place: whoever
+// waits for that holds nothing long. An error of made is the answer then.
+func (h *Host) RunMade(ctx context.Context, made func() (Job, error)) (Result, error) {
+	if h.none != "" {
+		return broken(h.none), nil
 	}
 	select {
 	case h.place <- struct{}{}:
@@ -80,7 +86,13 @@ func (h *Host) Run(ctx context.Context, job Job) (Result, error) {
 	case <-ctx.Done():
 		return Result{}, ctx.Err()
 	}
-	// Who waits for the place holds no message, which may be 4 MiB.
+	job, err := made()
+	if err != nil {
+		return Result{}, err
+	}
+	if r, ok := job.fits(); !ok {
+		return r, nil
+	}
 	message, err := encode(job)
 	if err != nil {
 		return failed(ScriptError, "input: no JSON"), nil
@@ -117,7 +129,7 @@ func (h *Host) do(ctx context.Context, job Job, message []byte) (r Result, err e
 	p, err := h.begin()
 	if err != nil {
 		h.sayOnce("scripts: the process could not be started: " + err.Error())
-		return failed(ScriptError, "process: not started"), nil
+		return broken("process: not started"), nil
 	}
 	cancelled := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
 	watched := make(chan struct{})
@@ -249,24 +261,24 @@ func (h *Host) why(p *process, fault error) Result {
 	var lock lockFault
 	if errors.As(fault, &lock) {
 		h.sayOnce("scripts: none ran, " + lock.Error())
-		return failed(ScriptError, lock.Error())
+		return broken(lock.Error())
 	}
 	if over := p.over.Load(); over != nil {
 		if *over == unseen {
 			log.Print("scripts: a process was ended, " + unseen)
-			return failed(ScriptError, unseen)
+			return broken(unseen)
 		}
 		return failed(OverLimit, *over)
 	}
 	state := p.cmd.ProcessState
 	if state == nil {
-		return failed(ScriptError, "process: lost")
+		return broken("process: lost")
 	}
 	is, _ := state.Sys().(syscall.WaitStatus)
 	switch own := state.UserTime() + state.SystemTime(); {
 	case is.Signaled() && is.Signal() == syscall.SIGSYS:
 		log.Print("scripts: a process was ended at a call to the system it may not make")
-		return failed(ScriptError, "lock: a call to the system")
+		return broken("lock: a call to the system")
 	case is.Signaled() && own >= mostTime:
 		return failed(OverLimit, "time: "+mostTime.String())
 	case is.Exited() && is.ExitStatus() == 2:
@@ -278,7 +290,7 @@ func (h *Host) why(p *process, fault error) Result {
 		return failed(OverLimit, "memory")
 	}
 	log.Printf("scripts: a process gave no result: %v, %v", fault, state)
-	return failed(ScriptError, "process: no result")
+	return broken("process: no result")
 }
 
 // gone says that the other side was over before this side ended it: its end of a

@@ -26,6 +26,11 @@ const (
 	mostDeep    = 20        // levels of what it returns
 	mostDetails = 4 << 10
 
+	// What whoever makes a job holds it to before.
+	MostInput   = mostInput
+	MostAnswer  = mostAnswer
+	MostAnswers = mostAnswers
+
 	// mostData is what the kernel lets the process map to write to. Go maps 32
 	// MiB for the table of its heap at its start and touches a page or two of it:
 	// they are in the count of the kernel and in no memory. A process that writes to
