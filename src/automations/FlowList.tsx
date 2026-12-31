@@ -82,6 +82,8 @@ export interface ListedRun {
   under: ReactNode;
   // The number field of a loop the run came to, under its row.
   field: (entry: Entry) => ReactNode;
+  // Whether what the entry calls stands under its row, so the row leaves it out.
+  below?: (entry: Entry) => boolean;
 }
 
 // The view list (R.C46): each start and step with its number, its kind, its
@@ -148,7 +150,7 @@ export function FlowList({ list, marks, remarks, selected, onSelect, onRemove, o
             {came.times !== undefined && <span className="flow-list__field">{`${words.fieldOf.times} ${came.times}`}</span>}
           </span>
         )}
-        {e.calls.map((line, i) => (
+        {!run?.below?.(e) && e.calls.map((line, i) => (
           <span key={i} className="flow-list__calls">
             <Data text={line} />
           </span>

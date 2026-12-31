@@ -120,6 +120,9 @@ test('R.C52 a step is read anew only where its path, state, end or count changed
   const a = mark('a');
   assert.equal(readAs(a), readAs({ ...a, reason: 'refused', until: time(9), exits: ['late'] }));
   for (const other of [{ path: 'a:2' }, { state: 'failed' }, { ended: time(3) }, { times: 2 }]) assert.notEqual(readAs(a), readAs({ ...a, ...other }));
+  // Of the run inside it, how it stands and what it waits for.
+  const inner = { id: 'i', automation: 'own.copy', version: 1, state: 'waiting', waitsFor: 'place' };
+  for (const other of [{ state: 'done' }, { waitsFor: 'fact' }]) assert.notEqual(readAs({ ...a, inner }), readAs({ ...a, inner: { ...inner, ...other } }));
 });
 
 // A seeded source, so that a run that fails here fails again.

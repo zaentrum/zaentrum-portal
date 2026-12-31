@@ -239,7 +239,7 @@ function itemMarks(body, searchParams) {
     }
     for (const r of inner) {
       const held = body.marks.find((m) => m.step === r.step);
-      const mark = { step: r.step, times: 1, path: r.path, state: r.state, began: r.began, ended: r.ended, until: r.until, reason: r.reason, exits: r.exit ? [r.exit] : [] };
+      const mark = { step: r.step, times: 1, path: r.path, state: r.state, began: r.began, ended: r.ended, until: r.until, reason: r.reason, exits: r.exit ? [r.exit] : [], inner: r.inner };
       add(held?.total ? { ...held, path: r.path } : mark);
     }
   };
@@ -460,7 +460,7 @@ export function automationsMock() {
     if (mode === 'slow') return true;
     if (palette) return send(200, paletteOf(req));
     const within = run && cookie(req, 'mock-inner') && innerRun(decodeURIComponent(run[1]));
-    if (within) return send(200, drawnPage(within, searchParams));
+    if (within) return send(200, drawnPage({ ...within, marks: itemMarks(within, searchParams) }, searchParams));
     if ((run || answers) && mode === 'ask') {
       const served = await asking.serve(req, res, pathname, searchParams, readBody, send, cookie(req, 'mock-answer') === 'taken');
       return served || file('run-none');

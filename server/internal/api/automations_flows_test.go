@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -261,6 +262,19 @@ func TestAPageNamesTheOtherRun(t *testing.T) {
 	}
 	if row := e.rowOf(first, "s0:1"); row["automation"] != "own.inner" || row["name"] != "own.inner" || row["kind"] != "flow" {
 		t.Errorf("%v", row)
+	}
+	// The step's mark says it too, on a page that no longer holds the step's row,
+	// however many rows came since.
+	marked := func(id string) jsonMap {
+		page := e.must(200, "GET", "/automation-runs/"+id+"?drawing=marks&offset=1000", nil)
+		if n := len(page["steps"].([]any)); n != 0 {
+			t.Fatalf("the page holds %d rows", n)
+		}
+		in, _ := page["marks"].([]any)[0].(jsonMap)["inner"].(jsonMap)
+		return in
+	}
+	if got := marked(first); !reflect.DeepEqual(got, in) {
+		t.Errorf("the mark says %v, the row %v", got, in)
 	}
 	page := e.must(200, "GET", "/automation-runs/"+in["id"].(string), nil)
 	if b, _ := json.Marshal(page); !strings.Contains(string(b), fmt.Sprintf(`"outer":{"automation":"own.outer","id":"%s","path":"s0:1"}`, first)) {

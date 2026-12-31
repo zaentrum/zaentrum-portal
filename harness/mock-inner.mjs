@@ -10,7 +10,7 @@ export const AUTOMATIONS = [
     title: 'copy a title',
     runs: [],
     takes: [
-      { name: 'item', type: 'string' },
+      { name: 'item', type: 'text' },
       { name: 'batch', type: 'int', default: 10, least: 1, most: 200 },
       { name: 'kind', type: 'choice', values: ['movie', 'series'], default: 'movie' },
       { name: 'force', type: 'bool', default: false },
@@ -59,18 +59,28 @@ const run = (n, automation, title, facts) => ({
   ...facts,
 });
 const step = (id, kind, n, facts) => ({ path: `${id}:1`, step: id, visit: 1, kind, name: id, state: 'done', began: at(n), ended: at(n + 1), exit: 'next', number: n, ...facts });
-const flowStep = (id, n, inner, facts) => step(id, 'flow', n, { name: inner.automation, automation: inner.automation, inner, ...facts });
+const flowStep = (id, n, inner, facts) =>
+  step(id, 'flow', n, { name: inner.automation, automation: inner.automation, inner, answer: text({ run: inner.id, state: inner.state }), ...facts });
 const inner = (n, automation, facts) => ({ id: innerId(n), automation, version: 1, ...facts });
 const waiting = { state: 'waiting', ended: undefined, exit: undefined };
 const with_ = { item: 't1' };
 
-// The flow of a run, with the steps in a row, and their marks from the rows.
-const drawn = (body, definition) => ({
-  ...body,
-  total: body.steps.length,
-  definition,
-  marks: body.steps.map((r) => ({ step: r.step, times: 1, path: r.path, state: r.state, began: r.began, ended: r.ended, exits: r.exit ? [r.exit] : [] })),
-});
+// The flow of a run, with the steps in a row, and their marks from the rows,
+// which are newest first: a mark holds what the step's newest row says, the run
+// inside it among that.
+const markOf = (r, times = 1) => ({ step: r.step, times, path: r.path, state: r.state, began: r.began, ended: r.ended, exits: r.exit ? [r.exit] : [], inner: r.inner });
+const drawn = (body, definition) => {
+  const steps = [...new Set(body.steps.map((r) => r.step))];
+  return {
+    ...body,
+    total: body.steps.length,
+    definition,
+    marks: steps.map((id) => {
+      const rows = body.steps.filter((r) => r.step === id);
+      return markOf(rows[0], rows.length);
+    }),
+  };
+};
 const inRow = (steps) => steps.map((s, i) => (i + 1 < steps.length ? { ...s, next: steps[i + 1].id } : s));
 const flowOf = (steps, starts = [{ id: 'by-hand', kind: 'hand' }]) => ({ flow: 1, starts: starts.map((s) => ({ ...s, next: steps[0].id })), steps: inRow(steps) });
 const copies = (id, title) => ({ id, kind: 'flow', flow: 'own.copy', ...(title ? { title } : null), with: with_ });
@@ -180,4 +190,68 @@ const RUNS = [
   }),
 ];
 
-export const innerRun = (id) => RUNS.find((r) => r.id === id);
+// The run inside step one of 110 began long before the 60 rows that stand
+// above it, so a page of its steps doesn't hold its row.
+RUNS.push(
+  drawn(
+    run(110, 'own.whole', 'whole night', {
+      steps: [
+        ...Array.from({ length: 60 }, (_, i) => holds(2, { path: `hold:${60 - i}`, visit: 60 - i })),
+        flowStep('first', 1, inner(103, 'own.copy', { state: 'done' })),
+      ],
+    }),
+    flowOf([copies('first'), held('hold')]),
+  ),
+);
+
+// A loop of two rounds, each with a run of its own, the second still waiting.
+const round = (n, run, facts) => flowStep('copy', 1, run, { path: `each:1[${n}]/copy:1`, items: [{ frame: 'each', n, of: 2 }], ...facts });
+const looped = drawn(
+  run(113, 'own.whole', 'whole night', {
+    state: 'waiting',
+    ended: undefined,
+    waitsFor: 'flow',
+    steps: [
+      round(2, inner(121, 'own.copy', { state: 'waiting', waitsFor: 'place' }), waiting),
+      round(1, inner(120, 'own.copy', { state: 'done' })),
+      step('each', 'each', 0, waiting),
+    ],
+  }),
+  flowOf([{ id: 'each', kind: 'each', in: '{run.id}', first: 'copy', steps: [copies('copy')] }]),
+);
+const markNamed = (step) => looped.marks.find((m) => m.step === step);
+RUNS.push({
+  ...looped,
+  // In a loop a mark is of one item alone.
+  marks: [
+    { ...markNamed('each'), total: 2, done: 1, failed: 0, left: 0, running: 1, shown: 2 },
+    { ...markNamed('copy'), times: 1 },
+  ],
+});
+
+// One step tried twice: a run for each try.
+RUNS.push(
+  drawn(
+    run(114, 'own.whole', 'whole night', {
+      steps: [
+        flowStep('first', 3, inner(131, 'own.copy', { state: 'done' })),
+        flowStep('first', 1, inner(130, 'own.copy', { state: 'failed', reason: 'refused' }), { state: 'failed', exit: undefined, reason: 'refused' }),
+      ],
+    }),
+    flowOf([{ ...copies('first'), retry: { times: 1 } }]),
+  ),
+);
+
+// Stopped, while the run inside it goes on for two more reads.
+const outlived = (state) =>
+  drawn(
+    run(111, 'own.whole', 'whole night', {
+      state: 'stopped',
+      reason: 'by-admin',
+      steps: [flowStep('first', 1, inner(112, 'own.copy', { state }), { state: 'stopped', exit: undefined })],
+    }),
+    flowOf([copies('first')]),
+  );
+let outlives = 2;
+
+export const innerRun = (id) => (id === innerId(111) ? outlived(outlives-- > 0 ? 'running' : 'stopped') : RUNS.find((r) => r.id === id));

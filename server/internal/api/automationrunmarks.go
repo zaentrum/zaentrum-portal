@@ -22,8 +22,8 @@ const (
 )
 
 // markView is one step of a run on its drawing. Path, State, Began, Ended,
-// Until and Reason are those of the last time it began, the others of every
-// time. No text of the log is in it.
+// Until, Reason and Inner are those of the last time it began, the others of
+// every time. No text of the log is in it.
 type markView struct {
 	Step  string `json:"step"`
 	Times int    `json:"times"`
@@ -35,6 +35,8 @@ type markView struct {
 	Until  string   `json:"until,omitempty"`
 	Reason string   `json:"reason,omitempty"`
 	Exits  []string `json:"exits"`
+	// Inner is the run inside a step that runs another automation, as it is now.
+	Inner *innerView `json:"inner,omitempty"`
 	*frameCounts
 }
 
@@ -172,7 +174,7 @@ func itemOn(path, frame string) int {
 // marksOf makes the marks of a run from what was read of it. The state of one is
 // that of the step's own row in the list of steps, made by the same code, around
 // as that takes it.
-func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.RunEntry) ([]markView, error) {
+func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.RunEntry, inner map[string]store.InnerNow) ([]markView, error) {
 	// A step's own row is the same without any text.
 	rows, err := runner.Rows(read.entries, f, run, func(runner.TextAt) bool { return false }, around...)
 	if err != nil {
@@ -207,7 +209,7 @@ func marksOf(read marksRead, f *runner.Flow, run store.RunRow, around []store.Ru
 			}
 		}
 		out = append(out, markView{Step: m.Step, Times: m.Times, Path: row.Path, State: row.State, Began: stamp(began),
-			Ended: stampOf(row.Ended), Until: stampOf(row.Until), Reason: row.Reason, Exits: m.Exits, frameCounts: c})
+			Ended: stampOf(row.Ended), Until: stampOf(row.Until), Reason: row.Reason, Exits: m.Exits, Inner: innerOf(row.Inner, inner), frameCounts: c})
 	}
 	return out, nil
 }

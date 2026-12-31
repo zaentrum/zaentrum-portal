@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -99,6 +100,16 @@ type innerView struct {
 	Reason     string `json:"reason,omitempty"`
 	WaitsFor   string `json:"waitsFor,omitempty"`
 	Until      string `json:"until,omitempty"`
+}
+
+// innerOf is the run inside a step as it is now, nil of a step that has none.
+func innerOf(run *runner.InnerRun, now map[string]store.InnerNow) *innerView {
+	if run == nil {
+		return nil
+	}
+	is := now[run.Run]
+	return &innerView{ID: run.Run, Automation: run.Automation, Version: run.Version, State: is.State, Reason: is.Reason,
+		WaitsFor: is.WaitsFor, Until: stampOf(is.Until)}
 }
 
 // startKind is the kind of the start of that id.
@@ -510,7 +521,16 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		if err != nil {
 			return err
 		}
-		marks, err = readMarks(tx, id, f, asked, at)
+		if marks, err = readMarks(tx, id, f, asked, at); err != nil {
+			return err
+		}
+		// A mark says its step's inner run too: the step's row may be older
+		// than those of the page.
+		if runs, err = runner.InnerOf(marks.entries); err != nil {
+			return err
+		}
+		of, err := tx.InnerNow(runs)
+		maps.Copy(inner, of)
 		return err
 	})
 	if err != nil {
@@ -545,11 +565,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
 		row.Items, row.Automation = itemViews(x.Items), x.Automation
-		if x.Inner != nil {
-			now := inner[x.Inner.Run]
-			row.Inner = &innerView{ID: x.Inner.Run, Automation: x.Inner.Automation, Version: x.Inner.Version, State: now.State, Reason: now.Reason,
-				WaitsFor: now.WaitsFor, Until: stampOf(now.Until)}
-		}
+		row.Inner = innerOf(x.Inner, inner)
 		// What is answered and not in the log yet, as that of a paused run,
 		// stands on its row as the log will say it; the row's state stays.
 		if i := slices.IndexFunc(unwritten, func(q store.AskedQuestion) bool { return q.Path == x.Path }); i >= 0 && x.Kind == "ask" {
@@ -591,7 +607,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 			Shows: json.RawMessage(q.Shows), Since: q.Since, Until: q.Until})
 	}
 	if drawing != "" {
-		of, err := marksOf(marks, f, run.RunRow, changed)
+		of, err := marksOf(marks, f, run.RunRow, changed, inner)
 		if err != nil {
 			return runPage{}, fmt.Errorf("run %s: %w", id, err)
 		}

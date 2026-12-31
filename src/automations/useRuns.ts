@@ -5,6 +5,7 @@ import {
   MOST_STEPS,
   PAGE,
   appendOlder,
+  goesInside,
   hasCut,
   isOver,
   keyed,
@@ -106,7 +107,8 @@ export interface Run {
 
 // useRun is one run with its steps. While the page is seen and the run goes on
 // it is read again five seconds after each answer, and at its end once more.
-// The reads ask for the flow with the run's marks: the first for both, every
+// It is read on while a run inside a step that the page shows isn't over. The
+// reads ask for the flow with the run's marks: the first for both, every
 // later one for the marks.
 export function useRun(id: string) {
   const [data, setData] = useState<Run | null>(null);
@@ -116,7 +118,8 @@ export function useRun(id: string) {
   const held = useRef<Run | null>(null);
   // over: nothing is read by itself; last: one read more.
   const phase = useRef<'going' | 'last' | 'over'>('going');
-  const { schedule, watch } = useAgain(() => !!held.current && phase.current !== 'over');
+  const inside = useRef(false);
+  const { schedule, watch } = useAgain(() => !!held.current && (phase.current !== 'over' || inside.current));
   // The items chosen in the loops, and the frames of the flow they are of.
   const items = useRef(new Items());
   const frames = useRef(new Map<string, FrameInfo>());
@@ -204,6 +207,8 @@ export function useRun(id: string) {
     const what = first.marks ? items.current.answered(ticket, frames.current, now ?? [], first.marks) : 'drop';
     const marks = what === 'take' || !now ? first.marks : now;
     const visits = mergeNewest(read, before?.visits ?? [], visitKey);
+    // What this read holds, and no older row: that one isn't read anew.
+    inside.current = goesInside([...read.flatMap((v) => v.rows), ...(marks ?? [])]);
     commit({ facts: first, visits, total: first.total, next: cursor, definition: flow, marks });
     if (what === 'again') void readItems();
   }, [page, commit, alive, readItems]);
@@ -220,6 +225,7 @@ export function useRun(id: string) {
         const now = held.current;
         if (!now || now.next === null) return;
         const older = await page(PAGE, now.next);
+        inside.current ||= goesInside(older.steps);
         if (alive.current) commit({ ...now, visits: appendOlder(now.visits, visitsOf(older.steps), visitKey), total: older.total, next: older.next ?? null });
       }),
     [inTurn, newest, page, commit, alive],

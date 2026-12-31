@@ -51,7 +51,7 @@ func marksOfRows(rows []any) []any {
 		first, last := own[step][0], own[step][len(own[step])-1]
 		mark := jsonMap{"step": step, "times": times[step], "path": paths[step], "state": last["state"], "began": first["began"],
 			"exits": exits[step]}
-		for _, k := range []string{"ended", "until", "reason"} {
+		for _, k := range []string{"ended", "until", "reason", "inner"} {
 			if v, ok := last[k]; ok {
 				mark[k] = v
 			}

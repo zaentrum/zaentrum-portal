@@ -128,4 +128,5 @@ export function openingStep(state: string, rows: Keyed[], drawn: Drawing, marks?
 }
 
 // What a step's own read is asked anew for, and nothing else.
-export const readAs = (mark: RunMark): string => [mark.path, mark.state, mark.ended ?? '', mark.times].join(' ');
+export const readAs = (mark: RunMark): string =>
+  [mark.path, mark.state, mark.ended ?? '', mark.times, mark.inner?.state ?? '', mark.inner?.waitsFor ?? ''].join(' ');

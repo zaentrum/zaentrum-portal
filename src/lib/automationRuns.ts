@@ -181,6 +181,8 @@ export interface RunMark {
   left?: number;
   running?: number;
   shown?: number;
+  // The run inside the step, of the last time it began.
+  inner?: InnerRun;
 }
 
 // ─── states and words ────────────────────────────────────────────────────────
@@ -193,6 +195,10 @@ export const MOST_STEPS = 100;
 export const AGAIN_MS = 5_000;
 
 export const isOver = (state: string): boolean => state === 'done' || state === 'stopped' || state === 'failed';
+
+// Whether a run inside one of these isn't over, though the run around it may
+// be: one that is gone has no state.
+export const goesInside = (of: { inner?: InnerRun }[]): boolean => of.some((x) => !!x.inner?.state && !isOver(x.inner.state));
 
 export const stateWord = (state: string): string => (Object.hasOwn(words.run.state, state) ? words.run.state[state] : state);
 

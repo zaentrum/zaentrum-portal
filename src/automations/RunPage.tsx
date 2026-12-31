@@ -243,13 +243,15 @@ function Run({ id }: { id: string }) {
           list={entries}
           run={{
             came: (entry) => cameOf(entry, sight!, data.marks ?? [], { start: run.start, began: run.began }),
+            // Where the run inside stands under the row, it names the automation.
+            below: (entry) => !!data.marks?.find((m) => m.step === entry.id)?.inner,
             open: opened,
             onOpen: setPressed,
             field: (entry) => {
               const item = sight!.items.get(entry.id);
               // The run inside the step, while it is closed: open, it stands there.
-              const at = opened === entry.id ? undefined : data.marks?.find((m) => m.step === entry.id)?.path;
-              const inner = at === undefined ? undefined : data.visits.filter((v) => v.path === at).flatMap((v) => v.rows).find((r) => r.inner)?.inner;
+              // The mark has it however old the step's row is.
+              const inner = opened === entry.id ? undefined : data.marks?.find((m) => m.step === entry.id)?.inner;
               if (!item && !inner) return undefined;
               return (
                 <>

@@ -260,7 +260,9 @@ circle, `own.deep` is a chain the server calls over five deep) and runs inside
 others or begun by a failure (`mock-inner.mjs`):
 `at=/automations/own.whole/runs/00000000000000000000000000000101` waits for one
 inside it, `…104` was begun by a failure, `…108` and `…109` name runs that are
-gone.
+gone, `…110` has the step with a run inside below 60 newer rows, `…111` is
+stopped while the run inside it still goes on for two reads, `…113` has one in a
+loop of two rounds and `…114` one for each of two tries.
 
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
