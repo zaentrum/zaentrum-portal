@@ -121,6 +121,7 @@ func TestARunAgainKeepsAStepWithNothingToDo(t *testing.T) {
 	for kind, c := range map[string]struct{ step, answer string }{
 		"action": {"kind: action\ncommand: catalog clear\n", "null"},
 		"script": {scriptOf(`def run(input):
+  plan("catalog clear", {})
   return {"said": call("catalog clear", {})}
 `, "catalog clear"), `{"said":null}`},
 	} {
