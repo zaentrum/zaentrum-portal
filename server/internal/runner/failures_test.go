@@ -365,34 +365,40 @@ func TestAFailureThatCannotBeGiven(t *testing.T) {
 // there whole, or not at all.
 func TestAFailureOverARestart(t *testing.T) {
 	for _, point := range []string{"deal", "failure", "dealt"} {
-		b := newLab(t)
-		b.fails("own.fails")
-		fails := approved(t, b.st, "own.fails", flowText(oneAction))
-		approved(t, b.st, "own.some", byFailure())
-		var broke atomic.Bool
-		one := b.start(b.st, func(p string) error {
-			if p == point {
-				var failed bool
-				if err := b.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE state = 'failed')`).Scan(&failed); err == nil && failed {
-					broke.Store(true)
+		t.Run(point, func(t *testing.T) {
+			b := newLab(t)
+			b.fails("own.fails")
+			fails := approved(t, b.st, "own.fails", flowText(oneAction))
+			approved(t, b.st, "own.some", byFailure())
+			var broke atomic.Bool
+			one := b.start(b.st, func(p string) error {
+				if p == point {
+					var failed bool
+					if err := b.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE state = 'failed')`).Scan(&failed); err == nil && failed {
+						broke.Store(true)
+					}
+				}
+				if broke.Load() {
+					return away{errors.New("the connection broke")}
+				}
+				return nil
+			})
+			// From then on it is looked at for a failure alone.
+			b.is("it has its place", `SELECT EXISTS (SELECT 1 FROM automation_fact_places WHERE name = 'own.some')`)
+			id := begin(t, b.st, fails)
+			b.is("it failed", `SELECT state = 'failed' FROM automation_runs WHERE id = $1`, id)
+			for began := time.Now(); !broke.Load(); time.Sleep(time.Millisecond) {
+				if time.Since(began) > 30*time.Second {
+					t.Fatal("it never came to that point")
 				}
 			}
-			if broke.Load() {
-				return away{errors.New("the connection broke")}
+			one.stop()
+			b.later(2 * time.Minute)
+			b.start(b.st, nil)
+			b.settled("own.some", 1)
+			if n, _ := b.begunBy("own.some"); n != 1 {
+				t.Errorf("%d runs", n)
 			}
-			return nil
 		})
-		id := begin(t, b.st, fails)
-		b.is("it failed", `SELECT state = 'failed' FROM automation_runs WHERE id = $1`, id)
-		for !broke.Load() {
-			time.Sleep(time.Millisecond)
-		}
-		one.stop()
-		b.later(2 * time.Minute)
-		b.start(b.st, nil)
-		b.settled("own.some", 1)
-		if n, _ := b.begunBy("own.some"); n != 1 {
-			t.Errorf("%s: %d runs", point, n)
-		}
 	}
 }
