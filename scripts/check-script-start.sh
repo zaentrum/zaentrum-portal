@@ -43,7 +43,8 @@ cat > "$folder/expected" <<'END'
 /proc/self/oom_score_adj
 /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
 END
-sed -n 's/.* open[a-z0-9]*([^"]*"\([^"]*\)".*/\1/p' "$folder/trace" | sort -u > "$folder/got"
+# Another thread's call may cut a line anywhere: its rest comes as "resumed".
+sed -n -E '/ (open[a-z0-9]*\(|<\.\.\. open[a-z0-9]* resumed>)/s/^[^"]*"([^"]*)".*/\1/p' "$folder/trace" | sort -u > "$folder/got"
 diff "$folder/expected" "$folder/got"
 if grep -E ' (socket|socketpair|connect|bind|listen|sendto|sendmsg|execveat|fork|vfork|clone3|unlink|unlinkat|mkdir|mkdirat|rename|renameat|renameat2|memfd_create|io_uring_setup)\(' "$folder/trace"; then
   echo "a call that has no place there"
@@ -51,6 +52,6 @@ if grep -E ' (socket|socketpair|connect|bind|listen|sendto|sendmsg|execveat|fork
 fi
 [ "$(grep -c ' execve(' "$folder/trace")" -eq 1 ]
 filter=$(grep -n 'seccomp(SECCOMP_SET_MODE_FILTER' "$folder/trace" | tail -n 1 | cut -d: -f1)
-first=$(grep -n ' read(0,' "$folder/trace" | head -n 1 | cut -d: -f1)
-[ "$filter" -lt "$first" ]
+first=$(grep -n -E ' read\(0(,| )' "$folder/trace" | head -n 1 | cut -d: -f1)
+[ -n "$filter" ] && [ -n "$first" ] && [ "$filter" -lt "$first" ] || { echo "a read before the filter: line $first, line $filter"; exit 1; }
 echo "three files, all of the kernel's; the filter is on before the first read"
