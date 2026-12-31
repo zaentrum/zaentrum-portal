@@ -98,11 +98,11 @@ func (a *API) withFlows(tx *store.AutomationTx, w automationWorld, self string) 
 		if f.start == nil {
 			continue
 		}
-		held := flow.Automation{Takes: map[string]bool{}, LetsGo: letsGo(flows, name, map[string]bool{})}
+		held := flow.Automation{Takes: map[string]bool{}, Declared: map[string]flow.M{}, LetsGo: letsGo(flows, name, map[string]bool{})}
 		for _, take := range runner.TakesOf(f.start) {
 			input, _ := take["name"].(string)
 			_, has := take["default"]
-			held.Takes[input] = !has
+			held.Takes[input], held.Declared[input] = !has, take
 		}
 		inst.Automations[name] = held
 	}

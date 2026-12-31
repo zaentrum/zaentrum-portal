@@ -86,6 +86,28 @@ func TestPublishingHoldsAStepToTheAutomationItRuns(t *testing.T) {
 	}
 }
 
+// A value written out is held to what the inner automation's input takes, so
+// that no version is published whose every run would fail at that step.
+func TestPublishingHoldsAWrittenValueToTheInput(t *testing.T) {
+	e := newCallEnv(t)
+	e.publishedCode("inner", innerFlow("inner", "    takes:\n      - name: batch\n        type: int\n        label: batch\n        default: 10\n        most: 200\n      - name: kind\n        type: choice\n        label: kind\n        values: [film, show]\n", held))
+	for name, c := range map[string]struct{ with, want string }{
+		"fits":   {"  batch: 200\n  kind: show\n", ""},
+		"before": {"  batch: \"{run.id}\"\n  kind: film\n", ""},
+		"over":   {"  batch: 500\n  kind: film\n", "steps/s0/with/batch range"},
+		"other":  {"  kind: song\n", "steps/s0/with/kind range"},
+		"text":   {"  batch: many\n  kind: film\n", "steps/s0/with/batch form"},
+	} {
+		e.draft("o-"+name, handFlow("o-"+name, runsStep("own.inner", "with:\n"+c.with)))
+		if got := problemsAt(e.must(200, "GET", "/automations/own.o-"+name+"/draft", nil)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if rec := e.do(adminOne, "POST", "/automations/own.o-over/publish", yes(e.asked("own.o-over", 0))); rec.Code < 400 || !strings.Contains(rec.Body.String(), "steps/s0/with/batch") {
+		t.Errorf("publish: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // No automation comes to run itself, over however many others, and no more than
 // five stand in each other: both ways, down and up. What is wrong can't be
 // published.

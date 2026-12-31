@@ -2,6 +2,7 @@ package flow
 
 import (
 	"maps"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +24,38 @@ func Setting(parameter M, value any) string {
 		if x.Path == "/default" {
 			return x.Code
 		}
+	}
+	return ""
+}
+
+// written says what is wrong with a value a definition writes out for an input of
+// another automation, held to the input's line of takes[] as that run's start
+// holds it: "form", "range" or "". A value from an earlier step is known only in
+// a run, and a text that names none is read as that run gets it.
+func written(take M, value any) string {
+	if s, ok := value.(string); ok {
+		pieces, ok := Pieces(s)
+		if !ok {
+			return "" // said already
+		}
+		var b strings.Builder
+		for _, p := range pieces {
+			if p.Ref != nil {
+				return ""
+			}
+			b.WriteString(p.Text)
+		}
+		value = b.String()
+	}
+	switch code := Setting(take, value); {
+	case code != "":
+		return code
+	case !MayBeSet(take, value):
+		return "range"
+	}
+	// A whole number past those a number is exact to is none.
+	if n, ok := value.(float64); ok && math.Abs(n) >= 1<<53 {
+		return "range"
 	}
 	return ""
 }

@@ -1,10 +1,8 @@
 // What the forms of the editor read of a definition. Pure, so npm test runs it
 // under node.
-import { durationOf, typedValue, type Parameter } from './automations.ts';
 import { exitsOf } from './flow/drawing.ts';
 import { entries, fieldsOf, own, seg, str, type Definition, type M } from './flow/form.ts';
 import { write } from './flow/write.ts';
-import type { PaletteTake } from './palette.ts';
 
 interface Spot {
   path: string;
@@ -168,21 +166,6 @@ export function lineControls(entry: M): string[] {
 }
 
 export const FLOW_CONTROLS = ['flow', 'title', 'fills', 'runs', 'parameters', 'starts', 'steps', 'layout'];
-
-// Why a value written out is none that an input of another automation takes now,
-// as the server holds it to the input's declaration when the run begins:
-// publishing doesn't, so it is said at the field. Nothing is said of a value
-// from before, whose kind is known only in a run.
-export function givenProblem(take: PaletteTake, value: unknown): 'form' | 'range' | undefined {
-  if (value === undefined || (typeof value === 'string' && /\{[^{}]+\}/.test(value))) return undefined;
-  const text = typeof value === 'string';
-  if (take.type === 'bool') return typeof value === 'boolean' ? undefined : 'form';
-  if (take.type === 'choice') return !text ? 'form' : take.values?.includes(value) ? undefined : 'range';
-  if (take.type === 'int' || take.type === 'percent') {
-    if (!Number.isInteger(value)) return 'form';
-  } else if (!text || (take.type === 'duration' && !durationOf(value)) || (take.type === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) return 'form';
-  return typedValue(take as unknown as Parameter, String(value)) === null ? 'range' : undefined;
-}
 
 // The fields of an entry of the table Every field that its form has no control
 // for. Each stands below as written, to be taken out: none is lost.

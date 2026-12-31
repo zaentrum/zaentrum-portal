@@ -6,7 +6,6 @@ import { words } from '../../lib/automationsWords';
 import { own, str, type M } from '../../lib/flow/form';
 import { setField } from '../../lib/flow/model';
 import { fieldAt } from '../../lib/from';
-import { givenProblem } from '../../lib/forms';
 import { offered, type PaletteAutomation, type PaletteTake } from '../../lib/palette';
 import { Data, FullName, useLoad } from '../parts';
 import { within, type Form, type Write } from './form';
@@ -75,14 +74,13 @@ export function FlowFields(form: Form) {
 // One input, by the type its declaration has. A needed one is one without a
 // default; a default stands in the field, and nothing is written for it.
 function TakeField({ form, take, value, onSet }: { form: Form; take: PaletteTake; value: unknown; onSet: Write }) {
-  const problem = givenProblem(take, value);
   const fallback = take.default;
   const common = {
     label: take.label || take.name,
     value,
     onSet,
     onLeave: form.leftField,
-    error: form.error(`with/${take.name}`) ?? (problem && words.problem[problem]),
+    error: form.error(`with/${take.name}`),
     required: !Object.hasOwn(take, 'default'),
     values: () => form.values(fieldAt.input(take.name)),
   };

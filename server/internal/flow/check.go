@@ -32,8 +32,11 @@ type Command struct {
 
 // Automation is what a flow that runs another is held to.
 type Automation struct {
-	Takes  map[string]bool `json:"takes"` // by name, true where one is required
-	LetsGo bool            `json:"letsGo"`
+	Takes map[string]bool `json:"takes"` // by name, true where one is required
+	// Declared is the line of takes[] of each, what a value written out for it
+	// is held to; one that isn't there is held to nothing.
+	Declared map[string]M `json:"declared,omitempty"`
+	LetsGo   bool         `json:"letsGo"`
 }
 
 // NotYet are the kinds of start and step the platform does not run yet.
@@ -1121,12 +1124,15 @@ func (c *checker) ordered(path string, numbers bool, o M) {
 	}
 }
 
-// inputs holds "with" to what the command or the automation declares.
+// inputs holds "with" to what the command or the automation declares, and a
+// value written out for another automation to that input's type, choices and
+// range.
 func (c *checker) inputs(step M, path string) {
 	if c.inst == nil {
 		return
 	}
 	var takes map[string]bool
+	var declared map[string]M
 	var ok bool
 	switch step["kind"] {
 	case "action":
@@ -1136,7 +1142,7 @@ func (c *checker) inputs(step M, path string) {
 	case "flow":
 		var a Automation
 		a, ok = c.inst.Automations[str(step["flow"])]
-		takes = a.Takes
+		takes, declared = a.Takes, a.Declared
 	}
 	if !ok {
 		return
@@ -1145,6 +1151,10 @@ func (c *checker) inputs(step M, path string) {
 	for _, k := range sorted(given) {
 		if _, ok := takes[k]; !ok {
 			c.say(path+"/with/"+seg(k), "no-such-input")
+		} else if take, v := declared[k], given[k]; take != nil && v != nil { // null is "missing" already
+			if code := written(take, v); code != "" {
+				c.say(path+"/with/"+seg(k), code)
+			}
 		}
 	}
 	for _, k := range sorted(takes) {

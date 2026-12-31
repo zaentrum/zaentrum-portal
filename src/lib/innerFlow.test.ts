@@ -9,7 +9,7 @@ import { listOf } from './flowList.ts';
 import { type Definition, type M } from './flow/form.ts';
 import { parse } from './flow/read.ts';
 import { write } from './flow/write.ts';
-import { controlsOf, givenProblem, runsNow } from './forms.ts';
+import { controlsOf, runsNow } from './forms.ts';
 import { fieldAt, namer, valuesFor } from './from.ts';
 import { offered, problemsOf, type Palette, type PaletteTake } from './palette.ts';
 import { added, entryFor, groupsOf, kindOfItem } from './steps.ts';
@@ -63,18 +63,27 @@ test('R.C48 the check in the browser holds a step to what the automation takes n
 
 test('R.C48 a value written out is held to the input’s type, choices and range', () => {
   const of = (type: PaletteTake['type'], more: Partial<PaletteTake> = {}): PaletteTake => ({ name: 'n', type, ...more });
-  const cases: [PaletteTake, unknown, ('form' | 'range')?][] = [
+  const cases: [PaletteTake, unknown, ('form' | 'range' | 'missing')?][] = [
     [of('int'), 4], [of('int'), '4', 'form'], [of('int'), 1.5, 'form'], [of('int', { least: 1, most: 9 }), 10, 'range'], [of('int', { least: 1 }), 0, 'range'],
-    [of('percent'), 100], [of('percent'), 101, 'range'],
+    [of('int'), 2 ** 53, 'range'],
+    // As a parameter's default: out of a hundred is no percentage.
+    [of('percent'), 100], [of('percent'), 101, 'form'],
     [of('bool'), false], [of('bool'), 'no', 'form'],
     [of('choice', { values: ['a', 'b'] }), 'b'], [of('choice', { values: ['a'] }), 'b', 'range'], [of('choice', { values: ['a'] }), 1, 'form'],
     [of('duration'), '2h'], [of('duration'), 'soon', 'form'], [of('duration', { most: '1h' }), '2h', 'range'],
     [of('time'), '06:00'], [of('time'), '24:00', 'form'],
-    [of('text'), 'x'], [of('text'), 1, 'form'], [of('text', { most: 2 }), 'abc', 'range'],
+    [of('text'), 'x'], [of('text'), 1, 'form'], [of('text', { most: 2 }), 'abc', 'range'], [of('text'), 'a\tb', 'range'], [of('text'), 'x'.repeat(201), 'range'],
+    [of('text', { most: 4 }), '{{ab}}'], [of('int'), null, 'missing'],
     // Not written out, or a value from before: a run knows what it is.
-    [of('int'), undefined], [of('int'), '{start.count}'], [of('text', { most: 1 }), 'of {run.id}'],
+    [of('text'), undefined, 'missing'], [of('int'), '{start.count}'], [of('text', { most: 1 }), 'of {run.id}'],
   ];
-  for (const [take, value, want] of cases) assert.equal(givenProblem(take, value), want, `${take.type} ${JSON.stringify(value)}`);
+  for (const [take, value, want] of cases) {
+    const one: Palette = { ...palette, automations: [{ name: 'own.one', takes: [take] }] };
+    const step: M = { kind: 'flow', flow: 'own.one', ...(value === undefined ? null : { with: { n: value } }) };
+    const d: Definition = { flow: 1, title: 'x', starts: [{ id: 's', kind: 'hand', next: 'a' }], steps: [{ id: 'a', ...step }] };
+    const found = problemsOf(d, new Map(), one).filter((p) => p.path === 'steps/a/with/n').map((p) => p.code);
+    assert.deepEqual(found, want ? [want] : [], `${take.type} ${JSON.stringify(value)}`);
+  }
 });
 
 test('R.C48 R.C50 the new kinds have forms, but not with a server from before them', () => {

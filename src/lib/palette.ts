@@ -126,7 +126,12 @@ export function installationOf(palette: Palette): Installation {
   // A server that runs no step of another automation names none, and nothing is
   // said of which there are.
   const automations = palette.steps.includes('flow')
-    ? Object.fromEntries(palette.automations.map((a) => [a.name, { takes: Object.fromEntries(a.takes.map((t) => [t.name, !Object.hasOwn(t, 'default')])) }]))
+    ? Object.fromEntries(
+        palette.automations.map((a) => [
+          a.name,
+          { takes: Object.fromEntries(a.takes.map((t) => [t.name, !Object.hasOwn(t, 'default')])), declared: Object.fromEntries(a.takes.map((t) => [t.name, t])) },
+        ]),
+      )
     : undefined;
   return {
     commands,

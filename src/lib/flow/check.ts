@@ -29,7 +29,12 @@ export interface Command {
   secrets?: string[]; // paths of its answer
 }
 /** What a flow that runs another is held to. */
-export interface Automation { takes?: Record<string, boolean>; letsGo?: boolean }
+export interface Automation {
+  takes?: Record<string, boolean>;
+  /** The line of takes[] of each, what a value written out for it is held to; one that isn't there is held to nothing. */
+  declared?: Record<string, object>;
+  letsGo?: boolean;
+}
 /** A fact's fields: null where they are not known, and nothing is said of them; open are the paths under which any name may stand. */
 export interface Fact { fields?: Record<string, boolean> | null; open?: string[] | null }
 /** What an installation offers. A list that is not there is not known, and nothing is held to it. */
@@ -57,6 +62,9 @@ const LANGUAGE = /^[a-z]{2,3}(-[A-Z]{2})?$/;
 const PART = /^(?:\*|([0-9]{1,2})(?:-([0-9]{1,2}))?)(?:\/([1-9][0-9]?))?$/;
 // What ends a line for some reader.
 const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]/;
+// What a text value of one line holds none of, and how many signs it has.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const MOST_TEXT = 200;
 
 export function schedule(s: string): boolean {
   const f = s.split(' ');
@@ -723,10 +731,31 @@ class Checker {
     if (numbers && typeof l === 'number' && typeof h === 'number' && l > h) this.say(`${path}/least`, 'range');
   }
 
-  /** Holds "with" to what the command or the automation declares. */
+  /**
+   * What is wrong with a value written out for an input of another automation,
+   * held to the input's line of takes[] as that run's start holds it. A value
+   * from an earlier step is known only in a run, and a text that names none is
+   * read as that run gets it.
+   */
+  private written(take: object, v: unknown): ProblemCode | undefined {
+    if (isText(v)) {
+      const named = this.g.refs(v);
+      if (!named || named.length) return undefined; // where a brace stands alone, said already
+      v = v.replace(/\{\{|\}\}/g, (two) => two[0]);
+    }
+    const before = this.out.length;
+    this.typed('', { ...(take as M), default: v });
+    const found = this.out.splice(before).find((p) => p.path === '/default');
+    if (found) return found.code;
+    if (isText(v) && own(take as M, 'type') === 'text' && (CONTROL.test(v) || points(v) > MOST_TEXT)) return 'range';
+    return typeof v === 'number' && Math.abs(v) > Number.MAX_SAFE_INTEGER ? 'range' : undefined;
+  }
+
+  /** Holds "with" to what the command or the automation declares, and a value written out for another automation to that input. */
   private inputs(step: M, path: string): void {
     if (!this.inst) return;
     let takes: M;
+    let declared: Record<string, object> | undefined;
     const kind = own(step, 'kind');
     if (kind === 'action') {
       const d = this.command(str(own(step, 'command')));
@@ -736,9 +765,18 @@ class Checker {
       const a = own(this.inst.automations, str(own(step, 'flow'))) as Automation | undefined;
       if (!a) return;
       takes = a.takes ?? {};
+      declared = a.declared;
     } else return;
     const given = (own(step, 'with') as M | undefined) ?? {};
-    for (const k of sorted(given)) if (!Object.hasOwn(takes, k)) this.say(`${path}/with/${seg(k)}`, 'no-such-input');
+    for (const k of sorted(given)) {
+      const take = own(declared as M | undefined, k) as object | undefined;
+      const v = own(given, k);
+      if (!Object.hasOwn(takes, k)) this.say(`${path}/with/${seg(k)}`, 'no-such-input');
+      else if (take && v !== null && v !== undefined) { // null is "missing" already
+        const code = this.written(take, v);
+        if (code) this.say(`${path}/with/${seg(k)}`, code);
+      }
+    }
     for (const k of sorted(takes)) if (takes[k] && !Object.hasOwn(given, k)) this.say(`${path}/with/${seg(k)}`, 'missing');
   }
 }
