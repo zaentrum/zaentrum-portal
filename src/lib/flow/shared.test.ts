@@ -48,6 +48,14 @@ test('every shared text with problems has them, at their lines, in order', () =>
   }
 });
 
+// This repository's, not one of the shared texts.
+test('a value written out for another automation is held to its input, as the server holds it', () => {
+  const c = JSON.parse(file('testdata/written.json')) as { installation: Installation; typed: string; problems: [number, string, string][] };
+  const got = parse(c.typed);
+  assert.ok(got.definition);
+  assert.deepStrictEqual(locate(check(got.definition, c.installation), got.lines).map((f) => [f.line, f.path, f.code]), c.problems);
+});
+
 test('the hints are the shared ones', () => {
   for (const code of shared.codes.problem) assert.equal(isHint(code), shared.codes.hint.includes(code), code);
 });

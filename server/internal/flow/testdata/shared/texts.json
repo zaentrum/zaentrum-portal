@@ -26,20 +26,7 @@
     "automations": {
       "own.a": { "takes": { "a": true, "b": false } },
       "own.b": { "takes": { "empty": false, "none": false } },
-      "own.tidy": { "letsGo": true },
-      "own.typed": {
-        "takes": { "at": false, "batch": false, "keep": false, "kind": false, "need": true, "share": false, "title": false, "wait": false },
-        "declared": {
-          "at": { "name": "at", "type": "time" },
-          "batch": { "name": "batch", "type": "int", "least": 1, "most": 100 },
-          "keep": { "name": "keep", "type": "bool" },
-          "kind": { "name": "kind", "type": "choice", "values": ["film", "show"] },
-          "need": { "name": "need", "type": "int" },
-          "share": { "name": "share", "type": "percent" },
-          "title": { "name": "title", "type": "text", "most": 6 },
-          "wait": { "name": "wait", "type": "duration", "most": "1h" }
-        }
-      }
+      "own.tidy": { "letsGo": true }
     },
     "points": {
       "catalog.before-encode": ["now", "later", "with-priority"],
@@ -531,25 +518,6 @@
         [24, "steps/m2/adapter", "fixed"],
         [32, "steps/m3/adapter", "fixed"],
         [40, "steps/m4/adapter", "no-setting"]
-      ]
-    },
-    {
-      "name": "a value written out for another automation is held to the input's type, choices and range; one from before is not",
-      "typed": "flow: 1\ntitle: x\nstarts:\n  - id: go\n    kind: hand\n    next: a\nsteps:\n  - id: a\n    kind: flow\n    flow: own.typed\n    with:\n      at: \"24:00\"\n      batch: 500\n      keep: \"no\"\n      kind: song\n      need: \"{run.id}\"\n      share: 101\n      title: abcdefg\n      wait: 2h\n    next: b\n  - id: b\n    kind: flow\n    flow: own.typed\n    with:\n      batch: \"4\"\n      kind: [film]\n      need: 1.5\n      title: 5\n    next: c\n  - id: c\n    kind: flow\n    flow: own.typed\n    with:\n      at: \"06:00\"\n      batch: 100\n      keep: false\n      kind: film\n      need: \"{run.id}\"\n      share: 100\n      title: \"{{ab}}\"\n      wait: 30m\n    next: d\n  - id: d\n    kind: flow\n    flow: own.typed\n    with:\n      need: 1\n      title: \"a\\nb\"\n    next: e\n  - id: e\n    kind: flow\n    flow: own.gone\n    with:\n      batch: 500\n",
-      "problems": [
-        [12, "steps/a/with/at", "form"],
-        [13, "steps/a/with/batch", "range"],
-        [14, "steps/a/with/keep", "form"],
-        [15, "steps/a/with/kind", "range"],
-        [17, "steps/a/with/share", "form"],
-        [18, "steps/a/with/title", "range"],
-        [19, "steps/a/with/wait", "range"],
-        [25, "steps/b/with/batch", "form"],
-        [26, "steps/b/with/kind", "form"],
-        [27, "steps/b/with/need", "form"],
-        [28, "steps/b/with/title", "form"],
-        [48, "steps/d/with/title", "range"],
-        [52, "steps/e/flow", "no-automation"]
       ]
     }
   ]
