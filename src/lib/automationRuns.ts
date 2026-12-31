@@ -42,6 +42,10 @@ export interface RunFacts {
   // kept. automation is left out of one that is gone.
   outer?: { id: string; automation?: string; path?: string };
   failedRun?: { id: string; automation?: string };
+  // Of a run again: the failed run it goes on for, and from which step. Of
+  // that one: the run that goes on for it, unless it was stopped.
+  againOf?: { id: string; automation?: string; step?: string };
+  wentOn?: { id: string; automation?: string; state?: string; by?: string; at?: string };
 }
 
 // The run inside a step, as it is now (R.C48): state is left out of one that is
@@ -209,6 +213,8 @@ export const STATE_STATUS: Record<string, 'success' | 'error' | 'information' | 
   done: 'success',
   stopped: 'neutral',
   failed: 'error',
+  // Of a step alone: done in the run this one goes on for.
+  kept: 'neutral',
 };
 
 // A reason's word: why a run or a step failed, or why a run was stopped.
