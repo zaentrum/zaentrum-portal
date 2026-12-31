@@ -4,9 +4,9 @@ import { Button, Field } from '@nalet/design-system';
 import { Play } from 'lucide-react';
 import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
-import { own, str } from '../../lib/flow/form';
+import { own } from '../../lib/flow/form';
 import { pathOf } from '../../lib/forms';
-import { codeProblem } from '../../lib/tryScript';
+import { codeProblem, codeText } from '../../lib/tryScript';
 import { ScriptCode } from '../ScriptCode';
 import { ListValue, useAlone, useTyped } from './fields';
 import { refusal, type Form } from './form';
@@ -14,7 +14,7 @@ import { refusal, type Form } from './form';
 export function ScriptFields(form: Form) {
   const { id, entry, definition, palette } = form;
   const alone = useAlone();
-  const code = str(own(entry, 'code'));
+  const code = codeText(own(entry, 'code'));
   // Those the installation hands over: the others aren't in its palette.
   const commands = palette?.services.flatMap((s) => s.commands.map((c) => c.name)) ?? [];
   // What the flow couldn't take stays as typed, with why.
@@ -46,7 +46,8 @@ export function ScriptFields(form: Form) {
         error={
           word === undefined ? undefined : (
             <>
-              {line !== undefined && <span className="flow-script__line">{words.reasonLine(line)}</span>}
+              {/* The space is for the description a screen reader joins of both. */}
+              {line !== undefined && <span className="flow-script__line">{words.reasonLine(line)}</span>}{' '}
               <span>{word}</span>
             </>
           )

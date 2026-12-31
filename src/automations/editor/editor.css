@@ -668,9 +668,6 @@ button.flow__title:focus-visible {
   max-height: 12rem;
   overflow: auto;
 }
-.flow-script__line {
-  margin-inline-end: 1ch;
-}
 .flow-script__details pre {
   max-height: 10rem;
   margin: 4px 0 0;
