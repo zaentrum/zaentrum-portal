@@ -17,7 +17,8 @@
 //   ask       runs that ask, wait for a fact or were started by one (mock-questions.mjs)
 //
 // ?inner=1, beside any of them: automations a step may run, and runs inside
-// others and begun by a failure (mock-inner.mjs).
+// others and begun by a failure (mock-inner.mjs). ?again=1: failed runs that
+// are run again (mock-again.mjs).
 //
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
@@ -30,6 +31,7 @@
 // check, which its tests hold to the server's answers. ?palette=unanswered|
 // leftout picks what the palette says.
 import { readFileSync } from 'node:fs';
+import { againMock } from './mock-again.mjs';
 import { AUTOMATIONS, ROWS, innerRun, serverProblems } from './mock-inner.mjs';
 import { questionsMock } from './mock-questions.mjs';
 import { parse } from '../src/lib/flow/read.ts';
@@ -397,6 +399,7 @@ export function automationsMock() {
   const switched = new Map();
   // The runs that were stopped here.
   const stopped = new Map();
+  const serveAgain = againMock();
 
   function serveRun(searchParams, send, file, id, stop) {
     // …15 is in the list of runs alone: shown as the run that ended.
@@ -428,6 +431,7 @@ export function automationsMock() {
   }
 
   return async function serveAutomations(req, res, pathname, searchParams, readBody) {
+    if (cookie(req, 'mock-again') && (await serveAgain(req, res, pathname, searchParams, readBody, cookie(req, 'mock-again')))) return true;
     // An answer's route stands beside a run's.
     const answers = /^\/api\/portal\/automation-runs\/[^/]+\/answer$/.test(pathname);
     const at = /^\/api\/portal\/automations(?:\/([^/]+))?(?:\/([a-z]+))?(?:\/(\d+))?$/.exec(pathname);

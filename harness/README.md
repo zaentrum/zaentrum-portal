@@ -264,6 +264,16 @@ gone, `…110` has the step with a run inside below 60 newer rows, `…111` is
 stopped while the run inside it still goes on for two reads, `…113` has one in a
 loop of two rounds and `…114` one for each of two tries.
 
+`again=1`, beside any mode, has failed runs that are run again from a step
+(`mock-again.mjs`), at `at=/automations/own.night/runs/<id>`: `…201` failed at a
+call without an answer, `…202` was refused, `…203` has a cleared log of a run
+inside, missing values and a run beside it, `…204` forty calls of one step,
+`…205` is past its seven days, `…206` was run again (by `…301`), `…207` to
+`…209` are of an automation that is paused, removed or not approved, `…210` is
+done, `…211` failed outside its steps, `…212` is of the version that runs now,
+`…213` is inside another run and `…214` goes on inside a frame. `again=old`, `forbidden`, `changed` or
+`not-told` changes one thing, as the file says.
+
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
 hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`
