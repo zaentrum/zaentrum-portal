@@ -193,7 +193,7 @@ test('a code that can’t be read: the problem at its line, and said to a screen
   await expect(form(page).locator('.cm-line.cm-wrong')).toContainText('ask = input["start"]');
   await expect(form(page).locator('.cm-note')).toHaveText('code: not readable');
   await expect(text).toHaveAttribute('aria-invalid', 'true');
-  await expect(text).toHaveAccessibleDescription('line 2code: not readable');
+  await expect(text).toHaveAccessibleDescription('line 2 code: not readable');
   await expect(form(page).getByRole('status')).toHaveText('line 2 code: not readable');
   await form(page).getByText('details', { exact: true }).click();
   await expect(form(page).locator('details pre')).toHaveText('got newline, want primary expression');
@@ -224,7 +224,12 @@ steps:
 `;
 
 test('figure 16 by mouse: a script is added, tried, mended, tried and taken', async ({ page }) => {
-  const api = await tried(page);
+  // The server tries only a step the run's flow had. This run had one of the id
+  // the added step gets.
+  const had = ['script'];
+  const api = await tried(page, (route, sent) =>
+    had.includes(sent.step) ? route.fulfill({ json: answerOf(sent) }) : route.fulfill({ status: 404, json: { error: 'no-step' } }),
+  );
   await holds(page, BEFORE);
   await open(page);
   await row(page, 'by-hand').click();
@@ -242,7 +247,7 @@ test('figure 16 by mouse: a script is added, tried, mended, tried and taken', as
   await expect(fact(dialog(page), 'steps of the script')).toHaveText('41');
   await expect(answered(page, 'past answer')).toHaveText('{"outcome": "now"}');
   await expect(answered(page, 'answer now')).toHaveText('{"outcome": "later"}');
-  expect(api.sent).toEqual([{ run: 'r2', step: expect.any(String), text: CODE }]);
+  expect(api.sent).toEqual([{ run: 'r2', step: 'script', text: CODE }]);
 
   // The word is taken by a double press on it, and typed over.
   const word = await lines(dialog(page))
@@ -314,7 +319,8 @@ for (const [name, status, said] of [
   ['nul', 400, 'try: failed'],
   ['no-automation', 404, 'automation: unknown'],
   ['no-run', 404, 'no such run'],
-  ['no-step', 404, 'step: unknown'],
+  // The draft has the step: it is the run that never reached it.
+  ['no-step', 404, 'not reached'],
   ['not-own', 409, 'try: failed'],
   ['no-input', 409, 'try: failed'],
   ['cut', 409, 'try: failed'],
@@ -462,14 +468,14 @@ const definition = {
 
 // The page of a run of own.sweep whose script failed, and the same page as the
 // dialog reads it for the run's code.
-async function ran(page: Page) {
+async function ran(page: Page, asked: object[] = []) {
   const began = '2026-12-18T21:12:00Z';
   const at = { began, ended: '2026-12-18T21:12:02Z' };
   const script = { path: 'by-hour:1', step: 'by-hour', visit: 1, kind: 'script', name: 'by-hour', title: 'by the hour', state: 'failed', reason: 'script-error', line: 2, ...at };
   const run = { id: 'r1', automation: 'own.sweep', title: 'first encode by day', version: 1, start: 'by-hand', startKind: 'hand', startedByLine: 'harness', state: 'failed', reason: 'script-error', ...at };
   await page.route(/\/api\/portal\/automation-runs\/r1(\?|$)/, (route) =>
     route.fulfill({
-      json: { ...run, steps: [script], total: 1, definition, marks: [{ step: 'by-hour', times: 1, path: 'by-hour:1', state: 'failed', exits: ['failed'], ...at }] },
+      json: { ...run, steps: [...asked, script], total: 1, definition, marks: [{ step: 'by-hour', times: 1, path: 'by-hour:1', state: 'failed', exits: ['failed'], ...at }] },
     }),
   );
 }
@@ -573,6 +579,283 @@ test('from a run’s page: a step the draft has no longer is said, and the run�
   await expect(dialog(page).getByText('step: unknown')).toBeVisible();
   await expect(field(dialog(page))).toHaveAttribute('aria-readonly', 'true');
   await expect(take(page)).toHaveCount(0);
+});
+
+// ─── a text and the code it was begun from ───────────────────────────────────
+
+const MINE = CODE.replace('> 50', '> 60');
+const THEIRS = CODE.replace('> 50', '> 70');
+const clash = (page: Page) => dialog(page).locator('.nc-strip').filter({ hasText: 'draft: changed' });
+const choose = (page: Page, name: 'take theirs' | 'keep mine') => dialog(page).getByRole('button', { name, exact: true });
+
+// The dialog's text replaced by what is given.
+async function type(page: Page, text: string) {
+  await field(dialog(page)).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  if (text) await page.keyboard.insertText(text);
+  else await page.keyboard.press('Delete');
+}
+
+test('a text that wasn’t changed follows the draft another saved', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  await trying(page);
+  await holds(page, flowOf(THEIRS));
+  await expect.poll(() => textOf(dialog(page)), { timeout: 15_000 }).toBe(THEIRS);
+  await expect(clash(page)).toHaveCount(0);
+  await expect(take(page)).toBeEnabled();
+});
+
+test('another saved while the dialog held a text: nothing is taken until theirs or mine is chosen', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  await trying(page);
+  await type(page, MINE);
+  await holds(page, flowOf(THEIRS));
+  await expect(clash(page)).toBeVisible({ timeout: 15_000 });
+  await expect(take(page)).toBeDisabled();
+  await take(page).click({ force: true });
+  await expect(dialog(page)).toBeVisible();
+  expect(await code(page)).toBe(flowOf(THEIRS));
+  expect(await violations(page)).toEqual([]);
+
+  await choose(page, 'keep mine').click();
+  await expect(clash(page)).toHaveCount(0);
+  await take(page).click();
+  await expect.poll(() => code(page)).toBe(flowOf(MINE));
+
+  // And theirs.
+  await trying(page);
+  await type(page, CODE);
+  await holds(page, flowOf(THEIRS));
+  await expect(clash(page)).toBeVisible({ timeout: 15_000 });
+  await choose(page, 'take theirs').click();
+  await expect(clash(page)).toHaveCount(0);
+  expect(await textOf(dialog(page))).toBe(THEIRS);
+  await expect(take(page)).toBeEnabled();
+});
+
+test('a kept text stands on what it was begun from: the form changed it since', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  await trying(page);
+  await type(page, MINE);
+  await dialog(page).getByRole('button', { name: 'cancel' }).click();
+  await field(form(page)).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText(THEIRS);
+  await expect.poll(() => code(page)).toBe(flowOf(THEIRS));
+  await trying(page);
+  expect(await textOf(dialog(page))).toBe(MINE);
+  await expect(clash(page)).toBeVisible();
+  await expect(take(page)).toBeDisabled();
+});
+
+test('a text goes with its step: another of the same id opens with its own code', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  await trying(page);
+  await type(page, MINE);
+  await dialog(page).getByRole('button', { name: 'cancel' }).click();
+  await holds(page, BEFORE);
+  await expect(row(page, 'by-hour')).toHaveCount(0, { timeout: 15_000 });
+  await holds(page, flowOf(THEIRS));
+  await expect(row(page, 'by-hour')).toBeVisible({ timeout: 15_000 });
+  await row(page, 'by-hour').click();
+  await trying(page);
+  expect(await textOf(dialog(page))).toBe(THEIRS);
+  await expect(clash(page)).toHaveCount(0);
+});
+
+test('a draft that waits for its person’s word says so in the dialog too', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  // Another saved just before this page's save.
+  let once = true;
+  await page.route('**/api/portal/automations/own.sweep/draft', (route) => {
+    if (route.request().method() !== 'PUT' || !once) return route.fallback();
+    once = false;
+    return route.fulfill({ status: 409, json: { error: 'changed-meanwhile', values: { by: 'other', at: '2026-12-19T10:00:00Z' } } });
+  });
+  await field(form(page)).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText(MINE);
+  await expect(main(page).getByRole('button', { name: 'keep mine', exact: true })).toBeVisible();
+  await trying(page);
+  await expect(clash(page)).toBeVisible();
+  await expect(take(page)).toBeDisabled();
+  await choose(page, 'take theirs').click();
+  await expect(clash(page)).toHaveCount(0);
+  await expect.poll(() => textOf(dialog(page))).toBe(CODE);
+});
+
+test('an empty text is neither tried nor taken', async ({ page }) => {
+  const api = await tried(page);
+  await opened(page);
+  await trying(page);
+  await type(page, '');
+  await expect(tryIn(dialog(page))).toBeDisabled();
+  await expect(take(page)).toBeDisabled();
+  await take(page).click({ force: true });
+  await expect(dialog(page)).toBeVisible();
+  expect(await code(page)).toBe(FLOW);
+  expect(api.sent).toEqual([]);
+});
+
+// ─── what is said, and where the focus stays ─────────────────────────────────
+
+test('an answer’s numbers are shown with the digits the server sent', async ({ page }) => {
+  await tried(page, (route, sent) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: `{"run":"${sent.run}","step":"${sent.step}","result":"different","past":{"answer":{"id":9007199254740993}},"now":{"answer":{"id":9007199254740992},"steps":4}}`,
+    }),
+  );
+  await opened(page);
+  await trying(page);
+  await tryIn(dialog(page)).click();
+  await expect(answered(page, 'past answer')).toHaveText('{"id": 9007199254740993}');
+  await expect(answered(page, 'answer now')).toHaveText('{"id": 9007199254740992}');
+});
+
+test('try and take keep the focus while they run, and an error is said with its line', async ({ page }) => {
+  const api = await tried(page, (route, sent) =>
+    route.fulfill({ json: { run: sent.run, step: sent.step, result: 'different', past: { answer: { outcome: 'now' } }, now: { reason: 'script-error', line: 2, steps: 3 } } }),
+  );
+  await opened(page);
+  await trying(page);
+  const go = api.hold();
+  await tryIn(dialog(page)).focus();
+  const button = dialog(page).locator('.try__side > button');
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await expect(button).toBeFocused();
+  // Pressed again, nothing more is sent.
+  await page.keyboard.press('Enter');
+  go();
+  // The dialog's own line; a spinner is a status too.
+  await expect(dialog(page).locator('span.automations__hidden[role="status"]')).toHaveText('different script error line 2');
+  await expect(button).toBeFocused();
+  expect(api.sent).toHaveLength(1);
+});
+
+test('a code that is no text is shown as it is written', async ({ page }) => {
+  await opened(page, FLOW.replace(/    code: \|\n[\s\S]*?    next: done\n/, '    code: 5\n    next: done\n'));
+  expect(await textOf(form(page))).toBe('5');
+});
+
+// ─── from a run’s page, with others at the draft ─────────────────────────────
+
+test('a run’s page: the draft another saved since the take is the one shown', async ({ page }) => {
+  await tried(page);
+  await ran(page);
+  await holds(page, FLOW);
+  await runPage(page);
+  await tryIn(main(page)).click();
+  await type(page, MINE);
+  await take(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await holds(page, flowOf(THEIRS));
+  await tryIn(main(page)).click();
+  await expect.poll(() => textOf(dialog(page))).toBe(THEIRS);
+});
+
+test('a run’s page: a draft changed while the dialog is open is taken over by choice alone', async ({ page }) => {
+  await tried(page);
+  await ran(page);
+  await holds(page, FLOW);
+  await runPage(page);
+  await tryIn(main(page)).click();
+  await type(page, MINE);
+  await holds(page, flowOf(THEIRS));
+  await take(page).click();
+  await expect(clash(page)).toBeVisible();
+  await expect(take(page)).toBeFocused();
+  await expect(take(page)).toBeDisabled();
+  expect(await code(page)).toBe(flowOf(THEIRS));
+  expect(await textOf(dialog(page))).toBe(MINE);
+  await choose(page, 'keep mine').click();
+  await take(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(() => code(page)).toBe(flowOf(MINE));
+});
+
+test('a run’s page: a take that failed and was cancelled is not saved once the server answers', async ({ page }) => {
+  await tried(page);
+  await ran(page);
+  await holds(page, FLOW);
+  let down = true;
+  const sent: string[] = [];
+  await page.route('**/api/portal/automations/own.sweep/draft', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    sent.push((route.request().postDataJSON() as { code: string }).code);
+    return down ? route.fulfill({ status: 500, body: 'no' }) : route.fallback();
+  });
+  await runPage(page);
+  await tryIn(main(page)).click();
+  await type(page, MINE);
+  await take(page).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('draft: not saved');
+  // The refusal takes the focus, as every one does: it is not the page's body.
+  await expect(dialog(page).locator(':focus')).toHaveCount(1);
+  await dialog(page).getByRole('button', { name: 'cancel' }).click();
+  down = false;
+  const before = sent.length;
+  // What is sent again is what stood before.
+  await expect.poll(() => sent.length, { timeout: 20_000 }).toBeGreaterThan(before);
+  expect(sent.at(-1)).toBe(FLOW);
+  expect(await code(page)).toBe(FLOW);
+});
+
+test('a run’s page: the run it was opened from is in the list, though the list ends before it', async ({ page }) => {
+  await tried(page);
+  await ran(page);
+  await holds(page, FLOW);
+  await page.route(/\/api\/portal\/automations\/own\.sweep\/runs\?/, (route) => route.fulfill({ json: { runs: [RUNS[0]], total: 2 } }));
+  await runPage(page);
+  await tryIn(main(page)).click();
+  await expect(runs(page)).toHaveValue('r1');
+  await expect(runs(page).locator('option')).toHaveCount(2);
+});
+
+test('a run’s page: a removed automation’s script is read alone', async ({ page }) => {
+  await tried(page);
+  await ran(page);
+  await holds(page, FLOW);
+  await page.route(
+    '**/api/portal/automations/own.sweep',
+    outlasting(async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, state: 'removed' } });
+    }),
+  );
+  await runPage(page);
+  await tryIn(main(page)).click();
+  await expect(field(dialog(page))).toHaveAttribute('aria-readonly', 'true');
+  await expect(take(page)).toHaveCount(0);
+});
+
+test('a run’s page: try stands on the script’s own row, not on what it asked for', async ({ page }) => {
+  await tried(page);
+  const asked = (kind: string) => ({ path: 'by-hour:1', step: 'by-hour', visit: 1, kind, name: 'catalog queue', command: 'catalog queue', state: 'done', asked: true, began: '2026-12-18T21:12:00Z', ended: '2026-12-18T21:12:01Z' });
+  await ran(page, [asked('action'), asked('plan')]);
+  await holds(page, FLOW);
+  await runPage(page);
+  // Beside the drawing the step's rows stand open: its own, the plan, the call.
+  const step = main(page).getByRole('region', { name: 'by the hour' });
+  await expect(step.getByRole('definition').filter({ hasText: 'catalog queue' })).toHaveCount(2);
+  await expect(tryIn(main(page))).toHaveCount(1);
+});
+
+test('Escape with the focus lost closes the dialog and leaves the form open', async ({ page }) => {
+  await tried(page);
+  await opened(page);
+  await trying(page);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(field(form(page))).toBeVisible();
 });
 
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
