@@ -29,6 +29,7 @@ func TestACallWithNothingToDoSendsNothing(t *testing.T) {
 		{`{"set": false}`, 1, callAnswered{}},
 		{`{"set": true}`, 2, nil},
 		{`{"set": null}`, 2, nil},
+		{`{}`, 2, nil},
 		// A plan that gives nothing to go by is no plan that says so.
 		{`[]`, 1, callRefused{Code: codeRefused}},
 	} {
@@ -72,5 +73,21 @@ func TestARunSucceedsWhereThereIsNothingToDo(t *testing.T) {
 	}
 	if changed != 1 {
 		t.Errorf("%d changing calls, want that of the second step alone: %+v", changed, e.calls())
+	}
+}
+
+// portal#135: a value that isn't there never says there is nothing to do,
+// whatever word the values hold: the command is sent.
+func TestAMissingValueIsNeverDone(t *testing.T) {
+	e := newCallEnv(t)
+	c := clearing()
+	c["confirm"].(jsonMap)["done"] = jsonMap{"path": "set", "is": []any{"null"}}
+	e.catalog.serve(callCatalog(c))
+	run := e.approved("catalog clear")
+	e.saying(saidJSON(200, `{"data":{"done":{}}}`))
+	before := len(e.calls())
+	answeredAs(t, e.call(run, "catalog clear", nil), `{}`)
+	if got := len(e.calls()) - before; got != 2 {
+		t.Errorf("%d calls, want the plan and the command", got)
 	}
 }

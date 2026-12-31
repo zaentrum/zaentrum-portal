@@ -96,8 +96,8 @@ func reads(method string, body json.RawMessage) bool {
 // answer, as a whole string.
 var planPlaceholder = regexp.MustCompile(`^\{plan\.([^{}]+)\}$`)
 
-// planPaths are the paths of its plan's answer a command's own call takes: by
-// its body, and by what its confirm binds.
+// planPaths are the paths of its plan's answer a command's own call goes by: by
+// its body, by what its confirm binds, and by what its done reads.
 func planPaths(c Command) []string {
 	out := []string{}
 	var walk func(v any)
@@ -125,9 +125,15 @@ func planPaths(c Command) []string {
 		Bind *struct {
 			Plan string `json:"plan"`
 		} `json:"bind"`
+		Done *planStop `json:"done"`
 	}
-	if given(c.Confirm) && json.Unmarshal(c.Confirm, &confirm) == nil && confirm.Bind != nil {
-		out = append(out, confirm.Bind.Plan)
+	if given(c.Confirm) && json.Unmarshal(c.Confirm, &confirm) == nil {
+		if confirm.Bind != nil {
+			out = append(out, confirm.Bind.Plan)
+		}
+		if confirm.Done != nil {
+			out = append(out, confirm.Done.Path)
+		}
 	}
 	return out
 }
