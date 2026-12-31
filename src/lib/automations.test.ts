@@ -263,6 +263,10 @@ test('refusals are said in the table’s words, the rest under details', () => {
   assert.equal(unknown.detail, 'something-new\nn: 1');
   assert.equal(refusalOf(new Error('<html>502</html>')), null);
   assert.equal(refusalOf(new Error('{"error":"forbidden","message":"admins only"}')), null);
+  // As the server answers one: with its values, and its words for a terminal.
+  const worded = refusalOf(new Error('{"error":"name-taken","values":{},"message":"name: taken"}'));
+  assert.deepEqual(worded, { code: 'name-taken', values: {} });
+  assert.equal(saidOf('copy', worded!).message, 'name: taken');
 });
 
 test('schedules in words, or as written', () => {

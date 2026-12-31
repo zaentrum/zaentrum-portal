@@ -454,8 +454,8 @@ func TestWithTheSwitchOffDiscoveryNamesTheCommandsOfAutomations(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	all := []string{"automations answer", "automations pause", "automations resume", "automations run", "automations runs",
-		"automations start", "automations stop"}
+	all := []string{"automations answer", "automations notices", "automations pause", "automations resume", "automations run",
+		"automations runs", "automations show", "automations start", "automations stop", "automations versions"}
 	for _, on := range []bool{true, false} {
 		e.api.cfg.AutomationsEnabled = on
 		invalidateDiscovery()
@@ -587,7 +587,8 @@ func TestNoInternalTextLeavesWithAPassOrAKey(t *testing.T) {
 	}
 	only := func(what string, rec *httptest.ResponseRecorder, status int, code string) {
 		t.Helper()
-		if got := strings.TrimSpace(rec.Body.String()); rec.Code != status || got != `{"error":"`+code+`"}` {
+		want := `{"error":"` + code + `","values":{},"message":"` + refusalSentence(code, nil) + `"}`
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != status || got != want {
 			t.Errorf("%s: %d %s", what, rec.Code, got)
 		}
 	}
@@ -711,7 +712,7 @@ func TestACallThatStoppedOnAFaultBrokeOff(t *testing.T) {
 		return rec
 	}
 	for i := range 2 {
-		if rec := call(); rec.Code != 500 || strings.TrimSpace(rec.Body.String()) != `{"error":"key-broken-off"}` {
+		if rec := call(); rec.Code != 500 || strings.TrimSpace(rec.Body.String()) != `{"error":"key-broken-off","values":{},"message":"call: broke off, outcome unknown"}` {
 			t.Errorf("call %d: %d %s", i+1, rec.Code, rec.Body)
 		}
 	}

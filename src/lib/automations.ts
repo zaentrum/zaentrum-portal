@@ -244,12 +244,14 @@ export interface Refusal {
   values: Record<string, unknown>;
 }
 
-// refusalOf is a refusal of an automations route: a code with its values. Null
-// for anything else that went wrong.
+// refusalOf is a refusal of an automations route: a code with its values. Its
+// message is for a terminal, and the page writes its own from the code. Null
+// for anything else that went wrong: an error with a message and no values is
+// none of these routes'.
 export function refusalOf(e: unknown): Refusal | null {
   try {
     const body = JSON.parse((e as Error).message) as { error?: unknown; values?: unknown; message?: unknown } | null;
-    if (typeof body?.error !== 'string' || body.message !== undefined) return null;
+    if (typeof body?.error !== 'string' || (body.message !== undefined && body.values === undefined)) return null;
     return { code: body.error, values: (body.values ?? {}) as Record<string, unknown> };
   } catch {
     return null;
