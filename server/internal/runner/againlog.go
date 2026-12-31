@@ -151,7 +151,7 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int, s
 	// By itself an inner run isn't run again beside one that took its place.
 	if deep == 1 {
 		if by, ok, err := st.NewerRun(ctx, old.ID); err != nil {
-			return nil, err
+			return nil, gone(err)
 		} else if ok {
 			return nil, &NoAgain{Code: "run-again", By: by}
 		}
@@ -765,7 +765,7 @@ func (a *RunAgain) May(tx *store.AutomationTx) error {
 	}
 	if a.alone {
 		if by, ok, err := tx.NewerRun(a.Old.ID); err != nil {
-			return err
+			return gone(err)
 		} else if ok {
 			return &NoAgain{Code: "run-again", By: by}
 		}

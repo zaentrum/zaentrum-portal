@@ -222,6 +222,8 @@ within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go
   told of it. One that was run again by itself goes on from the last of those. While any goes on, the
   outer one is refused with `run-again`; and by itself an inner run is, once a newer one took its
   place (`NewerRun`) in any run again of the same outer one, before that or after, also a stopped one.
+  One by itself keeps which run the first was inside (`again_outer`), as that one's row goes before
+  its own. Where the outer one's row is gone too it is `log-gone`: nobody knows what took its place.
 - **Who answered an ask** stays with the values that are kept: the start entry says what each may
   hold by the older version (`holds`, `flow.Keeps`), and every check of the new run asks that too.
 - **It is about what the older one was about**, with the fact's columns, and doesn't count for the

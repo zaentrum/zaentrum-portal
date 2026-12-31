@@ -310,6 +310,7 @@ func TestRandomRunsAgain(t *testing.T) {
 		id := begin(t, b.st, root)
 		chain, late := []string{id}, ""
 		line := []string{id} // without those by themselves
+		single := []string{} // those, where they failed
 		saids, stopped, cleared := map[string]Repeated{}, stops, clears
 		fatal := func(format string, args ...any) {
 			t.Helper()
@@ -339,13 +340,14 @@ func TestRandomRunsAgain(t *testing.T) {
 			}
 			return got
 		}
-		// passed says that another one took that one's place, or that it is too old.
+		// passed says that another one took that one's place, that it is too old, or
+		// that what it would have to know of may have gone.
 		passed := func(id string, err error) (is bool) {
 			t.Helper()
 			var no *NoAgain
 			if errors.As(err, &no) && no.Code == "log-gone" {
 				scan(t, b.st, &is, `SELECT ended_at < clock_timestamp() - make_interval(secs => $2) FROM automation_runs WHERE id = $1`, id, mostAgain.Seconds())
-				return is
+				return is || clears > cleared
 			}
 			return no != nil && no.Code == "run-again"
 		}
@@ -395,6 +397,7 @@ func TestRandomRunsAgain(t *testing.T) {
 					if ended(alone) == "done" {
 						break
 					}
+					single = append(single, alone)
 				}
 			}
 			change()
@@ -431,7 +434,8 @@ func TestRandomRunsAgain(t *testing.T) {
 			}
 			mu.Unlock()
 			// One inside goes on and ends after that look: nothing begins by it.
-			in := []string{}
+			var in []string
+			scan(t, b.st, &in, `SELECT coalesce(array_agg(id ORDER BY number), '{}') FROM automation_runs WHERE id = ANY($1)`, single)
 			for _, id := range line {
 				in = append(in, b.failedInside(id)...)
 			}
@@ -449,7 +453,9 @@ func TestRandomRunsAgain(t *testing.T) {
 						fatal("%v", err)
 					}
 					chain = append(chain, alone)
-					ended(alone)
+					if ended(alone) != "done" {
+						single = append(single, alone)
+					}
 					if _, err = b.presses(p); !errors.As(err, &no) || no.Code != "changed" {
 						fatal("%s went on meanwhile: %v", alone, err)
 					}

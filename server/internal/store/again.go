@@ -23,7 +23,16 @@ var ErrTextGone = errors.New("a text of the run is gone")
 
 // AgainOf says which run another goes on for, by which step; Run is "" for one
 // that began by itself.
-type AgainOf struct{ Run, Step string }
+type AgainOf struct {
+	Run, Step string
+	// Of an inner run that is run again by itself: the run it was inside, and the
+	// path of the step there. AddAgain finds them.
+	outer, path string
+}
+
+// stood is the run that one is inside, or was that it goes on for, and the path
+// of the step there; both are empty for one that is inside none.
+const stood = `CASE WHEN outer_run <> '' THEN outer_run ELSE again_outer END AS outer_run, CASE WHEN outer_run <> '' THEN outer_path ELSE again_path END AS outer_path`
 
 // RanAgain is the run that went on for another.
 type RanAgain struct {
@@ -110,13 +119,17 @@ func (s *Store) EntryParts(ctx context.Context, id string, number int, parts []s
 // one is too.
 func (t *AutomationTx) AddAgain(n NewAutomationRun, old string, entries []RunEntry, row RunRow, copies []TextCopy) error {
 	var there bool
-	err := t.tx.QueryRow(t.ctx, `SELECT NOT swept AND state = 'failed', about, fact_name, fact_event, fact_at, fact_number FROM automation_runs WHERE id = $1 FOR SHARE`, old).
-		Scan(&there, &n.About, &n.FactName, &n.FactEvent, &n.FactAt, &n.FactNumber)
+	var outer, path string
+	err := t.tx.QueryRow(t.ctx, `SELECT NOT swept AND state = 'failed', about, fact_name, fact_event, fact_at, fact_number, `+stood+` FROM automation_runs WHERE id = $1 FOR SHARE`, old).
+		Scan(&there, &n.About, &n.FactName, &n.FactEvent, &n.FactAt, &n.FactNumber, &outer, &path)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !there {
 		return ErrTextGone
 	}
 	if err != nil {
 		return err
+	}
+	if n.OuterRun == "" {
+		n.AgainOf.outer, n.AgainOf.path = outer, path
 	}
 	if err := t.AddRun(n, entries, row); err != nil {
 		var said *pgconn.PgError
@@ -173,6 +186,7 @@ const below = `WITH RECURSIVE below (id, place) AS (
 		UNION
 		SELECT r.id, CASE WHEN r.again OR b.place <> '' THEN b.place ELSE r.outer_path END FROM below b CROSS JOIN LATERAL (
 			SELECT id, outer_path, false AS again FROM automation_runs WHERE outer_run = b.id AND outer_run <> ''
+			UNION ALL SELECT id, again_path, false FROM automation_runs WHERE again_outer = b.id AND again_outer <> ''
 			UNION ALL SELECT id, outer_path, true FROM automation_runs WHERE again_of = b.id AND again_of <> '') r
 	)
 	SELECT r.id, r.state, r.started_by, r.began_at, r.automation, b.place, r.again_of, r.ended_at IS NULL, r.swept
@@ -212,8 +226,9 @@ func runsBelow(ctx context.Context, db interface {
 }
 
 const newerRun = `WITH RECURSIVE mine AS (
-		SELECT id, number, outer_run, outer_path, again_of FROM automation_runs WHERE id = $1
-		UNION SELECT r.id, r.number, r.outer_run, r.outer_path, r.again_of FROM mine m JOIN automation_runs r ON r.id = m.again_of WHERE m.again_of <> ''
+		SELECT id, number, again_of, ` + stood + ` FROM automation_runs WHERE id = $1
+		UNION SELECT r.* FROM mine m CROSS JOIN LATERAL (
+			SELECT id, number, again_of, ` + stood + ` FROM automation_runs WHERE id = m.again_of OFFSET 0) r WHERE m.again_of <> ''
 	), outers (id) AS (
 		SELECT outer_run FROM mine WHERE outer_run <> ''
 		UNION SELECT r.id FROM outers o CROSS JOIN LATERAL (
@@ -230,16 +245,18 @@ const newerRun = `WITH RECURSIVE mine AS (
 	WHERE r.number > (SELECT number FROM automation_runs WHERE id = $1) ORDER BY r.goes_on DESC, r.number DESC LIMIT 1`
 
 const outerOf = `WITH RECURSIVE mine AS (
-		SELECT id, number, outer_run, again_of FROM automation_runs WHERE id = $1
-		UNION SELECT r.id, r.number, r.outer_run, r.again_of FROM mine m JOIN automation_runs r ON r.id = m.again_of WHERE m.again_of <> ''
+		SELECT id, number, again_of, ` + stood + ` FROM automation_runs WHERE id = $1
+		UNION SELECT r.* FROM mine m CROSS JOIN LATERAL (
+			SELECT id, number, again_of, ` + stood + ` FROM automation_runs WHERE id = m.again_of OFFSET 0) r WHERE m.again_of <> ''
 	)
-	SELECT outer_run FROM mine WHERE outer_run <> '' ORDER BY number DESC LIMIT 1`
+	SELECT outer_run, EXISTS (SELECT 1 FROM automation_runs WHERE id = m.outer_run) FROM mine m WHERE outer_run <> '' ORDER BY number DESC LIMIT 1`
 
 // NewerRun is what stands in the way of running an inner run again by itself: a
 // run again of the one around it that goes on, else the newest run that its step
 // began in its place. That is looked for in all that are runs again of one with
 // the one around it, before it and after, the stopped ones too: outers. The same
-// is asked of the one around it, as far as there is one.
+// is asked of the one around it, as far as there is one. ErrNotFound is one
+// around it whose row is gone: nobody knows what took its place.
 func (s *Store) NewerRun(ctx context.Context, id string) (RanAgain, bool, error) {
 	return newer(ctx, s.pool, id)
 }
@@ -254,10 +271,13 @@ func newer(ctx context.Context, db interface {
 		if r, ok, err := scanAgain(db.QueryRow(ctx, newerRun, id)); err != nil || ok {
 			return r, ok, err
 		}
-		if err := db.QueryRow(ctx, outerOf, id).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+		var there bool
+		if err := db.QueryRow(ctx, outerOf, id).Scan(&id, &there); errors.Is(err, pgx.ErrNoRows) {
 			return RanAgain{}, false, nil
 		} else if err != nil {
 			return RanAgain{}, false, err
+		} else if !there {
+			return RanAgain{}, false, ErrNotFound
 		}
 	}
 }

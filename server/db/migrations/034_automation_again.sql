@@ -16,7 +16,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_runs'::regclass AND attname = 'again_of') THEN
         ALTER TABLE automation_runs
             ADD COLUMN again_of text NOT NULL DEFAULT '',
-            ADD COLUMN again_step text NOT NULL DEFAULT ''; -- the step it goes on at
+            ADD COLUMN again_step text NOT NULL DEFAULT '', -- the step it goes on at
+            -- Of one by itself that goes on for an inner run: the run that one was
+            -- inside, and at which step. Its own row may go before this one's.
+            ADD COLUMN again_outer text NOT NULL DEFAULT '',
+            ADD COLUMN again_path text NOT NULL DEFAULT '';
     END IF;
     IF to_regclass('automation_runs_again') IS NULL THEN
         CREATE UNIQUE INDEX automation_runs_again ON automation_runs (again_of) WHERE again_of <> '' AND state <> 'stopped';
@@ -24,5 +28,8 @@ BEGIN
     -- All of them, the stopped ones too: whoever runs one again looks at each.
     IF to_regclass('automation_runs_again_all') IS NULL THEN
         CREATE INDEX automation_runs_again_all ON automation_runs (again_of) WHERE again_of <> '';
+    END IF;
+    IF to_regclass('automation_runs_again_outer') IS NULL THEN
+        CREATE INDEX automation_runs_again_outer ON automation_runs (again_outer) WHERE again_outer <> '';
     END IF;
 END $$;

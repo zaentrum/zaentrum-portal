@@ -437,3 +437,81 @@ func TestAgainWithAClearedRunDeeper(t *testing.T) {
 		})
 	}
 }
+
+// An inner run that was run again by itself is known by the one it was inside,
+// also where the first one's row went: once a newer one took its place it isn't
+// run again.
+func TestNoRunByItselfAfterItsFirstOneWent(t *testing.T) {
+	for _, where := range []string{"in the failed one", "in a stopped one", "in a stopped one that went"} {
+		t.Run(where, func(t *testing.T) {
+			b := newLab(t)
+			outer, bad, outside := b.leads(threeInner)
+			outside.Store("d:1")
+			b.start(b.st, nil)
+			id := begin(t, b.st, outer)
+			b.comes(id, "failed refused")
+			around := id
+			if where != "in the failed one" {
+				around = b.again(id, "a", false)
+				b.waitsAtW(around)
+				b.stops(around)
+			}
+			in := b.innerOf(around)[0].ID
+			alone := b.again(in, "", false)
+			b.comes(alone, "failed refused")
+			alone = b.again(alone, "", false)
+			b.comes(alone, "failed refused")
+			before := b.planned(alone, "", false)
+			bad.Store("")
+			outside.Store("")
+			two := b.again(id, "a", false)
+			b.comes(two, "done")
+			b.clears(in)
+			code := "run-again"
+			if where == "in a stopped one that went" {
+				b.clears(around)
+				code = "log-gone" // nobody knows what took its place
+			}
+			_, err := b.plans(alone, "", false)
+			no := b.refuses(code, err)
+			if code == "run-again" && no.By.ID != b.innerOf(two)[0].ID {
+				t.Errorf("%+v", no)
+			}
+			_, err = b.presses(before)
+			b.refuses(code, err)
+		})
+	}
+}
+
+// Of a stopped run again the first inner run went, and what went on for that one
+// is there: it is told, and none begins beside it.
+func TestAgainTellsOneByItselfAfterItsFirstOneWent(t *testing.T) {
+	b := newLab(t)
+	outer, bad, outside := b.leads(threeInner)
+	outside.Store("d:1")
+	b.start(b.st, nil)
+	id := begin(t, b.st, outer)
+	b.comes(id, "failed refused")
+	one := b.again(id, "a", false)
+	b.waitsAtW(one)
+	b.stops(one)
+	in := b.innerOf(one)[0].ID
+	bad.Store("c:1")
+	alone := b.again(in, "", false)
+	b.comes(alone, "failed refused")
+	b.clears(in)
+	names := map[string]string{id: "outer", b.innerOf(id)[0].ID: "first", one: "one", in: "gone", alone: "alone"}
+	p := b.planned(id, "a", false)
+	b.tells(p, names, "alone b:1 true, first a:1 true, gone f:1 cleared, one a:1 true, outer a:1 true")
+	bad.Store("")
+	last := b.again(alone, "", false)
+	b.comes(last, "done")
+	names[last] = "last"
+	_, err := b.presses(p)
+	b.refuses("changed", err)
+	outside.Store("")
+	p = b.planned(id, "a", false)
+	b.tells(p, names, "alone b:1 true, first a:1 true, gone f:1 cleared, last c:1 true, one a:1 true, outer a:1 true")
+	b.comes(b.pressed(p), "done")
+	b.did("/a:1/1:6 /b:1/1:2 /c:1/1:2 /d:1/1:1")
+}

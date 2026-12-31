@@ -30,13 +30,14 @@ func TestRunsAgainAreFoundByIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // nothing of it stays
-	// Each tenth run has one inside it, that one failed, and was run again.
+	// Each tenth run has one inside it, that one failed, and both were run again.
 	for _, q := range []string{
 		`INSERT INTO automation_run_flows (sum, code, declared) VALUES ('again', '', '{}')`,
-		`INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state, ended_at, outer_run, outer_path, outer_try, again_of)
+		`INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state, ended_at, outer_run, outer_path, outer_try, again_of, again_outer, again_path)
 			SELECT 'r' || n, 'own.a', 1, 1, 'again', 1, 'by-hand', now(), 1, CASE WHEN n % 10 = 3 THEN 'stopped' ELSE 'failed' END, now(),
 				CASE WHEN n % 10 = 1 THEN 'r' || n - 1 ELSE '' END, CASE WHEN n % 10 = 1 THEN 'f:1' ELSE '' END, CASE WHEN n % 10 = 1 THEN 1 ELSE 0 END,
-				CASE WHEN n % 10 IN (2, 3) THEN 'r' || n - n % 10 ELSE '' END
+				CASE WHEN n % 10 IN (2, 3) THEN 'r' || n - n % 10 WHEN n % 10 = 4 THEN 'r' || n - 3 ELSE '' END,
+				CASE WHEN n % 10 = 4 THEN 'r' || n - 4 ELSE '' END, CASE WHEN n % 10 = 4 THEN 'f:1' ELSE '' END
 			FROM generate_series(1, ` + strconv.Itoa(n) + `) n`,
 		`ANALYZE automation_runs`,
 	} {
@@ -51,6 +52,8 @@ func TestRunsAgainAreFoundByIndexes(t *testing.T) {
 	}{
 		"the newer one":       {newerRun, []any{"r1011"}},
 		"the one around":      {outerOf, []any{"r1011"}},
+		"newer, by itself":    {newerRun, []any{"r1014"}},
+		"around, by itself":   {outerOf, []any{"r1014"}},
 		"what is below":       {below, []any{[]string{"r1010", "r2010"}, []string{"", "f:1"}}},
 		"which was run again": {ranAgain, []any{"r1010"}},
 		"the stopped ones":    {stoppedAgain, []any{"r1010"}},
