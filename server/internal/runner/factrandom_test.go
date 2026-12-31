@@ -262,14 +262,18 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 				if !one.paused {
 					exec(t, b.st, `INSERT INTO automation_pauses (name, by_kind, by_name, paused_at) VALUES ($1, 'admin', 'first', clock_timestamp())`, one.name)
 					one.paused = true
-					one.gaps = append(one.gaps, store.FactGap{After: m.next, From: now()})
+					gap := store.FactGap{After: m.next}
+					// As the database wrote it: a later look at the clock may be past a second.
+					scan(t, b.st, &gap.From, `SELECT from_at FROM automation_fact_gaps WHERE name = $1 AND till_at IS NULL`, one.name)
+					one.gaps = append(one.gaps, gap)
 					say("%s paused after %d", one.name, m.next)
 				}
 			case 5:
 				if one.paused {
 					exec(t, b.st, `DELETE FROM automation_pauses WHERE name = $1`, one.name)
 					one.paused = false
-					upto, till := m.next, now()
+					upto, till := m.next, time.Time{}
+					scan(t, b.st, &till, `SELECT max(till_at) FROM automation_fact_gaps WHERE name = $1`, one.name)
 					one.gaps[len(one.gaps)-1].Upto, one.gaps[len(one.gaps)-1].Till = &upto, &till
 					say("%s resumed at %d", one.name, m.next)
 				}
