@@ -2,6 +2,7 @@
 // R.C47), the installation the browser's check is held to, made of it, and the
 // problems of a definition as the server would list them (R.C46). Pure, so npm
 // test runs it under node.
+import type { Parameter } from './automations.ts';
 import { check, locate, type Command, type Found, type Installation } from './flow/check.ts';
 import { entries, fieldsOf, items, own, str, type Definition, type M } from './flow/form.ts';
 import type { Lines } from './flow/read.ts';
@@ -64,11 +65,29 @@ export interface PaletteFact {
   data?: string[] | null;
   fields?: PaletteField[] | null;
 }
+// What a start by another automation takes: a line of its takes[].
+export interface PaletteTake {
+  name: string;
+  type: Parameter['type'];
+  label?: string;
+  default?: unknown;
+  least?: unknown;
+  most?: unknown;
+  values?: string[];
+}
+// An automation with such a start, as its approved version has it (R.C48), and
+// every automation it leads to.
+export interface PaletteAutomation {
+  name: string;
+  title?: string;
+  takes: PaletteTake[];
+  runs?: string[];
+}
 export interface Palette {
   services: PaletteService[];
   starts: string[];
   steps: string[];
-  automations: unknown[];
+  automations: PaletteAutomation[];
   points: unknown[];
   facts: PaletteFact[];
   adapters: unknown[];
@@ -104,8 +123,14 @@ export function installationOf(palette: Palette): Installation {
         }),
       )
     : undefined;
+  // A server that runs no step of another automation names none, and nothing is
+  // said of which there are.
+  const automations = palette.steps.includes('flow')
+    ? Object.fromEntries(palette.automations.map((a) => [a.name, { takes: Object.fromEntries(a.takes.map((t) => [t.name, !Object.hasOwn(t, 'default')])) }]))
+    : undefined;
   return {
     commands,
+    ...(automations ? { automations } : null),
     ...(facts ? { facts, factsUnsure: items(palette.noAnswer).length > 0 } : null),
     // The platform has none yet; where the palette names some, their form is
     // not read and nothing is held to them.
@@ -116,6 +141,11 @@ export function installationOf(palette: Palette): Installation {
     },
   };
 }
+
+// The automations a step of the automation self may run: neither itself nor one
+// that leads back to it, which would close a circle.
+export const offered = (palette: Palette, self: string): PaletteAutomation[] =>
+  palette.steps.includes('flow') ? palette.automations.filter((a) => a.name !== self && !(a.runs ?? []).includes(self)) : [];
 
 // What stands at a problem's path: an entry of a list is named by its id or its
 // name.

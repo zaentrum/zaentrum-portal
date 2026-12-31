@@ -7,8 +7,8 @@ import "github.com/zaentrum/zaentrum-portal/server/internal/flow"
 
 // NotYet are the kinds of start and of step the check says not-yet of.
 var NotYet = flow.NotYet{
-	Starts: []string{"measured", "point", "flow", "failed"},
-	Steps:  []string{"flow", "model", "answer"},
+	Starts: []string{"measured", "point"},
+	Steps:  []string{"model", "answer"},
 }
 
 // The starts that are a person's press and a schedule's time; a fact's is

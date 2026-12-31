@@ -420,7 +420,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
 
   // What was dragged from the palette, where it was let go.
   function drop(it: CanvasDrop) {
-    const item = palette.data && groupsOf(palette.data).flatMap((g) => g.items).find((l) => l.key === it.data)?.item;
+    const item = palette.data && groupsOf(palette.data, '', doc.name).flatMap((g) => g.items).find((l) => l.key === it.data)?.item;
     if (item) put((d) => dropped(d, item, it));
   }
 
@@ -627,6 +627,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
     narrow || fault || !definition
       ? null
       : {
+          self: doc.name,
           definition,
           palette: palette.data,
           silent,
@@ -808,6 +809,7 @@ function Editor({ doc, who, session, toRead = false }: { doc: Doc; who: string; 
                   </Button>
                   <Palette
                     palette={palette.data}
+                    self={doc.name}
                     asked={pending !== null}
                     onAdd={add}
                     onBack={() => {

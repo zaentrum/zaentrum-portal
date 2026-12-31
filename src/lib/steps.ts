@@ -8,13 +8,15 @@ import { CAPTION, drawing, exitsOf, sizeOf, type Card, type Point } from './flow
 import { entries, own, str, type Definition, type M } from './flow/form.ts';
 import { factGroups } from './factForm.ts';
 import { addAfter, addStart, addStep, connect, freeID, moveAll, onwardOf, placeOf, setFirst } from './flow/model.ts';
-import type { Palette, PaletteCommand, PaletteFact, PaletteService } from './palette.ts';
+import { offered, type Palette, type PaletteAutomation, type PaletteCommand, type PaletteFact, type PaletteService } from './palette.ts';
 
 export type Item =
   // fact: the one it starts by, or waits for.
   | { of: 'start'; kind: string; fact?: PaletteFact }
   | { of: 'step'; kind: string; fact?: PaletteFact }
-  | { of: 'command'; command: PaletteCommand };
+  | { of: 'command'; command: PaletteCommand }
+  // Another automation, run as a step.
+  | { of: 'automation'; automation: PaletteAutomation };
 
 export interface Listed {
   // key: one for each item of the palette.
@@ -24,6 +26,8 @@ export interface Listed {
   summary?: string;
   // Tells a fact's start from its wait, which stand under one label.
   word?: string;
+  // An automation's full name, under its title.
+  name?: string;
 }
 
 export interface Group {
@@ -40,9 +44,13 @@ const placeOfKind = (kind: string) => {
 };
 
 // The flow's own kinds are those the answer names beside an action, which is
-// listed by its command. The page orders them and leaves none out: a kind the
-// figure doesn't have comes after those it has, in the answer's order.
-const flowKinds = (palette: Palette) => palette.steps.filter((k) => k !== 'action').sort((a, b) => placeOfKind(a) - placeOfKind(b));
+// listed by its command, and a flow, listed by the automation it runs. The page
+// orders them and leaves none out: a kind the figure doesn't have comes after
+// those it has, in the answer's order.
+const flowKinds = (palette: Palette) => palette.steps.filter((k) => k !== 'action' && k !== 'flow').sort((a, b) => placeOfKind(a) - placeOfKind(b));
+
+// The kind of start or of step an item adds.
+export const kindOfItem = (item: Item): string => (item.of === 'command' ? 'action' : item.of === 'automation' ? 'flow' : item.kind);
 
 const serviceTitle = (s: PaletteService) => s.title || s.service;
 
@@ -54,8 +62,9 @@ function factItems(facts: PaletteFact[]): Listed[] {
   ]);
 }
 
-function all(palette: Palette): Group[] {
-  const offered = palette.starts.includes('fact') ? factGroups(palette) : [];
+// self: the automation that is edited.
+function all(palette: Palette, self: string): Group[] {
+  const facted = palette.starts.includes('fact') ? factGroups(palette) : [];
   const commandsOf = (s: PaletteService): Listed[] =>
     s.commands.map((command) => ({
       key: `command:${command.name}`,
@@ -63,7 +72,7 @@ function all(palette: Palette): Group[] {
       label: actionName({ name: command.name, service: s.service }),
       summary: command.summary || undefined,
     }));
-  const facts = (service: string) => factItems(offered.find((g) => g.service === service)?.facts ?? []);
+  const facts = (service: string) => factItems(facted.find((g) => g.service === service)?.facts ?? []);
   return [
     {
       key: 'start',
@@ -76,23 +85,33 @@ function all(palette: Palette): Group[] {
       title: words.part.flow,
       items: flowKinds(palette).map((kind) => ({ key: `step:${kind}`, item: { of: 'step' as const, kind }, label: words.kindOf[kind] ?? kind })),
     },
+    {
+      key: 'automations',
+      title: words.title,
+      items: offered(palette, self).map((automation) => ({
+        key: `automation:${automation.name}`,
+        item: { of: 'automation' as const, automation },
+        label: automation.title || automation.name,
+        name: automation.name,
+      })),
+    },
     ...palette.services.map((s) => ({ key: `service:${s.service}`, title: serviceTitle(s), items: [...commandsOf(s), ...facts(s.service)] })),
-    ...offered.filter((g) => !palette.services.some((s) => s.service === g.service)).map((g) => ({ key: `service:${g.service}`, title: g.title, items: factItems(g.facts) })),
+    ...facted.filter((g) => !palette.services.some((s) => s.service === g.service)).map((g) => ({ key: `service:${g.service}`, title: g.title, items: factItems(g.facts) })),
   ];
 }
 
 // groupsOf are the palette's groups with what the search finds: each of its
-// words in an item's name, its command, its summary or its service's title. A
-// group with nothing found is not there.
-export function groupsOf(palette: Palette, search = ''): Group[] {
+// words in an item's name, its command, its summary or its service's title; an
+// automation's title and full name. A group with nothing found is not there.
+export function groupsOf(palette: Palette, search = '', self = ''): Group[] {
   const sought = search.toLowerCase().split(/\s+/).filter(Boolean);
-  return all(palette)
+  return all(palette, self)
     .map((group) => ({
       ...group,
       items: group.items.filter((listed) => {
-        const fact = listed.item.of === 'command' ? undefined : listed.item.fact;
-        const command = listed.item.of === 'command' ? listed.item.command.name : (fact?.name ?? '');
-        const service = listed.item.of === 'command' || fact ? group.title : '';
+        const fact = listed.item.of === 'start' || listed.item.of === 'step' ? listed.item.fact : undefined;
+        const command = listed.item.of === 'command' ? listed.item.command.name : (fact?.name ?? listed.name ?? '');
+        const service = listed.item.of === 'command' || listed.item.of === 'automation' || fact ? group.title : '';
         const text = [listed.label, command, listed.summary ?? '', service].join('\n').toLowerCase();
         return sought.every((word) => text.includes(word));
       }),
@@ -106,6 +125,10 @@ export function entryFor(d: Definition, item: Item): M {
     const { name } = item.command;
     const service = name.split(' ', 1)[0];
     return { id: freeID(d, actionName({ name, service })), kind: 'action', command: name };
+  }
+  if (item.of === 'automation') {
+    const { name } = item.automation;
+    return { id: freeID(d, name.slice(name.indexOf('.') + 1)), kind: 'flow', flow: name };
   }
   const id = freeID(d, item.kind);
   // A loop begins empty, a side by side with two empty branches.

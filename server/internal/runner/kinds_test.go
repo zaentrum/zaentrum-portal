@@ -16,7 +16,7 @@ func TestRC49FactsAndQuestionsRun(t *testing.T) {
 
 // What the list says runs is what the runner has code for, and the other way
 // round (R.C33): a step of each kind there is asked for, and a kind of start is
-// one a run is made of. What is built and not open yet is named here.
+// one a run is made of.
 func TestRC33WhatRunsIsOneList(t *testing.T) {
 	sample := map[string]string{
 		"action":   "kind: action\n    command: catalog scan\n",
@@ -32,7 +32,6 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		"answer":   "kind: answer\n    outcome: done\n",
 		"end":      "kind: end\n    outcome: done\n",
 	}
-	built := flow.NotYet{Starts: []string{ByFlow, ByFailure}, Steps: []string{"flow"}}
 	starts, steps := flow.Kinds(flow.NotYet{})
 	for _, kind := range steps {
 		body, there := sample[kind]
@@ -43,12 +42,13 @@ func TestRC33WhatRunsIsOneList(t *testing.T) {
 		g := newRig(t, parsed(t, flowText("  - id: a\n    "+body)), nil, nil)
 		g.write(Entry{Kind: kindPlace})
 		_, err := g.run.Next(g.now, g.load)
-		if listed := !slices.Contains(NotYet.Steps, kind) || slices.Contains(built.Steps, kind); listed != (err == nil) {
+		if listed := !slices.Contains(NotYet.Steps, kind); listed != (err == nil) {
 			t.Errorf("a step of the kind %s: listed to run %v, and the runner says %v", kind, listed, err)
 		}
 	}
+	makes := []string{ByHand, BySchedule, ByFact, ByFlow, ByFailure}
 	for _, kind := range starts {
-		if listed, made := !slices.Contains(NotYet.Starts, kind) || slices.Contains(built.Starts, kind), slices.Contains(built.Starts, kind) || kind == ByHand || kind == BySchedule || kind == ByFact; listed != made {
+		if listed, made := !slices.Contains(NotYet.Starts, kind), slices.Contains(makes, kind); listed != made {
 			t.Errorf("a start of the kind %s: listed to run %v, and a run is made of it %v", kind, listed, made)
 		}
 	}

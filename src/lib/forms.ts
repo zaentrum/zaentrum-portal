@@ -1,8 +1,10 @@
 // What the forms of the editor read of a definition. Pure, so npm test runs it
 // under node.
+import { durationOf, typedValue, type Parameter } from './automations.ts';
 import { exitsOf } from './flow/drawing.ts';
 import { entries, fieldsOf, own, seg, str, type Definition, type M } from './flow/form.ts';
 import { write } from './flow/write.ts';
+import type { PaletteTake } from './palette.ts';
 
 interface Spot {
   path: string;
@@ -100,14 +102,28 @@ export function readScalar(typed: string): unknown {
 // other, in quotes.
 export const showScalar = (v: unknown): string => (typeof v === 'string' ? (readScalar(v) === v ? v : `"${v}"`) : String(v));
 
-// The kinds with a form of their own: those this platform runs.
-export const runsNow = (entry: M, start: boolean): boolean => {
+// The kinds a server says what it runs.
+export interface Run {
+  starts: string[];
+  steps: string[];
+}
+
+// The kinds with a form of their own: those this platform runs. A step of
+// another automation and the starts by one and by a failure have theirs only
+// where the server, if it was heard, runs them: an older one doesn't.
+export const runsNow = (entry: M, start: boolean, server?: Run | null): boolean => {
   const kind = str(own(entry, 'kind'));
-  return start ? ['hand', 'schedule', 'fact'].includes(kind) : ['action', 'choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'end'].includes(kind);
+  const kinds = start ? ['hand', 'schedule', 'fact', 'flow', 'failed'] : ['action', 'choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'flow', 'end'];
+  const newer = start ? kind === 'flow' || kind === 'failed' : kind === 'flow';
+  return kinds.includes(kind) && (!newer || !server || (start ? server.starts : server.steps).includes(kind));
 };
 
-// The fields of each kind's form, beside id, kind, title and the exits.
+// The fields of each kind's form, beside id, kind, title and the exits; a start
+// by another automation is not the step that runs one.
 const FORMS: Record<string, string[]> = {
+  'start:flow': ['takes'],
+  flow: ['flow', 'with', 'limit', 'retry', 'progress'],
+  failed: ['of'],
   hand: ['takes'],
   schedule: ['cron'],
   fact: ['fact', 'where'],
@@ -126,12 +142,12 @@ const FORMS: Record<string, string[]> = {
 // form yet, what it uses, which is read as the code has it. wait: the command
 // declares one, so the form offers until done. The steps and branches of a frame
 // are the flow's own, in the list and the drawing.
-export function controlsOf(entry: M, start: boolean, wait = false): { controls: string[]; code: string[] } {
+export function controlsOf(entry: M, start: boolean, wait = false, server?: Run | null): { controls: string[]; code: string[] } {
   const kind = str(own(entry, 'kind'));
   const exits = exitsOf(entry, start).map((e) => e.id);
   const controls = ['id', 'kind', 'title', 'steps', 'branches', ...exits];
-  if (runsNow(entry, start)) {
-    controls.push(...(FORMS[kind] ?? []));
+  if (runsNow(entry, start, server)) {
+    controls.push(...((start ? FORMS[`start:${kind}`] : undefined) ?? FORMS[kind] ?? []));
     if (kind === 'action' && wait) controls.push('until-done');
     // One of the two: what the choice of waiting shows.
     if (kind === 'wait') controls.push(...(Object.hasOwn(entry, 'fact') ? ['fact', 'where', 'limit'] : [Object.hasOwn(entry, 'until') ? 'until' : 'for']));
@@ -140,7 +156,7 @@ export function controlsOf(entry: M, start: boolean, wait = false): { controls: 
   const fields = fieldsOf(start ? 'start' : 'step');
   const known = fields.find((f) => f.name === 'kind')!.form.slice('word:'.length).split('|').includes(kind);
   const uses = fields.filter((f) => !known || f.takes === '' || f.takes.split(' ').includes(kind)).map((f) => f.name);
-  // A flow start's takes: its form isn't there yet, and it is left over.
+  // What a start takes, where the server runs no such start: it is left over.
   return { controls, code: uses.filter((name) => !controls.includes(name) && name !== 'takes') };
 }
 
@@ -152,6 +168,21 @@ export function lineControls(entry: M): string[] {
 }
 
 export const FLOW_CONTROLS = ['flow', 'title', 'fills', 'runs', 'parameters', 'starts', 'steps', 'layout'];
+
+// Why a value written out is none that an input of another automation takes now,
+// as the server holds it to the input's declaration when the run begins:
+// publishing doesn't, so it is said at the field. Nothing is said of a value
+// from before, whose kind is known only in a run.
+export function givenProblem(take: PaletteTake, value: unknown): 'form' | 'range' | undefined {
+  if (value === undefined || (typeof value === 'string' && /\{[^{}]+\}/.test(value))) return undefined;
+  const text = typeof value === 'string';
+  if (take.type === 'bool') return typeof value === 'boolean' ? undefined : 'form';
+  if (take.type === 'choice') return !text ? 'form' : take.values?.includes(value) ? undefined : 'range';
+  if (take.type === 'int' || take.type === 'percent') {
+    if (!Number.isInteger(value)) return 'form';
+  } else if (!text || (take.type === 'duration' && !durationOf(value)) || (take.type === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) return 'form';
+  return typedValue(take as unknown as Parameter, String(value)) === null ? 'range' : undefined;
+}
 
 // The fields of an entry of the table Every field that its form has no control
 // for. Each stands below as written, to be taken out: none is lost.

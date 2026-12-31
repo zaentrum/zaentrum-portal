@@ -17,20 +17,23 @@ import { answerKey, countedOf, type Paged } from '../../lib/runValues';
 import { entryOfID } from '../../lib/steps';
 import { kindWord, KindIcon } from '../FlowList';
 import { Data } from '../parts';
-import { refusal, type Editor, type Form } from './form';
+import { refusal, within, type Editor, type Form } from './form';
 import { ChoiceValue, DurationValue, Left, ListValue, NumberValue, Said, SwitchValue, TextValue, useAlone, useTyped, useUntaken, WantsRun } from './fields';
 import { FactFields } from './factFields';
+import { FailedFields, FlowFields } from './innerFields';
 import { BranchFields, CaseFields, EndFields, FirstStep, Limit, ScheduleFields, TakesFields, TellFields, WaitFields } from './kinds';
 import { ScriptFields } from './scriptFields';
 
 export function StepForm(form: Form) {
-  const { definition, id, entry, start } = form;
+  const { definition, id, entry, start, palette } = form;
   const kind = str(own(entry, 'kind'));
-  const run = runsNow(entry, start);
+  const run = runsNow(entry, start, palette);
   const called = useCommand(form);
-  const { controls, code } = controlsOf(entry, start, Boolean(called.command?.wait));
+  const { controls, code } = controlsOf(entry, start, Boolean(called.command?.wait), palette);
   const over = leftOver(start ? 'start' : 'step', entry, [...controls, ...code]);
   const action = run && kind === 'action';
+  // A step that calls: a command, or another automation.
+  const calls = action || (run && !start && kind === 'flow');
   // What the entry holds that the form has no control for.
   const left = (
     <Left
@@ -44,7 +47,8 @@ export function StepForm(form: Form) {
     />
   );
   // An action reads as figure 7 has it: id and title, the command, its inputs,
-  // the exits, try again and limit, progress, the remark.
+  // the exits, try again and limit, progress, the remark; a step of another
+  // automation the same.
   return (
     <>
       <p className="flow-form__kind">
@@ -64,13 +68,15 @@ export function StepForm(form: Form) {
       {run && kind === 'ask' && <Limit {...form} />}
       {run && kind === 'end' && <EndFields {...form} />}
       {run && kind === 'schedule' && <ScheduleFields {...form} />}
-      {run && kind === 'hand' && <TakesFields {...form} />}
+      {run && (kind === 'hand' || (start && kind === 'flow')) && <TakesFields {...form} />}
       {run && kind === 'fact' && <FactFields form={form} before={false} />}
+      {run && kind === 'failed' && <FailedFields {...form} />}
+      {calls && !action && <FlowFields {...form} />}
       {run && kind === 'script' && <ScriptFields {...form} />}
-      {!action && left}
+      {!calls && left}
       {exitsOf(entry, start).length > 0 && <Exits {...form} />}
       {run && kind === 'each' && <Progress {...form} />}
-      {action && (
+      {calls && (
         <>
           <Retry {...form} />
           <DurationValue {...form.field('limit')} label={words.fieldOf.limit} />
@@ -135,14 +141,6 @@ function IdField({ definition, id, change, onRenamed }: Form) {
       />
     </Field>
   );
-}
-
-// An entry's map with one of its names set, or without it; none left, no map.
-function within(map: M, name: string, value: unknown): M | undefined {
-  const next = { ...map };
-  if (value === undefined) delete next[name];
-  else next[name] = value;
-  return Object.keys(next).length ? next : undefined;
 }
 
 // How many came of how many there are, or how many came where the command says

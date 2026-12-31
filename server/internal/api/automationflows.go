@@ -206,6 +206,22 @@ func (w automationWorld) around(d flow.Definition, lines flow.Lines) []flow.Foun
 	return flow.Locate(problems, lines)
 }
 
+// leadsTo are the automations an approved version runs, and those they run.
+func leadsTo(flows map[string]flowRead, name string) []string {
+	seen, next := map[string]bool{}, slices.Clone(flows[name].runs)
+	out := []string{}
+	for len(next) > 0 {
+		inner := next[0]
+		if next = next[1:]; !seen[inner] {
+			seen[inner] = true
+			out = append(out, inner)
+			next = append(next, flows[inner].runs...)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // paletteAutomation is an automation others may run, as the palette says it.
 type paletteAutomation struct {
 	Name  string `json:"name"`
@@ -213,13 +229,16 @@ type paletteAutomation struct {
 	// Takes are what it is given, as its start declares them: name, type,
 	// label, default, least, most and values.
 	Takes []flow.M `json:"takes"`
+	// Runs is every automation it leads to, over however many others, so that
+	// the editor offers none that would close a circle.
+	Runs []string `json:"runs"`
 }
 
 func paletteAutomations(flows map[string]flowRead) []paletteAutomation {
 	out := []paletteAutomation{}
 	for name, f := range flows {
 		if f.start != nil {
-			out = append(out, paletteAutomation{Name: name, Title: f.title, Takes: runner.TakesOf(f.start)})
+			out = append(out, paletteAutomation{Name: name, Title: f.title, Takes: runner.TakesOf(f.start), Runs: leadsTo(flows, name)})
 		}
 	}
 	slices.SortFunc(out, func(a, b paletteAutomation) int {

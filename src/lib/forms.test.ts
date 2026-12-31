@@ -150,7 +150,9 @@ test('what a form has no control for is left over, in the order of the table', (
   const { controls } = controlsOf(entry, false);
   assert.deepEqual(leftOver('step', entry, controls), ['gives', 'limit']);
   assert.deepEqual(leftOver('step', { id: 'a', kind: 'action', command: 'c', 'until-done': true }, controlsOf({ id: 'a', kind: 'action' }, false, false).controls), ['until-done']);
-  assert.deepEqual(leftOver('start', { id: 'a', kind: 'flow', takes: [] }, controlsOf({ id: 'a', kind: 'flow' }, true).controls), ['takes']);
+  // Of a start the server doesn't run, what it takes is left over.
+  assert.deepEqual(leftOver('start', { id: 'a', kind: 'flow', takes: [] }, controlsOf({ id: 'a', kind: 'flow' }, true, false, { starts: ['hand'], steps: [] }).controls), ['takes']);
+  assert.deepEqual(leftOver('start', { id: 'a', kind: 'flow', takes: [] }, controlsOf({ id: 'a', kind: 'flow' }, true).controls), []);
   assert.deepEqual(leftOver('start', { id: 'a', kind: 'hand', takes: [], cron: 'x' }, controlsOf({ id: 'a', kind: 'hand' }, true).controls), ['cron']);
   assert.deepEqual(leftOver('take', { name: 'n', labels: {}, values: [] }, lineControls({ type: 'int' })), ['labels', 'values']);
   assert.deepEqual(leftOver('parameter', { name: 'n', least: 1, most: 2 }, lineControls({ type: 'bool' })), ['least', 'most']);

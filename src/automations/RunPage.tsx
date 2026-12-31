@@ -14,6 +14,7 @@ import {
   labelled,
   logSize,
   mayStop,
+  otherRunOf,
   press,
   progressOf,
   reasonOf,
@@ -24,6 +25,7 @@ import {
   tryWord,
   visitsOf,
   waitsWord,
+  type InnerRun,
   type Keyed,
   type RunMark,
   type RunPage as Answer,
@@ -170,8 +172,10 @@ function Run({ id }: { id: string }) {
   }
 
   const run: Answer = data.facts;
-  // What a fact's label adds to what started the run and to what it waits for.
+  // What a fact's label adds to what started the run and to what it waits for,
+  // and the run this one came from.
   const cause: Cause = {
+    other: otherRunOf(data.facts),
     fact: run.fact && factLabel(palette.data, run.fact.name),
     waits: run.waitsFor === 'fact' ? factsWaited(definition, data.marks, data.visits.flatMap((v) => v.rows)).map((f) => shown(factLabel(palette.data, f))) : [],
   };
@@ -243,24 +247,31 @@ function Run({ id }: { id: string }) {
             onOpen: setPressed,
             field: (entry) => {
               const item = sight!.items.get(entry.id);
+              // The run inside the step, while it is closed: open, it stands there.
+              const at = opened === entry.id ? undefined : data.marks?.find((m) => m.step === entry.id)?.path;
+              const inner = at === undefined ? undefined : data.visits.filter((v) => v.path === at).flatMap((v) => v.rows).find((r) => r.inner)?.inner;
+              if (!item && !inner) return undefined;
               return (
-                item && (
-                  <ItemField
-                    n={item.n}
-                    total={item.total}
-                    name={shown(entry.title ?? entry.id)}
-                    onChoose={(how) => choose(entry.id, how)}
-                    onGone={(within) => {
-                      const row = (id: string) => within.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
-                      // The next loop further out that has a field, else the
-                      // loop's row, which is no button where it wasn't reached.
-                      const outer = loopsAround(frames, entry.id).map((id) => row(id)?.parentElement?.querySelector<HTMLElement>(':scope > .flow-list__items .item-field__number'));
-                      const own = row(entry.id);
-                      if (own && own.tagName !== 'BUTTON') own.tabIndex = -1;
-                      (outer.find(Boolean) ?? own)?.focus();
-                    }}
-                  />
-                )
+                <>
+                  {item && (
+                    <ItemField
+                      n={item.n}
+                      total={item.total}
+                      name={shown(entry.title ?? entry.id)}
+                      onChoose={(how) => choose(entry.id, how)}
+                      onGone={(within) => {
+                        const row = (id: string) => within.querySelector<HTMLElement>(`[data-flow-id="${CSS.escape(id)}"]`);
+                        // The next loop further out that has a field, else the
+                        // loop's row, which is no button where it wasn't reached.
+                        const outer = loopsAround(frames, entry.id).map((id) => row(id)?.parentElement?.querySelector<HTMLElement>(':scope > .flow-list__items .item-field__number'));
+                        const own = row(entry.id);
+                        if (own && own.tagName !== 'BUTTON') own.tabIndex = -1;
+                        (outer.find(Boolean) ?? own)?.focus();
+                      }}
+                    />
+                  )}
+                  {inner && <InsideLine inner={inner} />}
+                </>
               );
             },
             under: mark && <StepTexts listed={data.visits.filter((v) => v.path === mark.path)} read={step.rows} problem={step.problem} began={run.began} onRetry={step.retry} />,
@@ -390,7 +401,52 @@ function Run({ id }: { id: string }) {
 interface Cause {
   fact?: string;
   waits: string[];
+  other: ReturnType<typeof otherRunOf>;
 }
+
+// Another run, by the full name of its automation: a link to its page while it
+// has one.
+function OtherRun({ id, name, there }: NonNullable<Cause['other']>) {
+  const full = <FullName name={name} />;
+  return there ? (
+    <Link to={`/automations/${encodeURIComponent(name)}/runs/${encodeURIComponent(id)}`} state={{ heading: true }} aria-label={`${words.run.run}: ${name}`}>
+      {full}
+    </Link>
+  ) : (
+    full
+  );
+}
+
+// The run inside a step as it is now: its automation, how it stands and what it
+// waits for.
+function Inside({ inner }: { inner: InnerRun }) {
+  return (
+    <span className="automations__titled">
+      <OtherRun id={inner.id} name={inner.automation} there={!!inner.state} />
+      {inner.state && <RunStatus state={inner.state} />}
+      {inner.state === 'waiting' && inner.waitsFor && (
+        <span>
+          <span className="automations__label">{words.run.waitsFor}</span> <span className="automations__word">{waitsWord(inner.waitsFor)}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+// The same as a line under a step's row, under its name: run.
+function InsideLine({ inner }: { inner: InnerRun }) {
+  return (
+    <div className="automations__inside">
+      {/* A link says the word itself. */}
+      <span className="automations__label" aria-hidden={!!inner.state || undefined}>
+        {words.run.run}
+      </span>
+      <Inside inner={inner} />
+    </div>
+  );
+}
+
+const startedBy = (run: Answer, cause: Cause) => <StartedBy run={run} fact={cause.fact} other={cause.other ? <OtherRun {...cause.other} /> : null} />;
 
 const waitsFor = (run: Answer, cause: Cause) =>
   run.state === 'waiting' && run.waitsFor ? [{ name: words.run.waitsFor, value: <Under value={waitsWord(run.waitsFor)} under={cause.waits} /> }] : [];
@@ -405,7 +461,7 @@ function RunCard({ run, cause }: { run: Answer; cause: Cause }) {
           { name: words.field.automation, value: <AutomationName name={run.automation} /> },
           { name: words.field.version, value: run.version },
           { name: words.run.started, value: dateText(run.began) },
-          { name: words.run.startedBy, value: <StartedBy run={run} fact={cause.fact} /> },
+          { name: words.run.startedBy, value: startedBy(run, cause) },
           ...waitsFor(run, cause),
           ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
           ...(run.ended ? [{ name: words.run.ended, value: dateText(run.ended) }] : []),
@@ -428,7 +484,7 @@ function Strip({ run, cause }: { run: Answer; cause: Cause }) {
         ...(why ? [{ name: words.run.reason, value: <Under value={why.word} under={why.person} /> }] : []),
         { name: words.field.version, value: run.version },
         { name: words.run.started, value: dateText(run.began) },
-        { name: words.run.startedBy, value: <StartedBy run={run} fact={cause.fact} /> },
+        { name: words.run.startedBy, value: startedBy(run, cause) },
         ...(took ? [{ name: words.run.took, value: took }] : []),
         ...waitsFor(run, cause),
         ...(run.until ? [{ name: words.run.until, value: dateText(run.until) }] : []),
@@ -511,11 +567,13 @@ function Progress({ progress, state }: { progress: NonNullable<Answer['progress'
   );
 }
 
-// A step's name, and under it in which items and branches it was.
+// A step's name, and under it in which items and branches it was, and the run
+// inside it. A step of another automation that has no title is named by its id:
+// its automation stands under it.
 function StepName({ row, frames }: { row: StepRow; frames: Map<string, FrameInfo> }) {
   const lines = itemLines(row.items, frames);
-  const name = <span className="automations__data">{row.title || row.name}</span>;
-  if (lines.length === 0) return name;
+  const name = <span className="automations__data">{row.title || (row.inner ? row.step : row.name)}</span>;
+  if (lines.length === 0 && !row.inner) return name;
   return (
     <span className="automations__titled">
       {name}
@@ -524,6 +582,7 @@ function StepName({ row, frames }: { row: StepRow; frames: Map<string, FrameInfo
           {line.of !== undefined && <bdi className="automations__data">{line.of}</bdi>} {line.name ? <bdi className="automations__data">{line.text}</bdi> : line.text}
         </span>
       ))}
+      {row.inner && <InsideLine inner={row.inner} />}
     </span>
   );
 }
@@ -576,7 +635,10 @@ function columnsOf(commands: Map<string, PaletteCommand>, began: string, wholeOf
 // The service's own sentence, else the code where the reason's word is not it.
 const detailsOf = (row: StepRow) => row.details || (row.code && row.code !== row.reason ? row.code : undefined);
 const triesOf = (row: StepRow) => (row.tries && row.tries.length > 1 ? row.tries : []);
-const says = (row: StepRow) => !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || row.answer || row.followed || triesOf(row).length);
+// What the run inside a step answered, its id and how it ended, stands as that
+// run itself, and not once more as text.
+const answerOf = (row: StepRow) => (row.inner ? undefined : row.answer);
+const says = (row: StepRow) => !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || answerOf(row) || row.followed || triesOf(row).length);
 
 // What a step's row opens: why, its tries, what it was given, what it answered
 // and what its wait brought. The texts are the whole ones once they are read.
@@ -595,7 +657,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const details = detailsOf(row);
   const tries = triesOf(row);
   const given = fuller(row.given, whole.row?.given);
-  const answer = fuller(row.answer, whole.row?.answer);
+  const answer = fuller(answerOf(row), whole.row?.answer);
   const followed = fuller(row.followed, whole.row?.followed);
   // The whole can't be read: said above the beginnings, and below a text that
   // was read before and stays.
@@ -605,6 +667,8 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const facts = [
     ...(verdict ? [{ name: words.run.answer, value: <Said of={verdict} /> }] : []),
     ...(below && row.command ? [{ name: words.fieldOf.command, value: row.command }] : []),
+    // Under its row of the steps the run inside stands already.
+    ...(below && row.inner ? [{ name: words.run.run, value: <Inside inner={row.inner} /> }] : []),
     ...(why ? [why] : []),
     ...(below ? [{ name: words.run.started, value: <time dateTime={row.began}>{dateText(row.began)}</time> }] : []),
   ];

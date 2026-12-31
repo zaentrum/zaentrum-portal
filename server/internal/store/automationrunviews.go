@@ -32,11 +32,13 @@ type ShownRun struct {
 
 const shownRunCols = `r.id, r.automation, r.version, r.approval, r.start, r.started_by, r.began_at, r.state, r.reason, r.waits_for,
 	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.outer_run, r.outer_path, r.outer_try, r.depth, r.by_failure, r.flow, coalesce(x.by_name, ''), x.at,
-	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(b.id, ''), coalesce(b.automation, '')`
+	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(s.run, ''), coalesce(b.automation, '')`
 
+// shownRuns: another run that is on its way out (swept) has no page, so it is
+// named without its automation and no page leads to it.
 const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id
-	LEFT JOIN automation_runs o ON o.id = r.outer_run AND r.outer_run <> ''
-	LEFT JOIN automation_failed_starts s ON s.started = r.id AND s.started <> '' LEFT JOIN automation_runs b ON b.id = s.run`
+	LEFT JOIN automation_runs o ON o.id = r.outer_run AND r.outer_run <> '' AND NOT o.swept
+	LEFT JOIN automation_failed_starts s ON s.started = r.id AND s.started <> '' LEFT JOIN automation_runs b ON b.id = s.run AND NOT b.swept`
 
 func scanShown(row pgx.Row) (ShownRun, error) {
 	var s ShownRun

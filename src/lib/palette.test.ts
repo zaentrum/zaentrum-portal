@@ -72,8 +72,8 @@ test('the installation the palette tells: inputs, what changes, and the kinds th
   assert.equal(of.commands['catalog unhold'].letsGo, true);
   assert.deepEqual(of.points, {});
   assert.deepEqual(of.notYet, {
-    starts: ['measured', 'point', 'flow', 'failed'],
-    steps: ['flow', 'model', 'answer'],
+    starts: ['measured', 'point'],
+    steps: ['model', 'answer'],
   });
 });
 

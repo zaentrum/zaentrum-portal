@@ -38,6 +38,22 @@ export interface RunFacts {
   stoppedAt?: string;
   // The fact that started it.
   fact?: { name: string; eventId: string; occurredAt?: string };
+  // The run it is inside, and the run whose failure began it, where that is
+  // kept. automation is left out of one that is gone.
+  outer?: { id: string; automation?: string; path?: string };
+  failedRun?: { id: string; automation?: string };
+}
+
+// The run inside a step, as it is now (R.C48): state is left out of one that is
+// gone, and one that waits says for what.
+export interface InnerRun {
+  id: string;
+  automation: string;
+  version: number;
+  state?: string;
+  reason?: string;
+  waitsFor?: string;
+  until?: string;
 }
 
 export interface RunList {
@@ -94,6 +110,9 @@ export interface StepRow {
   line?: number;
   // A script asked for this plan or this call: the step's own row is another.
   asked?: boolean;
+  // Of a step that runs another automation: its full name, and the run inside.
+  automation?: string;
+  inner?: InnerRun;
   number?: number;
   tries?: Try[];
   // In a page of steps each text is its beginning; the read of one step's time
@@ -116,6 +135,8 @@ export interface RunPage extends RunFacts {
   steps: StepRow[];
   total: number;
   next?: number;
+  // What the run was given.
+  input?: ShownText;
   // Asked for with drawing=1: the flow this run runs, null where it can't be
   // read any more; and a mark for each step the run came to, also asked for
   // alone with drawing=marks.
@@ -201,6 +222,23 @@ export const waitsWord = (what: string): string => (Object.hasOwn(words.run.wait
 export function startedBy(run: Pick<RunFacts, 'startKind' | 'startedBy' | 'startedByLine'>): { kind: string; person?: string } {
   const kind = words.start[run.startKind] ?? (run.startKind || run.startedByLine);
   return run.startKind === 'hand' && run.startedBy ? { kind, person: run.startedBy } : { kind };
+}
+
+// The other run a run's page leads to: the one it is inside, or the one whose
+// failure began it. It is there while the server names its automation; one that
+// is gone is named still, without a page: by the automation that a failure's
+// input holds, else by its id.
+export function otherRunOf(run: RunFacts & { input?: ShownText }): { id: string; name: string; there: boolean } | null {
+  const other = run.startKind === 'flow' ? run.outer : run.startKind === 'failed' ? run.failedRun : undefined;
+  if (other?.automation) return { id: other.id, name: other.automation, there: true };
+  const given = run.startKind === 'failed' && run.input && !run.input.cut ? parsed(run.input.text)?.v : null;
+  const text = (name: string): string => {
+    const value = typeof given === 'object' && given !== null && Object.hasOwn(given, name) ? (given as Record<string, unknown>)[name] : undefined;
+    return typeof value === 'string' ? value : '';
+  };
+  const id = other?.id ?? text('run');
+  const name = text('automation') || id;
+  return name ? { id, name, there: false } : null;
 }
 
 // Why a run ended, or is about to, with who stopped it. A run that came to its

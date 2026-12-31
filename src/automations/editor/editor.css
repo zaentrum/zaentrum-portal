@@ -549,6 +549,11 @@ button.flow__title:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* An automation's title and full name, held apart from the next one's. */
+.flow-palette__group button:has(.automations__titled) {
+  padding-block: var(--s-1, 4px);
+}
+
 /* A fact's start and its wait stand under one label: the word of kind after it. */
 .flow-palette__group .flow-palette__word {
   margin-inline-start: 1ch;

@@ -577,7 +577,9 @@
     "starts": [
       "hand",
       "schedule",
-      "fact"
+      "fact",
+      "flow",
+      "failed"
     ],
     "steps": [
       "action",
@@ -588,6 +590,7 @@
       "ask",
       "tell",
       "script",
+      "flow",
       "end"
     ],
     "automations": [],

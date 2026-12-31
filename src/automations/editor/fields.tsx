@@ -282,7 +282,7 @@ const isScalar = (v: unknown) => ['string', 'number', 'boolean'].includes(typeof
 
 // A text, which may hold values among its words; with several lines, in a field
 // of several lines. scalar: a number, true and false are read as written.
-export function TextValue({ scalar = false, ...props }: FieldProps & { scalar?: boolean }) {
+export function TextValue({ scalar = false, unset, ...props }: FieldProps & { scalar?: boolean; unset?: string }) {
   const { value, onSet, onLeave, label } = props;
   const many = useLatched(multiline(value));
   const fits = value === undefined || (scalar ? isScalar(value) : typeof value === 'string');
@@ -304,9 +304,9 @@ export function TextValue({ scalar = false, ...props }: FieldProps & { scalar?: 
         !fits ? (
           <AsWritten id={id} value={value} onRemove={remove} label={label} />
         ) : many ? (
-          <Textarea rows={3} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+          <Textarea rows={3} placeholder={unset} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
         ) : (
-          <Input value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
+          <Input placeholder={unset} value={typed} onChange={(e) => change(e.target.value)} onBlur={leave} />
         )
       }
     </Framed>
@@ -316,7 +316,7 @@ export function TextValue({ scalar = false, ...props }: FieldProps & { scalar?: 
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const numberOf = (typed: string) => (NUMBER.test(typed) && Math.abs(Number(typed)) <= Number.MAX_SAFE_INTEGER ? Number(typed) : undefined);
 
-export function NumberValue(props: FieldProps) {
+export function NumberValue({ unset, ...props }: FieldProps & { unset?: string }) {
   const { value, onSet, onLeave, label } = props;
   const is = value === undefined ? '' : String(value);
   const { typed, said, bad, keep } = useTyped(is, (t) => t.trim() !== '' && numberOf(t.trim()) === undefined);
@@ -331,7 +331,7 @@ export function NumberValue(props: FieldProps) {
     <Framed {...props} error={bad ? words.problem.form : (said ?? props.error)}>
       {(id, remove) =>
         value === undefined || typeof value === 'number' ? (
-          <Input id={id} inputMode="decimal" value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />
+          <Input id={id} inputMode="decimal" placeholder={unset} value={typed} onChange={(e) => change(e.target.value)} onBlur={onLeave} />
         ) : isValue(value) && props.values ? (
           <Held label={label} value={value} values={props.values} onRemove={remove} />
         ) : (
@@ -368,8 +368,9 @@ export function ChoiceValue({ choices, unset, ...props }: FieldProps & { choices
 }
 
 // A switch: off where nothing says otherwise. keepOff: an input of a command,
-// where off says something else than nothing.
-export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOff?: boolean }) {
+// where off says something else than nothing. unset: what holds where nothing
+// is written, shown as it is.
+export function SwitchValue({ keepOff = false, unset = false, ...props }: FieldProps & { keepOff?: boolean; unset?: boolean }) {
   const { value, onSet, label } = props;
   return (
     <Framed {...props}>
@@ -377,7 +378,7 @@ export function SwitchValue({ keepOff = false, ...props }: FieldProps & { keepOf
         value === undefined || typeof value === 'boolean' ? (
           <Beside
             className="flow-field__written"
-            control={<Switch checked={value === true} onChange={(e) => onSet(e.target.checked || keepOff ? e.target.checked : undefined)} />}
+            control={<Switch checked={value === undefined ? unset : value === true} onChange={(e) => onSet(e.target.checked || keepOff ? e.target.checked : undefined)} />}
           >
             {keepOff && value !== undefined && <Out of={label} onClick={remove} />}
           </Beside>
@@ -462,8 +463,9 @@ function Line({ label, value, scalar, onType, onLeave, onRemove }: { label: stri
 }
 
 // A list: a line each, to be added to and taken from. An emptied list goes out.
-// scalar: the lines are texts, numbers and yes or no.
-export function ListValue({ choices, scalar = false, ...props }: FieldProps & { choices?: string[]; scalar?: boolean }) {
+// scalar: the lines are texts, numbers and yes or no. named: how a choice is
+// shown, where not as it is written.
+export function ListValue({ choices, named, scalar = false, ...props }: FieldProps & { choices?: string[]; named?: (choice: string) => ReactNode; scalar?: boolean }) {
   const { value, onSet, onLeave, label } = props;
   const { key, land } = useLines();
   const taken = (x: unknown) => (scalar ? isScalar(x) : typeof x === 'string');
@@ -486,7 +488,7 @@ export function ListValue({ choices, scalar = false, ...props }: FieldProps & { 
             {choices.map((c) => (
               <Checkbox
                 key={c}
-                label={<Data text={c} />}
+                label={named ? named(c) : <Data text={c} />}
                 checked={lines.includes(c)}
                 onChange={(e) => set(e.target.checked ? [...lines, c] : lines.filter((x) => x !== c))}
               />

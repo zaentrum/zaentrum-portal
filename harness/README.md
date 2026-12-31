@@ -255,6 +255,13 @@ in any mode; `away=<fact>` names one nobody sends.
 switch; `automations=restored` holds two automations a restore paused, which the
 backups page at `at=/backups` shows.
 
+`inner=1`, beside any mode, has automations a step may run (`own.back` closes a
+circle, `own.deep` is a chain the server calls over five deep) and runs inside
+others or begun by a failure (`mock-inner.mjs`):
+`at=/automations/own.whole/runs/00000000000000000000000000000101` waits for one
+inside it, `…104` was begun by a failure, `…108` and `…109` name runs that are
+gone.
+
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
 hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`

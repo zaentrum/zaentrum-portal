@@ -75,6 +75,14 @@
   gap: 2px;
   min-width: 0;
 }
+/* the run inside a step, under its row: run, its automation and how it stands */
+.automations__inside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-2, 8px);
+  min-width: 0;
+}
 .automations__titled > .nc-facts {
   align-self: stretch;
 }

@@ -16,6 +16,14 @@ export type Change = (change: (d: Definition) => Definition, group?: string) => 
 // What a control writes: what was pressed, or with typed what is being typed.
 export type Write = (value: unknown, typed?: boolean) => RefusedCode | undefined;
 
+// An entry's map with one of its names set, or without it; none left, no map.
+export function within(map: M, name: string, value: unknown): M | undefined {
+  const next = { ...map };
+  if (value === undefined) delete next[name];
+  else next[name] = value;
+  return Object.keys(next).length ? next : undefined;
+}
+
 // The word of why a flow couldn't take what was typed, as the problems have it.
 export function refusal(code: RefusedCode, typed: string): string {
   if (code === 'twice') return words.nameTaken;
@@ -25,6 +33,8 @@ export function refusal(code: RefusedCode, typed: string): string {
 }
 
 export interface Editor {
+  // The automation that is edited, by its full name.
+  self: string;
   definition: Definition;
   palette: Palette | null;
   // The services that didn't answer, whether the palette couldn't be read at

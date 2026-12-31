@@ -165,7 +165,7 @@ func TestRC47ThePaletteWaitsForNoService(t *testing.T) {
 func TestRC47ThePalettesKindsAndWhoReadsIt(t *testing.T) {
 	e := newAutoEnv(t)
 	out := e.must(200, "GET", "/automation-steps", nil)
-	for key, want := range map[string]string{"starts": "hand schedule fact", "steps": "action choose each parallel wait ask tell script end",
+	for key, want := range map[string]string{"starts": "hand schedule fact flow failed", "steps": "action choose each parallel wait ask tell script flow end",
 		"automations": "", "points": "", "facts": "", "adapters": ""} {
 		got := []string{}
 		for _, x := range out[key].([]any) {

@@ -17,7 +17,7 @@ const stepsOf = (d: Definition) => entries(own(d, 'steps'));
 test('the palette is the answer’s: the starts, the flow’s own kinds, then each service’s commands', () => {
   const groups = groupsOf(palette);
   assert.deepEqual(groups.slice(0, 2).map((g) => [g.title, g.items.map((l) => l.label)]), [
-    ['start', ['by hand', 'schedule']],
+    ['start', ['by hand', 'schedule', 'an automation', 'a failed run']],
     ['flow', ['choice', 'for each', 'side by side', 'wait', 'question', 'notice', 'script', 'end']],
   ]);
   assert.deepEqual(groups.slice(2).map((g) => g.key), palette.services.map((s) => `service:${s.service}`));
@@ -31,7 +31,8 @@ test('the palette is the answer’s: the starts, the flow’s own kinds, then ea
 test('the flow’s own kinds stand in the figure’s order, and one it doesn’t have comes after them', () => {
   const steps = ['end', 'brand-new', 'action', 'answer', 'model', 'flow', 'script', 'tell', 'ask', 'wait', 'parallel', 'each', 'other-new', 'choose'];
   const flow = groupsOf({ ...palette, steps }).find((g) => g.key === 'flow')!;
-  assert.deepEqual(flow.items.map((l) => l.key.slice('step:'.length)), ['choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'flow', 'model', 'answer', 'end', 'brand-new', 'other-new']);
+  // A flow has no item of its own: it is listed by the automation it runs.
+  assert.deepEqual(flow.items.map((l) => l.key.slice('step:'.length)), ['choose', 'each', 'parallel', 'wait', 'ask', 'tell', 'script', 'model', 'answer', 'end', 'brand-new', 'other-new']);
 });
 
 test('the search finds a command, its summary and its service', () => {

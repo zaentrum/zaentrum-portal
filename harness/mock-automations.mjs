@@ -16,6 +16,9 @@
 //   frames    runs with loops and branches, item=<frame>:<n> answered as asked
 //   ask       runs that ask, wait for a fact or were started by one (mock-questions.mjs)
 //
+// ?inner=1, beside any of them: automations a step may run, and runs inside
+// others and begun by a failure (mock-inner.mjs).
+//
 // ?automations-on=1 says that automations run; without it they are off, as the
 // server answers today. The actions change what this mock holds. The answers
 // hold no paused copy and no first approval in a list: those two are answers
@@ -27,6 +30,7 @@
 // check, which its tests hold to the server's answers. ?palette=unanswered|
 // leftout picks what the palette says.
 import { readFileSync } from 'node:fs';
+import { AUTOMATIONS, ROWS, innerRun, serverProblems } from './mock-inner.mjs';
 import { questionsMock } from './mock-questions.mjs';
 import { parse } from '../src/lib/flow/read.ts';
 import { everyOf } from '../src/lib/forms.ts';
@@ -45,7 +49,8 @@ const FACTS = [
   { name: 'catalog.package.ready', label: 'package ready', service: 'catalog', data: ['title'], fields: [{ path: 'itemId', type: 'string' }, { path: 'rungs', type: 'int' }, { path: 'hdr', type: 'bool' }] },
 ];
 const paletteOf = (req) => {
-  const body = answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
+  const held = answer(PALETTES[cookie(req, 'mock-palette')] ?? 'steps').body;
+  const body = cookie(req, 'mock-inner') ? { ...held, automations: AUTOMATIONS } : held;
   return cookie(req, 'mock-automations') === 'ask' || cookie(req, 'mock-facts') ? { ...body, facts: FACTS } : body;
 };
 
@@ -78,6 +83,7 @@ function draftDoc(req, name, held) {
   const palette = paletteOf(req);
   const definition = read && !read.fault ? read.definition : null;
   const problems = definition ? problemsOf(definition, read.lines, palette) : [];
+  if (cookie(req, 'mock-inner')) problems.push(...serverProblems(definition, read?.lines));
   return {
     name,
     revision,
@@ -453,6 +459,8 @@ export function automationsMock() {
     }
     if (mode === 'slow') return true;
     if (palette) return send(200, paletteOf(req));
+    const within = run && cookie(req, 'mock-inner') && innerRun(decodeURIComponent(run[1]));
+    if (within) return send(200, drawnPage(within, searchParams));
     if ((run || answers) && mode === 'ask') {
       const served = await asking.serve(req, res, pathname, searchParams, readBody, send, cookie(req, 'mock-answer') === 'taken');
       return served || file('run-none');
@@ -504,7 +512,7 @@ export function automationsMock() {
         ...list,
         ...(away ? { factsAway: [away] } : null),
         enabled: switched.get(mode) ?? cookie(req, 'mock-automations-on') === '1',
-        automations: list.automations.map((row) => (docs.has(row.name) ? { ...row, ...rowOf(docs.get(row.name)) } : row)),
+        automations: [...list.automations.map((row) => (docs.has(row.name) ? { ...row, ...rowOf(docs.get(row.name)) } : row)), ...(cookie(req, 'mock-inner') ? ROWS : [])],
       });
     }
     const doc = docs.get(name);

@@ -121,6 +121,16 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
       taken.add(name);
       given('start', '', str(own(take, 'label')) || name, `start.${name}`);
     }
+    // Of a failure the run that failed: its id and automation, why, at which
+    // step and when it ended.
+    if (own(start, 'kind') === 'failed') {
+      const failure = { run: words.run.run, automation: words.field.automation, reason: words.run.reason, step: words.run.step, ended: words.run.ended };
+      for (const [name, label] of Object.entries(failure)) {
+        if (taken.has(name)) continue;
+        taken.add(name);
+        given('start', '', label, `start.${name}`);
+      }
+    }
     // Of a fact its fields.
     for (const field of own(start, 'kind') === 'fact' ? fieldsOfFact(own(start, 'fact')) : []) {
       if (!path(field.path) || taken.has(field.path)) continue;
@@ -188,6 +198,10 @@ function candidates(d: Definition, id: string, g: Graph, commands: Map<string, P
           if (!declared.has(p)) given('steps', title(y), p, `${y}.${p}`);
         }
       }
+    } else if (kind === 'flow' && !mine) {
+      // Of another automation's run its id and how it ended.
+      given('steps', title(y), words.run.run, `${y}.run`);
+      given('steps', title(y), words.field.state, `${y}.state`);
     } else if (kind === 'ask') {
       given('steps', title(y), 'by', `${y}.by`);
       given('steps', title(y), 'at', `${y}.at`);

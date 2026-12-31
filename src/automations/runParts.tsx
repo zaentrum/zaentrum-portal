@@ -37,8 +37,8 @@ export function Under({ value, under }: { value: string; under?: ReactNode | Rea
 }
 
 // fact is the label of the fact that started the run, where the page knows the
-// palette.
-export function StartedBy({ run, fact }: { run: RunFacts; fact?: string }) {
+// palette; other leads to the run it is inside, or to the one that failed.
+export function StartedBy({ run, fact, other }: { run: RunFacts; fact?: string; other?: ReactNode }) {
   const by = startedBy(run);
   const at = fact === undefined ? null : occurredBefore(run);
   return (
@@ -52,6 +52,7 @@ export function StartedBy({ run, fact }: { run: RunFacts; fact?: string }) {
             {dateText(at)}
           </time>
         ),
+        other,
       ]}
     />
   );

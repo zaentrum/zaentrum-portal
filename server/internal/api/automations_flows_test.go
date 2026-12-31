@@ -12,7 +12,6 @@ import (
 	"testing/fstest"
 
 	"github.com/zaentrum/zaentrum-portal/server/db"
-	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/runner"
 )
 
@@ -20,14 +19,10 @@ import (
 // interface has them: what publishing says, what the palette offers, and how a
 // run's page names the other run.
 
-// flowsOpen has these tests publish the kinds that are built and not open yet,
-// and those in more.
-func flowsOpen(t *testing.T, more ...string) {
+// stepsOpen has a test publish steps of kinds that are not open yet.
+func stepsOpen(t *testing.T, kinds ...string) {
 	was := runner.NotYet
-	open := func(list []string) []string {
-		return slices.DeleteFunc(slices.Clone(list), func(kind string) bool { return kind == "flow" || kind == "failed" || slices.Contains(more, kind) })
-	}
-	runner.NotYet = flow.NotYet{Starts: open(was.Starts), Steps: open(was.Steps)}
+	runner.NotYet.Steps = slices.DeleteFunc(slices.Clone(was.Steps), func(kind string) bool { return slices.Contains(kinds, kind) })
 	t.Cleanup(func() { runner.NotYet = was })
 }
 
@@ -50,17 +45,16 @@ func problemsAt(draft jsonMap) string {
 	return strings.Join(out, ", ")
 }
 
-// Until the pages have them both kinds are said to be not yet.
-func TestTheNewKindsAreNotOpenYet(t *testing.T) {
+// A start by a failure and a step that runs another automation are open.
+func TestRC50BothKindsAreOpen(t *testing.T) {
 	e := newAutoEnv(t)
 	e.draft("mine", startingFlow("mine", "  - id: fell\n    kind: failed\n    next: s0\n", runsStep("own.other", "")))
-	if got := problemCodes(e.must(200, "GET", "/automations/own.mine/draft", nil)); !strings.Contains(got, "not-yet") {
+	if got := problemCodes(e.must(200, "GET", "/automations/own.mine/draft", nil)); strings.Contains(got, "not-yet") || !strings.Contains(got, "no-automation") {
 		t.Errorf("%q", got)
 	}
 }
 
 func TestPublishingHoldsAStepToTheAutomationItRuns(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("inner", innerFlow("inner", takesTitle, held))
 	e.publishedCode("alone", handFlow("alone", held))
@@ -96,7 +90,6 @@ func TestPublishingHoldsAStepToTheAutomationItRuns(t *testing.T) {
 // five stand in each other: both ways, down and up. What is wrong can't be
 // published.
 func TestPublishingRefusesACircleAndDepth(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	at := func(name string) string {
 		t.Helper()
@@ -145,7 +138,7 @@ func TestPublishingRefusesACircleAndDepth(t *testing.T) {
 // A flow that asks a model runs no automation that lets something go, however
 // many others lie between; one that asks none does.
 func TestAModelReachesNothingThatLetsGo(t *testing.T) {
-	flowsOpen(t, "model")
+	stepsOpen(t, "model")
 	e := newCallEnv(t)
 	e.publishedCode("lets", innerFlow("lets", "", "kind: action\ncommand: catalog unhold\nwith:\n  id: \"t1\"\n"))
 	e.publishedCode("holds", innerFlow("holds", "", held))
@@ -170,7 +163,6 @@ func TestAModelReachesNothingThatLetsGo(t *testing.T) {
 // or the runner lets no circle be closed; here they come one after the other, and
 // the second sees the first.
 func TestTheSecondOfTwoSeesTheFirst(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("one", innerFlow("one", "", held))
 	e.publishedCode("two", innerFlow("two", "", held))
@@ -183,16 +175,31 @@ func TestTheSecondOfTwoSeesTheFirst(t *testing.T) {
 	}
 }
 
+// The palette has the automations a step may run, with what each takes and every
+// automation it leads to, so that the editor can leave out those that would close
+// a circle.
 func TestThePaletteHasTheAutomations(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("inner", innerFlow("An inner one", takesTitle, held))
 	e.publishedCode("alone", handFlow("alone", held))
 	e.draft("draft", innerFlow("draft", "", held))
 	b, _ := json.Marshal(e.must(200, "GET", "/automation-steps", nil)["automations"])
-	want := `[{"name":"own.inner","takes":[{"label":"A title","name":"title","type":"text"},{"default":3,"label":"How many","name":"count","type":"int"}],"title":"An inner one"}]`
+	want := `[{"name":"own.inner","runs":[],"takes":[{"label":"A title","name":"title","type":"text"},{"default":3,"label":"How many","name":"count","type":"int"}],"title":"An inner one"}]`
 	if string(b) != want {
 		t.Errorf("%s\nwant\n%s", b, want)
+	}
+	// Over however many others it leads.
+	e.publishedCode("upper", innerFlow("upper", "", runsStep("own.inner", "with:\n  title: x\n")))
+	e.publishedCode("top", innerFlow("top", "", runsStep("own.upper", "")))
+	got := map[string]string{}
+	for _, a := range e.must(200, "GET", "/automation-steps", nil)["automations"].([]any) {
+		runs, _ := json.Marshal(a.(jsonMap)["runs"])
+		got[a.(jsonMap)["name"].(string)] = string(runs)
+	}
+	for name, runs := range map[string]string{"own.inner": `[]`, "own.upper": `["own.inner"]`, "own.top": `["own.inner","own.upper"]`} {
+		if got[name] != runs {
+			t.Errorf("%s leads to %s, want %s", name, got[name], runs)
+		}
 	}
 }
 
@@ -212,7 +219,6 @@ func (e *callEnv) rowOf(id, path string) jsonMap {
 // The outer run's page says which run its step waits for and what that waits for,
 // so that one sees why nothing moves; the inner one's says inside which it is.
 func TestAPageNamesTheOtherRun(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("inner", innerFlow("inner", "", onHour))
 	e.publishedCode("outer", handFlow("outer", runsStep("own.inner", "")))
@@ -271,11 +277,18 @@ func TestAPageNamesTheOtherRun(t *testing.T) {
 	if in := inner(first); in["id"] != inside || in["state"] != nil {
 		t.Errorf("%v", in)
 	}
+	// And the other way: an outer run that is gone is named, with no run of an
+	// automation to lead to.
+	other := inner(second)["id"].(string)
+	e.exec(`UPDATE automation_runs SET swept = true WHERE id = $1`, second)
+	b, _ = json.Marshal(e.must(200, "GET", "/automation-runs/"+other, nil))
+	if want := fmt.Sprintf(`"outer":{"id":"%s","path":"s0:1"}`, second); !strings.Contains(string(b), want) {
+		t.Errorf("the outer run is gone: %s", b)
+	}
 }
 
 // Each inner run calls with its own automation, version and approval.
 func TestAnInnerRunCallsWithItsOwnApproval(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("inner", innerFlow("inner", takesTitle, "kind: action\ncommand: catalog hold\nwith:\n  id: \"{start.title}\"\n"))
 	e.publishedCode("outer", handFlow("outer", runsStep("own.inner", "with:\n  title: t7\n"), held))
@@ -292,7 +305,6 @@ func TestAnInnerRunCallsWithItsOwnApproval(t *testing.T) {
 }
 
 func TestAPageNamesTheFailedRun(t *testing.T) {
-	flowsOpen(t)
 	e := newCallEnv(t)
 	e.publishedCode("fails", handFlow("fails", held))
 	e.publishedCode("after", startingFlow("after", "  - id: fell\n    kind: failed\n    of: [own.fails]\n    next: s0\n", "kind: tell\nshow:\n  what: \"{start.reason}\"\n"))
@@ -319,6 +331,12 @@ func TestAPageNamesTheFailedRun(t *testing.T) {
 	list, _ := json.Marshal(e.must(200, "GET", "/automations/own.after/runs", nil))
 	if !strings.Contains(string(list), `"failedRun"`) {
 		t.Errorf("the list: %s", list)
+	}
+	// Gone: still named, with no run of an automation to lead to.
+	e.exec(`UPDATE automation_runs SET swept = true WHERE id = $1`, id)
+	b, _ = json.Marshal(e.must(200, "GET", "/automation-runs/"+began, nil))
+	if !strings.Contains(string(b), fmt.Sprintf(`"failedRun":{"id":"%s"}`, id)) {
+		t.Errorf("the run that failed is gone: %s", b)
 	}
 }
 

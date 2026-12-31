@@ -8,18 +8,21 @@ import { Search } from 'lucide-react';
 import { shown } from '../../lib/automations';
 import { words } from '../../lib/automationsWords';
 import type { Palette as Answer } from '../../lib/palette';
-import { groupsOf, type Item } from '../../lib/steps';
+import { groupsOf, kindOfItem, type Item } from '../../lib/steps';
 import { KindIcon } from '../FlowList';
-import { Data } from '../parts';
+import { Data, FullName } from '../parts';
 
 export function Palette({
   palette,
+  self,
   asked,
   onAdd,
   onBack,
   searchRef,
 }: {
   palette: Answer;
+  // The automation that is edited.
+  self: string;
   // A step is asked for after another: no start stands there.
   asked: boolean;
   onAdd: (item: Item) => void;
@@ -28,7 +31,7 @@ export function Palette({
   searchRef: RefObject<HTMLInputElement | null>;
 }) {
   const [search, setSearch] = useState('');
-  const groups = groupsOf(palette, search).filter((g) => !asked || g.key !== 'start');
+  const groups = groupsOf(palette, search, self).filter((g) => !asked || g.key !== 'start');
   const add = (item: Item) => {
     setSearch('');
     onAdd(item);
@@ -76,14 +79,16 @@ export function Palette({
               // Or dragged onto the drawing.
               draggable
               onDragStart={(e) => e.dataTransfer.setData(CANVAS_DRAG_TYPE, listed.key)}
-              leading={
-                <KindIcon
-                  kind={listed.item.of === 'command' ? 'action' : listed.item.kind}
-                  start={listed.item.of === 'start'}
-                />
-              }
+              leading={<KindIcon kind={kindOfItem(listed.item)} start={listed.item.of === 'start'} />}
             >
-              <Data text={listed.label} />
+              {listed.name ? (
+                <span className="automations__titled">
+                  <Data text={listed.label} />
+                  <FullName name={listed.name} />
+                </span>
+              ) : (
+                <Data text={listed.label} />
+              )}
               {listed.word && <span className="automations__label flow-palette__word">{listed.word}</span>}
             </Button>
           ))}

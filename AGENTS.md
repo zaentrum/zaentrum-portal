@@ -160,7 +160,8 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
 
 The runner (`server/internal/runner`) begins a run inside another at a step of the kind `flow`
 (`innerstep.go`, R.C48), and one after a failure by a start of the kind `failed` (`failures.go`,
-R.C50). Both kinds are built and in `NotYet` (`kinds.go`) until the pages have them.
+R.C50). The palette says of each automation a step may run what it takes and which automations
+it leads to (`runs`), so that the editor offers none that would close a circle.
 
 - **An inner run is a run of its own**: its own log, approval, place and passes. It is made in the
   change that writes its id into the outer log (`runs`), one for each try of the step, which the
