@@ -90,10 +90,11 @@ func inGap(f store.StoredFact, gaps []store.FactGap) bool {
 	return false
 }
 
-// deal is what the runner does with everything that is there.
-func (m *model) deal(now time.Time) {
+// deal is what the runner does with everything that is there. since is when it
+// took the switch, where that was set.
+func (m *model) deal(now, since time.Time) {
 	if m.off {
-		m.off, m.after, m.since = false, m.next, now
+		m.off, m.after, m.since = false, m.next, since
 	}
 	for _, a := range m.autos {
 		if !a.approved || a.paused {
@@ -154,6 +155,16 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 		scan(t, b.st, &at, `SELECT clock_timestamp()`)
 		return at
 	}
+	// The times the database wrote itself, as it has them: a later look at the
+	// clock may be past a second.
+	approvedAt := func(name string) (at time.Time) {
+		scan(t, b.st, &at, `SELECT since FROM automation_fact_places WHERE name = $1`, name)
+		return at
+	}
+	switched := func() (at time.Time) {
+		scan(t, b.st, &at, `SELECT coalesce(since, to_timestamp(0)) FROM automation_fact_switch`)
+		return at
+	}
 	loop := func() *Loop {
 		l := New(Config{Store: b.st, Services: ofLoop{b.svc, func(string) error { return nil }}, Gate: NewGate(), Zone: time.UTC,
 			Settings: func(flow.Definition, string) map[string]any { return M{} },
@@ -204,7 +215,7 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 				a.starts = append(a.starts, factStart{id, name, where})
 			}
 			made := approved(t, b.st, a.name, byFacts(starts...))
-			scan(t, b.st, &a.since, `SELECT clock_timestamp()`)
+			a.since = approvedAt(a.name)
 			a.approved, a.floor, a.place = true, m.next, m.next
 			asked, m.autos = append(asked, made), append(m.autos, a)
 			say("%s starts by %v", a.name, a.starts)
@@ -263,7 +274,6 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 					exec(t, b.st, `INSERT INTO automation_pauses (name, by_kind, by_name, paused_at) VALUES ($1, 'admin', 'first', clock_timestamp())`, one.name)
 					one.paused = true
 					gap := store.FactGap{After: m.next}
-					// As the database wrote it: a later look at the clock may be past a second.
 					scan(t, b.st, &gap.From, `SELECT from_at FROM automation_fact_gaps WHERE name = $1 AND till_at IS NULL`, one.name)
 					one.gaps = append(one.gaps, gap)
 					say("%s paused after %d", one.name, m.next)
@@ -289,7 +299,7 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 					}); err != nil {
 						t.Fatal(err)
 					}
-					one.approved, one.since, one.floor, one.place = true, now(), m.next, m.next
+					one.approved, one.since, one.floor, one.place = true, approvedAt(one.name), m.next, m.next
 					say("%s approved after %d", one.name, m.next)
 				}
 			case 7:
@@ -330,12 +340,12 @@ func TestRandomFactsAgainstAModel(t *testing.T) {
 			}
 			if r.IntN(2) == 0 {
 				deal(l)
-				m.deal(now())
+				m.deal(now(), switched())
 				say("dealt")
 			}
 		}
 		deal(l)
-		m.deal(now())
+		m.deal(now(), switched())
 		for _, a := range m.autos {
 			var got string
 			scan(t, b.st, &got, `SELECT coalesce(string_agg(fact_event || ' ' || start || CASE WHEN limited THEN ' over' ELSE '' END, ', ' ORDER BY number), '')
