@@ -183,6 +183,25 @@ R.C50). Both kinds are built and in `NotYet` (`kinds.go`) until the pages have t
   neither count a fault against the run nor end it as `runner-stopped`. A new kind of run or of log
   entry raises both.
 
+A run that failed is run again by an admin (`POST /api/portal/automation-runs/{id}/again`, R.C50),
+within 7 days of its end. That is a run of its own too (`again.go`, `againlog.go`).
+
+- **Everything it needs of the older run is in its own log**: `kept` for a step that ended, `held`
+  for what a step that goes on had asked for and got, then `from`, which says where each line goes
+  on. The older run is only read, and may be cleared away after.
+- **The long texts are copied by the database** (`AddAgain`) and never read here, up to the 256 MiB
+  a run keeps. The copy is made first in its change, and the automation's row is locked after it
+  (`May`), so nobody waits for the copy. Inside another run one is copied at a time.
+- **A call nobody knows the end of** is sent again as it was, with the key of the run that made it
+  first (`Origin`); that run's names are in the pass, and the new run beside them as `again`. 6 days
+  after it was first sent it is not: then it is a new call, and the admin is told before.
+- **What is told is what is done**: `GET …/again` answers `repeated`, `missing` and the digest
+  `told`, and the press sends that back. Where anything of it changed, nothing begins.
+- **One run again for one run**: the index `automation_runs_again` holds it. One that was stopped
+  doesn't count, and what it did is told to the next.
+- **An inner run that failed** is run again as the outer one comes to that step, held to what was
+  told of it.
+
 ## A hosted console's stylesheet
 
 A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell
