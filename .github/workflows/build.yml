@@ -71,8 +71,20 @@ jobs:
           mkdir "$RUNNER_TEMP/start"
           sh scripts/check-script-start.sh "$RUNNER_TEMP/start"
 
-  server:
+  # The server's tests, in groups that run beside each other
+  # (.github/testgroups.py): each on a runner, a Postgres and a broker of its own.
+  server-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - api
+          - runner-1of4
+          - runner-2of4
+          - runner-3of4
+          - runner-4of4
+          - others
     defaults:
       run:
         working-directory: server
@@ -115,8 +127,70 @@ jobs:
         with:
           go-version: '1.24'
           cache-dependency-path: server/go.sum
+      # The runner's random and ended-anywhere tests take longer than go's own
+      # ten minutes a package on a small machine: each package gets 25.
+      - run: python3 ../.github/testgroups.py run "$GROUP" "$RUNNER_TEMP/ran-$GROUP.json"
+        env:
+          GROUP: ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ran-${{ matrix.group }}
+          path: ${{ runner.temp }}/ran-${{ matrix.group }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  # The server builds and is vetted, and every test there is gets noted, for
+  # server to hold the groups against.
+  server-list:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: server/go.sum
       - run: go build ./...
       - run: go vet ./...
-      # The runner's random and ended-anywhere tests take longer than go's own
-      # ten minutes a package on a small machine.
-      - run: go test -timeout 25m ./...
+      - run: python3 ../.github/testgroups.py list "$RUNNER_TEMP/listed.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: listed
+          path: ${{ runner.temp }}/listed.json
+          if-no-files-found: error
+          overwrite: true
+
+  # The check a merge looks at. It runs whatever became of the others, since a
+  # skipped check counts as passed, and is green only where server-list and
+  # every group of server-tests succeeded and each listed test ran exactly once.
+  server:
+    if: always()
+    needs: [server-list, server-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "server-list: $LIST, server-tests: $TESTS"
+          [ "$LIST" = success ] && [ "$TESTS" = success ]
+        env:
+          LIST: ${{ needs.server-list.result }}
+          TESTS: ${{ needs.server-tests.result }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: listed
+          path: ${{ runner.temp }}/listed
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ran-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/ran
+      - run: python3 ../.github/testgroups.py check "$RUNNER_TEMP/listed/listed.json" "$RUNNER_TEMP/ran"
+        working-directory: server

@@ -20,11 +20,12 @@ import (
 // interface has them: what publishing says, what the palette offers, and how a
 // run's page names the other run.
 
-// flowsOpen has these tests publish the kinds that are built and not open yet.
-func flowsOpen(t *testing.T) {
+// flowsOpen has these tests publish the kinds that are built and not open yet,
+// and those in more.
+func flowsOpen(t *testing.T, more ...string) {
 	was := runner.NotYet
 	open := func(list []string) []string {
-		return slices.DeleteFunc(slices.Clone(list), func(kind string) bool { return kind == "flow" || kind == "failed" })
+		return slices.DeleteFunc(slices.Clone(list), func(kind string) bool { return kind == "flow" || kind == "failed" || slices.Contains(more, kind) })
 	}
 	runner.NotYet = flow.NotYet{Starts: open(was.Starts), Steps: open(was.Steps)}
 	t.Cleanup(func() { runner.NotYet = was })
@@ -138,6 +139,30 @@ func TestPublishingRefusesACircleAndDepth(t *testing.T) {
 	e.draft("twice", startingFlow("twice", "  - id: given\n    kind: flow\n    next: s0\n  - id: again\n    kind: flow\n    next: s0\n", held))
 	if got := at("twice"); got != "starts/again/kind several" {
 		t.Errorf("two starts: %q", got)
+	}
+}
+
+// A flow that asks a model runs no automation that lets something go, however
+// many others lie between; one that asks none does.
+func TestAModelReachesNothingThatLetsGo(t *testing.T) {
+	flowsOpen(t, "model")
+	e := newCallEnv(t)
+	e.publishedCode("lets", innerFlow("lets", "", "kind: action\ncommand: catalog unhold\nwith:\n  id: \"t1\"\n"))
+	e.publishedCode("holds", innerFlow("holds", "", held))
+	e.publishedCode("four", innerFlow("four", "", held, runsStep("own.lets", "")))
+	e.publishedCode("three", innerFlow("three", "", runsStep("own.holds", ""), runsStep("own.four", "")))
+	e.publishedCode("two", innerFlow("two", "", runsStep("own.three", "")))
+	model := "kind: model\nquestion: which\nanswer:\n  - name: pick\n    type: choice\n    values: [x, y]\n"
+	for inner, want := range map[string]string{"lets": "steps/s1/flow lets-go", "four": "steps/s1/flow lets-go", "three": "steps/s1/flow lets-go",
+		"two": "steps/s1/flow lets-go", "holds": ""} {
+		e.draft("m-"+inner, handFlow("m-"+inner, model, runsStep("own."+inner, "")))
+		if got := problemsAt(e.must(200, "GET", "/automations/own.m-"+inner+"/draft", nil)); got != want {
+			t.Errorf("%s after a model: %q, want %q", inner, got, want)
+		}
+		e.draft("h-"+inner, handFlow("h-"+inner, held, runsStep("own."+inner, "")))
+		if got := problemsAt(e.must(200, "GET", "/automations/own.h-"+inner+"/draft", nil)); got != "" {
+			t.Errorf("%s without one: %q", inner, got)
+		}
 	}
 }
 

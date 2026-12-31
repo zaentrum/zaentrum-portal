@@ -86,8 +86,7 @@ func TestAFailureStartsOneRun(t *testing.T) {
 	b.settled("own.some", 1)
 	one.stop()
 	two.stop()
-	b.start(b.st, nil) // and once more, after a restart
-	time.Sleep(150 * time.Millisecond)
+	b.looked(b.start(b.st, nil)) // and once more, after a restart
 	for name, want := range map[string]int{"own.some": 1, "own.every": 2} {
 		if n, limited := b.begunBy(name); n != want || limited != 0 {
 			t.Errorf("%s: %d runs, %d past the limit, want %d", name, n, limited, want)
@@ -124,7 +123,7 @@ func TestAFailureStartsOneRun(t *testing.T) {
 func TestNoFailureOfAFailure(t *testing.T) {
 	b := newLab(t)
 	b.fails("own.fails", "own.first", "own.second", "own.within")
-	b.start(b.st, nil)
+	l := b.start(b.st, nil)
 	fails := approved(t, b.st, "own.fails", flowText(oneAction))
 	approved(t, b.st, "own.within", innerText("", oneAction))
 	approved(t, b.st, "own.first", byFailure())
@@ -134,7 +133,7 @@ func TestNoFailureOfAFailure(t *testing.T) {
 	for _, name := range []string{"own.first", "own.second", "own.third"} {
 		b.settled(name, 1)
 	}
-	time.Sleep(150 * time.Millisecond)
+	b.looked(l)
 	var runs, by int
 	scan(t, b.st, &runs, `SELECT count(*) FROM automation_runs`)
 	if scan(t, b.st, &by, `SELECT count(*) FROM automation_runs WHERE by_failure AND state = 'failed'`); runs != 5 || by != 4 {
@@ -172,13 +171,35 @@ func TestFailuresInAPause(t *testing.T) {
 	}
 	exec(t, b.st, `UPDATE automation_runs SET state = 'failed', reason = 'refused' WHERE id = $1`, id)
 	b.later(time.Minute)
-	b.start(b.st, nil)
+	l := b.start(b.st, nil)
 	b.is("it is on", `SELECT NOT off FROM automation_fact_switch`)
 	b.ends(begin(t, b.st, fails))
 	b.settled("own.some", 2)
-	time.Sleep(100 * time.Millisecond)
+	b.looked(l)
 	if n, _ := b.begunBy("own.some"); n != 2 {
 		t.Errorf("%d runs", n)
+	}
+}
+
+// Where as many runs of it wait as may, a failure waits for room, and is given
+// once there is some.
+func TestAFailureWaitsForRoom(t *testing.T) {
+	b := newLab(t)
+	b.fails("own.fails")
+	fails := approved(t, b.st, "own.fails", flowText(oneAction))
+	b.full(approved(t, b.st, "own.some", byFailure()))
+	l := b.start(b.st, nil)
+	b.ends(begin(t, b.st, fails))
+	b.looked(l)
+	var given, runs int
+	scan(t, b.st, &given, `SELECT count(*) FROM automation_failed_starts`)
+	if scan(t, b.st, &runs, `SELECT count(*) FROM automation_runs WHERE automation = 'own.some' AND id NOT LIKE 'full%'`); given != 0 || runs != 0 {
+		t.Errorf("%d failures are given, %d runs begun", given, runs)
+	}
+	b.room()
+	b.settled("own.some", 1)
+	if n, limited := b.begunBy("own.some"); n != 1 || limited != 0 {
+		t.Errorf("%d runs, %d past the limit", n, limited)
 	}
 }
 
@@ -278,14 +299,15 @@ func TestAnApprovalWhileTheFailuresAreDealt(t *testing.T) {
 					})
 					return nil
 				}
-				b.start(b.st, at)
-				b.start(labStore(t, ""), at)
+				loops := []running{b.start(b.st, at), b.start(labStore(t, ""), at)}
 				for range 5 {
 					begin(t, b.st, fails)
 				}
 				b.is("they failed", `SELECT count(*) = 5 FROM automation_runs WHERE automation = 'own.fails' AND state = 'failed'`)
 				<-done
-				time.Sleep(100 * time.Millisecond)
+				for _, l := range loops {
+					b.looked(l)
+				}
 				var twice, runs, given int
 				scan(t, b.st, &twice, `SELECT count(*) FROM (SELECT body::json->>'run' FROM automation_run_texts JOIN automation_runs r ON r.id = run
 					WHERE part = 'input' AND automation = 'own.some' GROUP BY 1 HAVING count(*) > 1) x`)
