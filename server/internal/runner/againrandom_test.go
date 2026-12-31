@@ -19,9 +19,11 @@ import (
 // whose calls are refused, never seen, or done with every answer lost, and which
 // are run again until they are through: from where they failed or from a step
 // before, by their own version or by one that was changed meanwhile. Between, the
-// runs inside are run again by themselves, again and again, and some of the runs
-// again are stopped. In the end they did what one does that nothing happens to,
-// each once: but for what was told before, and that exactly.
+// runs inside are run again by themselves, again and again, also those of the runs
+// before and also while a press is under way; some of the runs again are stopped,
+// at once or halfway; and the logs of the runs that ended first are cleared away.
+// In the end they did what one does that nothing happens to, each once: but for
+// what was told before, and that exactly where no log went.
 
 // maker writes such an automation.
 type maker struct {
@@ -53,7 +55,7 @@ func (m *maker) line(frames int, reads []string, item bool) (text, first string)
 	}
 	for range 1 + m.r.IntN(3) {
 		id := m.id()
-		kind := m.r.IntN(10)
+		kind := m.r.IntN(12)
 		if m.rich <= 0 {
 			kind = 0
 		}
@@ -65,7 +67,7 @@ func (m *maker) line(frames int, reads []string, item bool) (text, first string)
 		case kind == 5:
 			m.rich--
 			s += fmt.Sprintf("    kind: script\n    calls: [catalog do]\n    code: \"calls %d\"\n", 1+m.r.IntN(4))
-		case kind == 6 && len(m.inner) > 0:
+		case (kind == 6 || kind > 9) && len(m.inner) > 0:
 			m.rich--
 			s += "    kind: flow\n    flow: " + m.inner[m.r.IntN(len(m.inner))] + "\n"
 		case kind < 9 && frames > 0:
@@ -146,6 +148,15 @@ func (b *lab) failedInside(id string) (ids []string) {
 	return strings.Fields(all)
 }
 
+// clearsUpTo has every run go that ended no later than that one, but for keep: so
+// keeping has them go, the ones that ended first before the others.
+func (b *lab) clearsUpTo(last, keep string) {
+	b.t.Helper()
+	exec(b.t, b.st, `UPDATE automation_runs SET swept = true WHERE id <> $2 AND ended_at <= (SELECT ended_at FROM automation_runs WHERE id = $1)`, last, keep)
+	exec(b.t, b.st, `DELETE FROM automation_run_log WHERE run IN (SELECT id FROM automation_runs WHERE swept)`)
+	exec(b.t, b.st, `DELETE FROM automation_runs WHERE swept`)
+}
+
 // lot is what comes of a call as one run makes it.
 type lot int
 
@@ -187,25 +198,29 @@ func TestRandomRunsAgain(t *testing.T) {
 	var dice *rand.Rand
 	harm := 0
 	lots := map[string]lot{}
-	around := map[string]string{} // where each run stands, by the runs around it
-	what := map[string]string{}   // what a key does
-	place := func(run string) string {
+	around := map[string]string{}  // where each run stands, by the runs around it
+	what := map[string]string{}    // what a key does
+	because := map[string]string{} // of which run each was made, "" for none
+	var place func(run string) string
+	place = func(run string) string {
 		mu.Lock()
 		at, ok := around[run]
 		mu.Unlock()
-		if ok {
+		if ok || run == "" {
 			return at
 		}
-		if err := b.st.Pool().QueryRow(ctx, `WITH RECURSIVE up (id, at, n) AS (SELECT $1::text, ''::text, 0
-				UNION ALL SELECT CASE WHEN r.outer_run <> '' THEN r.outer_run ELSE r.again_of END,
-					CASE WHEN r.outer_run <> '' THEN r.outer_path || '>' ELSE '' END || up.at, n + 1
-				FROM up JOIN automation_runs r ON r.id = up.id WHERE r.outer_run <> '' OR r.again_of <> '')
-			SELECT at FROM up ORDER BY n DESC LIMIT 1`, run).Scan(&at); err != nil {
-			t.Error(err)
+		var outer, path, of string
+		if err := b.st.Pool().QueryRow(ctx, `SELECT outer_run, outer_path, again_of FROM automation_runs WHERE id = $1`, run).Scan(&outer, &path, &of); err != nil {
+			t.Error(run, err)
+		}
+		if outer != "" {
+			of, at = outer, place(outer)+path+">"
+		} else {
+			at = place(of)
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		around[run] = at
+		around[run], because[run] = at, of
 		return at
 	}
 	of := func(c Calling) lot {
@@ -259,7 +274,7 @@ func TestRandomRunsAgain(t *testing.T) {
 	}
 	b.list = []any{"p", "q", "r"}
 	b.start(b.st, nil)
-	runs, told, deepest, alones, versions, stops, before := 0, 0, 0, 0, 0, 0, 0
+	runs, told, deepest, alones, versions, stops, before, halfway, during, clears := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for seed := from; seed < from+rounds; seed++ {
 		r := rand.New(rand.NewPCG(uint64(seed), 49))
 		b.more.Store(0)
@@ -281,19 +296,21 @@ func TestRandomRunsAgain(t *testing.T) {
 		clear(what)
 		clear(lots)
 		clear(around)
+		clear(because)
 		mu.Unlock()
 		whole := begin(t, b.st, root)
 		if got := b.ends(whole); got != "done" {
 			t.Fatalf("seed %d: nothing happens to it: %s\n%s\n%s", seed, got, texts, b.log(whole))
 		}
-		want := did()
+		want, wants := did(), b.lastStep(whole)
 		mu.Lock()
 		clear(what)
 		harm = 5 + r.IntN(40)
 		mu.Unlock()
 		id := begin(t, b.st, root)
 		chain, late := []string{id}, ""
-		saids, stopped := map[string]Repeated{}, stops
+		line := []string{id} // without those by themselves
+		saids, stopped, cleared := map[string]Repeated{}, stops, clears
 		fatal := func(format string, args ...any) {
 			t.Helper()
 			logs := ""
@@ -315,11 +332,22 @@ func TestRandomRunsAgain(t *testing.T) {
 			t.Helper()
 			runs++
 			got := b.ends(id)
+			b.settles(id) // one that was stopped leaves those inside it to end
 			held(t, b.st, id)
 			if got != "done" && !strings.HasPrefix(got, "failed ") && !strings.HasPrefix(got, "stopped") {
 				fatal("%s", got)
 			}
 			return got
+		}
+		// passed says that another one took that one's place, or that it is too old.
+		passed := func(id string, err error) (is bool) {
+			t.Helper()
+			var no *NoAgain
+			if errors.As(err, &no) && no.Code == "log-gone" {
+				scan(t, b.st, &is, `SELECT ended_at < clock_timestamp() - make_interval(secs => $2) FROM automation_runs WHERE id = $1`, id, mostAgain.Seconds())
+				return is
+			}
+			return no != nil && no.Code == "run-again"
 		}
 		change := func() {
 			t.Helper()
@@ -334,14 +362,18 @@ func TestRandomRunsAgain(t *testing.T) {
 		}
 		for got := ended(id); got != "done"; {
 			was := b.whole(id)
-			if in := b.failedInside(id); len(in) > 0 && r.IntN(2) == 0 {
+			of := id
+			if r.IntN(3) == 0 {
+				of = line[r.IntN(len(line))] // one before it, or one that was stopped
+			}
+			if in := b.failedInside(of); len(in) > 0 && r.IntN(2) == 0 {
 				alone := in[r.IntN(len(in))]
 				for range 1 + r.IntN(3) {
 					change()
 					p, err := b.plans(alone, "", r.IntN(3) == 0)
 					var no *NoAgain
-					if errors.As(err, &no) && no.Code == "run-again" {
-						break // another one took its place, that was stopped
+					if passed(alone, err) {
+						break
 					}
 					if err != nil {
 						fatal("%s by itself: %v", alone, err)
@@ -356,7 +388,8 @@ func TestRandomRunsAgain(t *testing.T) {
 					_, err = b.plans(id, "", false)
 					var ends bool
 					scan(t, b.st, &ends, `SELECT ended_at IS NOT NULL FROM automation_runs WHERE id = $1`, alone)
-					if err == nil && !ends || err != nil && (!errors.As(err, &no) || no.Code != "run-again" || no.By.ID != alone) {
+					// But for one before it whose step it doesn't come to.
+					if err == nil && !ends && of == id || err != nil && (!errors.As(err, &no) || no.Code != "run-again" || no.By.ID != alone) {
 						fatal("beside %s: %v", alone, err)
 					}
 					if ended(alone) == "done" {
@@ -365,6 +398,15 @@ func TestRandomRunsAgain(t *testing.T) {
 				}
 			}
 			change()
+			if in := b.failedInside(id); len(in) > 0 && r.IntN(6) == 0 {
+				var all []string
+				scan(t, b.st, &all, `SELECT array_agg(id) FROM automation_runs WHERE automation = ANY($1)`, names)
+				for _, run := range all {
+					place(run) // while it can be found
+				}
+				clears++
+				b.clearsUpTo(in[r.IntN(len(in))], id)
+			}
 			if r.IntN(6) == 0 && late != id { // twice is more than a week
 				late = id
 				b.later(mostSending)
@@ -383,12 +425,38 @@ func TestRandomRunsAgain(t *testing.T) {
 			if err != nil {
 				fatal("%v", err)
 			}
-			notes(p)
 			mu.Lock()
 			if harm -= 4; len(chain) > 12 {
 				harm = 0
 			}
 			mu.Unlock()
+			// One inside goes on and ends after that look: nothing begins by it.
+			in := []string{}
+			for _, id := range line {
+				in = append(in, b.failedInside(id)...)
+			}
+			if len(in) > 0 && r.IntN(3) == 0 {
+				alone := in[r.IntN(len(in))]
+				q, err := b.plans(alone, "", false)
+				var no *NoAgain
+				if err != nil && !passed(alone, err) {
+					fatal("%s by itself: %v", alone, err)
+				}
+				if err == nil {
+					during++
+					notes(q)
+					if alone, err = b.presses(q); err != nil {
+						fatal("%v", err)
+					}
+					chain = append(chain, alone)
+					ended(alone)
+					if _, err = b.presses(p); !errors.As(err, &no) || no.Code != "changed" {
+						fatal("%s went on meanwhile: %v", alone, err)
+					}
+					continue
+				}
+			}
+			notes(p)
 			next, err := b.presses(p)
 			if err != nil {
 				fatal("%v", err)
@@ -396,8 +464,13 @@ func TestRandomRunsAgain(t *testing.T) {
 			if b.whole(id) != was {
 				fatal("the older run %s is changed", id)
 			}
-			chain = append(chain, next)
-			if r.IntN(8) == 0 {
+			chain, line = append(chain, next), append(line, next)
+			if n := r.IntN(12); n < 3 {
+				if n > 0 {
+					halfway++
+					b.is("it is on its way", `SELECT last_entry >= (SELECT number FROM automation_run_log WHERE run = $1 AND kind = 'from') + $2 OR ended_at IS NOT NULL OR waits_for <> ''
+						FROM automation_runs WHERE id = $1`, next, 4+r.IntN(20))
+				}
 				if _, err := b.st.StopRun(ctx, next, "second"); err != nil {
 					fatal("%v", err)
 				}
@@ -414,7 +487,12 @@ func TestRandomRunsAgain(t *testing.T) {
 			// A thing that was told is done once more, by one more key.
 			more := 0
 			for _, key := range is[does] {
-				if x, ok := saids[key]; ok {
+				x, ok := saids[key]
+				// Or its run was told in its place, or one that was made of which it was.
+				for run, _, _ := strings.Cut(key, "/"); !ok && run != ""; run = because[run] {
+					x, ok = saids[run]
+				}
+				if ok {
 					more++
 					told++
 					if x.Path == "" || x.At.IsZero() {
@@ -422,8 +500,9 @@ func TestRandomRunsAgain(t *testing.T) {
 					}
 				}
 			}
-			// But where one was stopped before it came to that.
-			if n := len(is[does]); n == 0 || n > 1+more || n < 1+more && stops == stopped {
+			// But where one was stopped before it came to that, or nobody knows any
+			// more what was done.
+			if n := len(is[does]); n == 0 || n > 1+more || n < 1+more && stops == stopped && clears == cleared {
 				fatal("%s is done by %v, and %d of them were told", does, is[does], more)
 			}
 			delete(is, does)
@@ -436,13 +515,13 @@ func TestRandomRunsAgain(t *testing.T) {
 				fatal("%s is told as done", key)
 			}
 		}
-		if one, two := b.lastStep(whole), b.lastStep(id); one != two {
-			fatal("the last step is\n%s\nwant\n%s", two, one)
+		if two := b.lastStep(id); wants != two {
+			fatal("the last step is\n%s\nwant\n%s", two, wants)
 		}
 	}
-	t.Logf("%d rounds, %d runs, up to %d for one; %d done twice, as told; %d by themselves, %d stopped, %d from a step before, %d changed versions",
-		rounds, runs, deepest, told, alones, stops, before, versions)
-	if rounds >= 60 && (runs < 2*rounds || told == 0 || alones == 0 || stops == 0 || before == 0 || versions == 0) {
+	t.Logf("%d rounds, %d runs, up to %d for one; %d done twice, as told; %d by themselves, %d during a press, %d stopped, %d halfway, %d times logs cleared, %d from a step before, %d changed versions",
+		rounds, runs, deepest, told, alones, during, stops, halfway, clears, before, versions)
+	if rounds >= 60 && (runs < 2*rounds || told == 0 || alones == 0 || during == 0 || stops == 0 || halfway == 0 || clears == 0 || before == 0 || versions == 0) {
 		t.Error("too little happens to them")
 	}
 }
