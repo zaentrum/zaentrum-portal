@@ -114,19 +114,7 @@ func TestAgainInsideAnother(t *testing.T) {
 	}
 	b.comes(b.again(id, "", false), "done")
 
-	// What was told of the one inside is another by now: the step says so.
-	id, in = fails()
-	p = b.planned(id, "", false)
-	b.again(in.ID, "", false)
-	if next, err = b.presses(p); err != nil {
-		t.Fatal(err)
-	}
-	b.comes(next, "failed refused")
-	if len(b.innerOf(next)) != 0 {
-		t.Error("one began inside")
-	}
-
-	// Nor is it done where the day came on which its call is no more sent again:
+	// It isn't done where the day came on which its call is no more sent again:
 	// nobody was told that it may be done twice.
 	id, _ = fails()
 	p = b.planned(id, "", false)

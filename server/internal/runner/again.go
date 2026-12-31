@@ -45,6 +45,10 @@ type InnerAgain struct {
 
 // Repeated is a call that is made once more though it may have been done, in
 // that run. Known says that its answer came.
+//
+// Cleared says that it stands for all the calls of that run, which was inside
+// another and begins anew: its log is gone, and nobody knows them any more. Then
+// Path is of the step that began it, At when that was, and Key its id.
 type Repeated struct {
 	Run        string    `json:"run"`
 	Automation string    `json:"automation"`
@@ -53,6 +57,7 @@ type Repeated struct {
 	Key        string    `json:"key,omitempty"`
 	At         time.Time `json:"at"`
 	Known      bool      `json:"known,omitempty"`
+	Cleared    bool      `json:"cleared,omitempty"`
 }
 
 // stand is one time a step began, as far as that is needed.
@@ -132,6 +137,7 @@ type past struct {
 	lastCall map[string]*made  // of those, by the step's path
 	asked    map[string]string // the command a script asked for last, by its path
 	told     []Made            // that were told already, and may not have been made since
+	left     []Before          // the runs inside whose calls are among these, as far as no other took their place
 	older    bool              // it went on itself where another failed
 	from     int               // the entry that says where
 }
@@ -300,7 +306,7 @@ func (p *past) notes(st *stand, e Entry) {
 		st.call, st.key = e.Call, e.Key
 	case kindRuns:
 		st.inner, st.innerState, st.automation, st.version = e.Inner, "", e.Automation, e.Version
-		p.inners = append(p.inners, Before{Path: st.path, Run: e.Inner, In: p.in(st.path)})
+		p.inners = append(p.inners, Before{Path: st.path, Run: e.Inner, Automation: e.Automation, At: e.At, In: p.in(st.path)})
 	case kindRan:
 		if e.Inner != "" {
 			st.innerState = e.State

@@ -20,7 +20,11 @@ import (
 func toldBy(p *RunAgain, names map[string]string) string {
 	out := []string{}
 	for _, r := range p.Repeated {
-		out = append(out, fmt.Sprintf("%s %s %v", names[r.Run], r.Path, r.Known))
+		is := fmt.Sprint(r.Known)
+		if r.Cleared {
+			is = "cleared"
+		}
+		out = append(out, fmt.Sprintf("%s %s %s", names[r.Run], r.Path, is))
 	}
 	slices.Sort(out)
 	return strings.Join(out, ", ")
@@ -51,7 +55,17 @@ func (b *lab) stopped(id string) {
 	if _, err := b.st.StopRun(context.Background(), id, "second"); err != nil {
 		b.t.Fatal(err)
 	}
+	b.settles(id)
 	b.is("it is stopped", `SELECT bool_and(state = 'stopped') FROM automation_runs WHERE id = $1 OR outer_run = $1`, id)
+}
+
+// settles waits until a run and all inside it have ended, as their logs have it:
+// one that ends another writes that before the other ends.
+func (b *lab) settles(id string) {
+	b.t.Helper()
+	b.is("all of it has ended", `WITH RECURSIVE below (id) AS (SELECT $1::text
+			UNION SELECT r.id FROM below b JOIN automation_runs r ON r.outer_run = b.id AND r.outer_run <> '')
+		SELECT bool_and(EXISTS (SELECT 1 FROM automation_run_log l WHERE l.run = b.id AND l.kind = 'end')) FROM below b`, id)
 }
 
 const threeInner = "  - id: a\n    kind: action\n    command: catalog do\n    next: b\n  - id: b\n    kind: action\n    command: catalog do\n    next: c\n  - id: c\n    kind: action\n    command: catalog do\n"
@@ -534,6 +548,7 @@ func TestAgainTellsTheFirstInnerRunAfterALimit(t *testing.T) {
 	b.is("the inner one pauses", `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE outer_run = $1 AND waits_for = 'clock')`, one)
 	b.later(7*time.Hour + time.Minute)
 	b.ends(one)
+	b.settles(one)
 	if within := b.innerOf(one)[0]; within.State != "stopped" {
 		t.Fatalf("the second one is %s", within.State)
 	}

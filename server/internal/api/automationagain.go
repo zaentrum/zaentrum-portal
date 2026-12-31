@@ -63,10 +63,13 @@ type repeatedView struct {
 	Automation string `json:"automation"`
 	Path       string `json:"path"`
 	Command    string `json:"command,omitempty"`
-	Key        string `json:"key"`
+	Key        string `json:"key,omitempty"`
 	At         string `json:"at"`
 	// Result is "unknown", or "done" of one that was answered.
 	Result string `json:"result"`
+	// Cleared: in place of all the calls of that run, which are not known any more
+	// as its log is gone. Path is of the step it was inside, At when it began.
+	Cleared bool `json:"cleared,omitempty"`
 }
 
 func againViewOf(p *runner.RunAgain) againView {
@@ -83,8 +86,12 @@ func againViewOf(p *runner.RunAgain) againView {
 		if c.Known {
 			result = "done"
 		}
-		v.Repeated = append(v.Repeated, repeatedView{Run: c.Run, Automation: c.Automation, Path: c.Path, Command: c.Command, Key: c.Key,
-			At: stamp(c.At), Result: result})
+		key := c.Key
+		if c.Cleared {
+			key = "" // it is of no call
+		}
+		v.Repeated = append(v.Repeated, repeatedView{Run: c.Run, Automation: c.Automation, Path: c.Path, Command: c.Command, Key: key,
+			At: stamp(c.At), Result: result, Cleared: c.Cleared})
 	}
 	return v
 }

@@ -121,6 +121,10 @@ func TestKeptValuesHoldWhatTheyHeld(t *testing.T) {
 	if two := Keeps(read(line("  - id: q\n    kind: wait\n    for: 1h\n")), commands, kept, []string{"s", "p"}); !two["s"].Person || !slices.Equal(two["p"].Services, []string{"private"}) || !two[KeptRun].Person {
 		t.Errorf("the run after it has %+v", two)
 	}
+	// Also a step of this flow that is given such a value and keeps its own answer.
+	if two := Keeps(now, commands, kept, []string{"t", "o"}); !slices.Equal(two["t"].Services, []string{"private"}) || !two["t"].Person || len(two["o"].Services) != 0 {
+		t.Errorf("a step after it has %+v", two)
+	}
 	begun := Kept{KeptStart: {Person: true}}
 	if !Strays(now, commands, begun, "d", "{start.x}") || Strays(now, commands, begun, "d", "{setting.x}") || !Keeps(now, commands, begun, nil)[KeptStart].Person {
 		t.Error("what started the run isn't held to what it was")

@@ -95,9 +95,11 @@ type RunAgain struct {
 	// Beside is a run about the same title or extra that goes on, nil for none.
 	Beside *store.RanAgain
 
-	told    []Made         // its own of Repeated
-	because []store.Placed // the runs whose calls are among these
-	holds   flow.Kept      // what the values it is given may hold
+	told  []Made            // its own of Repeated, and what was told and isn't on its way
+	left  []Before          // the runs inside whose calls are among these
+	roots []store.Placed    // the older one and all runs inside those before it
+	stood map[string]string // how those stood and all below them, as they were read
+	holds flow.Kept         // what the values it is given may hold
 
 	now      bool
 	alone    bool // not inside another
@@ -119,10 +121,12 @@ const mostInside = 100
 // PlanAgain finds how a run goes on that failed. It reads the older log without
 // its texts, and writes nothing.
 func PlanAgain(ctx context.Context, st *store.Store, from AgainFrom) (*RunAgain, error) {
-	return planAgain(ctx, st, from, 1)
+	return planAgain(ctx, st, from, 1, nil)
 }
 
-func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (*RunAgain, error) {
+// planAgain is that of a run so deep. stood is how the runs below stood where one
+// around it is planned, which then is held to them; else it is so itself.
+func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int, stood map[string]string) (*RunAgain, error) {
 	old, code, declared, err := st.AutomationRun(ctx, from.Run)
 	if err != nil {
 		return nil, err
@@ -186,6 +190,11 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 	if err := p.readsOlder(ctx, st); err != nil {
 		return nil, gone(err)
 	}
+	if a.stood = stood; stood == nil {
+		if err := a.readsBelow(ctx, st, p); err != nil {
+			return nil, err
+		}
+	}
 	inside, missing := []Repeated{}, []Missing{}
 	p.again = func(run string) (*InnerAgain, error) {
 		if deep >= MostDeep {
@@ -206,7 +215,10 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 			}
 			run = by.ID
 		}
-		inner, err := planAgain(ctx, st, AgainFrom{Run: run, Now: from.Now}, deep+1)
+		if a.stood[run] == cleared {
+			return nil, nil
+		}
+		inner, err := planAgain(ctx, st, AgainFrom{Run: run, Now: from.Now}, deep+1, a.stood)
 		var no *NoAgain
 		if errors.As(err, &no) && no.Code == "run-again" {
 			return nil, no // something goes on for it
@@ -674,7 +686,7 @@ func (l *Loop) planInner(ctx context.Context, outer string, a Action, changed fu
 		}
 	}
 	// As the look at the outer one did: by that one's time.
-	plan, err := planAgain(ctx, l.Store, from, 2)
+	plan, err := planAgain(ctx, l.Store, from, 2, nil)
 	var no *NoAgain
 	switch {
 	case errors.As(err, &no) && no.Code == notApproved:
@@ -723,25 +735,33 @@ func (a *RunAgain) May(tx *store.AutomationTx) error {
 	if len(pauses) > 0 {
 		return &NoAgain{Code: "paused"}
 	}
-	// What was read of the runs whose calls it makes once more was all there is.
-	runs, err := tx.RunsBelow(a.because)
+	// What was read of the runs below is all there is: held, none of them is run
+	// again until this change ends. The older one is held since the copy, and one
+	// that goes on can't be.
+	runs, err := tx.RunsBelow(a.roots)
 	if err != nil {
 		return err
 	}
-	if len(runs) > 0 {
-		ids := []string{}
-		for _, r := range runs {
+	ids := []string{}
+	for _, r := range runs {
+		if !r.GoesOn && r.ID != a.Old.ID {
 			ids = append(ids, r.ID)
 		}
-		if err := tx.HoldRuns(ids); err != nil {
-			return err
+	}
+	if err := tx.HoldRuns(ids); err != nil {
+		return err
+	}
+	if runs, err = tx.RunsBelow(a.roots); err != nil {
+		return err
+	}
+	stand := standingOf(runs, a.Old.ID)
+	for _, r := range runs {
+		if stand[r.ID] == goesOnNow && a.stood[r.ID] != goesOnNow {
+			return &NoAgain{Code: "run-again", By: r.RanAgain}
 		}
-		if runs, err = tx.RunsBelow(a.because); err != nil {
-			return err
-		}
-		if err := goesOnStill(runs); err != nil {
-			return err
-		}
+	}
+	if !maps.Equal(stand, a.stood) {
+		return &NoAgain{Code: "changed"}
 	}
 	if a.alone {
 		if by, ok, err := tx.NewerRun(a.Old.ID); err != nil {

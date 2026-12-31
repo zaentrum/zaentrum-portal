@@ -131,6 +131,11 @@ func TestAgainInsideLeavesTheDatabase(t *testing.T) {
 		failed = append(failed, id)
 	}
 	good.Store(true)
+	l.stop()
+	again := []string{}
+	for _, id := range failed {
+		again = append(again, b.again(id, "", false))
+	}
 
 	// Whoever copies waits for these rows, as long as this has them.
 	ctx := context.Background()
@@ -142,10 +147,7 @@ func TestAgainInsideLeavesTheDatabase(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM automation_runs WHERE outer_run <> '' FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
-	again := []string{}
-	for _, id := range failed {
-		again = append(again, b.again(id, "", false))
-	}
+	l = b.start(b.st, nil)
 	const copies = `SELECT count(*) = 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'`
 	b.is("one copy waits", copies)
 	b.is("all three are at the step", `SELECT count(*) = 3 FROM automation_runs r WHERE id = ANY($1) AND EXISTS (SELECT 1 FROM automation_run_log WHERE run = r.id AND kind = 'place')`, again)

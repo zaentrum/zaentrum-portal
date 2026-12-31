@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
@@ -15,11 +16,12 @@ import (
 // something: the answered ones as answered, the others as unknown. So does an
 // inner run that begins anew, with every run that went on for it and all inside
 // those, to the last; and a run again that was stopped. A call that is sent again
-// as it was, with its key, is none of these: the service does it once.
+// as it was, with its key, is none of these: the service does it once. Of an
+// inner run whose log is gone nobody knows the calls: that is told in their place.
 //
 // What isn't done again now is handed on in the new run's log, for whoever runs
 // that one again from further up; and so is what was told, for as long as the
-// step has not come to do it.
+// step has not come to do it, with the runs inside that may go on until then.
 
 // Made is a call as the logs have it. Where is the path of the step it stands at
 // in the run that is run again, "" where Path says so already, and In where that
@@ -37,19 +39,27 @@ func (m Made) where() string {
 	return m.Path
 }
 
-// Before is a run inside a step of an older run.
+// Before is a run inside a step of an older run, of that automation, and when it
+// began.
 type Before struct {
-	Path string  `json:"path"`
-	Run  string  `json:"run"`
-	In   placeIn `json:"in"`
+	Path       string    `json:"path"`
+	Run        string    `json:"run"`
+	Automation string    `json:"automation,omitempty"`
+	At         time.Time `json:"at"`
+	In         placeIn   `json:"in,omitempty"`
+
+	told bool // what it did itself was told, and is handed on so
 }
 
 // older is what the older runs did, as a run again has it: the calls it doesn't
-// make again, the ones that were told, and the runs inside.
+// make again, the ones that were told, and the runs inside. Left are those whose
+// calls are among the told ones: until the step begins another in their place
+// they may be run again by themselves.
 type older struct {
 	Made   []Made   `json:"made,omitempty"`
 	Told   []Made   `json:"told,omitempty"`
 	Within []Before `json:"within,omitempty"`
+	Left   []Before `json:"left,omitempty"`
 }
 
 // made is a call as it is read.
@@ -94,8 +104,8 @@ func (l *ledger) takes(run, automation string, e Entry, held bool) *made {
 		}
 		l.at[at] = c
 		return c
-	case kindAgain:
-		if c != nil && !held {
+	case kindAgain: // no run has one from an older one
+		if c != nil {
 			c.sent++
 		}
 	case kindAnswer:
@@ -115,6 +125,11 @@ func (l *ledger) takes(run, automation string, e Entry, held bool) *made {
 		}
 	}
 	return nil
+}
+
+// cleared takes a run whose log is gone.
+func (l *ledger) cleared(w Before) *made {
+	return l.has(Made{Repeated: Repeated{Run: w.Run, Automation: w.Automation, Path: w.Path, Key: w.Run, At: w.At, Cleared: true}})
 }
 
 // has takes a call as an older log hands it on.
@@ -203,11 +218,32 @@ func (p *past) readsOlder(ctx context.Context, st *store.Store) error {
 		}
 	}
 	p.inners = append(b.Within, p.inners...)
-	p.told = b.Told
+	p.told, p.left = b.Told, b.Left
 	return nil
 }
 
 // ─── what is told ────────────────────────────────────────────────────────────
+
+// comesTo says of a step whose calls were told already that it does them once
+// more now, or not on its way, though a run after this one may.
+func (p *past) comesTo(path string, comes func(id string) bool) (now, later bool) {
+	in := p.in(path)
+	_, id := p.run.Flow.place(path)
+	_, top := p.run.Flow.place(in[0].Path)
+	switch p.placed(in) {
+	case anew:
+		return true, false
+	case toCome:
+		now = in[0].Entry > 0 || comes(top)
+		return now, !now
+	case goesInside:
+		// Of a script and of an inner run that didn't come to their end nobody knows
+		// how far they came with what was told.
+		kind := p.run.Flow.Kind(id)
+		return kind == "script" || kind == "flow", false
+	}
+	return false, false
+}
 
 // repeats finds the calls that are made once more though they were done or may
 // have been. inner are those of the inner runs that go on themselves, and comes
@@ -217,13 +253,31 @@ func (a *RunAgain) repeats(ctx context.Context, st *store.Store, p *past, inner 
 		at := p.placed(c.In)
 		c.tells = at == anew || at == goesInside && p.once[c.where()] && p.lastCall[c.where()] == c
 	}
-	roots := []store.Placed{}
-	for _, w := range p.inners {
-		if root := (store.Placed{ID: w.Run, Place: w.Path}); p.placed(w.In) == anew && !slices.Contains(roots, root) {
-			roots = append(roots, root)
+	begins := []Before{}
+	add := func(w Before) {
+		w.In = nil
+		if !slices.ContainsFunc(begins, func(x Before) bool { return x.Run == w.Run && x.Path == w.Path }) {
+			begins = append(begins, w)
 		}
 	}
-	if err := a.below(ctx, st, p, roots, func(c *made, _ bool, place string) {
+	for _, w := range p.inners {
+		if p.placed(w.In) == anew {
+			add(w)
+		}
+	}
+	for _, w := range p.left {
+		if st := p.seen[w.Path]; st != nil && st.inner != "" {
+			continue // another took its place, and it can't go on
+		}
+		now, later := p.comesTo(w.Path, comes)
+		if w.told = true; now {
+			add(w)
+		} else if later {
+			a.left = append(a.left, w)
+		}
+	}
+	a.left = append(a.left, begins...)
+	if _, err := a.below(ctx, st, p, begins, func(c *made, _ bool, place string) {
 		if c.tells = true; !c.own {
 			c.Where = place
 		}
@@ -234,35 +288,52 @@ func (a *RunAgain) repeats(ctx context.Context, st *store.Store, p *past, inner 
 	if err != nil {
 		return err
 	}
-	stopped := []store.Placed{}
+	stopped := []Before{}
 	for _, id := range ids {
-		stopped = append(stopped, store.Placed{ID: id})
+		stopped = append(stopped, Before{Run: id})
 	}
-	if err := a.below(ctx, st, p, stopped, func(c *made, itself bool, place string) {
-		// What it sent again as it was is the older one's, and what it did of a step
-		// that one had done is no matter now.
-		if itself && !c.own && p.placed(p.in(place)) != stays {
-			c.tells, c.Where = true, place
+	runs, err := a.below(ctx, st, p, stopped, func(c *made, itself bool, place string) {
+		// What it sent again as it was is the older one's.
+		if !itself || c.own {
+			return
 		}
-	}); err != nil {
+		if in := p.in(place); p.placed(in) == stays {
+			c.own, c.In = true, in // which is kept as the older one had it
+		} else {
+			c.tells = true
+		}
+		c.Where = place
+	})
+	if err != nil {
 		return err
 	}
+	for _, r := range runs {
+		if r.Place == "" || r.State != "failed" {
+			continue // none goes on by itself
+		}
+		w := Before{Path: r.Place, Run: r.ID, Automation: r.Automation, At: r.At}
+		if in := p.in(w.Path); p.placed(in) == stays {
+			w.In = in
+			p.inners = append(p.inners, w)
+		} else {
+			a.left = append(a.left, w)
+		}
+	}
+	later := []Made{}
 	for _, m := range p.told {
-		in := p.in(m.where())
-		at := p.placed(in)
-		_, id := p.run.Flow.place(m.where())
-		_, top := p.run.Flow.place(in[0].Path)
-		// Of a script and of an inner run that didn't come to their end nobody knows
-		// how far they came with what was told.
-		kind := p.run.Flow.Kind(id)
-		st, last := p.seen[m.where()], p.lastCall[m.where()]
-		if st != nil && !st.over.IsZero() && st.exit.Reason == "" || kind == "action" && last != nil && last.may() {
+		path := m.where()
+		_, id := p.run.Flow.place(path)
+		st, last := p.seen[path], p.lastCall[path]
+		if st != nil && !st.over.IsZero() && st.exit.Reason == "" || p.run.Flow.Kind(id) == "action" && last != nil && last.may() {
 			continue // it was done once more, and that is told in its place
 		}
-		if at == toCome && (in[0].Entry > 0 || comes(top)) || at == anew || at == goesInside && (kind == "script" || kind == "flow") {
+		switch now, after := p.comesTo(path, comes); {
+		case now:
 			if c := p.calls.has(m); !c.own {
-				c.tells, c.Where = true, m.where()
+				c.tells, c.Where = true, path
 			}
+		case after:
+			later = append(later, m)
 		}
 	}
 	a.Repeated, a.told = []Repeated{}, nil
@@ -273,6 +344,11 @@ func (a *RunAgain) repeats(ctx context.Context, st *store.Store, p *past, inner 
 			told := c.Made
 			told.In = nil
 			a.Repeated, a.told = append(a.Repeated, c.Repeated), append(a.told, told)
+		}
+	}
+	for _, m := range later {
+		if _, ok := by[m.Key]; !ok {
+			a.told = append(a.told, m)
 		}
 	}
 	for _, r := range inner {
@@ -289,64 +365,103 @@ func (a *RunAgain) repeats(ctx context.Context, st *store.Store, p *past, inner 
 
 // below reads the calls of those runs, and of all that were made because of them,
 // and gives each to fn: whether that run made it itself, and the step's path in
-// the older one. While one of the runs goes on nobody knows what it will have
-// done, and of one whose log is gone nobody does.
-func (a *RunAgain) below(ctx context.Context, st *store.Store, p *past, roots []store.Placed, fn func(c *made, itself bool, place string)) error {
+// the older one. A run whose log is gone is given in place of its calls. While
+// one of the runs goes on nobody knows what it will have done.
+func (a *RunAgain) below(ctx context.Context, st *store.Store, p *past, of []Before, fn func(c *made, itself bool, place string)) ([]store.BelowRun, error) {
+	roots := []store.Placed{}
+	for _, w := range of {
+		roots = append(roots, store.Placed{ID: w.Run, Place: w.Path})
+	}
 	runs, err := st.RunsBelow(ctx, roots)
 	if err != nil {
-		return err
-	}
-	if err := goesOnStill(runs); err != nil {
-		return err
+		return nil, err
 	}
 	places := map[string]string{}
 	ids := []string{}
 	for _, r := range runs {
-		if r.Swept {
-			return &NoAgain{Code: "log-gone"}
+		if r.GoesOn {
+			return nil, &NoAgain{Code: "run-again", By: r.RanAgain}
 		}
-		if _, ok := places[r.ID]; !ok {
+		if _, ok := places[r.ID]; !ok && !r.Swept {
 			places[r.ID] = r.Place
 			ids = append(ids, r.ID)
 		}
 	}
-	for _, r := range roots {
-		if _, ok := places[r.ID]; !ok {
-			return &NoAgain{Code: "log-gone"}
+	for _, w := range of {
+		if _, ok := places[w.Run]; ok || w.told {
+			continue
 		}
+		if w.Path == "" {
+			return nil, &NoAgain{Code: "log-gone"} // what went on for the older one itself
+		}
+		fn(p.calls.cleared(w), true, w.Path)
 	}
-	a.because = append(a.because, roots...)
-	return st.CallsOf(ctx, ids, func(run, automation string, x store.RunEntry) error {
+	return runs, st.CallsOf(ctx, ids, func(run, automation string, x store.RunEntry) error {
 		e, err := shownOf(x)
 		if err != nil {
 			return err
 		}
+		place := places[run]
+		if place == "" {
+			place = e.Path
+		}
+		if e.Kind == kindRuns {
+			if _, ok := places[e.Inner]; !ok {
+				fn(p.calls.cleared(Before{Path: e.Path, Run: e.Inner, Automation: e.Automation, At: e.At}), true, place)
+			}
+			return nil
+		}
 		held := x.Kind == kindHeld
 		if c := p.calls.takes(run, automation, e, held); c != nil {
-			place := places[run]
-			if place == "" {
-				place = e.Path
-			}
 			fn(c, !held, place)
 		}
 		return nil
 	})
 }
 
-// goesOnStill is why nothing is run again while one of these runs goes on.
-func goesOnStill(runs []store.BelowRun) error {
+// How one of these runs stands that has not ended, and one whose log goes.
+const (
+	goesOnNow = "goes on"
+	cleared   = "cleared"
+)
+
+// standingOf is how each of these runs stands: which there are says what is known
+// of their calls. A run again of the run old itself that wasn't stopped is left
+// out, as it is the one that begins: there is no second.
+func standingOf(runs []store.BelowRun, old string) map[string]string {
+	out := map[string]string{}
 	for _, r := range runs {
-		if r.GoesOn {
-			return &NoAgain{Code: "run-again", By: r.RanAgain}
+		switch {
+		case r.AgainOf == old && r.State != "stopped":
+			continue
+		case r.GoesOn:
+			out[r.ID] = goesOnNow
+		case r.Swept:
+			out[r.ID] = cleared
+		default:
+			out[r.ID] = r.State
 		}
 	}
-	return nil
+	return out
+}
+
+// readsBelow finds all runs that were made because of this one and of those before
+// it, before anything is found out of them: what changes after this is seen as
+// the run is written (RunAgain.May).
+func (a *RunAgain) readsBelow(ctx context.Context, st *store.Store, p *past) error {
+	a.roots = []store.Placed{{ID: a.Old.ID}}
+	for _, w := range slices.Concat(p.inners, p.left) {
+		a.roots = append(a.roots, store.Placed{ID: w.Run, Place: w.Path})
+	}
+	runs, err := st.RunsBelow(ctx, a.roots)
+	a.stood = standingOf(runs, a.Old.ID)
+	return err
 }
 
 // handsOn is what the new run's log has of the older ones; now says where
 // something of the older log stands in the new one.
 func (a *RunAgain) handsOn(p *past, now func(placeIn) placeIn) string {
-	b := older{Told: a.told}
+	b := older{Told: a.told, Left: a.left}
 	for _, c := range p.calls.all {
 		if c.own && !c.tells && c.may() && p.placed(c.In) != anew {
 			m := c.Made
@@ -356,7 +471,8 @@ func (a *RunAgain) handsOn(p *past, now func(placeIn) placeIn) string {
 	}
 	for _, w := range p.inners {
 		if p.placed(w.In) != anew {
-			b.Within = append(b.Within, Before{w.Path, w.Run, now(w.In)})
+			w.In = now(w.In)
+			b.Within = append(b.Within, w)
 		}
 	}
 	return written(b)
