@@ -344,6 +344,8 @@ export class CodeView {
     const extensions: Extension[] = [
       // To read alone: the cursor moves and layout opens, and no key writes.
       EditorState.readOnly.of(readOnly),
+      // A script to read alone is no field to write in; the keyboard reaches it.
+      ...(readOnly && plain ? [EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: '0' })] : []),
       lineNumbers(),
       highlightActiveLine(),
       highlightActiveLineGutter(),

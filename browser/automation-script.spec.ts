@@ -496,6 +496,11 @@ test('one that is not the installation’s own is read: the run’s code, no tak
   await open(page);
   await row(page, 'by-hour').click();
   await expect(field(form(page))).toHaveAttribute('aria-readonly', 'true');
+  // No field to write in, and still one the keyboard reaches.
+  await expect(field(form(page))).toHaveAttribute('contenteditable', 'false');
+  await field(form(page)).focus();
+  await expect(field(form(page))).toBeFocused();
+  await expect(form(page).locator('.cm-editor')).toHaveClass(/\bcm-focused\b/);
   await field(form(page)).click();
   await page.keyboard.type('x');
   expect(await textOf(form(page))).toBe(CODE);

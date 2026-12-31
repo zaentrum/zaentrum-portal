@@ -475,17 +475,19 @@ test('R.C46 read alone, no kind’s form and no card can change anything, and no
   const ids = await rows.evaluateAll((all) => all.map((el) => el.getAttribute('data-flow-id')!));
   expect(ids.length).toBeGreaterThanOrEqual(19);
 
-  // The form's one button closes it.
-  const nothingToChange = async () => {
+  // The form's one button closes it. A script step has try beside it, which
+  // changes nothing; its code is no field to write in.
+  const nothingToChange = async (script = false) => {
     await expect(form(page)).toBeVisible();
     await expect(form(page).locator(WRITABLE)).toHaveCount(0);
-    await expect(form(page).getByRole('button')).toHaveCount(1);
+    await expect(form(page).getByRole('button')).toHaveCount(script ? 2 : 1);
     await expect(form(page).getByRole('button', { name: 'close', exact: true })).toBeVisible();
+    if (script) await expect(form(page).getByRole('button', { name: 'try', exact: true })).toBeVisible();
   };
   for (const id of ids) {
     await main(page).locator(`button[data-flow-id="${id}"]`).press('Enter');
     await expect(form(page).locator('.flow-form__facts').first()).toBeVisible();
-    await nothingToChange();
+    await nothingToChange(id === 'two');
     await page.keyboard.press('Delete');
   }
   await h1(page).getByRole('button').click();
