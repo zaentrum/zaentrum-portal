@@ -239,16 +239,23 @@ An admin tests a draft or a version (`POST /api/portal/automations/{name}/test`,
 the same as in a run (`engine.go`); a driver of its own carries them out (`trials.go`, `trial.go`).
 
 - **Two locks** keep a test from changing anything. `signAndSend` signs nothing for a test but a
-  request that reads as it is built (`readsOnly`): a GET, or a POST of one GraphQL query. A GET
-  whose address has a GraphQL document with more than queries, or one that can't be read, is none.
+  request that reads as it is built (`readsOnly`): a GET without a body, or a POST of one GraphQL
+  query. The address of either is read too, its path and its parameters, names and values, and the
+  strings of JSON in them once they are decoded (`mayMutate`): where one is a GraphQL document with
+  more than queries, or names a persisted one, or can't be read, the request is no read.
   What the definition, a value or the descriptor calls the command plays no part. And the pass
   says `test`, by which the service refuses everything else (`takePass`).
 - **Only a service known to refuse is asked** (`refusesTests`): the catalog, portal-api, and an
   addon's command with `"test": true` in the descriptor. Of any other neither a read nor a plan.
+- **A test goes by the declarations it began with.** Before each call all commands the text names
+  are compared with them (`testCalls.changed`); where one is declared otherwise the test ends as
+  `command-changed`, as an answer it has may be of other data than was said. What a test's
+  judgement rests on belongs in `judged`.
 - **What isn't called** is shown with its request and has the answer that is typed for the step,
   else that of the run the test goes by, at the same path and of the same command. Without either
   its path ends there as `not-called`, and `notCalled` counts those. `answerFrom` says `typed` or
-  `run`. Of a run's failures only those that say what a service did are taken (`pastExits`).
+  `run`. Of a run's failures only those that say what a service did are taken (`pastExits`), and an
+  automation's inside only where its run ended.
 - **It is no run.** It stands in tables of its own (`automation_tests`, migration 035, `_log` and
   `_texts` named and read as a run's by `OfTests`), so no count, list, limit, alert, start by a
   failure or older portal-api sees one. Something new that reads runs needs nothing for tests.
@@ -261,8 +268,10 @@ the same as in a run (`engine.go`); a driver of its own carries them out (`trial
 - **It is there for a day** after its end; keeping then takes it away with its texts.
 - **A new kind of step** needs its place in `goingTrial.do`, in `typedAnswer.of` and in
   `TestATestOfEachKindOfStep`. A new way to call a service has to go through `signAndSend`.
-- `TestRandomTestsChangeNothing` tests 320 random flows against services that take no notice of
-  `test` and declare their commands otherwise between a plan and its call.
+- `TestRandomTestsChangeNothing` tests 600 random flows against services that take no notice of
+  `test` and declare their commands otherwise between a plan and its call. What changes something
+  there say the services' own routes and fields (`tookCall.changes`), not the lock's words: a new
+  command of `testCatalog` that changes something has its field in `changing`.
 
 ## A hosted console's stylesheet
 
