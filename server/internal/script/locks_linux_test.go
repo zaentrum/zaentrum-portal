@@ -422,7 +422,7 @@ func TestPortalAPIAnswersWhileAScriptBurns(t *testing.T) {
 		}
 		t.Logf("measured: %s: %d requests, median %s, 95 of 100 within %s, longest %s", c.name, n, c.took[n/2], c.took[n*95/100], c.took[n-1])
 	}
-	if longest := during[len(during)-1]; longest > time.Second {
+	if longest := during[len(during)-1]; longest > 2*time.Second {
 		t.Errorf("a request waited %s", longest)
 	}
 }

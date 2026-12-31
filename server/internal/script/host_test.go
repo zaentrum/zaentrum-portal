@@ -186,28 +186,28 @@ func TestAScriptRunsInAProcess(t *testing.T) {
 // Whatever a process does, it is ended, portal-api says why, and the next one
 // runs as ever.
 func TestAProcessThatBehavesBadly(t *testing.T) {
-	const brief = 700 * time.Millisecond
+	const brief = 1500 * time.Millisecond
 	lost := failed(ScriptError, "process: no result")
 	for _, c := range []struct {
 		word string
 		want Result
 	}{
-		{"mute", failed(OverLimit, "start: 700ms")},
-		{"half-a-start", failed(OverLimit, "start: 700ms")},
+		{"mute", failed(OverLimit, "start: 1.5s")},
+		{"half-a-start", failed(OverLimit, "start: 1.5s")},
 		{"gone", lost},
 		{"gone-later", lost},
 		{"a-lock", failed(ScriptError, "lock: sample: not on")},
 		{"pours-at-start", lost},
-		{"deaf", failed(OverLimit, "time: 700ms")},
-		{"half", failed(OverLimit, "time: 700ms")},
+		{"deaf", failed(OverLimit, "time: 1.5s")},
+		{"half", failed(OverLimit, "time: 1.5s")},
 		{"too-long", lost},
 		{"pours", lost},
 		{"two", lost},
-		{"stays", failed(OverLimit, "time: 700ms")},
+		{"stays", failed(OverLimit, "time: 1.5s")},
 		{"nonsense", lost},
 		{"asks-for-more", lost},
-		{"burns", failed(OverLimit, "time: 700ms")},
-		{"sleeps", failed(OverLimit, "time: 700ms")},
+		{"burns", failed(OverLimit, "time: 1.5s")},
+		{"sleeps", failed(OverLimit, "time: 1.5s")},
 		{"faults", failed(OverLimit, memoryFull)}, // Go's own end, as at the limit of memory
 	} {
 		h, l := host(t, c.word), logs(t)

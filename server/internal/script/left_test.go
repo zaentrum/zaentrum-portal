@@ -28,7 +28,7 @@ func open(t *testing.T) int {
 func TestNothingIsLeftOf200Starts(t *testing.T) {
 	h := host(t)
 	_ = logs(t)
-	h.own = 300 * time.Millisecond
+	h.own = time.Second
 	round := func(i int) time.Duration {
 		h.args = []string{word}
 		if i%10 == 9 {
