@@ -82,7 +82,7 @@ func beginWhere(tx *store.AutomationTx, a Asked, waiting int) (id string, over b
 	first := Entry{Kind: kindStart, Start: a.Start, By: a.By, Next: next}
 	input := written(orEmpty(a.Input))
 	run := store.NewAutomationRun{ID: id, Automation: a.Automation, Version: a.Version, Approval: a.Approval,
-		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.newer()}
+		AtOnce: f.AtOnce(), Start: a.Start, StartedBy: a.By, Code: a.Code, Declared: a.Declared, Newer: f.newer(), Reads: f.reads()}
 	end := a.Fails
 	run.Limited, run.ByFailure = a.Fails == overLimit, a.Failure
 	if in := a.Inside; in != nil {
@@ -123,6 +123,19 @@ func (f *Flow) newer() bool {
 		}
 	}
 	return false
+}
+
+// reads is what a portal-api has to read for a run of the flow (store.ReadsInner).
+func (f *Flow) reads() int {
+	for _, start := range f.starts {
+		if slices.Contains([]any{"flow", "failed"}, start["kind"]) {
+			return store.ReadsInner
+		}
+	}
+	if f.runsOthers() {
+		return store.ReadsInner
+	}
+	return 0
 }
 
 func orEmpty(m map[string]any) map[string]any {

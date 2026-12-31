@@ -9,6 +9,34 @@
 -- Idempotent: applied on every boot. An older portal-api beside this one writes
 -- none of the columns, and what it leaves out says what it meant: a run of its
 -- own, stopped by an admin.
+
+-- reads is the migration a portal-api has to know to read the log of a run, and
+-- zaentrum.runner_reads the one it knows. One that knows less leaves the run, as
+-- migration 031 has it for the runs from before: it counts no fault against it,
+-- lets its hold run out, and does not end it as one it failed on. These functions
+-- are not those of 031, which an older portal-api puts back as it starts.
+CREATE OR REPLACE FUNCTION automation_runner_reads() RETURNS int LANGUAGE sql STABLE AS
+    $$ SELECT coalesce(nullif(current_setting('zaentrum.runner_reads', true), ''), '0')::int $$;
+
+CREATE OR REPLACE FUNCTION automation_run_unread_counts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF automation_runner_reads() < OLD.reads THEN
+        NEW.faults := OLD.faults;
+        NEW.held_at := clock_timestamp();
+        NEW.held_by := OLD.held_by;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION automation_run_unread_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF strpos(NEW.entry, '"reason":"runner-stopped"') > 0
+        AND EXISTS (SELECT 1 FROM automation_runs WHERE id = NEW.run AND reads > automation_runner_reads()) THEN
+        RAISE EXCEPTION 'run % is of a later portal-api, which alone ends it so', NEW.run;
+    END IF;
+    RETURN NEW;
+END $$;
+
 DO $$
 BEGIN
     PERFORM set_config('lock_timeout', '10s', true);
@@ -22,6 +50,17 @@ BEGIN
             -- A failure began it, or the run it is inside: its own failure
             -- starts nothing.
             ADD COLUMN by_failure boolean NOT NULL DEFAULT false;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_runs'::regclass AND attname = 'reads') THEN
+        ALTER TABLE automation_runs ADD COLUMN reads int NOT NULL DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'automation_runs'::regclass AND tgname = 'automation_run_unread_counts') THEN
+        CREATE TRIGGER automation_run_unread_counts BEFORE UPDATE OF faults ON automation_runs
+            FOR EACH ROW WHEN (OLD.reads > 0 AND NEW.faults > OLD.faults) EXECUTE FUNCTION automation_run_unread_counts();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'automation_run_log'::regclass AND tgname = 'automation_run_unread_stays') THEN
+        CREATE TRIGGER automation_run_unread_stays BEFORE INSERT ON automation_run_log
+            FOR EACH ROW WHEN (NEW.kind = 'end') EXECUTE FUNCTION automation_run_unread_stays();
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'automation_run_stops'::regclass AND attname = 'reason') THEN
         ALTER TABLE automation_run_stops ADD COLUMN reason text NOT NULL DEFAULT 'by-admin';

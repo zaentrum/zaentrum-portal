@@ -112,6 +112,72 @@ func TestAnInnerRunIsItsOwn(t *testing.T) {
 	}
 }
 
+// A portal-api from before migration 033, which says nothing of what it reads,
+// counts no fault against a run around another, inside one or begun by a
+// failure, and can't end it as one it failed on. This one does both.
+func TestWhatAnOlderInstanceLeaves(t *testing.T) {
+	b := newLab(t)
+	plain := "  - id: a\n    kind: end\n    outcome: done\n"
+	for name, c := range map[string]struct {
+		code, start string
+		counts      int
+	}{
+		"own.outer":  {flowText(runsStep("a", "own.inner")), "", 0},
+		"own.inner":  {innerText("", plain), "given", 0},
+		"own.failed": {byFailure(), "fell", 0},
+		"own.plain":  {flowText(plain), "", 1},
+	} {
+		a := approved(t, b.st, name, c.code)
+		if c.start != "" {
+			a.Start = c.start
+		}
+		id := begin(t, b.st, a)
+		if n, held, ends := b.olderFails(id); n != c.counts || held != (c.counts == 0) || ends != (c.counts == 1) {
+			t.Errorf("%s: an older one counts %d faults, holds it still: %v, ends it: %v", name, n, held, ends)
+		}
+		var n int
+		if err := b.st.LetRunsGo(context.Background(), []store.HeldRun{{ID: id}}, true); err != nil {
+			t.Fatal(err)
+		}
+		if scan(t, b.st, &n, `SELECT faults FROM automation_runs WHERE id = $1`, id); n != c.counts+1 {
+			t.Errorf("%s: this one counted to %d faults, want %d", name, n, c.counts+1)
+		}
+	}
+}
+
+// olderFails has a run failed on and ended as an older runner does it, which
+// says that it is a runner and not what it reads. The end is not kept.
+func (b *lab) olderFails(id string) (faults int, held, ends bool) {
+	b.t.Helper()
+	ctx := context.Background()
+	tx, err := b.st.Pool().Begin(ctx)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on'`); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `UPDATE automation_runs SET held_at = NULL, held_by = '', faults = faults + 1 WHERE id = $1
+		RETURNING faults, held_at IS NOT NULL`, id).Scan(&faults, &held); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		b.t.Fatal(err)
+	}
+	if tx, err = b.st.Pool().Begin(ctx); err != nil {
+		b.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL zaentrum.runner = 'on'`); err != nil {
+		b.t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO automation_run_log (run, number, at, kind, hold, entry)
+		VALUES ($1, 100, clock_timestamp(), 'end', 0, $2)`, id, End("failed", runnerStopped, "").stored().Entry)
+	if back := tx.Rollback(ctx); back != nil {
+		b.t.Fatal(back)
+	}
+	return faults, held, err == nil
+}
+
 // The outer run's step says why there is none.
 func TestWhyNoInnerRunBegins(t *testing.T) {
 	b := newLab(t)

@@ -178,6 +178,10 @@ R.C50). Both kinds are built and in `NotYet` (`kinds.go`) until the pages have t
 - **Two locks at once**: a change that begins an inner run locks the inner automation's row, then
   the outer run's, then `innerLock`. One that stops an inner run has the outer run's row and takes
   the inner one's without waiting; where it is held the change is made again.
+- **A run says what has to be read for it** (`reads`, the number of a migration), and a portal-api
+  what it reads (`runnerReads`, `store/automations.go`). The database lets one that reads less
+  neither count a fault against the run nor end it as `runner-stopped`. A new kind of run or of log
+  entry raises both.
 
 ## A hosted console's stylesheet
 

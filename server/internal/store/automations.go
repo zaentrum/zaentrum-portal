@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -84,12 +85,22 @@ const automationIdle = "10s"
 
 // automationTx runs fn in a transaction of that isolation level. Every one on
 // these tables is begun here. zaentrum.runner tells the database that this
-// portal-api reads what its runner writes (migration 031).
+// portal-api reads what its runner writes (migration 031), and
+// zaentrum.runner_reads up to which migration (033).
 func (s *Store) automationTx(ctx context.Context, level string, fn func(pgx.Tx) error) error {
 	begin := "BEGIN ISOLATION LEVEL " + level + "; SET LOCAL idle_in_transaction_session_timeout = '" + automationIdle +
-		"'; SET LOCAL zaentrum.runner = 'on'"
+		"'; SET LOCAL zaentrum.runner = 'on'; SET LOCAL zaentrum.runner_reads = " + strconv.Itoa(runnerReads)
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{BeginQuery: begin}, fn)
 }
+
+// ReadsInner is what a portal-api has to read for a run of a flow that runs
+// others, is run by one, or is started by a failure: the number of the migration
+// that came with it. One that reads less leaves such a run to one that does.
+const ReadsInner = 33
+
+// runnerReads is what this one reads: a later kind of run, or of entry in a log,
+// has a higher number.
+const runnerReads = ReadsInner
 
 const (
 	onePicture = "REPEATABLE READ READ ONLY"
