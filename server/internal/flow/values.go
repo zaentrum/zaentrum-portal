@@ -427,6 +427,26 @@ func (t *tracer) value(v any, each string) flows {
 	return t.of(e)
 }
 
+// SaysWho says whether a value anywhere in the flow may hold who answered an
+// ask, as it names the ask's answer whole or its by: what a run keeps of its
+// steps may then hold a person. A definition that can't be read may.
+func SaysWho(d Definition) bool {
+	if d == nil {
+		return true
+	}
+	g := newGraph(d)
+	t := g.tracer(nil, false)
+	for _, id := range sorted(g.at) {
+		s := g.at[id]
+		for o := range t.value(s.step, s.each).from {
+			if o.person {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // service is the service a command belongs to: its first word.
 func service(command string) string {
 	s, _, _ := strings.Cut(command, " ")

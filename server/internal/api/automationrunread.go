@@ -111,8 +111,9 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 			out.StartedByLine = run.StartedBy
 		}
 	}
+	// A flow may say who answered in its progress: no pass reads that one.
 	var p progressView
-	if run.Progress != "" && json.Unmarshal([]byte(run.Progress), &p) == nil {
+	if run.Progress != "" && (person || !flow.SaysWho(d)) && json.Unmarshal([]byte(run.Progress), &p) == nil {
 		out.Progress = &p
 		word := func(raw json.RawMessage) string {
 			v, err := decodedJSON(raw)
@@ -491,6 +492,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		return shown(held[*at])
 	}
+	saysWho := !person && flow.SaysWho(d)
 	for _, x := range rows {
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
@@ -520,6 +522,9 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		case row.Code != "":
 			row.AnswerLine = oneLineOf(row.Code)
 		}
+		if !person {
+			withoutWho(&row, saysWho)
+		}
 		out.Steps = append(out.Steps, row)
 	}
 	out.QuestionsTotal = openTotal
@@ -542,6 +547,19 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		out.Definition = &d
 	}
 	return out, nil
+}
+
+// withoutWho leaves of a row what an automation's pass reads, which names no
+// person: an ask's answer says who gave it, and where the flow says that on
+// elsewhere, the texts of every step that is no action may. No action is given
+// it, as who answered goes into no service's command.
+func withoutWho(row *stepRow, saysWho bool) {
+	if row.Kind == "ask" || saysWho && row.Kind != "action" {
+		row.Answer, row.AnswerLine = nil, ""
+	}
+	if saysWho && row.Kind != "action" {
+		row.Given, row.Request, row.Followed = nil, nil, nil
+	}
 }
 
 // answerRun answers the page of a run.

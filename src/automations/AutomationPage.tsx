@@ -336,7 +336,12 @@ const data = (v: ReactNode) => <span className="automations__data">{v}</span>;
 // A start by a fact nobody sends, by the fact's label.
 function AwayStart({ start }: { start: Start }) {
   const palette = useLoad<Palette>('/automation-steps');
-  return <FactAway label={factLabel(palette.data, start.fact!)} />;
+  return (
+    <span className="automations__titled">
+      <FactAway label={factLabel(palette.data, start.fact!)} />
+      {start.where && <span>{start.where}</span>}
+    </span>
+  );
 }
 
 // What the automation is.

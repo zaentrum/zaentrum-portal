@@ -512,8 +512,10 @@ export interface Start {
   // held: what the start is held to; '' for one held to nothing.
   held: string;
   written: string;
-  // The fact a start by one is of.
+  // The fact a start by one is of, and the conditions it is held to, '' for
+  // none.
   fact?: string;
+  where?: string;
 }
 
 export function startsOf(d: Definition | null): Start[] {
@@ -527,8 +529,9 @@ export function startsOf(d: Definition | null): Start[] {
     else if (kind === 'fact') {
       const where = Object.entries((own(s, 'where') ?? {}) as M).map(([name, v]) => `${name}: ${valueText(v)}`);
       held = [str(own(s, 'fact')), ...where].join(', ');
+      return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron, fact: str(own(s, 'fact')), where: where.join(', ') };
     }
-    return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron, ...(kind === 'fact' ? { fact: str(own(s, 'fact')) } : null) };
+    return { id: str(own(s, 'id')), kind: words.start[kind] ?? kind, held, written: cron };
   });
 }
 

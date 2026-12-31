@@ -193,6 +193,15 @@ test('R.C49 a fact nobody sends: the start says its label and away, on the list 
   await page.goto(address('/automations', '&away=catalog.original.settled'));
   const away = main(page).locator('.automations__titled', { hasText: 'original settled' });
   await expect(away).toContainText('away');
+  // The automation's own page: the same, and what the start is held to.
+  await page.route('**/api/portal/automations/own.mine', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), definition: parse(WRITTEN).definition } });
+  });
+  await page.goto(address('/automations/own.mine', '&away=catalog.original.settled'));
+  const start = main(page).locator('li', { hasText: 'original settled' });
+  await expect(start).toContainText('away');
+  await expect(start).toContainText('outcome: kept');
   // Not in the editor.
   await page.goto(address('/automations/own.mine/edit', '&away=catalog.original.settled'));
   await expect(tab(page, 'drawing')).toBeVisible();
