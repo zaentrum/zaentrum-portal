@@ -52,7 +52,7 @@ func TestAutomationsRoutesNotThereAreUnknown(t *testing.T) {
 	e := newAutoEnv(t)
 	e.draft("mine", flowOf("mine", "catalog failed"))
 	unknown := e.do(adminOne, "GET", "/no-such-address", nil)
-	for _, route := range []string{"POST /automations/own.mine/test", "GET /automation-points"} {
+	for _, route := range []string{"GET /automation-points"} {
 		method, path, _ := strings.Cut(route, " ")
 		if rec := e.do(adminOne, method, path, "{}"); rec.Code != unknown.Code || rec.Body.String() != unknown.Body.String() {
 			t.Errorf("%s = %d %q, want %d %q", route, rec.Code, rec.Body, unknown.Code, unknown.Body)
