@@ -100,6 +100,8 @@ jobs:
           --health-timeout 10s
           --health-retries 24
     env:
+      # As the image is built: a script's process runs in no other build.
+      CGO_ENABLED: 0
       PORTAL_TEST_DATABASE_URL: postgres://portal:portal@localhost:5432/portal_test?sslmode=disable
       PORTAL_TEST_KAFKA_BROKERS: localhost:9092
     steps:
