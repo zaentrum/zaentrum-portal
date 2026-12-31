@@ -40,11 +40,18 @@ type Calling struct {
 	// the script was given it: a script's call reads no plan of its own.
 	Script bool
 	Seen   string
+	// Again is the run that calls, where it repeats a call of an older one: Run,
+	// Step and Call are that one's then, and the hold is on this.
+	Again string
 }
 
 // Prepared is a call before it is sent: its request as it is kept, its key where
 // the command changes something, and what its plan answered, "" without one.
-type Prepared struct{ Request, Key, Plan string }
+// Nothing: the plan said there is nothing to do, so nothing goes out for it.
+type Prepared struct {
+	Request, Key, Plan string
+	Nothing            bool
+}
 
 // Services are the one way out of the runner. Each of them asks, right before a
 // pass is signed, whether the run may go on and is still held. Of what a service
@@ -156,7 +163,10 @@ type Loop struct {
 	looks chan struct{}
 	long  chan struct{} // the turn of what is long (turn.go)
 	pages chan struct{} // the turn of a page of facts (factwaits.go)
-	slots slots         // of the calls under way
+	// copies is the turn of a run again inside another: with one at a time the rest
+	// of the gate is left to the other runs, however long its texts are.
+	copies chan struct{}
+	slots  slots // of the calls under way
 
 	mu   sync.Mutex
 	runs map[*holding]bool
@@ -231,7 +241,7 @@ func New(c Config) *Loop {
 	}
 	l := &Loop{Config: c, by: hex.EncodeToString(random[:]), pace: usual, wake: make(chan struct{}, 1), heed: make(chan struct{}, 1),
 		arrived: make(chan struct{}, 1), looks: make(chan struct{}, mostLooks), long: make(chan struct{}, 1), pages: make(chan struct{}, 1), runs: map[*holding]bool{},
-		known: map[int64]*approval{},
+		copies: make(chan struct{}, 1), known: map[int64]*approval{},
 		slots: slots{of: map[*holding]int{}}}
 	l.stopped, l.calls, l.last = context.Background(), context.Background(), context.Background()
 	return l

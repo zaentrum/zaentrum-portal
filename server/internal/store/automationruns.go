@@ -99,6 +99,7 @@ type NewAutomationRun struct {
 
 	InnerOf
 	ByFailure bool
+	AgainOf   AgainOf
 }
 
 // HeldRun is a run and the number of the hold on it.
@@ -210,11 +211,12 @@ func (t *AutomationTx) AddRun(n NewAutomationRun, entries []RunEntry, row RunRow
 	}
 	if _, err := t.tx.Exec(t.ctx, `
 		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, started_by, began_at, last_entry, state,
-			about, fact_name, fact_event, fact_at, fact_number, limited, newer, outer_run, outer_path, outer_try, depth, by_failure, reads)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting', $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, greatest(1, $20::int), $21, $22)`,
+			about, fact_name, fact_event, fact_at, fact_number, limited, newer, outer_run, outer_path, outer_try, depth, by_failure, reads,
+			again_of, again_step, again_outer, again_path)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting', $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, greatest(1, $20::int), $21, $22, $23, $24, $25, $26)`,
 		n.ID, n.Automation, n.Version, n.Approval, n.Sum, n.AtOnce, n.Start, n.StartedBy, entries[0].At,
 		n.About, n.FactName, n.FactEvent, n.FactAt, n.FactNumber, n.Limited, n.Newer,
-		n.OuterRun, n.OuterPath, n.OuterTry, n.Depth, n.ByFailure, n.Reads); err != nil {
+		n.OuterRun, n.OuterPath, n.OuterTry, n.Depth, n.ByFailure, n.Reads, n.AgainOf.Run, n.AgainOf.Step, n.AgainOf.outer, n.AgainOf.path); err != nil {
 		return err
 	}
 	return addEntries(t.ctx, t.tx, HeldRun{ID: n.ID}, entries, row)

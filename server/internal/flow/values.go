@@ -175,11 +175,13 @@ func (g *graph) unread(y string, here []place) string {
 
 // origin is where data comes from: a command's answer, or, with fact, something
 // that was said without being asked, by a fact or a decision point's question,
-// or, with person, the name of the admin who answered.
+// or, with person, the name of the admin who answered, or, with stays, a service
+// whose data was kept from an older run and goes to no other.
 type origin struct {
 	fact   bool
-	name   string // of a command or a fact, "" for a point of the catalog
+	name   string // of a command, a fact or a service, "" for a point of the catalog
 	person bool
+	stays  bool
 }
 
 // node is what a step answers: the whole, the items or the results of an each,
@@ -209,8 +211,16 @@ type tracer struct {
 	known map[string]Command
 	wrote bool
 	start map[origin]bool // what started the run
+	kept  Kept            // what the run has from an older one
 	read  map[node]edges
 	done  map[node]flows
+}
+
+// keeps has it follow what the run has from an older one too.
+func (t *tracer) keeps(kept Kept) *tracer {
+	t.kept = kept
+	kept.into(t.start, KeptStart)
+	return t
 }
 
 func (g *graph) tracer(known map[string]Command, wrote bool) *tracer {
@@ -349,19 +359,24 @@ func (t *tracer) edges(n node) edges {
 			t.command(e.from, str(call))
 		}
 	}
+	t.kept.into(e.from, n.id)
 	t.read[n] = e
 	return e
 }
 
 // given is what a script step is handed: what started the run and the answers of
 // the steps before it. The items of the eaches it stands in are of these too, as
-// a list is read from nothing else.
+// a list is read from nothing else; but one kept from an older run was read as
+// that one's flow says, and so was what the step was handed there.
 func (t *tracer) given(id string) edges {
 	e := edges{from: map[origin]bool{}}
 	for o := range t.start {
 		e.from[o] = true
 	}
 	here := t.g.places(id)
+	for _, p := range here {
+		t.kept.into(e.from, p.at)
+	}
 	for _, y := range t.g.ids {
 		if t.g.unread(y, here) != "" {
 			continue
@@ -429,13 +444,14 @@ func (t *tracer) value(v any, each string) flows {
 
 // SaysWho says whether a value anywhere in the flow may hold who answered an
 // ask, as it names the ask's answer whole or its by, or a script is handed it:
-// what a run keeps of its steps may then hold a person. A definition that can't be read may.
-func SaysWho(d Definition) bool {
-	if d == nil {
+// what a run keeps of its steps may then hold a person. A definition that can't
+// be read may, and so may a run whose values were kept from one where they did.
+func SaysWho(d Definition, kept Kept) bool {
+	if d == nil || kept[KeptRun].Person {
 		return true
 	}
 	g := newGraph(d)
-	t := g.tracer(nil, false)
+	t := g.tracer(nil, false).keeps(kept)
 	for _, id := range sorted(g.at) {
 		s := g.at[id]
 		named := t.value(s.step, s.each).from

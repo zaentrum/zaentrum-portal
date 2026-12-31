@@ -28,22 +28,35 @@ type ShownRun struct {
 	// OuterAutomation is of the run it is inside; FailedRun the one whose failure
 	// began it, and FailedAutomation that one's: "" of one that is gone.
 	OuterAutomation, FailedRun, FailedAutomation string
+	// AgainOf is the run it goes on for, by which step, and AgainAutomation that
+	// one's, "" where it is gone; WentOn is the one that goes on for this.
+	AgainOf         AgainOf
+	AgainAutomation string
+	WentOn          RanAgain
+	// Holds is what the values it has from that one may hold, as the entry of its
+	// start says it, "" for nothing.
+	Holds string
 }
 
 const shownRunCols = `r.id, r.automation, r.version, r.approval, r.start, r.started_by, r.began_at, r.state, r.reason, r.waits_for,
 	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.outer_run, r.outer_path, r.outer_try, r.depth, r.by_failure, r.flow, coalesce(x.by_name, ''), x.at,
-	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(s.run, ''), coalesce(b.automation, '')`
+	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(s.run, ''), coalesce(b.automation, ''),
+	r.again_of, r.again_step, coalesce(a.automation, ''), coalesce(w.id, ''), coalesce(w.state, ''), coalesce(w.started_by, ''), coalesce(w.began_at, 'epoch'),
+	CASE WHEN r.again_of <> '' THEN coalesce((SELECT l.entry::json->>'holds' FROM automation_run_log l WHERE l.run = r.id AND l.number = 1), '') ELSE '' END`
 
 // shownRuns: another run that is on its way out (swept) has no page, so it is
 // named without its automation and no page leads to it.
 const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id
 	LEFT JOIN automation_runs o ON o.id = r.outer_run AND r.outer_run <> '' AND NOT o.swept
+	LEFT JOIN automation_runs a ON a.id = r.again_of AND r.again_of <> '' AND NOT a.swept
+	LEFT JOIN automation_runs w ON w.again_of = r.id AND w.again_of <> '' AND w.state <> 'stopped'
 	LEFT JOIN automation_failed_starts s ON s.started = r.id AND s.started <> '' LEFT JOIN automation_runs b ON b.id = s.run AND NOT b.swept`
 
 func scanShown(row pgx.Row) (ShownRun, error) {
 	var s ShownRun
 	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt, &s.About, &s.FactName, &s.FactEvent, &s.FactAt,
-		&s.OuterAutomation, &s.FailedRun, &s.FailedAutomation)
+		&s.OuterAutomation, &s.FailedRun, &s.FailedAutomation, &s.AgainOf.Run, &s.AgainOf.Step, &s.AgainAutomation,
+		&s.WentOn.ID, &s.WentOn.State, &s.WentOn.By, &s.WentOn.At, &s.Holds)
 	s.AutomationRun = run
 	return s, err
 }
@@ -125,7 +138,7 @@ func (t *AutomationTx) RunSteps(id string, limit, offset int) (out ShownSteps, e
 	before := min(offset, 1)
 	// The inner query passes over the steps before the page without reading them.
 	rows, err := t.tx.Query(t.ctx, `SELECT number, coalesce(`+pathOf+`, '') AS path, `+isFrame+` AS frame
-		FROM (SELECT number, entry FROM automation_run_log WHERE run = $1 AND kind = 'step' ORDER BY number DESC LIMIT $2 OFFSET $3) l
+		FROM (SELECT number, entry FROM automation_run_log WHERE run = $1 AND `+stepBegan+` ORDER BY number DESC LIMIT $2 OFFSET $3) l
 		ORDER BY number DESC`, id, limit+before, offset-before)
 	if err != nil {
 		return out, err
@@ -154,7 +167,7 @@ func (t *AutomationTx) RunStep(id, path string) (out ShownSteps, err error) {
 	}
 	began := beganAt{Path: path}
 	err = t.tx.QueryRow(t.ctx, `SELECT number, `+isFrame+` FROM automation_run_log
-		WHERE run = $1 AND kind = 'step' AND `+levelOf+` = $2 AND `+pathOf+` = $3 ORDER BY number LIMIT 1`,
+		WHERE run = $1 AND `+stepBegan+` AND `+levelOf+` = $2 AND `+pathOf+` = $3 ORDER BY number LIMIT 1`,
 		id, level(path), path).Scan(&began.Number, &began.Frame)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
@@ -163,7 +176,7 @@ func (t *AutomationTx) RunStep(id, path string) (out ShownSteps, err error) {
 	}
 	var until int
 	if err := t.tx.QueryRow(t.ctx, `SELECT coalesce(min(number), $3) FROM automation_run_log
-		WHERE run = $1 AND kind = 'step' AND number > $2`, id, began.Number, math.MaxInt32).Scan(&until); err != nil {
+		WHERE run = $1 AND `+stepBegan+` AND number > $2`, id, began.Number, math.MaxInt32).Scan(&until); err != nil {
 		return out, err
 	}
 	err = t.stepsOf(id, []beganAt{began}, until, &out)
@@ -176,7 +189,7 @@ func (t *AutomationTx) LastPath(id, step string) (path string, err error) {
 	if !utf8.ValidString(step) || strings.ContainsRune(step, 0) {
 		return "", nil
 	}
-	err = t.tx.QueryRow(t.ctx, `SELECT coalesce((SELECT `+pathOf+` FROM automation_run_log WHERE run = $1 AND kind = 'step'
+	err = t.tx.QueryRow(t.ctx, `SELECT coalesce((SELECT `+pathOf+` FROM automation_run_log WHERE run = $1 AND `+stepBegan+`
 		AND split_part(regexp_replace(`+pathOf+`, '^.*/', ''), ':', 1) = $2 ORDER BY number DESC LIMIT 1), '')`, id, step).Scan(&path)
 	return path, err
 }
@@ -193,7 +206,7 @@ type beganAt struct {
 }
 
 func (t *AutomationTx) stepsBegun(id string) (n int, err error) {
-	err = t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND kind = 'step'`, id).Scan(&n)
+	err = t.tx.QueryRow(t.ctx, `SELECT count(*) FROM automation_run_log WHERE run = $1 AND `+stepBegan+``, id).Scan(&n)
 	return n, err
 }
 
@@ -236,7 +249,7 @@ func (t *AutomationTx) FramesAround(id string, paths []string) ([]RunEntry, erro
 // began.
 func (t *AutomationTx) framesBegun(id string, frames []string) ([]RunEntry, error) {
 	rows, err := t.tx.Query(t.ctx, `SELECT number, at, kind, entry FROM automation_run_log
-		WHERE run = $1 AND kind = 'step' AND `+levelOf+` = ANY($2) AND `+pathOf+` = ANY($3) ORDER BY number`,
+		WHERE run = $1 AND `+stepBegan+` AND `+levelOf+` = ANY($2) AND `+pathOf+` = ANY($3) ORDER BY number`,
 		id, levels(frames), frames)
 	if err != nil {
 		return nil, err
@@ -255,6 +268,10 @@ func (t *AutomationTx) RunChanged(id string) ([]RunEntry, error) {
 	}
 	return pgx.CollectRows(rows, scanEntry)
 }
+
+// stepBegan says of an entry that a step began with it, in this run or in the older
+// one it goes on for.
+const stepBegan = `kind IN ('step', 'kept')`
 
 // level is what a path begins with, as levelOf has it.
 func level(path string) string { return path[:strings.LastIndexByte(path, '/')+1] }
@@ -341,10 +358,11 @@ type ShownText struct {
 
 // RunTexts are the texts of those entries, each cut in the database to most
 // characters, the run's input to input: a long one is not read. What no page
-// shows is left: the parameters' values, and the texts of a frame's items.
+// shows is left: the parameters' values, the texts of a frame's items, and what
+// a run again has of the calls before it.
 func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]ShownText, error) {
 	rows, err := t.tx.Query(t.ctx, `SELECT number, part, size, left(body, CASE WHEN part = 'input' THEN $4::int ELSE $3::int END)
-		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part NOT IN ('settings', 'value') AND part NOT LIKE 'item/%'`, id, numbers, most, input)
+		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part NOT IN ('settings', 'value', 'older') AND part NOT LIKE 'item/%'`, id, numbers, most, input)
 	if err != nil {
 		return nil, err
 	}

@@ -20,6 +20,7 @@ type Flow struct {
 	inside   map[string][]string // the steps in each frame, however deep
 	order    []string            // every step, as they are written
 	strays   map[string]bool     // flow.Strays of a step's input, asked once
+	kept     flow.Kept           // what the run has from an older one, as its start says
 }
 
 // NewFlow reads a definition that is in order.
@@ -115,43 +116,55 @@ type Exit struct{ Name, Reason string }
 
 // Current is the step that goes on.
 type Current struct {
-	Step, Path string
-	Entry      int       // where it began, with what it was given
-	Late       time.Time // when its limit is over
+	Step  string    `json:"step"`
+	Path  string    `json:"path"`
+	Entry int       `json:"entry"`         // where it began, with what it was given
+	Late  time.Time `json:"late,omitzero"` // when its limit is over
 
-	Call int // the number written last
+	Call int `json:"call,omitzero"` // the number written last
 	// Open: that call's request may have been sent, and nobody knows whether it
 	// was done. Request is its entry.
-	Open    bool
-	Request int
-	Wait    time.Duration // for the end of what it begins
+	Open    bool          `json:"open,omitzero"`
+	Request int           `json:"request,omitzero"`
+	Wait    time.Duration `json:"wait,omitzero"` // for the end of what it begins
 	// Lost: a try of it was sent and nobody knows its answer, whatever comes of
-	// the tries after it.
-	Lost bool
+	// the tries after it. Doubt: the same of the call written last, also once
+	// its step has ended.
+	Lost  bool `json:"lost,omitzero"`
+	Doubt bool `json:"doubt,omitzero"`
+	// Nothing: that call sends nothing, whenever it is made. Nobody can doubt it.
+	Nothing bool `json:"nothing,omitzero"`
 	// Flying: it is being sent, or whoever sent it is gone.
-	Flying bool
-	First  time.Time // when the request was sent first
-	Sent   time.Time // and last
+	Flying bool      `json:"-"`
+	First  time.Time `json:"first,omitzero"` // when the request was sent first
+	Sent   time.Time `json:"sent,omitzero"`  // and last
 	before time.Time // and before that
 
-	Tries int       // made in this step
-	Due   time.Time // when the next one is
+	Tries int       `json:"tries,omitzero"` // made in this step
+	Due   time.Time `json:"-"`              // when the next one is
 	// Said is why the last try that was refused was, a plan's too.
-	Said string
+	Said string `json:"-"`
 
-	Answered bool // and what it began is waited for
+	Answered bool `json:"answered,omitzero"` // and what it began is waited for
 
 	// Inner is the run of another automation the step waits for, "" while there
 	// is none. It is Open then.
-	Inner string
-	Given bool // the step was given something
+	Inner string `json:"-"`
+	Given bool   `json:"given,omitzero"` // the step was given something
 
-	Frame *Frame // of a step that is one
+	Frame *Frame `json:"frame,omitzero"` // of a step that is one
 
 	// Of a script: what it asked for, in that order. The last one is under way
 	// where it has no answer yet (wanted), and what is said above of a call and its
 	// tries is of that one alone, but for the number.
-	Wants []Want
+	Wants []Want `json:"wants,omitzero"`
+
+	// Of a step that goes on from an older run. Limit is how long it has from
+	// then. From is the call it repeats, as that was made first, until it makes
+	// one of its own. Again is the inner run it runs again in place of a new one.
+	Limit time.Duration `json:"limit,omitzero"`
+	From  *Origin       `json:"from,omitzero"`
+	Again *InnerAgain   `json:"again,omitzero"`
 }
 
 // NewRun is a run without an entry yet.
@@ -209,7 +222,18 @@ func (r *Run) Apply(e Entry) error {
 	s.Kept += e.Size
 	switch e.Kind {
 	case kindStart:
-		s.Start, s.Began, s.Next, s.Fact = e.Start, e.At, e.Next, e.Fact
+		s.Start, s.Began, s.Next, s.Fact, r.Flow.kept = e.Start, e.At, e.Next, e.Fact, e.Holds
+	case kindKept, kindHeld: // which From counts on
+	case kindFrom:
+		if e.Stands == nil || s.Begun || s.Steps > 0 {
+			return fmt.Errorf("run %s: entry %d says where no run stands", r.ID, e.Number)
+		}
+		s.Line, s.Path, s.Progress = e.Stands.Line, e.Stands.Path, e.Stands.Progress
+		s.Line.goesOnFrom(e.At)
+	case kindBack:
+		if err := r.back(e); err != nil {
+			return fmt.Errorf("run %s: entry %d: %w", r.ID, e.Number, err)
+		}
 	case kindPlace:
 		s.Place, s.Begun, s.For, s.Asked = true, true, "", time.Time{}
 	case kindStep:
@@ -262,7 +286,7 @@ func (r *Run) Apply(e Entry) error {
 		l.pause(e)
 	case kindCall:
 		l.Waits = ""
-		c.Call, c.Open, c.Flying, c.Request = e.Call, true, true, e.Number
+		c.Call, c.Open, c.Flying, c.Request, c.Nothing, c.Doubt, c.From = e.Call, true, true, e.Number, e.Nothing, !e.Nothing, nil
 		c.First, c.Sent, c.before = e.At, e.At, time.Time{}
 		c.Wait = MostFollow
 		if e.Wait != "" {
@@ -274,7 +298,7 @@ func (r *Run) Apply(e Entry) error {
 		}
 	case kindAgain:
 		l.Waits = ""
-		c.Flying, c.before, c.Sent = true, c.Sent, e.At
+		c.Flying, c.before, c.Sent, c.Doubt = true, c.Sent, e.At, !c.Nothing
 		if c.First.IsZero() {
 			c.First = e.At
 		}
@@ -282,13 +306,15 @@ func (r *Run) Apply(e Entry) error {
 		c.Flying = false
 		switch e.Came {
 		case cameAnswered:
-			if c.Open = false; c.wanted() != nil {
+			if c.Open, c.Doubt = false, false; c.wanted() != nil {
 				c.got(e)
 				break
 			}
 			c.Answered = true
 			l.answered(c.Step, e.Number)
 		case cameRefused, cameTooLarge:
+			// A refusal says nothing of the try before, which may have been done.
+			c.Doubt = c.Lost && e.Came == cameRefused && saidBy(e.Code) != selectionChanged
 			c.Open, c.Lost = false, false
 			c.Tries++
 			c.Said = saidBy(e.Code)
@@ -300,7 +326,7 @@ func (r *Run) Apply(e Entry) error {
 			if c.before.IsZero() {
 				c.First = time.Time{}
 			}
-			c.Sent = c.before
+			c.Sent, c.Doubt = c.before, !c.before.IsZero() && !c.Nothing
 			if e.Came == cameSilent {
 				c.Tries++
 			}
@@ -337,7 +363,7 @@ func (r *Run) Apply(e Entry) error {
 		s.waited(l)
 		// It ends when that does, or by the step's own limit.
 		l.Waits, l.Till = forFlow, time.Time{}
-		c.Call, c.Inner, c.Open, c.First = e.Call, e.Inner, true, e.At
+		c.Call, c.Inner, c.Open, c.First, c.Again = e.Call, e.Inner, true, e.At, nil
 	case kindRan:
 		if e.Inner != c.Inner {
 			return fmt.Errorf("run %s: entry %d ends the run %q, and %q is waited for", r.ID, e.Number, e.Inner, c.Inner)

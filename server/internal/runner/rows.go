@@ -21,6 +21,7 @@ const (
 	rowWaiting = "waiting"
 	rowDone    = "done"
 	rowFailed  = "failed"
+	rowKept    = "kept" // done in an older run
 )
 
 // KindPlan is the kind of the row of a plan.
@@ -67,6 +68,8 @@ type Row struct {
 	Line int
 	// Asked: a script asked for it, of the step that has a row of its own.
 	Asked bool
+	// Kept: it began in the older run this one goes on for.
+	Kept bool
 
 	// Number and Key are the call's.
 	Number int
@@ -161,11 +164,11 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 		return nil
 	}
 	for _, x := range entries {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return nil, err
 		}
-		if e.Kind == kindStep {
+		if e.Kind == kindStep || e.Kind == kindKept {
 			step := f.steps[e.Step]
 			kind, _ := step["kind"].(string)
 			command, _ := step["command"].(string)
@@ -176,6 +179,19 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 				State: rowRunning, Given: text(e.Number, partGiven), Until: e.Until, Items: f.items(e.Path, of), late: e.Late}
 			if e.Until != nil {
 				row.State = rowWaiting
+			}
+			if row.Kept = e.Was != ""; e.Kind == kindKept {
+				// All there is of it.
+				row.Kept, row.State, row.Ended, row.Exit, row.Reason = true, rowKept, e.Over, e.Exit, e.Reason
+				row.Number, row.Key, row.Given, row.Answer = e.Call, e.Key, nil, text(e.Number, partAnswer)
+				if e.Began != nil {
+					row.Began = *e.Began
+				}
+				if e.Inner != "" {
+					row.Inner = &InnerRun{e.Inner, e.Automation, e.Version}
+				}
+				all = append(all, &visit{rows: []*Row{row}, call: row})
+				continue
 			}
 			v := &visit{rows: []*Row{row}, call: row}
 			if kind == "script" {
@@ -319,7 +335,7 @@ func Rows(entries []store.RunEntry, f *Flow, run store.RunRow, has func(TextAt) 
 					r.State, r.Reason, r.Ended, r.Until = c.State, e.Reason, &when, nil
 				}
 			}
-		case kindPlace, kindPaused, kindResumed, kindStart, kindItem:
+		case kindPlace, kindPaused, kindResumed, kindStart, kindItem, kindFrom, kindBack:
 		default:
 			return nil, fmt.Errorf("entry %d of a run's log is of no kind: %q", e.Number, e.Kind)
 		}
@@ -354,11 +370,11 @@ func (v *visit) end(e Entry) {
 func framesHave(around []store.RunEntry) (map[string]int, error) {
 	of := map[string]int{}
 	for _, x := range around {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return nil, err
 		}
-		if e.Kind == kindStep {
+		if e.Kind == kindStep && e.Of > 0 {
 			of[e.Path] = e.Of
 		}
 	}
@@ -369,11 +385,11 @@ func framesHave(around []store.RunEntry) (map[string]int, error) {
 func InnerOf(entries []store.RunEntry) ([]string, error) {
 	runs := []string{}
 	for _, x := range entries {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return nil, err
 		}
-		if e.Kind == kindRuns {
+		if e.Kind == kindRuns || e.Kind == kindKept && e.Inner != "" {
 			runs = append(runs, e.Inner)
 		}
 	}
@@ -384,11 +400,11 @@ func InnerOf(entries []store.RunEntry) ([]string, error) {
 func PathsOf(entries []store.RunEntry) ([]string, error) {
 	paths := []string{}
 	for _, x := range entries {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return nil, err
 		}
-		if e.Kind == kindStep {
+		if e.Kind == kindStep || e.Kind == kindKept {
 			paths = append(paths, e.Path)
 		}
 	}
@@ -444,7 +460,7 @@ func (f *Flow) items(path string, of map[string]int) (out []InItem) {
 // another automation may end with that reason too, of what is inside them.
 func (f *Flow) ChangedAt(entries []store.RunEntry) (string, error) {
 	for _, x := range entries {
-		e, err := entryOf(x)
+		e, err := shownOf(x)
 		if err != nil {
 			return "", err
 		}
@@ -472,7 +488,7 @@ type FrameAt struct {
 
 // FrameOf reads that from the entry of a step, and is false for any other step.
 func FrameOf(x store.RunEntry) (FrameAt, bool) {
-	e, err := entryOf(x)
+	e, err := shownOf(x)
 	return FrameAt{e.Of, e.Do, e.AtOnce, e.Size > 0}, err == nil && e.Kind == kindStep && e.AtOnce > 0
 }
 

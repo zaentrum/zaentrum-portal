@@ -120,7 +120,8 @@ type runnerServices struct{ a *API }
 var _ runner.Services = runnerServices{}
 
 func runOfCall(c runner.Calling) automationRun {
-	return automationRun{Automation: c.Automation, Version: c.Version, Approval: c.Approval, Run: c.Run, Step: c.Step, Call: c.Call, Hold: c.Hold}
+	return automationRun{Automation: c.Automation, Version: c.Version, Approval: c.Approval, Run: c.Run, Step: c.Step, Call: c.Call, Again: c.Again,
+		Hold: c.Hold}
 }
 
 // may is portal-api's check, which sees a pause, and the runner's own beside it:
@@ -128,11 +129,16 @@ func runOfCall(c runner.Calling) automationRun {
 func (s runnerServices) may(ctx context.Context, run automationRun, world automationWorld, command string) callEnd {
 	var end callEnd
 	if err := s.a.runGate.Do(ctx, func(ctx context.Context) error {
-		words, _, err := s.a.autos.RunWords(ctx, []store.HeldRun{{ID: run.Run, Hold: run.Hold}})
+		// The run that calls is held: of a call repeated from an older one, the newer.
+		calls := run.Run
+		if run.Again != "" {
+			calls = run.Again
+		}
+		words, _, err := s.a.autos.RunWords(ctx, []store.HeldRun{{ID: calls, Hold: run.Hold}})
 		if err != nil {
 			return err
 		}
-		if w, held := words[run.Run]; !held || w.Over != "" {
+		if w, held := words[calls]; !held || w.Over != "" {
 			end = callBlocked{"stopped"}
 		} else {
 			end = s.a.automationMayCall(ctx, run, world, command)
@@ -195,7 +201,7 @@ func (s runnerServices) Prepare(ctx context.Context, c runner.Calling, with stri
 	if err != nil {
 		return runner.Prepared{}, outcomeOf(run, callNotMade{err}, true), false
 	}
-	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan)}, runner.Outcome{}, true
+	return runner.Prepared{Request: string(request), Key: prepared.Request.Key, Plan: string(prepared.Plan), Nothing: prepared.Request.Done}, runner.Outcome{}, true
 }
 
 func (s runnerServices) Plan(ctx context.Context, c runner.Calling, with string) runner.Outcome {

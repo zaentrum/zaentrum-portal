@@ -64,7 +64,7 @@ func (r *Run) goOnFlow(l *Line, step flow.M, now time.Time, load Load) (Action, 
 		return Action{Do: AskPlace, Until: c.Late}, nil
 	}
 	name, _ := step["flow"].(string)
-	a := Action{Do: Enter, Command: name, Path: c.Path, Number: c.Call + 1, With: "{}", Late: c.Late}
+	a := Action{Do: Enter, Command: name, Path: c.Path, Number: c.Call + 1, With: "{}", Late: c.Late, Again: c.Again}
 	var err error
 	if c.Given {
 		a.With, err = load(c.Entry, partGiven)
@@ -154,16 +154,24 @@ func (l *Loop) enter(h *holding, key string, ln *lane, a Action) {
 		ctx, cancel := context.WithTimeout(on, readingNow)
 		defer cancel()
 		changed := l.Changed(ctx)
+		var again *innerAgain
+		var no *fault
+		if a.Again != nil {
+			var err error
+			if again, err = l.planInner(on, h.ID, a, changed); err != nil && !errors.As(err, &no) {
+				return nil, sorted(err)
+			}
+		}
 		if err := l.point("enter"); err != nil {
 			return nil, sorted(err)
 		}
-		return func() error { return l.entered(h, key, ln, a, changed) }, nil
+		return func() error { return l.entered(h, key, ln, a, changed, again, no) }, nil
 	})
 }
 
 // entered begins the inner run, or writes why there is none. Where nothing may
 // begin any more the line is asked again what it does.
-func (l *Loop) entered(h *holding, key string, ln *lane, a Action, changed func(string, flow.Definition) []string) error {
+func (l *Loop) entered(h *holding, key string, ln *lane, a Action, changed func(string, flow.Definition) []string, again *innerAgain, no *fault) error {
 	// Its entry is written by itself: what was staged goes before it.
 	if _, err := l.flush(h); err != nil {
 		return err
@@ -178,53 +186,84 @@ func (l *Loop) entered(h *holding, key string, ln *lane, a Action, changed func(
 	}
 	var asked Asked
 	var id string
-	var no *fault
-	if err := l.db(func(ctx context.Context) error {
-		asked, id, no = Asked{}, "", nil
-		return l.Store.ChangeAutomations(ctx, func(tx *store.AutomationTx) (err error) {
-			if asked, err = l.inner(tx, a, changed); errors.As(err, &no) {
-				return nil
-			} else if err != nil {
-				return err
+	begins := func(tx *store.AutomationTx) (err error) {
+		if again != nil {
+			// The copy is made first: nobody waits for it.
+			if id, err = again.Write(tx, "", &Around{Run: r.ID, Path: a.Path, Try: a.Number, Depth: again.depth, ByFailure: again.byFailure}); err == nil {
+				err = again.May(tx)
 			}
-			outer, err := tx.HoldOuter(h.HeldRun)
-			if err != nil {
-				return err
+			asked.Version = again.Version
+			var not *NoAgain
+			switch {
+			case errors.As(err, &not) && not.Code == notApproved:
+				return &fault{notApproved, ""}
+			case errors.As(err, &not) && not.Code == overLimit:
+				return &fault{overLimit, ""}
+			case errors.As(err, &not), errors.Is(err, store.ErrRunAgain), errors.Is(err, store.ErrTextGone):
+				return &fault{refused, ""}
 			}
-			if outer.Word.Over != "" || outer.Word.Paused {
-				return nil // which is looked at next
-			}
-			if outer.Last != r.State.Last {
-				return own(fmt.Errorf("run %s: its log ends at %d and not at %d", r.ID, outer.Last, r.State.Last))
-			}
-			round, err := tx.GoesRound(r.Automation, a.Command)
-			if err != nil {
-				return err
-			}
-			waiting, err := tx.RunsNotBegun(a.Command)
-			if err != nil {
-				return err
-			}
-			if round || outer.Depth >= MostDeep || waiting >= mostNotBegun {
-				no = &fault{overLimit, ""}
-				return nil
-			}
+		} else {
+			asked, err = l.inner(tx, a, changed)
+		}
+		if err != nil {
+			return err
+		}
+		outer, err := tx.HoldOuter(h.HeldRun)
+		if err != nil {
+			return err
+		}
+		if outer.Word.Over != "" || outer.Word.Paused {
+			return errNotNow // which is looked at next
+		}
+		if outer.Last != r.State.Last {
+			return own(fmt.Errorf("run %s: its log ends at %d and not at %d", r.ID, outer.Last, r.State.Last))
+		}
+		round, err := tx.GoesRound(r.Automation, a.Command)
+		if err != nil {
+			return err
+		}
+		waiting, err := tx.RunsNotBegun(a.Command)
+		if err != nil {
+			return err
+		}
+		if round || outer.Depth >= MostDeep || again == nil && waiting >= mostNotBegun {
+			return &fault{overLimit, ""}
+		}
+		if again == nil {
 			asked.Inside = &Around{Run: r.ID, Path: a.Path, Try: a.Number, Depth: outer.Depth + 1, ByFailure: outer.Failed}
 			if id, _, err = beginWhere(tx, asked, waiting); err != nil {
 				return err
 			}
-			now := outer.At
-			if now.Before(r.State.At) {
-				now = r.State.At
-			}
-			stored, row, err := r.add([]Entry{{Kind: kindRuns, Path: a.Path, Call: a.Number, Inner: id, Automation: a.Command, Version: asked.Version}}, now)
-			if err != nil {
-				return own(err)
-			}
-			return tx.WriteOuter(h.HeldRun, stored, row)
+		}
+		now := outer.At
+		if now.Before(r.State.At) {
+			now = r.State.At
+		}
+		stored, row, err := r.add([]Entry{{Kind: kindRuns, Path: a.Path, Call: a.Number, Inner: id, Automation: a.Command, Version: asked.Version}}, now)
+		if err != nil {
+			return own(err)
+		}
+		return tx.WriteOuter(h.HeldRun, stored, row)
+	}
+	if again != nil {
+		select {
+		case l.copies <- struct{}{}:
+			defer func() { <-l.copies }()
+		case <-l.last.Done():
+			return away{l.last.Err()}
+		}
+	}
+	if no == nil {
+		err := l.db(func(ctx context.Context) error {
+			asked, id = Asked{}, ""
+			return l.Store.ChangeAutomations(ctx, begins)
 		})
-	}); err != nil {
-		return err
+		switch {
+		case errors.As(err, &no), errors.Is(err, errNotNow):
+			id = "" // nothing of it is written
+		case err != nil:
+			return err
+		}
 	}
 	switch {
 	case no != nil:
@@ -239,10 +278,17 @@ func (l *Loop) entered(h *holding, key string, ln *lane, a Action, changed func(
 	if err := sorted(l.point("written")); err != nil {
 		return err
 	}
-	Began(asked, id, false)
+	if again != nil {
+		again.Began(id, "")
+	} else {
+		Began(asked, id, false)
+	}
 	l.Wake()
 	return nil
 }
+
+// errNotNow ends a change of which nothing is to be written.
+var errNotNow = errors.New("the run around it may not go on now")
 
 // inner is the run that a step's automation is to have, by the approval that
 // stands now, or a fault that says why it has none. The automation's row is

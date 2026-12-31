@@ -80,6 +80,10 @@ type runFacts struct {
 	// where that is kept.
 	Outer     *otherRun `json:"outer,omitempty"`
 	FailedRun *otherRun `json:"failedRun,omitempty"`
+	// AgainOf is the failed run it goes on for, by which step, and WentOn the one
+	// that goes on for this, with who asked for it and when.
+	AgainOf *otherRun `json:"againOf,omitempty"`
+	WentOn  *otherRun `json:"wentOn,omitempty"`
 }
 
 // otherRun is a run that another names. Automation is "" of one that is gone;
@@ -88,6 +92,10 @@ type otherRun struct {
 	ID         string `json:"id"`
 	Automation string `json:"automation,omitempty"`
 	Path       string `json:"path,omitempty"`
+	Step       string `json:"step,omitempty"`
+	State      string `json:"state,omitempty"`
+	By         string `json:"by,omitempty"`
+	At         string `json:"at,omitempty"`
 }
 
 // innerView is a run inside a step, as it is now: State is "" of one that is
@@ -142,6 +150,14 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 	if run.FailedRun != "" {
 		out.FailedRun = &otherRun{ID: run.FailedRun, Automation: run.FailedAutomation}
 	}
+	if run.AgainOf.Run != "" {
+		out.AgainOf = &otherRun{ID: run.AgainOf.Run, Automation: run.AgainAutomation, Step: run.AgainOf.Step}
+	}
+	if w := run.WentOn; w.ID != "" {
+		if out.WentOn = (&otherRun{ID: w.ID, Automation: run.Automation, State: w.State, At: stamp(w.At)}); person {
+			out.WentOn.By = w.By
+		}
+	}
 	out.StartedByLine = out.StartKind
 	if out.StartKind == runner.ByHand {
 		out.StartedByLine = "by hand"
@@ -154,7 +170,7 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 	}
 	// A flow may say who answered in its progress: no pass reads that one.
 	var p progressView
-	if run.Progress != "" && (person || !flow.SaysWho(d)) && json.Unmarshal([]byte(run.Progress), &p) == nil {
+	if run.Progress != "" && (person || !flow.SaysWho(d, heldBy(run))) && json.Unmarshal([]byte(run.Progress), &p) == nil {
 		out.Progress = &p
 		word := func(raw json.RawMessage) string {
 			v, err := decodedJSON(raw)
@@ -168,6 +184,19 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 		}
 	}
 	return out
+}
+
+// heldBy is what the values may hold that a run again has from the one before it.
+// One that can't be read may hold who answered.
+func heldBy(run store.ShownRun) flow.Kept {
+	if run.Holds == "" {
+		return nil
+	}
+	var kept flow.Kept
+	if err := json.Unmarshal([]byte(run.Holds), &kept); err != nil {
+		return flow.Kept{flow.KeptRun: {Person: true}}
+	}
+	return kept
 }
 
 // noRun answers that there is no such run.
@@ -277,8 +306,11 @@ type stepRow struct {
 	Details string `json:"details,omitempty"`
 	// Line is where in the code of a script its error is. Asked says that a
 	// script asked for this plan or this call, whose own row stands behind it.
-	Line    int        `json:"line,omitempty"`
-	Asked   bool       `json:"asked,omitempty"`
+	Line  int  `json:"line,omitempty"`
+	Asked bool `json:"asked,omitempty"`
+	// Kept says that it began in the older run this one goes on for: its times and
+	// its key are of there.
+	Kept    bool       `json:"kept,omitempty"`
 	Number  int        `json:"number,omitempty"`
 	Key     string     `json:"key,omitempty"`
 	Tries   []tryView  `json:"tries,omitempty"`
@@ -544,7 +576,8 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	for _, t := range texts {
 		held[runner.TextAt{Entry: t.Number, Part: t.Part}] = t
 	}
-	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok {
+	kept := heldBy(run)
+	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok && (person || !kept[flow.KeptStart].Person) {
 		out.Input = cutText(t)
 	}
 	rows, err := runner.Rows(part.Entries, f, run.RunRow, func(at runner.TextAt) bool { _, ok := held[at]; return ok },
@@ -558,11 +591,11 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		return shown(held[*at])
 	}
-	saysWho := !person && flow.SaysWho(d)
+	saysWho := !person && flow.SaysWho(d, kept)
 	for _, x := range rows {
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
-			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Number: x.Number, Key: x.Key,
+			Field: x.Field, Code: x.Code, Details: x.Details, Line: x.Line, Asked: x.Asked, Kept: x.Kept, Number: x.Number, Key: x.Key,
 			Given: text(x.Given), Request: text(x.Request), Answer: text(x.Answer), Followed: text(x.Followed), Page: x.Page}
 		row.Items, row.Automation = itemViews(x.Items), x.Automation
 		row.Inner = innerOf(x.Inner, inner)
@@ -594,6 +627,10 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		if !person {
 			withoutWho(&row, saysWho)
+			// What it was in the older run, whose flow may have had another step there.
+			if x.Kept && kept[x.Step].Person {
+				row.Answer, row.AnswerLine, row.Given, row.Request, row.Followed, row.Details = nil, "", nil, nil, nil, ""
+			}
 		}
 		out.Steps = append(out.Steps, row)
 	}

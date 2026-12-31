@@ -33,71 +33,83 @@ const mostLines = 200
 // Line is one line of steps: which one goes on, which comes next, and what those
 // before left.
 type Line struct {
-	Next string   // the step that begins next
-	Cur  *Current // the step that goes on
-	Exit Exit     // of the step that ended last
+	Next string   `json:"next,omitzero"` // the step that begins next
+	Cur  *Current `json:"cur,omitzero"`  // the step that goes on
+	Exit Exit     `json:"-"`             // of the step that ended last
 
 	// Waits is what it waits for, forClock or forAction, and Till until when.
-	Waits string
-	Till  time.Time
+	Waits string    `json:"-"`
+	Till  time.Time `json:"-"`
 
-	Visits   map[string]int    // how often each step began
-	Answers  map[string]int    // the entry of each step's answer
-	Reasons  map[string]string // why each step that didn't end well didn't
-	Straight int               // steps since it last waited
+	Visits   map[string]int    `json:"visits,omitzero"`  // how often each step began
+	Answers  map[string]int    `json:"answers,omitzero"` // the entry of each step's answer
+	Reasons  map[string]string `json:"reasons,omitzero"` // why each step that didn't end well didn't
+	Straight int               `json:"-"`                // steps since it last waited
 
 	// For the waits for a fact: Prior is when the last step that acts (Flow.acts)
 	// before the one that goes on began, and Last the same with that one itself.
 	// Before is when the step that goes on, a wait, began the time before, and
 	// Waited when each wait began last. Met are the numbers of the facts that met
-	// a wait of the line, the first had of them of the line around it.
-	Prior, Last, Before time.Time
-	Waited              map[string]time.Time
-	Met                 []int64
-	had                 int
+	// a wait of the line, the first Had of them of the line around it.
+	Prior  time.Time            `json:"prior,omitzero"`
+	Last   time.Time            `json:"last,omitzero"`
+	Before time.Time            `json:"before,omitzero"`
+	Waited map[string]time.Time `json:"waited,omitzero"`
+	Met    []int64              `json:"met,omitzero"`
+	Had    int                  `json:"had,omitzero"`
 
 	// Of an item or a branch: the line around it, the frame's id and the entry
 	// it began with, and which one of it this is, from 1.
-	Up     string
-	Frame  string
-	Entry  int
-	N      int
-	Prefix string // of its steps' paths
+	Up     string `json:"up,omitzero"`
+	Frame  string `json:"frame,omitzero"`
+	Entry  int    `json:"entry,omitzero"`
+	N      int    `json:"n,omitzero"`
+	Prefix string `json:"prefix,omitzero"` // of its steps' paths
 }
 
 // Frame is a frame that goes on: the step of the line around it.
 type Frame struct {
-	Of, Do, AtOnce int // how many there are, are done, and at once
-	Begun, Going   int
-	Done, Failed   int
+	// How many there are, are done, and at once.
+	Of     int `json:"of"`
+	Do     int `json:"do"`
+	AtOnce int `json:"atOnce"`
+	Begun  int `json:"begun,omitzero"`
+	Going  int `json:"-"`
+	Done   int `json:"done,omitzero"`
+	Failed int `json:"-"`
 	// Fell: one failed, the first with the reason First. It may not have ended
 	// yet, and is not in Failed then.
-	Fell  bool
-	First string
+	Fell  bool   `json:"-"`
+	First string `json:"-"`
 
 	// Of an each: what its results are made of, in the order the items ended,
 	// and how long they come to.
-	Items []Item
-	Size  int64
+	Items []Item `json:"items,omitzero"`
+	Size  int64  `json:"size,omitzero"`
 	// Large: they can't be kept.
-	Large bool
+	Large bool `json:"large,omitzero"`
 
 	// What its lines leave the line around it for its waits: the facts that met
 	// theirs, and when each began last.
-	Met    []int64
-	Waited map[string]time.Time
+	Met    []int64              `json:"met,omitzero"`
+	Waited map[string]time.Time `json:"waited,omitzero"`
 
 	// Of a parallel: what the steps of its branches left, for the line around
 	// it once it has ended.
-	Answers map[string]int
-	Reasons map[string]string
+	Answers map[string]int    `json:"answers,omitzero"`
+	Reasons map[string]string `json:"reasons,omitzero"`
+
+	// Later are those that began in an older run and go on in this one, before
+	// any other begins: each stands where it goes on.
+	Later []*Line `json:"later,omitzero"`
 }
 
 // Item is one that ended. Entry has its value, 0 where there is none.
 type Item struct {
-	N, Entry int
-	State    string
-	Reason   string
+	N      int    `json:"n"`
+	Entry  int    `json:"entry,omitzero"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitzero"`
 }
 
 // stateLeft is an item or a branch that was ended before it was through.
@@ -181,7 +193,7 @@ func (r *Run) inner(up string, n int) (string, *Line) {
 	c := around.Cur
 	// What counts for its first step is what came before the frame.
 	l := &Line{Up: up, Frame: c.Step, Entry: c.Entry, N: n, Last: around.Prior, Waited: maps.Clone(around.Waited),
-		Met: slices.Clone(around.Met), had: len(around.Met)}
+		Met: slices.Clone(around.Met), Had: len(around.Met)}
 	if r.Flow.steps[c.Step]["kind"] == "parallel" {
 		l.Prefix = c.Path + "/"
 		l.Next, _ = r.Flow.branch(c.Step, n)["first"].(string)
@@ -212,13 +224,18 @@ func (r *Run) opened(key string) (*Line, error) {
 	}
 	f.Begun++
 	f.Going++
+	r.lineOf(key, l)
+	return l, nil
+}
+
+// lineOf puts a line among those that go on.
+func (r *Run) lineOf(key string, l *Line) {
 	s := &r.State
 	if s.Lines == nil {
 		s.Lines = map[string]*Line{}
 	}
 	s.Lines[key] = l
 	s.Open = append(s.Open, key)
-	return l, nil
 }
 
 // fell says that a line failed: its frame knows from then on.
@@ -258,7 +275,7 @@ func (r *Run) drops(l *Line) bool {
 // more says that the frame of a line begins one more now.
 func (r *Run) more(l *Line) bool {
 	f := l.Cur.Frame
-	return f.Begun < f.Do && f.Going < f.AtOnce && (f.Going == 0 || len(r.State.Lines) < mostLines) &&
+	return (f.Begun < f.Do || len(f.Later) > 0) && f.Going < f.AtOnce && (f.Going == 0 || len(r.State.Lines) < mostLines) &&
 		!(f.Fell && r.Flow.halts(l.Cur.Step)) && !r.stops(l)
 }
 
@@ -538,15 +555,20 @@ const (
 
 // ─── the log ─────────────────────────────────────────────────────────────────
 
+// keyAt is the key of the item or the branch an entry is about.
+func (f *Flow) keyAt(e Entry) string {
+	if e.Branch == "" {
+		return e.Path
+	}
+	_, frame := f.place(e.Path)
+	branches, _ := f.steps[frame]["branches"].([]any)
+	return e.Path + "#" + strconv.Itoa(1+slices.IndexFunc(branches, func(b any) bool { m, _ := b.(flow.M); return m["name"] == e.Branch }))
+}
+
 // endedLine takes the end of an item or a branch.
 func (r *Run) endedLine(e Entry) error {
 	s := &r.State
-	key := e.Path
-	if e.Branch != "" {
-		_, frame := r.Flow.place(e.Path)
-		branches, _ := r.Flow.steps[frame]["branches"].([]any)
-		key += "#" + strconv.Itoa(1+slices.IndexFunc(branches, func(b any) bool { m, _ := b.(flow.M); return m["name"] == e.Branch }))
-	}
+	key := r.Flow.keyAt(e)
 	l := s.Lines[key]
 	if key == "" || l == nil {
 		return fmt.Errorf("run %s: entry %d ends a line that doesn't go on: %q", r.ID, e.Number, key)
@@ -556,7 +578,7 @@ func (r *Run) endedLine(e Entry) error {
 	}
 	f := s.line(l.Up).Cur.Frame
 	f.Going--
-	f.Met = append(f.Met, l.Met[l.had:]...)
+	f.Met = append(f.Met, l.Met[l.Had:]...)
 	if f.Waited == nil {
 		f.Waited = map[string]time.Time{}
 	}

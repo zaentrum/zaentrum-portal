@@ -330,12 +330,13 @@ func (v *values) needed(field string, x any) (any, error) {
 	return is, err
 }
 
-// stray is flow.Strays of an input of a step, which the definition alone says.
+// stray is flow.Strays of an input of a step, which the definition says, and what
+// is kept.
 func (f *Flow) stray(step, name string, x any) bool {
 	key := step + "/" + name
 	is, ok := f.strays[key]
 	if !ok {
-		is = flow.Strays(f.Def, f.Commands, step, x)
+		is = flow.Strays(f.Def, f.Commands, f.kept, step, x)
 		f.strays[key] = is
 	}
 	return is

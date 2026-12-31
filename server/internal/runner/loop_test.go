@@ -34,6 +34,7 @@ type lab struct {
 	changed func(declared string, d flow.Definition) []string
 	waited  atomic.Int64 // how often a run's goroutine waited
 	list    []any        // the setting list of a run no test begins itself
+	more    atomic.Int64 // one more setting, none where it is 0
 }
 
 // labDSN names the test's database, through address where one is given. The
@@ -115,6 +116,8 @@ type services struct {
 	// Each says what comes of a call where it is set; number is the call's.
 	plan func(c Calling) Outcome
 	say  func(c Calling) Outcome
+	// nothing: its plan says that there is nothing to do.
+	nothing func(c Calling) bool
 	// lost: it is done, and its answer doesn't arrive.
 	lost func(c Calling, sends int) bool
 	look func(c Calling, n int) (Outcome, bool)
@@ -136,13 +139,22 @@ type ofLoop struct {
 
 func keyOf(c Calling) string { return fmt.Sprintf("%s/%s/%d", c.Run, c.Step, c.Call) }
 
+// caller is the run that calls, which may repeat a call of an older one.
+func caller(c Calling) string {
+	if c.Again != "" {
+		return c.Again
+	}
+	return c.Run
+}
+
 // check is the check before a pass is signed.
 func (s *services) check(c Calling) bool {
-	words, _, err := s.st.RunWords(context.Background(), []store.HeldRun{{ID: c.Run, Hold: c.Hold}})
+	calls := caller(c)
+	words, _, err := s.st.RunWords(context.Background(), []store.HeldRun{{ID: calls, Hold: c.Hold}})
 	if err != nil {
 		return false
 	}
-	w, held := words[c.Run]
+	w, held := words[calls]
 	return held && w.Over == "" && !w.Paused
 }
 
@@ -167,6 +179,9 @@ func (s ofLoop) Prepare(ctx context.Context, c Calling, with string) (Prepared, 
 		}
 	}
 	p := Prepared{Request: `{"with":` + with + `}`, Key: keyOf(c), Plan: `{"count":2}`}
+	if s.nothing != nil && s.nothing(c) {
+		p.Request, p.Nothing = `{"done":true}`, true
+	}
 	if s.long != nil {
 		p.Plan = s.long(ctx)
 	}
@@ -190,6 +205,9 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	if s.at("service") != nil {
 		return Outcome{Kind: NoAnswer}
 	}
+	if request == `{"done":true}` {
+		return Outcome{Kind: Answered, Answer: "null"}
+	}
 	if s.before != nil {
 		if o := s.before(ctx, c, false); o != nil {
 			return *o
@@ -203,8 +221,8 @@ func (s ofLoop) Send(ctx context.Context, c Calling, request string) Outcome {
 	key := keyOf(c)
 	var kept, approval bool
 	if err := s.st.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM automation_run_log
-		WHERE run = $1 AND kind = 'call' AND entry::json->>'key' = $2), approval = $3 FROM automation_runs WHERE id = $1`,
-		c.Run, key, c.Approval).Scan(&kept, &approval); err != nil || !kept || !approval {
+		WHERE run = $1 AND coalesce(entry::json->>'was', kind) = 'call' AND entry::json->>'key' = $2), approval = $3 FROM automation_runs WHERE id = $1`,
+		caller(c), key, c.Approval).Scan(&kept, &approval); err != nil || !kept || !approval {
 		s.t.Errorf("%s is sent: in the log %v, with the run's approval %v: %v", key, kept, approval, err)
 	}
 	s.mu.Lock()
@@ -295,7 +313,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 		at = func(string) error { return nil }
 	}
 	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Scripts: b.scripts.one(), Gate: NewGate(), Zone: time.UTC,
-		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5, "list": b.list} },
+		Settings: func(flow.Definition, string) map[string]any { return b.settings() },
 		Changed: func(context.Context) func(string, flow.Definition) []string {
 			return func(declared string, d flow.Definition) []string {
 				if b.changed == nil {

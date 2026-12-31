@@ -88,6 +88,10 @@ type Action struct {
 	// plan the script goes by in its call, "" where it asked for none.
 	Wants, Seen string
 	Late        time.Time // when the step's limit is over: a call ends then
+	// From is the call of an older run that Request repeats, nil for none.
+	From *Origin
+	// Again is the inner run to run again in place of a new one.
+	Again *InnerAgain
 	// Begun: following it has begun.
 	Begun bool
 }
@@ -428,8 +432,13 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	}
 	late := !c.Late.IsZero() && !now.Before(c.Late)
 	if c.Flying {
-		// Whoever sent it is gone, and nobody knows whether it was done.
-		entries, err := r.CameOf(l, Outcome{Kind: NoAnswer}, now, load)
+		// Whoever sent it is gone, and nobody knows whether it was done; but for one
+		// that sends nothing, whose answer is known.
+		o := Outcome{Kind: NoAnswer}
+		if c.Nothing {
+			o = Outcome{Kind: Answered, Answer: "null"}
+		}
+		entries, err := r.CameOf(l, o, now, load)
 		return write(entries...), err
 	}
 	if drops {
@@ -461,7 +470,7 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 		}
 		return Action{Do: Wait, Until: until}, nil
 	}
-	if c.Open && !c.First.IsZero() && !now.Before(c.First.Add(mostSending)) {
+	if c.Open && !c.Nothing && !c.First.IsZero() && !now.Before(c.First.Add(mostSending)) {
 		return write(r.failed(step, c.Path, noAnswer, "")), nil
 	}
 	if l.Waits == forClock {
@@ -473,7 +482,9 @@ func (r *Run) goOn(l *Line, now time.Time, load Load) (Action, error) {
 	var err error
 	if c.Open {
 		a.Do, a.Entries = Again, []Entry{{Kind: kindAgain, Path: c.Path, Call: c.Call}}
-		a.Key = r.key(c.Path, c.Call)
+		if a.Key, a.From = r.key(c.Path, c.Call), c.From; c.From != nil {
+			a.Key = c.From.key()
+		}
 		a.Request, err = load(c.Request, partRequest)
 		return a, err
 	}
@@ -501,6 +512,9 @@ func (r *Run) goOnIn(l *Line, stops bool, now time.Time, load Load) (Action, err
 	if r.more(l) {
 		if !r.State.Place {
 			return Action{Do: AskPlace}, nil
+		}
+		if len(f.Later) > 0 {
+			return write(r.goesBack(f.Later[0])), nil
 		}
 		_, inner := r.inner(r.keyOf(l), f.Begun+1)
 		return r.begin(inner, now, load)
