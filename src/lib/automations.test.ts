@@ -222,7 +222,7 @@ test('what is new is what the approved version may not do', () => {
 
 test('why one was left out, in words', () => {
   const why = (code: string) => leftOutWhy({ code })[0].message;
-  assert.deepEqual(['checksum', 'path', 'unreadable'].map(why), ['checksum: different', 'path: not allowed', 'file: not readable']);
+  assert.deepEqual(['checksum', 'path', 'unreadable', 'unread'].map(why), ['checksum: different', 'path: not allowed', 'file: not readable', 'code: not read']);
 });
 
 test('a script stands old beside new', () => {

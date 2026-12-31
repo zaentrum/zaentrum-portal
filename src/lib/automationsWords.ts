@@ -233,6 +233,7 @@ export const words = {
     twice: 'name: twice',
     path: 'path: not allowed',
     unreadable: 'file: not readable',
+    unread: 'code: not read',
     checksum: 'checksum: different',
     'too-large': 'flow: too large',
   } as Record<string, string>,
