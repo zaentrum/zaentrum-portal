@@ -61,17 +61,17 @@ func (t *AutomationTx) RunMarks(id string, levels []string) ([]RunMark, []RunEnt
 		SELECT level, step, sum(begun)::int, coalesce(array_agg(exit ORDER BY seen) FILTER (WHERE exit IS NOT NULL), '{}'),
 			max(last), coalesce(max(exited), 0)
 		FROM (
-			SELECT level, step, exit, count(*) FILTER (WHERE kind = 'step') AS begun, min(number) AS seen,
-				min(number) FILTER (WHERE kind = 'step') AS first, max(number) FILTER (WHERE kind = 'step') AS last,
-				max(number) FILTER (WHERE kind = 'exit') AS exited
+			SELECT level, step, exit, count(*) FILTER (WHERE `+stepBegan+`) AS begun, min(number) AS seen,
+				min(number) FILTER (WHERE `+stepBegan+`) AS first, max(number) FILTER (WHERE `+stepBegan+`) AS last,
+				max(number) FILTER (WHERE kind = 'exit' OR kind = 'kept' AND exit IS NOT NULL) AS exited
 			FROM (
 				SELECT number, kind, level, split_part(substr(path, length(level) + 1), ':', 1) AS step,
-					CASE WHEN kind = 'exit' THEN `+exitOf+` END AS exit
+					CASE WHEN kind = 'exit' OR kind = 'kept' AND strpos(entry, '"over":') > 0 THEN `+exitOf+` END AS exit
 				FROM (
 					SELECT number, kind, entry, path, CASE WHEN strpos(path, '/') = 0 THEN '' ELSE regexp_replace(path, '[^/]*$', '') END AS level
 					FROM (
 						SELECT number, kind, entry, `+pathOf+` AS path FROM automation_run_log
-						WHERE run = $1 AND kind IN ('step', 'exit') AND `+levelOf+` = ANY($2)
+						WHERE run = $1 AND kind IN ('step', 'exit', 'kept') AND `+levelOf+` = ANY($2)
 						OFFSET 0
 					) l
 					OFFSET 0
@@ -219,6 +219,6 @@ func (t *AutomationTx) RunBegun(id, path string, from, to int) (n int, err error
 	}
 	err = t.tx.QueryRow(t.ctx, `SELECT coalesce(max(substring(`+pathOf+` FROM char_length($3) + 2 FOR
 			strpos(substring(`+pathOf+` FROM char_length($3) + 2), ']') - 1)::int), 0)
-		FROM automation_run_log WHERE run = $1 AND kind = 'step' AND `+levelOf+` = ANY($2)`, id, levels, path).Scan(&n)
+		FROM automation_run_log WHERE run = $1 AND `+stepBegan+` AND `+levelOf+` = ANY($2)`, id, levels, path).Scan(&n)
 	return n, err
 }
