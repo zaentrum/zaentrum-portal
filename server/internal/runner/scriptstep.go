@@ -88,12 +88,12 @@ func (f *Flow) calls(id string) bool {
 	return f.steps[id]["kind"] == "script" && len(calls) > 0
 }
 
-// strayCall is flow.StraysToCall, which the definition alone says.
+// strayCall is flow.StraysToCall, which the definition says, and what is kept.
 func (f *Flow) strayCall(step, command string) bool {
 	key := step + "/calls/" + command
 	is, ok := f.strays[key]
 	if !ok {
-		is = flow.StraysToCall(f.Def, f.Commands, step, command)
+		is = flow.StraysToCall(f.Def, f.Commands, f.kept, step, command)
 		f.strays[key] = is
 	}
 	return is

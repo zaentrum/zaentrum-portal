@@ -20,7 +20,13 @@ import (
 // services that keep their keys.
 
 // settings are the parameters as they stand now.
-func (b *lab) settings() M { return M{"n": 5, "list": b.list} }
+func (b *lab) settings() M {
+	is := M{"n": 5, "list": b.list}
+	if more := b.more.Load(); more != 0 {
+		is["more"] = more
+	}
+	return is
+}
 
 // plans is what is told before a run is run again: by the version now, or by its
 // own.
@@ -413,7 +419,8 @@ func TestAgainFromAStepBefore(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	p := b.planned(id, "a", false)
-	if p.Path != "a:1" || len(p.Repeated) != 1 || p.Repeated[0].Path != "b:1" || p.Repeated[0].Known || !slices.Equal(p.Steps, []string{"a", "b", "c"}) {
+	b.tells(p, map[string]string{id: "it"}, "it a:1 true, it b:1 false")
+	if p.Path != "a:1" || !slices.Equal(p.Steps, []string{"a", "b", "c"}) {
 		t.Errorf("%+v", p)
 	}
 	_, err := b.plans(id, "nobody", false)

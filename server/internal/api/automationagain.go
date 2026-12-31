@@ -43,10 +43,19 @@ type againView struct {
 	Inside []string `json:"inside,omitempty"`
 	Steps  []string `json:"steps"`
 	// Repeated are the calls it makes once more that may have been done, or were,
-	// and Missing the values its steps name that aren't there.
-	Repeated []repeatedView `json:"repeated"`
-	Missing  []string       `json:"missing"`
-	Told     string         `json:"told"`
+	// and Missing the values its steps name that aren't there, or those of a run
+	// inside it.
+	Repeated []repeatedView   `json:"repeated"`
+	Missing  []runner.Missing `json:"missing"`
+	Told     string           `json:"told"`
+	// Beside is a run about the same title or extra that goes on now.
+	Beside *besideView `json:"beside,omitempty"`
+}
+
+type besideView struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	At    string `json:"at"`
 }
 
 type repeatedView struct {
@@ -64,7 +73,10 @@ func againViewOf(p *runner.RunAgain) againView {
 	v := againView{Run: p.Old.ID, Automation: p.Old.Automation, Version: p.Version, Step: p.Step, Path: p.Path, Inside: p.Inside, Steps: p.Steps,
 		Repeated: []repeatedView{}, Missing: p.Missing, Told: p.Told}
 	if v.Missing == nil {
-		v.Missing = []string{}
+		v.Missing = []runner.Missing{}
+	}
+	if b := p.Beside; b != nil {
+		v.Beside = &besideView{ID: b.ID, State: b.State, At: stamp(b.At)}
 	}
 	for _, c := range p.Repeated {
 		result := "unknown"

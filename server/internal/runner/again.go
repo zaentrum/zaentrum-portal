@@ -93,27 +93,11 @@ type pastLine struct {
 
 // place in the log of something that a run again may do once more: the steps it
 // is in, from the outside in, each with the entry it began with.
-type placeIn []struct {
-	path  string
-	entry int
-}
+type placeIn []beganAt
 
-// Doubt is a call of a step that ended, of which nobody knows whether it was
-// done, or which was, with Known, and whose answer is not kept.
-type Doubt struct {
-	Path    string    `json:"path"`
-	Command string    `json:"command"`
-	Key     string    `json:"key"`
-	At      time.Time `json:"at"`
-	Known   bool      `json:"known,omitzero"`
-	in      placeIn
-}
-
-// Before is a run inside a step that ended.
-type Before struct {
-	Path string `json:"path"`
-	Run  string `json:"run"`
-	in   placeIn
+type beganAt struct {
+	Path  string `json:"path"`
+	Entry int    `json:"entry"`
 }
 
 // mark is where a line goes on: what began at the entry cut or after it begins
@@ -139,19 +123,22 @@ type past struct {
 	kids   map[string][]*pastLine // of each frame that goes on or failed, by its path
 	seen   map[string]*stand      // each step's times, by path
 	gave   map[int]*stand         // by the entry of the answer
-	doubts []Doubt
 	inners []Before
-	// anew are the inner runs that failed, or came to no end of their own, and are
-	// not gone on from: all they did is done once more.
-	anew  map[string]bool
-	marks map[string]mark
+	marks  map[string]mark
 	// once are the steps that go on inside and make their last call anew.
 	once map[string]bool
+
+	calls    *ledger           // that change something
+	lastCall map[string]*made  // of those, by the step's path
+	asked    map[string]string // the command a script asked for last, by its path
+	told     []Made            // that were told already, and may not have been made since
+	older    bool              // it went on itself where another failed
+	from     int               // the entry that says where
 }
 
 func newPast(r *Run) *past {
 	p := &past{run: r, flow: r.Flow, lines: map[string]*pastLine{}, kids: map[string][]*pastLine{}, seen: map[string]*stand{},
-		gave: map[int]*stand{}, anew: map[string]bool{}, marks: map[string]mark{}, once: map[string]bool{}}
+		gave: map[int]*stand{}, marks: map[string]mark{}, once: map[string]bool{}, calls: newLedger(), lastCall: map[string]*made{}, asked: map[string]string{}}
 	p.lines[""] = &pastLine{line: &r.State.Line, steps: map[string]*stand{}}
 	return p
 }
@@ -202,7 +189,6 @@ func (p *past) take(x store.RunEntry) error {
 		if e.Reason != "" {
 			st.at = s.line(key).clone()
 		}
-		p.doubted(s.line(key), st, e.Reason == answerTooLarge)
 		if err := r.Apply(e); err != nil {
 			return err
 		}
@@ -222,7 +208,6 @@ func (p *past) take(x store.RunEntry) error {
 			return fmt.Errorf("entry %d ends no line", e.Number)
 		}
 		_, frame := p.frameOf(key)
-		p.doubted(pl.line, pl.cur, false)
 		size := frame.Cur.Frame.Size
 		if err := r.Apply(e); err != nil {
 			return err
@@ -234,24 +219,15 @@ func (p *past) take(x store.RunEntry) error {
 			p.kids[at] = slices.DeleteFunc(p.kids[at], func(x *pastLine) bool { return x == pl })
 		}
 		return nil
-	case kindEnd:
-		for key, pl := range p.lines {
-			p.doubted(s.line(key), pl.cur, false)
-		}
+	case kindStart:
+		p.older = e.Again != ""
 		return r.Apply(e)
 	case kindFrom:
 		if err := r.Apply(e); err != nil {
 			return err
 		}
+		p.from = e.Number
 		p.stood(p.lines[""], &s.Line, e)
-		for _, d := range e.Stands.Doubts {
-			d.in = p.in(d.Path)
-			p.doubts = append(p.doubts, d)
-		}
-		for _, w := range e.Stands.Within {
-			w.in = p.in(w.Path)
-			p.inners = append(p.inners, w)
-		}
 		return nil
 	case kindBack:
 		if err := r.Apply(e); err != nil {
@@ -275,6 +251,7 @@ func (p *past) take(x store.RunEntry) error {
 	if err := r.Apply(e); err != nil {
 		return err
 	}
+	p.did(e, false)
 	if pl := p.lines[key]; pl != nil && pl.cur != nil && pl.cur.path == e.Path {
 		p.notes(pl.cur, e)
 		p.answered(pl.cur, e)
@@ -323,7 +300,7 @@ func (p *past) notes(st *stand, e Entry) {
 		st.call, st.key = e.Call, e.Key
 	case kindRuns:
 		st.inner, st.innerState, st.automation, st.version = e.Inner, "", e.Automation, e.Version
-		p.inners = append(p.inners, Before{Path: st.path, Run: e.Inner, in: p.in(st.path)})
+		p.inners = append(p.inners, Before{Path: st.path, Run: e.Inner, In: p.in(st.path)})
 	case kindRan:
 		if e.Inner != "" {
 			st.innerState = e.State
@@ -344,12 +321,9 @@ func (p *past) answered(st *stand, e Entry) {
 // has no entry.
 func (p *past) in(path string) (out placeIn) {
 	add := func(path string) {
-		at := struct {
-			path  string
-			entry int
-		}{path: path}
+		at := beganAt{Path: path}
 		if st := p.seen[path]; st != nil {
-			at.entry = st.entry
+			at.Entry = st.entry
 		}
 		out = append(out, at)
 	}
@@ -366,29 +340,6 @@ func (p *past) in(path string) (out placeIn) {
 	return out
 }
 
-// doubted keeps the call of a step that ends, where nobody knows whether it was
-// done, and with known one that was, whose answer is not kept.
-func (p *past) doubted(l *Line, st *stand, known bool) {
-	if l == nil || st == nil || l.Cur == nil || l.Cur.Path != st.path {
-		return
-	}
-	c := l.Cur
-	if known = known && c.Call > 0 && !c.Doubt; !c.Doubt && !known || st.key == "" {
-		return
-	}
-	command, _ := p.run.Flow.steps[c.Step]["command"].(string)
-	if n := len(c.Wants); n > 0 {
-		command = c.Wants[n-1].Command
-	}
-	at := c.First
-	for _, e := range st.trail {
-		if e.Kind == kindCall && at.IsZero() {
-			at = e.At
-		}
-	}
-	p.doubts = append(p.doubts, Doubt{Path: st.path, Command: command, Key: st.key, At: at, Known: known, in: p.in(st.path)})
-}
-
 // kept takes an entry that a run again has from the one before it.
 func (p *past) kept(x store.RunEntry, e Entry, id string) error {
 	was, err := shownOf(x)
@@ -398,7 +349,7 @@ func (p *past) kept(x store.RunEntry, e Entry, id string) error {
 	switch {
 	case e.Was == "":
 		st := &stand{id: id, path: e.Path, entry: e.Number, began: was.At, exit: Exit{e.Exit, e.Reason}, call: e.Call, key: e.Key,
-			inner: e.Inner, innerState: e.State, automation: e.Automation, version: e.Version}
+			inner: e.Inner, innerState: e.State, automation: e.Automation, version: e.Version, before: e.Stood}
 		if e.Began != nil {
 			st.began = clock(*e.Began)
 		}
@@ -410,6 +361,7 @@ func (p *past) kept(x store.RunEntry, e Entry, id string) error {
 	case e.Was == kindStep:
 		p.seen[e.Path] = &stand{id: id, path: e.Path, entry: e.Number, began: was.At, trail: []Entry{was}}
 	case e.Was != kindItem:
+		p.did(was, true)
 		if st := p.seen[e.Path]; st != nil {
 			st.trail = append(st.trail, was)
 			if p.gave[e.Number] = st; was.Kind == kindCall {
@@ -425,9 +377,18 @@ func (p *past) stood(pl *pastLine, l *Line, from Entry) {
 	pl.line = l
 	for id, n := range l.Visits {
 		if st := p.seen[l.Prefix+id+":"+strconv.Itoa(n)]; st != nil && pl.steps != nil {
-			// Its state before is what is kept without it.
-			st.before = l.without(id, nil)
-			pl.steps[id] = st
+			if pl.steps[id] = st; st.before == nil {
+				st.before = l.without(id, nil)
+				continue
+			}
+			// Of what was answered before it there is what no step after it did anew.
+			st.before.Answers = maps.Clone(l.Answers)
+			maps.DeleteFunc(st.before.Answers, func(x string, _ int) bool {
+				for up := p.run.Flow.spots[x].frame; up != ""; up = p.run.Flow.spots[x].frame {
+					x = up
+				}
+				return st.before.Visits[x] != l.Visits[x]
+			})
 		}
 	}
 	c := l.Cur
@@ -689,7 +650,6 @@ func (p *past) goesOnIn(st *stand) (*Line, error) {
 			}
 		}
 		if again == nil {
-			p.anew[st.inner] = true
 			return nil, nil
 		}
 		still()
@@ -753,27 +713,6 @@ func (f *Flow) branches(frame string) (names []string) {
 		names = append(names, name)
 	}
 	return names
-}
-
-// repeated says that what stood there is done once more.
-func (p *past) repeated(in placeIn) bool {
-	if n := len(in); n > 0 && p.once[in[n-1].path] {
-		return true
-	}
-	for _, at := range in {
-		key, _ := p.run.Flow.place(at.path)
-		m, ok := p.marks[key]
-		if !ok {
-			return false // of an item that is done
-		}
-		if at.entry >= m.cut {
-			return true
-		}
-		if at.path != m.path {
-			return false
-		}
-	}
-	return false
 }
 
 // ─── in the log ──────────────────────────────────────────────────────────────

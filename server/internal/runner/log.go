@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -55,6 +56,7 @@ const (
 	partAnswer   = "answer"
 	partItem     = "item/" // of a frame's step, with the item's number
 	partValue    = "value" // of an item's end: what gives says
+	partOlder    = "older" // of where a run again goes on: what the older ones did
 )
 
 // What an answer entry says came back.
@@ -127,13 +129,17 @@ type Entry struct {
 	// Outer is the run and the step's path in it that began this one.
 	Outer *OuterRef `json:"outer,omitempty"`
 
-	// Of a run again: Again is the run it is of, on its start. Of an entry kept
-	// from there: Was is what it was, "" of one that says of a step all there is,
-	// and Began and Over are its times there. Stands is where the older run stood.
+	// Of a run again: Again is the run it is of, on its start, and Holds what the
+	// values it has from there may hold. Of an entry kept from there: Was is what
+	// it was, "" of one that says of a step all there is, and Began and Over are
+	// its times there. Stood is the run's own line as such a step began, without the
+	// answers. Stands is where the older run stood.
 	Again  string     `json:"again,omitempty"`
+	Holds  flow.Kept  `json:"holds,omitempty"`
 	Was    string     `json:"was,omitempty"`
 	Began  *time.Time `json:"began,omitempty"`
 	Over   *time.Time `json:"over,omitempty"`
+	Stood  *Line      `json:"stood,omitempty"`
 	Stands *Stands    `json:"stands,omitempty"`
 
 	// Of a frame's step: how many items or branches there are, how many of them
@@ -256,10 +262,6 @@ type Stands struct {
 	Line     Line      `json:"line"`
 	Path     string    `json:"path"`
 	Progress *Progress `json:"progress,omitempty"`
-	// What the older run did, and the ones before it, that this one doesn't do
-	// again: whoever goes on from this one may.
-	Doubts []Doubt  `json:"doubts,omitempty"`
-	Within []Before `json:"within,omitempty"`
 }
 
 // shownOf is an entry as a page reads it: one kept as it was is what it was, at

@@ -34,6 +34,7 @@ type lab struct {
 	changed func(declared string, d flow.Definition) []string
 	waited  atomic.Int64 // how often a run's goroutine waited
 	list    []any        // the setting list of a run no test begins itself
+	more    atomic.Int64 // one more setting, none where it is 0
 }
 
 // labDSN names the test's database, through address where one is given. The
@@ -312,7 +313,7 @@ func (b *lab) startAt(pace pace, st *store.Store, at func(string) error) running
 		at = func(string) error { return nil }
 	}
 	l := New(Config{Store: st, Services: ofLoop{b.svc, at}, Scripts: b.scripts.one(), Gate: NewGate(), Zone: time.UTC,
-		Settings: func(flow.Definition, string) map[string]any { return M{"n": 5, "list": b.list} },
+		Settings: func(flow.Definition, string) map[string]any { return b.settings() },
 		Changed: func(context.Context) func(string, flow.Definition) []string {
 			return func(declared string, d flow.Definition) []string {
 				if b.changed == nil {

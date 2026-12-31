@@ -199,10 +199,13 @@ func TestARunAgainIsHeldToWhatWasTold(t *testing.T) {
 	runs := e.runs()
 	look := e.must(200, "GET", of+"?step=s0", nil)
 	told := look["repeated"].([]any)
-	if len(told) != 1 {
+	if len(told) != 2 {
 		t.Fatalf("%v", look)
 	}
-	if c := told[0].(jsonMap); c["result"] != "unknown" || c["path"] != "s1:1" || c["command"] != "catalog hold" || c["key"] != id+"/s1:1/1" || c["at"] == nil || c["run"] != id {
+	if c := told[0].(jsonMap); c["result"] != "done" || c["path"] != "s0:1" || c["key"] != id+"/s0:1/1" || c["run"] != id {
+		t.Errorf("%v", c)
+	}
+	if c := told[1].(jsonMap); c["result"] != "unknown" || c["path"] != "s1:1" || c["command"] != "catalog hold" || c["key"] != id+"/s1:1/1" || c["at"] == nil || c["run"] != id {
 		t.Errorf("%v", c)
 	}
 	for what, body := range map[string]jsonMap{
@@ -311,6 +314,104 @@ func TestARunAgainByTheVersionNow(t *testing.T) {
 	e.refused(409, "not-approved", "POST", of, jsonMap{"version": "now"})
 	e.api.cfg.AutomationsEnabled = false
 	e.refused(409, "automations-off", "POST", of, nil)
+}
+
+// Who answered a question is not said to an automation's pass, also where the
+// version that runs now has another step, or none, where the question was; nor of
+// the run that goes on from there. An admin reads it.
+func TestARunAgainSaysNoPassWhoAnswered(t *testing.T) {
+	const asks = "  - id: q\n    kind: ask\n    title: one asked\n    show:\n      n: \"1\"\n    yes: d\n    no: d\n"
+	const tells = "  - id: q\n    kind: tell\n    title: said\n    show:\n      n: \"1\"\n    next: d\n"
+	const does = "  - id: d\n    kind: action\n    command: catalog hold\n    with:\n      id: \"t2\"\n"
+	const head = "flow: 1\ntitle: x\nstarts:\n  - id: by-hand\n    kind: hand\n    next: q\nsteps:\n"
+	for _, c := range []struct{ name, now, version string }{
+		{"by its own version", "", ""},
+		{"another kind now", head + tells + does, "now"},
+		{"no such step now", strings.Replace(head, "next: q", "next: d", 1) + does, "now"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCallEnv(t)
+			person := adminOne["preferred_username"].(string)
+			var bad atomic.Bool
+			bad.Store(true)
+			e.saying(func(w http.ResponseWriter, _ tookCall) {
+				if bad.Load() {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"code":"not-now"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"data":{"done":{"hold":true}}}`))
+			})
+			e.publishedCode("mine", head+asks+does)
+			e.publishedCode("reads", handFlow("reads", "kind: wait\nfor: 1d\n"))
+			e.running()
+			id := e.pressed("own.mine", nil)
+			of := "/automation-runs/" + id
+			eventually(t, "it asks", func() bool { return e.must(200, "GET", of, nil)["questionsTotal"] == 1.0 })
+			path := e.must(200, "GET", of, nil)["questions"].([]any)[0].(jsonMap)["path"].(string)
+			e.must(200, "POST", of+"/answer", map[string]any{"step": path, "yes": true})
+			if got := e.ended(id); got != "failed refused" {
+				t.Fatal(got)
+			}
+			if c.now != "" {
+				e.save("own.mine", c.now)
+				e.publish("own.mine")
+			}
+			again := func(id, version string) string {
+				t.Helper()
+				of := "/automation-runs/" + id + "/again"
+				look := e.must(200, "GET", of+"?step=d&version="+version, nil)
+				return e.must(201, "POST", of, jsonMap{"step": "d", "version": version, "told": look["told"], "unknown": true})["id"].(string)
+			}
+			one := again(id, c.version)
+			if got := e.ended(one); got != "failed refused" {
+				t.Fatal(got)
+			}
+			bad.Store(false)
+			two := again(one, "its-own")
+			if got := e.ended(two); got != "done" {
+				t.Fatal(got)
+			}
+			reader := e.pressed("own.reads", nil)
+			says := func(s string) bool { return strings.Contains(s, `"`+person) || strings.Contains(s, `\"`+person) }
+			for _, next := range []string{one, two} {
+				for _, target := range []string{"/automation-runs/" + next, "/automation-runs/" + next + "?step=" + path} {
+					claims := passFor("portal automations run", "GET", target, "")
+					claims.Sub, claims.Run = "own.reads", reader
+					rec := sent(e.h, "GET", target, "", "Authorization", e.signed(claims))
+					if got := rec.Body.String(); rec.Code != 200 || says(got) {
+						t.Errorf("a pass reads who answered: %d %s", rec.Code, got)
+					}
+				}
+				if b, _ := json.Marshal(e.rowOf(next, path)); !says(string(b)) {
+					t.Errorf("an admin doesn't read it: %s", b)
+				}
+			}
+		})
+	}
+}
+
+// What is missing by the version now is told with the run, the step and the name.
+func TestARunAgainTellsWhatIsMissing(t *testing.T) {
+	e := newCallEnv(t)
+	e.saying(saidJSON(200, `{"errors":[{"message":"no","extensions":{"code":"NO"}}]}`))
+	e.publishedCode("mine", handFlow("mine", held))
+	e.running()
+	id := e.pressed("own.mine", nil)
+	of := "/automation-runs/" + id + "/again?version=now"
+	if got := e.ended(id); got != "failed refused" {
+		t.Fatal(got)
+	}
+	if look := e.must(200, "GET", of, nil); len(look["missing"].([]any)) != 0 || look["beside"] != nil {
+		t.Errorf("%v", look)
+	}
+	e.save("own.mine", handFlow("mine", "kind: action\ncommand: catalog hold\nwith:\n  id: \"{start.none}\"\n"))
+	e.publish("own.mine")
+	look := e.must(200, "GET", of, nil)
+	if b, _ := json.Marshal(look["missing"]); string(b) != `[{"automation":"own.mine","run":"`+id+`","step":"s0","value":"start.none"}]` {
+		t.Errorf("%s", b)
+	}
+	e.refused(409, "not-told", "POST", "/automation-runs/"+id+"/again", jsonMap{"version": "now"})
 }
 
 // Nobody who is no admin can do it. That no pass is taken for it says the test of

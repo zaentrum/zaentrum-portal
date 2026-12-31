@@ -119,9 +119,7 @@ func TestAgainAtACallWithNothingToDo(t *testing.T) {
 			if p.Path != "b:1" || len(p.Repeated) != 0 {
 				t.Errorf("%+v", p)
 			}
-			if p := b.planned(id, "a", false); len(p.Repeated) != 0 {
-				t.Errorf("from a: %+v", p.Repeated)
-			}
+			b.tells(b.planned(id, "a", false), map[string]string{id: "it"}, "it a:1 true")
 			one, err := b.presses(p)
 			if err != nil {
 				t.Fatal(err)

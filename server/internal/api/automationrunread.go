@@ -159,7 +159,7 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 	}
 	// A flow may say who answered in its progress: no pass reads that one.
 	var p progressView
-	if run.Progress != "" && (person || !flow.SaysWho(d)) && json.Unmarshal([]byte(run.Progress), &p) == nil {
+	if run.Progress != "" && (person || !flow.SaysWho(d, heldBy(run))) && json.Unmarshal([]byte(run.Progress), &p) == nil {
 		out.Progress = &p
 		word := func(raw json.RawMessage) string {
 			v, err := decodedJSON(raw)
@@ -173,6 +173,19 @@ func factsOf(run store.ShownRun, d flow.Definition, person bool) runFacts {
 		}
 	}
 	return out
+}
+
+// heldBy is what the values may hold that a run again has from the one before it.
+// One that can't be read may hold who answered.
+func heldBy(run store.ShownRun) flow.Kept {
+	if run.Holds == "" {
+		return nil
+	}
+	var kept flow.Kept
+	if err := json.Unmarshal([]byte(run.Holds), &kept); err != nil {
+		return flow.Kept{flow.KeptRun: {Person: true}}
+	}
+	return kept
 }
 
 // noRun answers that there is no such run.
@@ -543,7 +556,8 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 	for _, t := range texts {
 		held[runner.TextAt{Entry: t.Number, Part: t.Part}] = t
 	}
-	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok {
+	kept := heldBy(run)
+	if t, ok := held[runner.TextAt{Entry: 1, Part: "input"}]; ok && (person || !kept[flow.KeptStart].Person) {
 		out.Input = cutText(t)
 	}
 	rows, err := runner.Rows(part.Entries, f, run.RunRow, func(at runner.TextAt) bool { _, ok := held[at]; return ok },
@@ -557,7 +571,7 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		return shown(held[*at])
 	}
-	saysWho := !person && flow.SaysWho(d)
+	saysWho := !person && flow.SaysWho(d, kept)
 	for _, x := range rows {
 		row := stepRow{Path: x.Path, Step: x.Step, Visit: x.Visit, Kind: x.Kind, Name: x.Title, Title: x.Title, Command: x.Command,
 			State: x.State, Began: stamp(x.Began), Ended: stampOf(x.Ended), Until: stampOf(x.Until), Exit: x.Exit, Reason: x.Reason,
@@ -597,6 +611,10 @@ func (a *API) runOf(r *http.Request, id, drawing string, person bool) (runPage, 
 		}
 		if !person {
 			withoutWho(&row, saysWho)
+			// What it was in the older run, whose flow may have had another step there.
+			if x.Kept && kept[x.Step].Person {
+				row.Answer, row.AnswerLine, row.Given, row.Request, row.Followed, row.Details = nil, "", nil, nil, nil, ""
+			}
 		}
 		out.Steps = append(out.Steps, row)
 	}

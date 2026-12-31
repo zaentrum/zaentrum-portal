@@ -33,12 +33,16 @@ type ShownRun struct {
 	AgainOf         AgainOf
 	AgainAutomation string
 	WentOn          RanAgain
+	// Holds is what the values it has from that one may hold, as the entry of its
+	// start says it, "" for nothing.
+	Holds string
 }
 
 const shownRunCols = `r.id, r.automation, r.version, r.approval, r.start, r.started_by, r.began_at, r.state, r.reason, r.waits_for,
 	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.outer_run, r.outer_path, r.outer_try, r.depth, r.by_failure, r.flow, coalesce(x.by_name, ''), x.at,
 	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(b.id, ''), coalesce(b.automation, ''),
-	r.again_of, r.again_step, coalesce(a.automation, ''), coalesce(w.id, ''), coalesce(w.state, ''), coalesce(w.started_by, ''), coalesce(w.began_at, 'epoch')`
+	r.again_of, r.again_step, coalesce(a.automation, ''), coalesce(w.id, ''), coalesce(w.state, ''), coalesce(w.started_by, ''), coalesce(w.began_at, 'epoch'),
+	CASE WHEN r.again_of <> '' THEN coalesce((SELECT l.entry::json->>'holds' FROM automation_run_log l WHERE l.run = r.id AND l.number = 1), '') ELSE '' END`
 
 const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id
 	LEFT JOIN automation_runs o ON o.id = r.outer_run AND r.outer_run <> ''
@@ -50,7 +54,7 @@ func scanShown(row pgx.Row) (ShownRun, error) {
 	var s ShownRun
 	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt, &s.About, &s.FactName, &s.FactEvent, &s.FactAt,
 		&s.OuterAutomation, &s.FailedRun, &s.FailedAutomation, &s.AgainOf.Run, &s.AgainOf.Step, &s.AgainAutomation,
-		&s.WentOn.ID, &s.WentOn.State, &s.WentOn.By, &s.WentOn.At)
+		&s.WentOn.ID, &s.WentOn.State, &s.WentOn.By, &s.WentOn.At, &s.Holds)
 	s.AutomationRun = run
 	return s, err
 }
@@ -352,10 +356,11 @@ type ShownText struct {
 
 // RunTexts are the texts of those entries, each cut in the database to most
 // characters, the run's input to input: a long one is not read. What no page
-// shows is left: the parameters' values, and the texts of a frame's items.
+// shows is left: the parameters' values, the texts of a frame's items, and what
+// a run again has of the calls before it.
 func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]ShownText, error) {
 	rows, err := t.tx.Query(t.ctx, `SELECT number, part, size, left(body, CASE WHEN part = 'input' THEN $4::int ELSE $3::int END)
-		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part NOT IN ('settings', 'value') AND part NOT LIKE 'item/%'`, id, numbers, most, input)
+		FROM automation_run_texts WHERE run = $1 AND number = ANY($2) AND part NOT IN ('settings', 'value', 'older') AND part NOT LIKE 'item/%'`, id, numbers, most, input)
 	if err != nil {
 		return nil, err
 	}

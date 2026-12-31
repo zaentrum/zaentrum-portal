@@ -119,7 +119,7 @@ func TestAgainInsideLeavesTheDatabase(t *testing.T) {
 		}
 		return Outcome{Kind: Answered, Answer: `{"n":1}`}
 	}
-	b.start(b.st, nil)
+	l := b.start(b.st, nil)
 	approved(t, b.st, "own.inner", innerText("", innerSteps, "runs:\n  at-once: 5\n"))
 	outer := approved(t, b.st, "own.outer", flowText(runsStep("a", "own.inner"), "runs:\n  at-once: 5\n"))
 	small := approved(t, b.st, "own.small", flowText(oneAction))
@@ -146,9 +146,15 @@ func TestAgainInsideLeavesTheDatabase(t *testing.T) {
 	for _, id := range failed {
 		again = append(again, b.again(id, "", false))
 	}
-	b.is("a copy waits", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%')`)
-	time.Sleep(100 * time.Millisecond)
+	const copies = `SELECT count(*) = 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'`
+	b.is("one copy waits", copies)
+	b.is("all three are at the step", `SELECT count(*) = 3 FROM automation_runs r WHERE id = ANY($1) AND EXISTS (SELECT 1 FROM automation_run_log WHERE run = r.id AND kind = 'place')`, again)
 	b.comes(begin(t, b.st, small), "done")
+	b.looked(l)
+	var one bool
+	if scan(t, b.st, &one, copies); !one {
+		t.Error("more than one copies")
+	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}

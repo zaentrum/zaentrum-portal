@@ -259,10 +259,11 @@ func (t *AutomationTx) AboutGoesOn(name, about string) (on bool, err error) {
 
 // StartedByFacts counts the runs of the automation that facts began about that
 // title or extra, "" for those about neither, in the last day, up to most; and
-// whether one was written as past the limit in that time.
+// whether one was written as past the limit in that time. A run again is an
+// admin's, and no more of them.
 func (t *AutomationTx) StartedByFacts(name, about string, most int) (n int, over bool, err error) {
 	err = t.tx.QueryRow(t.ctx, `SELECT
-		(SELECT count(*) FROM (SELECT 1 FROM automation_runs WHERE automation = $1 AND about = $2 AND fact_name <> '' AND NOT limited
+		(SELECT count(*) FROM (SELECT 1 FROM automation_runs WHERE automation = $1 AND about = $2 AND fact_name <> '' AND again_of = '' AND NOT limited
 			AND began_at > clock_timestamp() - interval '24 hours' LIMIT $3) c),
 		EXISTS (SELECT 1 FROM automation_runs WHERE automation = $1 AND about = $2 AND fact_name <> '' AND limited
 			AND began_at > clock_timestamp() - interval '24 hours')`, name, about, most).Scan(&n, &over)

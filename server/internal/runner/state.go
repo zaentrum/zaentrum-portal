@@ -20,6 +20,7 @@ type Flow struct {
 	inside   map[string][]string // the steps in each frame, however deep
 	order    []string            // every step, as they are written
 	strays   map[string]bool     // flow.Strays of a step's input, asked once
+	kept     flow.Kept           // what the run has from an older one, as its start says
 }
 
 // NewFlow reads a definition that is in order.
@@ -221,7 +222,7 @@ func (r *Run) Apply(e Entry) error {
 	s.Kept += e.Size
 	switch e.Kind {
 	case kindStart:
-		s.Start, s.Began, s.Next, s.Fact = e.Start, e.At, e.Next, e.Fact
+		s.Start, s.Began, s.Next, s.Fact, r.Flow.kept = e.Start, e.At, e.Next, e.Fact, e.Holds
 	case kindKept, kindHeld: // which From counts on
 	case kindFrom:
 		if e.Stands == nil || s.Begun || s.Steps > 0 {

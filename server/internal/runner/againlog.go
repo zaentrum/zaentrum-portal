@@ -85,14 +85,22 @@ type RunAgain struct {
 	// Inside is where in the frame at Path it goes on, a step for each item and
 	// each branch.
 	Inside []string
-	// Repeated are the calls it makes once more that may have been done, and
-	// Missing the values its steps name that aren't there.
+	// Repeated are the calls it makes once more that were done or may have been,
+	// and Missing the values its steps name that aren't there, in it and in the
+	// runs inside it.
 	Repeated []Repeated
-	Missing  []string
+	Missing  []Missing
 	// Told names all of that: what is told and what is done are one.
 	Told string
+	// Beside is a run about the same title or extra that goes on, nil for none.
+	Beside *store.RanAgain
+
+	told    []Made         // its own of Repeated
+	because []store.Placed // the runs whose calls are among these
+	holds   flow.Kept      // what the values it is given may hold
 
 	now      bool
+	alone    bool // not inside another
 	flow     *Flow
 	code     string
 	settings map[string]any
@@ -136,14 +144,23 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 	} else if ok {
 		return nil, &NoAgain{Code: "run-again", By: by}
 	}
+	// By itself an inner run isn't run again beside one that took its place.
+	if deep == 1 {
+		if by, ok, err := st.NewerRun(ctx, old.ID); err != nil {
+			return nil, err
+		} else if ok {
+			return nil, &NoAgain{Code: "run-again", By: by}
+		}
+	}
 	d, _, err := flow.Parse(code)
 	if err != nil {
 		return nil, &NoAgain{Code: "log-gone"}
 	}
 	r := NewRun(old.ID, NewFlow(d, approvedCommands(declared)), time.UTC)
+	r.Automation = old.Automation
 	p := newPast(r)
 	p.now = now
-	a := &RunAgain{Old: old, Version: old.Version, Approval: old.Approval, Def: d, Declared: declared, code: code, flow: r.Flow}
+	a := &RunAgain{Old: old, Version: old.Version, Approval: old.Approval, Def: d, Declared: declared, code: code, flow: r.Flow, alone: deep == 1}
 	if from.Now != nil {
 		t, err := from.Now(ctx, old.Automation)
 		if err != nil {
@@ -166,21 +183,35 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 	if r.State.Ended == "" {
 		return nil, &NoAgain{Code: "log-gone"}
 	}
-	inside := []Repeated{}
-	others := []string{} // that went on for an inner run by themselves
+	if err := p.readsOlder(ctx, st); err != nil {
+		return nil, gone(err)
+	}
+	inside, missing := []Repeated{}, []Missing{}
 	p.again = func(run string) (*InnerAgain, error) {
 		if deep >= MostDeep {
 			return nil, nil
 		}
+		// It may have been run again by itself, and that one again: the last one has
+		// the keys of what nobody knows of.
+		for {
+			by, ok, err := st.RanAgain(ctx, run)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				break
+			}
+			if by.State != "done" && by.State != "failed" {
+				return nil, &NoAgain{Code: "run-again", By: by}
+			}
+			run = by.ID
+		}
 		inner, err := planAgain(ctx, st, AgainFrom{Run: run, Now: from.Now}, deep+1)
 		var no *NoAgain
-		if errors.As(err, &no) || errors.Is(err, store.ErrNotFound) {
-			if no != nil && no.By.ID != "" {
-				if no.By.State != "done" && no.By.State != "failed" {
-					return nil, no // it goes on: what it sends again would go out beside it by another key
-				}
-				others = append(others, no.By.ID)
-			}
+		if errors.As(err, &no) && no.Code == "run-again" {
+			return nil, no // something goes on for it
+		}
+		if no != nil || errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
 		if err != nil {
@@ -198,7 +229,7 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 				return nil, nil
 			}
 		}
-		inside = append(inside, inner.Repeated...)
+		inside, missing = append(inside, inner.Repeated...), append(missing, inner.Missing...)
 		return &InnerAgain{Run: run, Now: from.Now != nil, Told: inner.Told}, nil
 	}
 	l, err := p.goesOn(p.lines[""], from.Step)
@@ -210,16 +241,29 @@ func planAgain(ctx context.Context, st *store.Store, from AgainFrom, deep int) (
 		a.Step, a.Path = l.Cur.Step, l.Cur.Path
 	}
 	a.Inside, a.Steps = whereInside(l, nil), p.mayBegin(a.Step)
-	if err := a.repeats(ctx, st, p, others, inside); err != nil {
+	step, in := l.goesOnAt()
+	needs := flow.NewNeeds(a.Def)
+	if err := a.repeats(ctx, st, p, inside, func(id string) bool { return needs.Reaches("", "", step, in, id) }); err != nil {
 		return nil, err
 	}
-	if a.now {
-		if err := a.misses(ctx, st, p, l); err != nil {
+	if p.other {
+		p.drops(l)
+	}
+	if a.now || p.older {
+		if err := a.misses(ctx, st, p, needs, l); err != nil {
 			return nil, gone(err)
 		}
 	}
+	if len(missing) > 0 {
+		a.Missing = append(a.Missing, missing...)
+	}
 	if err := a.gives(ctx, st, p, l); err != nil {
 		return nil, gone(err)
+	}
+	if by, ok, err := st.BesideRun(ctx, old.ID); err != nil {
+		return nil, err
+	} else if ok {
+		a.Beside = &by
 	}
 	sum := sha256.Sum256([]byte(written([]any{old.ID, a.Path, a.Inside, a.Version, a.Approval, a.Repeated, a.Missing})))
 	a.Told = hex.EncodeToString(sum[:16])
@@ -280,136 +324,6 @@ func whereInside(l *Line, out []string) []string {
 	return out
 }
 
-// ─── what is told before ─────────────────────────────────────────────────────
-
-// repeats finds the calls that are made once more though they may have been
-// done: of the steps that are done again those nobody knows of, and all of an
-// inner run that begins anew in place of one that failed, and of the runs again
-// that were made by themselves: one of an inner run, and one of this that was
-// stopped.
-func (a *RunAgain) repeats(ctx context.Context, st *store.Store, p *past, others []string, inside []Repeated) error {
-	a.Repeated = []Repeated{}
-	for _, d := range p.doubts {
-		if p.repeated(d.in) {
-			a.Repeated = append(a.Repeated, Repeated{Run: a.Old.ID, Automation: a.Old.Automation, Path: d.Path, Command: d.Command, Key: d.Key, At: d.At, Known: d.Known})
-		}
-	}
-	runs := []string{}
-	for _, w := range p.inners {
-		if p.anew[w.Run] {
-			others = append(others, w.Run)
-		} else if p.repeated(w.in) {
-			runs = append(runs, w.Run)
-		}
-	}
-	within := madeCalls{}
-	if err := st.CallsWithin(ctx, runs, within.take); err != nil {
-		return err
-	}
-	by := madeCalls{}
-	if err := st.CallsWithin(ctx, others, by.take); err != nil {
-		return err
-	}
-	stopped := madeCalls{}
-	if err := st.CallsOfStopped(ctx, a.Old.ID, stopped.take); err != nil {
-		return err
-	}
-	a.Repeated = slices.Concat(a.Repeated, within.left(false), by.left(true), inside, stopped.left(true))
-	return nil
-}
-
-// madeCalls are calls as they are read from the logs of runs.
-type madeCalls struct {
-	all []*madeCall
-	at  map[string]*madeCall
-}
-
-type madeCall struct {
-	Repeated
-	sent, came int
-	lost       bool
-}
-
-func (m *madeCalls) take(run, automation string, x store.RunEntry) error {
-	e, err := entryOf(x)
-	if err != nil {
-		return err
-	}
-	if m.at == nil {
-		m.at = map[string]*madeCall{}
-	}
-	at := run + "/" + e.Path + "/" + strconv.Itoa(e.Call)
-	c := m.at[at]
-	switch {
-	case e.Nothing: // nothing went out
-	case e.Kind == kindCall:
-		c = &madeCall{Repeated: Repeated{Run: run, Automation: automation, Path: e.Path, Key: e.Key, At: e.At}, sent: 1}
-		m.at[at], m.all = c, append(m.all, c)
-	case c == nil: // it repeats one of an older run
-	case e.Kind == kindAgain:
-		c.sent++
-	default:
-		c.came++
-		c.lost = c.lost || e.Came == cameNothing
-		c.Known = c.Known || e.Came == cameAnswered || e.Came == cameTooLarge
-	}
-	return nil
-}
-
-// left are those that may have been done; with known also the ones that were.
-func (m *madeCalls) left(known bool) (out []Repeated) {
-	for _, c := range m.all {
-		if c.Key != "" && (c.Known && known || !c.Known && (c.lost || c.sent > c.came)) {
-			out = append(out, c.Repeated)
-		}
-	}
-	return out
-}
-
-// misses finds the values that the steps it may still come to name, and that
-// come from before and aren't there.
-func (a *RunAgain) misses(ctx context.Context, st *store.Store, p *past, l *Line) error {
-	reads, _ := flow.From(a.Def, a.Step)
-	a.Missing = []string{}
-	texts := map[string]string{} // the one read last
-	there := func(entry int, part string, path []string) (bool, error) {
-		key := fmt.Sprint(entry, part)
-		text, ok := texts[key]
-		if !ok {
-			var err error
-			if text, err = st.RunText(ctx, a.Old.ID, entry, part); err != nil {
-				return false, err
-			}
-			clear(texts)
-			texts[key] = text
-		}
-		return pick(text, path) != nil, nil
-	}
-	slices.SortStableFunc(reads, func(x, y flow.Read) int { return slices.Compare([]string{x.Head}, []string{y.Head}) })
-	for _, read := range reads {
-		ok, err := true, error(nil)
-		switch entry := l.Answers[read.Head]; {
-		case read.Head == "setting":
-			ok = len(read.Path) == 0 || a.settings[read.Path[0]] != nil
-		case read.Head == "start":
-			ok, err = there(1, partInput, read.Path)
-		case len(read.Path) > 0 && read.Path[0] == "reason":
-			// That a step failed is no value one needs.
-		case entry == 0 || !p.answers(read.Head):
-			ok = false
-		default:
-			ok, err = there(entry, partAnswer, read.Path)
-		}
-		if err != nil {
-			return err
-		}
-		if name := read.Name(); !ok && !slices.Contains(a.Missing, name) {
-			a.Missing = append(a.Missing, name)
-		}
-	}
-	return nil
-}
-
 // ─── what it is given ────────────────────────────────────────────────────────
 
 // piece is an entry it is given for one of the older run.
@@ -428,9 +342,6 @@ type giving struct {
 // where it goes on. Then the lines name the new entries.
 func (a *RunAgain) gives(ctx context.Context, st *store.Store, p *past, l *Line) error {
 	g := &giving{p: p, pieces: map[int]*piece{}, paths: map[string]bool{}}
-	if p.other {
-		g.drops(l)
-	}
 	if err := g.line(l); err != nil {
 		return err
 	}
@@ -450,7 +361,9 @@ func (a *RunAgain) gives(ctx context.Context, st *store.Store, p *past, l *Line)
 	if err != nil {
 		return err
 	}
-	together := int64(0)
+	from := Entry{Kind: kindFrom, Step: a.Step}
+	from.keep(map[string]string{partOlder: a.handsOn(p, g.now(numbers))})
+	together := from.Size
 	a.sizes = [2]int64{}
 	for i, c := range a.copies {
 		together += sizes[i]
@@ -472,32 +385,51 @@ func (a *RunAgain) gives(ctx context.Context, st *store.Store, p *past, l *Line)
 	if l.Cur != nil {
 		stands.Path = l.Cur.Path
 	}
-	goesOn := map[string]bool{}
-	for _, m := range p.marks {
-		goesOn[m.path] = true
-	}
-	for _, d := range p.doubts {
-		if !p.repeated(d.in) && !goesOn[d.Path] {
-			stands.Doubts = append(stands.Doubts, d)
+	from.Stands = stands
+	a.entries = append(a.entries, from)
+	if a.now || p.run.Flow.kept != nil {
+		ids := []string{}
+		for _, piece := range g.pieces {
+			_, id := p.run.Flow.place(piece.Path)
+			ids = append(ids, id)
 		}
+		slices.Sort(ids)
+		a.holds = flow.Keeps(p.run.Flow.Def, p.run.Flow.Commands, p.run.Flow.kept, slices.Compact(ids))
 	}
-	for _, w := range p.inners {
-		if !p.repeated(w.in) {
-			stands.Within = append(stands.Within, w)
-		}
-	}
-	a.entries = append(a.entries, Entry{Kind: kindFrom, Step: a.Step, Stands: stands})
 	return nil
 }
 
+// now says where something of the older log stands in the new one, which has
+// those of its entries: a step that isn't kept stands after the last one before
+// it that is.
+func (g *giving) now(numbers []int) func(placeIn) placeIn {
+	kept := map[string]int{}
+	for i, n := range numbers {
+		if x := g.pieces[n]; x.Was == "" || x.Was == kindStep {
+			kept[x.Path] = i + 2
+		}
+	}
+	return func(in placeIn) (out placeIn) {
+		for _, at := range in {
+			n, ok := kept[at.Path]
+			if !ok {
+				upto, _ := slices.BinarySearch(numbers, at.Entry+1)
+				n = upto + 1
+			}
+			out = append(out, beganAt{at.Path, n})
+		}
+		return out
+	}
+}
+
 // drops takes away what the version it goes on with doesn't know as it was.
-func (g *giving) drops(l *Line) {
-	maps.DeleteFunc(l.Answers, func(id string, _ int) bool { return !g.p.answers(id) })
+func (p *past) drops(l *Line) {
+	maps.DeleteFunc(l.Answers, func(id string, _ int) bool { return !p.answers(id) })
 	if l.Cur != nil && l.Cur.Frame != nil {
 		f := l.Cur.Frame
-		maps.DeleteFunc(f.Answers, func(id string, _ int) bool { return !g.p.answers(id) })
+		maps.DeleteFunc(f.Answers, func(id string, _ int) bool { return !p.answers(id) })
 		for _, later := range f.Later {
-			g.drops(later)
+			p.drops(later)
 		}
 	}
 }
@@ -511,6 +443,10 @@ func (g *giving) visit(st *stand) {
 	g.paths[st.path] = true
 	e := Entry{Kind: kindKept, Path: st.path, Step: st.id, Exit: st.exit.Name, Reason: st.exit.Reason, Call: st.call, Key: st.key,
 		Began: at(st.began), Over: at(st.over), Inner: st.inner, State: st.innerState, Automation: st.automation, Version: st.version}
+	if g.p.lines[""].steps[st.id] == st && st.before != nil {
+		e.Stood = st.before.clone()
+		e.Stood.Answers = nil
+	}
 	n, parts := st.entry, []string(nil)
 	if st.answer > 0 {
 		n, parts = st.answer, []string{partAnswer}
@@ -688,7 +624,7 @@ func (a *RunAgain) Write(tx *store.AutomationTx, by string, inside *Around) (id 
 		return "", err
 	}
 	id = hex.EncodeToString(random[:])
-	first := Entry{Kind: kindStart, Start: a.Old.Start, By: by, Again: a.Old.ID, Fact: a.fact}
+	first := Entry{Kind: kindStart, Start: a.Old.Start, By: by, Again: a.Old.ID, Fact: a.fact, Holds: a.holds}
 	n := store.NewAutomationRun{ID: id, Automation: a.Old.Automation, Version: a.Version, Approval: a.Approval, AtOnce: a.flow.AtOnce(),
 		Start: a.Old.Start, StartedBy: by, Code: a.code, Declared: a.Declared, Newer: true, Reads: store.ReadsAgain, ByFailure: a.Old.ByFailure,
 		AgainOf: store.AgainOf{Run: a.Old.ID, Step: a.Step}}
@@ -737,7 +673,8 @@ func (l *Loop) planInner(ctx context.Context, outer string, a Action, changed fu
 			return Standing(ctx, l.Store, l.Settings, name)
 		}
 	}
-	plan, err := PlanAgain(ctx, l.Store, from)
+	// As the look at the outer one did: by that one's time.
+	plan, err := planAgain(ctx, l.Store, from, 2)
 	var no *NoAgain
 	switch {
 	case errors.As(err, &no) && no.Code == notApproved:
@@ -785,6 +722,33 @@ func (a *RunAgain) May(tx *store.AutomationTx) error {
 	}
 	if len(pauses) > 0 {
 		return &NoAgain{Code: "paused"}
+	}
+	// What was read of the runs whose calls it makes once more was all there is.
+	runs, err := tx.RunsBelow(a.because)
+	if err != nil {
+		return err
+	}
+	if len(runs) > 0 {
+		ids := []string{}
+		for _, r := range runs {
+			ids = append(ids, r.ID)
+		}
+		if err := tx.HoldRuns(ids); err != nil {
+			return err
+		}
+		if runs, err = tx.RunsBelow(a.because); err != nil {
+			return err
+		}
+		if err := goesOnStill(runs); err != nil {
+			return err
+		}
+	}
+	if a.alone {
+		if by, ok, err := tx.NewerRun(a.Old.ID); err != nil {
+			return err
+		} else if ok {
+			return &NoAgain{Code: "run-again", By: by}
+		}
 	}
 	// The run itself is among those that wait.
 	waiting, err := tx.RunsNotBegun(a.Old.Automation)

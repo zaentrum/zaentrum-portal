@@ -677,7 +677,7 @@ func TestRC35WhatAScriptMayPassOn(t *testing.T) {
 	}
 	// Who answered an ask goes to nobody.
 	g := newRig(t, parsed(t, flowText("  - id: a\n    kind: ask\n    show:\n      x: y\n    yes: s\n  - id: s\n    kind: script\n    calls: [catalog do]\n    code: it\n")), nil, nil)
-	if !g.run.Flow.strayCall("s", "catalog do") || !flow.SaysWho(g.run.Flow.Def) {
+	if !g.run.Flow.strayCall("s", "catalog do") || !flow.SaysWho(g.run.Flow.Def, nil) {
 		t.Error("a script passes on who answered")
 	}
 }

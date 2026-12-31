@@ -108,8 +108,8 @@ func TestAgainInsideAnother(t *testing.T) {
 	for _, r := range p.Repeated {
 		told = append(told, fmt.Sprintf("%s %s %v", map[string]string{in.ID: "in", alone: "alone"}[r.Run], r.Path, r.Known))
 	}
-	// The one alone sent b once more with the key of the older, which has it here.
-	if slices.Sort(told); !slices.Equal(told, []string{"in a:1 true", "in b:1 false"}) {
+	// The one alone sent b once more with the key of the older, and has its answer.
+	if slices.Sort(told); !slices.Equal(told, []string{"in a:1 true", "in b:1 true"}) {
 		t.Errorf("told %v", told)
 	}
 	b.comes(b.again(id, "", false), "done")
@@ -216,10 +216,10 @@ func TestAgainByTheVersionNow(t *testing.T) {
 		did        string
 	}{
 		{"another input", strings.Replace(old, "{a.n}", "{a.m}", 1), false, 5, "", []string{}, 0, "/a:1/1:1 /b:1/1:1 /c:1/1:1"},
-		{"a value the answer has not", strings.Replace(old, "{a.n}", "{a.k}", 1), false, 5, "", []string{"a.k"}, 0, ""},
-		{"a step before that never ran", step("a", "catalog do", "", "n") + step("n", "catalog do", "", "b") + step("b", "catalog do", "{n.n}", "c") + step("c", "catalog do", "{a.n}", ""), false, 5, "", []string{"n.n"}, 0, ""},
-		{"the step before does something else", strings.Replace(old, "command: catalog do\n    next: b", "command: catalog list\n    next: b", 1), false, 5, "", []string{"a.n"}, 0, ""},
-		{"a parameter is gone", old, false, nil, "", []string{"setting.n"}, 0, ""},
+		{"a value the answer has not", strings.Replace(old, "{a.n}", "{a.k}", 1), false, 5, "", []string{"own.a b a.k"}, 0, ""},
+		{"a step before that never ran", step("a", "catalog do", "", "n") + step("n", "catalog do", "", "b") + step("b", "catalog do", "{n.n}", "c") + step("c", "catalog do", "{a.n}", ""), false, 5, "", []string{"own.a b n.n"}, 0, ""},
+		{"the step before does something else", strings.Replace(old, "command: catalog do\n    next: b", "command: catalog list\n    next: b", 1), false, 5, "", []string{"own.a b a.n"}, 0, ""},
+		{"a parameter is gone", old, false, nil, "", []string{"own.a c setting.n"}, 0, ""},
 		{"the step is gone", step("a", "catalog do", "", "c") + step("c", "catalog do", "", ""), false, 5, "no-step", nil, 0, ""},
 		{"the step is of another kind", step("a", "catalog do", "", "b") + "  - id: b\n    kind: wait\n    for: 1h\n    next: c\n" + step("c", "catalog do", "", ""), false, 5, "no-step", nil, 0, ""},
 		{"nothing of it changed, and nobody knows", old, true, 5, "", []string{}, 0, "/a:1/1:1 /b:1/1:1 /c:1/1:1"},
@@ -260,8 +260,9 @@ func TestAgainByTheVersionNow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.Version != 2 || p.Approval != now.Approval || !slices.Equal(p.Missing, c.missing) || len(p.Repeated) != c.repeated {
-				t.Errorf("version %d, missing %q, repeats %+v", p.Version, p.Missing, p.Repeated)
+			b.misses(p, c.missing...)
+			if p.Version != 2 || p.Approval != now.Approval || len(p.Repeated) != c.repeated {
+				t.Errorf("version %d, repeats %+v", p.Version, p.Repeated)
 			}
 			// Its own version misses nothing, and is still approved.
 			if own := b.planned(id, "", false); own.Version != 1 || own.Missing != nil || own.Told == p.Told {
@@ -331,7 +332,7 @@ func TestAgainWaitsOnceMore(t *testing.T) {
 		}
 		return Outcome{Kind: Answered, Answer: `{"state":"running"}`}, true
 	}
-	b.start(b.st, nil)
+	l := b.start(b.st, nil)
 	a := approved(t, b.st, "own.a", flowText("  - id: a\n    kind: action\n    command: catalog list\n    until-done: true\n    limit: 1h\n    next: c\n  - id: c\n    kind: action\n    command: catalog do\n    with:\n      x: \"{a.n}\"\n"))
 	a.Settings = b.settings()
 	id := begin(t, b.st, a)
@@ -343,9 +344,17 @@ func TestAgainWaitsOnceMore(t *testing.T) {
 	}
 	one := b.again(id, "", false)
 	b.is("it is waited for", `SELECT waits_for = 'action' FROM automation_runs WHERE id = $1`, one)
+	// Another run waits not quite so long: its end says that this hour but a minute
+	// is over for the loop too. The look at what goes on came after that.
+	mark := begin(t, b.st, approved(t, b.st, "own.mark", flowText("  - id: a\n    kind: wait\n    for: 58m\n")))
+	b.is("the other waits", `SELECT waits_for = 'clock' FROM automation_runs WHERE id = $1`, mark)
 	b.later(59 * time.Minute)
-	time.Sleep(50 * time.Millisecond)
-	b.is("it still is", `SELECT ended_at IS NULL FROM automation_runs WHERE id = $1`, one)
+	b.is("the other ended", `SELECT state = 'done' FROM automation_runs WHERE id = $1`, mark)
+	b.looked(l)
+	var goesOn bool
+	if scan(t, b.st, &goesOn, `SELECT ended_at IS NULL FROM automation_runs WHERE id = $1`, one); !goesOn {
+		t.Errorf("it waited less than an hour:\n%s", b.log(one))
+	}
 	b.comes(one, "failed no-answer")
 	over.Store(true)
 	b.comes(b.again(one, "", false), "done")

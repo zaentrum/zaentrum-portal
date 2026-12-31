@@ -79,27 +79,28 @@ func TimeOfDay(v any) (hour, minute int, ok bool) {
 // service than the one of the step's command, or is an admin's name who answered
 // (section Where a value comes from).
 // commands are the flow's as they were approved: one that is not among them is
-// held to as one that says nothing of its data.
-func Strays(d Definition, commands map[string]Command, step string, value any) bool {
+// held to as one that says nothing of its data. kept is what the run has from an
+// older one.
+func Strays(d Definition, commands map[string]Command, kept Kept, step string, value any) bool {
 	g := newGraph(d)
 	at, ok := g.at[step]
 	if !ok {
 		return true
 	}
 	known := g.known(commands)
-	return strays(g.tracer(known, false).value(value, at.each).from, known, str(at.step["command"]))
+	return strays(g.tracer(known, false).keeps(kept).value(value, at.each).from, known, str(at.step["command"]))
 }
 
 // StraysToCall is Strays for a script's call of command: what the script is
 // handed and what its calls answer may be in every input of it.
-func StraysToCall(d Definition, commands map[string]Command, step, command string) bool {
+func StraysToCall(d Definition, commands map[string]Command, kept Kept, step, command string) bool {
 	g := newGraph(d)
 	at, ok := g.at[step]
 	if !ok || at.step["kind"] != "script" {
 		return true
 	}
 	known := g.known(commands)
-	t := g.tracer(known, false)
+	t := g.tracer(known, false).keeps(kept)
 	from := t.of(t.given(step)).from
 	for _, call := range items(at.step["calls"]) {
 		t.command(from, str(call))
@@ -122,8 +123,11 @@ func (g *graph) known(commands map[string]Command) map[string]Command {
 // strays says that data among from may not go to the command.
 func strays(from map[origin]bool, known map[string]Command, command string) bool {
 	for from := range from {
-		if from.person {
+		if from.person || from.stays && from.name != service(command) {
 			return true
+		}
+		if from.stays {
+			continue
 		}
 		data := known[from.name].Data
 		if !from.fact && (data == nil || slices.Contains(data, "person")) && service(from.name) != service(command) {
