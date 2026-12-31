@@ -275,6 +275,13 @@ done, `…211` failed outside its steps, `…212` is of the version that runs no
 one with more places than are named. `again=old`,
 `forbidden`, `changed` or `not-told` changes one thing, as the file says.
 
+`test=1`, beside any mode, has two automations that can be tested
+(`mock-test.mjs`): `own.flow` in the editor, with a step of each kind a test
+treats differently, and `zaentrum.tidy` on its page. A test goes through the
+flow as the server does. `test=old`, `none`, `runs`, `slow`, `held`, `moved` or
+a refusal's name changes one thing, as the file says; `starts=1` gives them a
+start of every kind.
+
 `automations=runs` holds the automations whose runs the server's answer files
 show. A run is at `at=/automations/<full name>/runs/<id>`, the ids the files
 hold (`00000000000000000000000000000001` done, `…02` running, `…03` to `…05`

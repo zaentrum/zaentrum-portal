@@ -34,6 +34,7 @@ import { readFileSync } from 'node:fs';
 import { againMock } from './mock-again.mjs';
 import { AUTOMATIONS, ROWS, innerRun, serverProblems } from './mock-inner.mjs';
 import { questionsMock } from './mock-questions.mjs';
+import { testMock } from './mock-test.mjs';
 import { parse } from '../src/lib/flow/read.ts';
 import { everyOf } from '../src/lib/forms.ts';
 import { write } from '../src/lib/flow/write.ts';
@@ -400,6 +401,7 @@ export function automationsMock() {
   // The runs that were stopped here.
   const stopped = new Map();
   const serveAgain = againMock();
+  const serveTest = testMock();
 
   function serveRun(searchParams, send, file, id, stop) {
     // …15 is in the list of runs alone: shown as the run that ended.
@@ -431,6 +433,7 @@ export function automationsMock() {
   }
 
   return async function serveAutomations(req, res, pathname, searchParams, readBody) {
+    if (cookie(req, 'mock-test') && (await serveTest(req, res, pathname, searchParams, readBody, cookie(req, 'mock-test')))) return true;
     if (cookie(req, 'mock-again') && (await serveAgain(req, res, pathname, searchParams, readBody, cookie(req, 'mock-again')))) return true;
     // An answer's route stands beside a run's.
     const answers = /^\/api\/portal\/automation-runs\/[^/]+\/answer$/.test(pathname);

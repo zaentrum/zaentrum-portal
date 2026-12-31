@@ -174,6 +174,10 @@ document.cookie = `mock-inner=${params.get('inner') ?? ''}; path=/; SameSite=Lax
 // ?again=1|old|forbidden|changed|not-told: failed runs that are run again
 // (mock-again.mjs).
 document.cookie = `mock-again=${params.get('again') ?? ''}; path=/; SameSite=Lax`;
+// ?test=1|old|none|runs|slow|held|…: a flow that is tested, and ?starts=1 with a
+// start of every kind (mock-test.mjs).
+document.cookie = `mock-test=${params.get('test') ?? ''}; path=/; SameSite=Lax`;
+document.cookie = `mock-starts=${params.get('starts') ?? ''}; path=/; SameSite=Lax`;
 // ?alerts=some|ended|unread|older|unmanaged|refused|down|old: what the alerts
 // page and an admin's bell are answered (mock-alerts.mjs).
 document.cookie = `mock-alerts=${params.get('alerts') ?? ''}; path=/; SameSite=Lax`;
