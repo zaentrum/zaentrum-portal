@@ -28,6 +28,7 @@ const (
 
 	// mostData is what the kernel lets the process map to write to. Go maps 32
 	// MiB for the table of its heap at its start and touches a page or two of it:
-	// they are in the count of the kernel and in no memory.
+	// they are in the count of the kernel and in no memory. A process that writes to
+	// all of it has this much, until portal-api looks.
 	mostData = mostMemory + 32<<20
 )

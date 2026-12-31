@@ -48,8 +48,10 @@ func lock() error {
 	if err := closeOthers(); err != nil {
 		return fmt.Errorf("descriptors: %w", err)
 	}
-	// Where the pod's memory runs out all the same, this process goes first; and
-	// portal-api goes before it to the processor. Neither is a lock.
+	// Where the pod's memory runs out all the same and the kernel ends one process,
+	// it is this one; a container set to end as a whole goes with portal-api, which
+	// is why the pod has room for both (mostPod). And portal-api goes before it to
+	// the processor. Neither is a lock.
 	_ = writeTo("/proc/self/oom_score_adj", "1000")
 	_ = unix.Setpriority(unix.PRIO_PGRP, 0, 19)
 	if err := putLimits(); err != nil {
@@ -229,6 +231,10 @@ func overfull(pid int) string {
 	if err != nil {
 		return unseen
 	}
+	return s.overfull()
+}
+
+func (s status) overfull() string {
 	if s["RssAnon"] == "" {
 		return "" // it has ended, and nobody took note yet
 	}

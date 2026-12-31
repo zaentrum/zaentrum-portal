@@ -125,6 +125,8 @@ var tries = map[string]func(parent uintptr){
 	"a disk":                  func(uintptr) { call(unix.SYS_MOUNT, text("x"), text("/tmp"), text("tmpfs"), 0, 0) },
 	"the machine's name":      func(uintptr) { call(unix.SYS_UNAME, room(400)) },
 	"a number of no call":     func(uintptr) { call(9999) },
+	"a wait others may see":   func(uintptr) { call(unix.SYS_FUTEX, room(4), 0, 1, 0, 0, 0) },
+	"a lock of the kernel's":  func(uintptr) { call(unix.SYS_FUTEX, room(4), 6|128, 0, 0, 0, 0) },
 }
 
 func TestEveryOtherCallEndsTheProcess(t *testing.T) {
@@ -204,7 +206,7 @@ func TestTheFilterLetsThroughWhatItNames(t *testing.T) {
 	const pid = 77
 	rules := filter(pid)
 	const no, yes = uint32(unix.SECCOMP_RET_KILL_PROCESS), uint32(unix.SECCOMP_RET_ALLOW)
-	held := map[uint32]bool{unix.SYS_CLONE: true, unix.SYS_MMAP: true, unix.SYS_TGKILL: true}
+	held := map[uint32]bool{unix.SYS_FUTEX: true, unix.SYS_CLONE: true, unix.SYS_MMAP: true, unix.SYS_TGKILL: true}
 	for n := range uint32(2048) {
 		want := no
 		switch {
@@ -241,6 +243,14 @@ func TestTheFilterLetsThroughWhatItNames(t *testing.T) {
 	try(no, unix.SYS_TGKILL, 1<<32|pid, 1, 23)
 	for bit := range 64 { // one bit more or less is another call
 		try(no, unix.SYS_CLONE, aThread^1<<bit)
+	}
+	for op := range uint64(1024) { // of a futex, shared ones and those by the wall clock too
+		want := no
+		if op == 128 || op == 129 {
+			want = yes
+		}
+		try(want, unix.SYS_FUTEX, 0, op)
+		try(no, unix.SYS_FUTEX, 0, 1<<32|op)
 	}
 	const none, both = unix.PROT_NONE, unix.PROT_READ | unix.PROT_WRITE
 	for _, prot := range []uint64{none, both} {

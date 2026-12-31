@@ -118,8 +118,12 @@ start where automations are on and logs `scripts: ready`, or `scripts: none runs
 - **Built without cgo**, as the image is (`CGO_ENABLED=0`): a build with it runs no script.
 - **On another system** no script runs. For the tests alone, the tag `scriptsunlocked` runs
   the process without locks: `go test -tags scriptsunlocked ./internal/script`.
-- **The pod** needs 320 MiB: portal-api's 256 and a script's 64. In a smaller container no
-  script runs.
+- **The pod** needs 352 MiB: portal-api's 256 and the 96 the kernel lets a script's process
+  write to (64 of its own, looked at every 50 ms, and 32 of a table Go reserves). In a smaller
+  container no script runs. The room matters: where a pod's memory runs out, its container may
+  end as a whole, portal-api with it.
+- **Near a limit** of memory or time (5 seconds by the clock), the same input may be over it
+  once and not the next time.
 - **The language** is Starlark (`language.go`), `go.starlark.net` at a fixed commit, its
   licence in `public/licenses/`.
 

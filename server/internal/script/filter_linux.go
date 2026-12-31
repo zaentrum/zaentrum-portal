@@ -25,11 +25,17 @@ const (
 // On one machine it says in the same call where the thread's own data are.
 const aThread = threadsData | unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD
 
+// The two of the many things a futex can do that the runtime asks for.
+const (
+	waitOwn = 0 | 128 // FUTEX_WAIT, private
+	wakeOwn = 1 | 128 // FUTEX_WAKE, private
+)
+
 // calls are those that may be made whatever they are given: only the pipe and
 // the runtime's own two descriptors are open to read, write and wait for.
 var calls = []uint32{
 	unix.SYS_READ, unix.SYS_WRITE, unix.SYS_EPOLL_PWAIT,
-	unix.SYS_FUTEX, unix.SYS_NANOSLEEP, unix.SYS_CLOCK_GETTIME, unix.SYS_SCHED_YIELD, unix.SYS_RESTART_SYSCALL,
+	unix.SYS_NANOSLEEP, unix.SYS_CLOCK_GETTIME, unix.SYS_SCHED_YIELD, unix.SYS_RESTART_SYSCALL,
 	unix.SYS_MUNMAP, unix.SYS_MADVISE,
 	unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGACTION, unix.SYS_RT_SIGRETURN, unix.SYS_SIGALTSTACK,
 	unix.SYS_GETPID, unix.SYS_GETTID,
@@ -76,6 +82,8 @@ func filter(pid int) []unix.SockFilter {
 		when(number, nil, unix.SECCOMP_RET_ALLOW)
 	}
 	when(probe, nil, unix.SECCOMP_RET_ERRNO|uint32(probeSays))
+	// Its threads wait for and wake each other, within the process alone.
+	when(unix.SYS_FUTEX, only(1, waitOwn, wakeOwn), unix.SECCOMP_RET_ALLOW)
 	when(unix.SYS_CLONE, only(0, aThread), unix.SECCOMP_RET_ALLOW)
 	// Memory of its own, never shared, of no file and never to be run.
 	when(unix.SYS_MMAP, append(only(2, unix.PROT_NONE, unix.PROT_READ|unix.PROT_WRITE),

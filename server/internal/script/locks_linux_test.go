@@ -67,7 +67,9 @@ func init() {
 		"table": func([]string) {
 			table := largest()
 			os.Exit(serve(func(Job) Result {
-				for mapped(1 << 20) {
+				for size := uintptr(1 << 20); size >= page; size /= 2 {
+					for mapped(size) {
+					}
 				}
 				touch(table)
 				forever()
@@ -206,7 +208,8 @@ func TestPortalAPILooksForItself(t *testing.T) {
 		if r.Reason != ScriptError || r.Details != want {
 			t.Errorf("without %s: %+v %s", left, r, r.Answer)
 		}
-		if said := l.String(); !strings.Contains(said, "scripts: none ran, "+r.Details) || strings.Contains(said, secret) {
+		_ = runs(t, h, Job{Code: body(`return {}`)}) // the log says it once
+		if said := l.String(); strings.Count(said, "scripts: none ran, "+r.Details) != 1 || strings.Contains(said, secret) {
 			t.Errorf("without %s it logged %q", left, said)
 		}
 	}
@@ -232,7 +235,7 @@ func TestEachLimitIsLookedAt(t *testing.T) {
 func TestTheMemoryAProcessGets(t *testing.T) {
 	h := host(t, "heap")
 	_ = logs(t)
-	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != memoryFull {
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != memoryFull && r.Details != "memory or depth" {
 		t.Errorf("a heap that grows: %+v", r)
 	}
 	h.args = []string{word, "maps"}
@@ -261,6 +264,67 @@ func TestTheMemoryAProcessGets(t *testing.T) {
 	}
 	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != "" {
 		t.Errorf("after them: %+v", r)
+	}
+}
+
+// What counts for a process's memory: what it wrote to and its page tables
+// together, and a size that isn't said is past every limit.
+func TestWhatCountsForAProcess(t *testing.T) {
+	kib := func(n int) string { return fmt.Sprintf("%d kB", n) }
+	for _, c := range []struct {
+		own, tables, threads, want string
+	}{
+		{kib(60 << 10), kib(4 << 10), "16", ""},
+		{kib(60 << 10), kib(4<<10 + 4), "16", memoryFull},
+		{kib(1 << 10), kib(64 << 10), "1", memoryFull},
+		{kib(64<<10 + 4), kib(0), "1", memoryFull},
+		{kib(1), "", "1", memoryFull},
+		{kib(1), kib(1), "17", "threads: 16"},
+		{kib(1), kib(1), "", "threads: 16"},
+		{"", "", "", ""},
+	} {
+		if got := (status{"RssAnon": c.own, "VmPTE": c.tables, "Threads": c.threads}).overfull(); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
+// In a pod of the size that is asked for, portal-api at the most it may have and
+// a process that writes to all it can get, which nobody looks at in time: the
+// kernel never runs out, which could end the whole container.
+func TestThePodHasRoomForBoth(t *testing.T) {
+	if os.Getenv("SCRIPT_TEST_HOLDS") == "" {
+		t.Skip("SCRIPT_TEST_HOLDS not set — check-scripts.sh runs it in a container of its own")
+	}
+	events := func() string {
+		said, err := os.ReadFile("/sys/fs/cgroup/memory.events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(said)), " ")
+	}
+	s, err := statusOf("/proc/self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	portal, err := unix.Mmap(-1, 0, 250<<20-int(s.kib("RssAnon")), rw, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Munmap(portal) }()
+	touch(portal)
+	h := host(t, "table")
+	_ = logs(t)
+	h.own, h.between = 500*time.Millisecond, time.Hour
+	for range 10 {
+		if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != "time: 500ms" {
+			t.Errorf("%+v", r)
+		}
+	}
+	peak, _ := os.ReadFile("/sys/fs/cgroup/memory.peak")
+	t.Logf("measured: peak %s, %s", strings.TrimSpace(string(peak)), events())
+	if said := events(); !strings.Contains(said, " oom 0 oom_kill 0") {
+		t.Errorf("the kernel ran out: %s", said)
 	}
 }
 

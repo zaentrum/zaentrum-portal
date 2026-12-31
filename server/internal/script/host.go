@@ -23,8 +23,9 @@ const (
 	mostStart = 10 * time.Second
 	// between is the time between two looks at a process's memory.
 	between = 50 * time.Millisecond
-	// mostPod is the room a pod needs: portal-api's own 256 MiB and a script's.
-	mostPod = 256<<20 + mostMemory
+	// mostPod is the room a pod needs: portal-api's own 256 MiB and all the kernel
+	// lets a script's process write to. It may get to that between two looks.
+	mostPod = 256<<20 + mostData
 )
 
 // Host runs scripts, one at a time: whoever comes waits for its place.
@@ -34,13 +35,17 @@ type Host struct {
 	path       string // of this program
 	args       []string
 	start, own time.Duration // how long it may take to be locked, and then for its job
+	between    time.Duration // two looks at its memory
+	// said are the locks that were missing: the log says each once. Who has the
+	// place has it.
+	said map[string]bool
 	// began is told of each process that was started, by a test.
 	began func(pid int)
 }
 
 // New is the one Host of portal-api.
 func New() *Host {
-	h := &Host{place: make(chan struct{}, 1), args: []string{word}, start: mostStart, own: mostTime}
+	h := &Host{place: make(chan struct{}, 1), args: []string{word}, start: mostStart, own: mostTime, between: between, said: map[string]bool{}}
 	h.path, h.none = self()
 	if room, held := container(cgroups); h.none == "" && held && room < mostPod {
 		h.none = fmt.Sprintf("memory: %d MiB of %d MiB", room>>20, mostPod>>20)
@@ -69,15 +74,16 @@ func (h *Host) Run(ctx context.Context, job Job) (Result, error) {
 	if r, ok := job.fits(); !ok {
 		return r, nil
 	}
-	message, err := encode(job)
-	if err != nil {
-		return failed(ScriptError, "input: no JSON"), nil
-	}
 	select {
 	case h.place <- struct{}{}:
 		defer func() { <-h.place }()
 	case <-ctx.Done():
 		return Result{}, ctx.Err()
+	}
+	// Who waits for the place holds no message, which may be 4 MiB.
+	message, err := encode(job)
+	if err != nil {
+		return failed(ScriptError, "input: no JSON"), nil
 	}
 	var r Result
 	done := make(chan struct{})
@@ -110,7 +116,7 @@ func (p *process) end(limit string) {
 func (h *Host) do(ctx context.Context, job Job, message []byte) (r Result, err error) {
 	p, err := h.begin()
 	if err != nil {
-		log.Printf("scripts: the process could not be started: %v", err)
+		h.sayOnce("scripts: the process could not be started: " + err.Error())
 		return failed(ScriptError, "process: not started"), nil
 	}
 	cancelled := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
@@ -118,7 +124,7 @@ func (h *Host) do(ctx context.Context, job Job, message []byte) (r Result, err e
 	watching, unwatch := context.WithCancel(context.Background())
 	go func() {
 		defer close(watched)
-		p.watch(watching)
+		p.watch(watching, h.between)
 	}()
 	r, fault := p.talk(h, job, message)
 	// It ends now, whatever it does: nobody asks it to.
@@ -133,7 +139,7 @@ func (h *Host) do(ctx context.Context, job Job, message []byte) (r Result, err e
 		return Result{}, ctx.Err()
 	}
 	if fault != nil {
-		return p.why(fault), nil
+		return h.why(p, fault), nil
 	}
 	return r, nil
 }
@@ -206,7 +212,7 @@ func (p *process) talk(h *Host, job Job, message []byte) (Result, error) {
 }
 
 // watch holds the process to its memory and its threads.
-func (p *process) watch(ctx context.Context) {
+func (p *process) watch(ctx context.Context, between time.Duration) {
 	look := time.NewTicker(between)
 	defer look.Stop()
 	for {
@@ -228,12 +234,21 @@ const (
 	unseen     = "process: not seen"
 )
 
+// sayOnce logs what is missing for scripts to run: each thing once, not at every
+// run.
+func (h *Host) sayOnce(line string) {
+	if !h.said[line] {
+		h.said[line] = true
+		log.Print(line)
+	}
+}
+
 // why is what a process that gave no result ended by. What it said is in no log
 // line.
-func (p *process) why(fault error) Result {
+func (h *Host) why(p *process, fault error) Result {
 	var lock lockFault
 	if errors.As(fault, &lock) {
-		log.Printf("scripts: none ran, %v", lock)
+		h.sayOnce("scripts: none ran, " + lock.Error())
 		return failed(ScriptError, lock.Error())
 	}
 	if over := p.over.Load(); over != nil {
@@ -255,10 +270,19 @@ func (p *process) why(fault error) Result {
 	case is.Signaled() && own >= mostTime:
 		return failed(OverLimit, "time: "+mostTime.String())
 	case is.Exited() && is.ExitStatus() == 2:
-		// Go's runtime ends so where the kernel gives it no more memory, or a
-		// stack grew past its limit.
-		return failed(OverLimit, memoryFull)
+		// Go's runtime ends so where the kernel gives it no more memory, and where a
+		// code is nested deeper than its reader's stack: it doesn't say which.
+		return failed(OverLimit, "memory or depth")
+	case is.Signaled() && is.Signal() == syscall.SIGKILL && gone(fault):
+		// Neither this side nor the limit of time: the kernel had no more memory.
+		return failed(OverLimit, "memory")
 	}
 	log.Printf("scripts: a process gave no result: %v, %v", fault, state)
 	return failed(ScriptError, "process: no result")
+}
+
+// gone says that the other side was over before this side ended it: its end of a
+// pipe was closed, which it can't do itself.
+func gone(fault error) bool {
+	return errors.Is(fault, io.EOF) || errors.Is(fault, io.ErrUnexpectedEOF) || errors.Is(fault, syscall.EPIPE)
 }

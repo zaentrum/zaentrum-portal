@@ -208,7 +208,7 @@ func TestAProcessThatBehavesBadly(t *testing.T) {
 		{"asks-for-more", lost},
 		{"burns", failed(OverLimit, "time: 1.5s")},
 		{"sleeps", failed(OverLimit, "time: 1.5s")},
-		{"faults", failed(OverLimit, memoryFull)}, // Go's own end, as at the limit of memory
+		{"faults", failed(OverLimit, "memory or depth")}, // Go's own end
 	} {
 		h, l := host(t, c.word), logs(t)
 		if h.own = brief; strings.HasPrefix(c.want.Details, "start") {
@@ -285,5 +285,75 @@ func TestOneScriptAtATime(t *testing.T) {
 	h.args = []string{word}
 	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != "" {
 		t.Errorf("the place isn't free: %+v", r)
+	}
+}
+
+// Who gives up ends the process then, not at its limit.
+func TestWhoGivesUpEndsTheProcess(t *testing.T) {
+	for _, word := range []string{"burns", "mute", "deaf", "half"} {
+		h := host(t, word)
+		h.own, h.start = time.Minute, time.Minute
+		ctx, cancel := context.WithCancel(context.Background())
+		began := make(chan int, 1)
+		h.began = func(pid int) { began <- pid }
+		over := make(chan error, 1)
+		go func() {
+			_, err := h.Run(ctx, Job{Code: body(`return {}`), Input: json.RawMessage(`{"q":"` + strings.Repeat("x", 200<<10) + `"}`)})
+			over <- err
+		}()
+		pid := <-began
+		time.Sleep(200 * time.Millisecond) // it is at what it does
+		cancel()
+		select {
+		case err := <-over:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v", word, err)
+			}
+		case <-time.After(2 * time.Second):
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("%s goes on", word)
+			<-over
+		}
+	}
+}
+
+// A script's message is made for the one that has the place, not for each that
+// waits.
+func TestWhoWaitsHasNoMessage(t *testing.T) {
+	h := host(t)
+	h.place <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	no := Job{Code: body(`return {}`), Input: json.RawMessage(`{`)} // can't be made a message
+	if r, err := h.Run(ctx, no); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("made while it waits: %+v, %v", r, err)
+	}
+	<-h.place
+	if r := runs(t, h, no); r.Reason != ScriptError || r.Details != "input: no JSON" {
+		t.Errorf("%+v", r)
+	}
+}
+
+// An end nobody here gave and no limit of time explains is the kernel's, for
+// memory; and a code nested too deep is over a limit that isn't said to be
+// memory's.
+func TestAnEndFromElsewhere(t *testing.T) {
+	h, l := host(t, "sleeps"), logs(t)
+	h.began = func(pid int) {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}()
+	}
+	if r := runs(t, h, Job{Code: body(`return {}`)}); r.Reason != OverLimit || r.Details != "memory" {
+		t.Errorf("ended from elsewhere: %+v, %s", r, l)
+	}
+	h.args, h.began = []string{word}, nil
+	for _, code := range []string{strings.Repeat("[", 60000), "x = " + strings.Repeat("[", 30000) + strings.Repeat("]", 30000)} {
+		for _, check := range []bool{false, true} {
+			if r := runs(t, h, Job{Code: code, Check: check}); r.Reason != OverLimit || r.Details != "memory or depth" && r.Details != memoryFull {
+				t.Errorf("nested too deep: %+v", r)
+			}
+		}
 	}
 }
