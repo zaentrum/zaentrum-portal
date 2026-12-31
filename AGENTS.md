@@ -153,6 +153,32 @@ where automations are on and logs `scripts: ready`, or `scripts: none runs, ` an
   A `text` sent with it may ask for the `calls` of that step in the draft; without a `text`, or
   where the draft has no such script, those of the run hold.
 
+## Runs that begin runs
+
+The runner (`server/internal/runner`) begins a run inside another at a step of the kind `flow`
+(`innerstep.go`, R.C48), and one after a failure by a start of the kind `failed` (`failures.go`,
+R.C50). Both kinds are built and in `NotYet` (`kinds.go`) until the pages have them.
+
+- **An inner run is a run of its own**: its own log, approval, place and passes. It is made in the
+  change that writes its id into the outer log (`runs`), one for each try of the step, which the
+  index `automation_runs_outer` holds too. The outer run gives its place back while it waits.
+- **How it ended** is read from its row and written into the outer log (`ran`) before anything
+  else is done; `outer_knows` says that it is. An inner run is kept until then.
+- **An outer run that ends, is stopped, or whose step is over its `limit`** writes the stop of
+  every run inside it in the same change (`stopInner`), with the reason `outer-ended`. Whoever has
+  one of those ends it.
+- **Five at most** stand inside each other (`MostDeep`), the outermost counted. A run that would
+  close a circle of automations that wait for each other is not begun (`GoesRound`). Publishing
+  says both before, as `too-deep` and `goes-round` (`server/internal/api/automationflows.go`).
+- **What the inner automation takes** is held to its start twice: as the outer one is published,
+  and by `Taken` (`takes.go`) as the run begins, as another version may be approved by then.
+- **A failure is given once** to each automation that starts by it: the row of
+  `automation_failed_starts` is written in the change that begins the run. A run a failure began,
+  and one inside it, gives none (`by_failure`). The limits are those of a start by a fact.
+- **Two locks at once**: a change that begins an inner run locks the inner automation's row, then
+  the outer run's, then `innerLock`. One that stops an inner run has the outer run's row and takes
+  the inner one's without waiting; where it is held the change is made again.
+
 ## A hosted console's stylesheet
 
 A console the shell hosts at `/app/<key>` brings `console.css` beside its bundle. The shell
