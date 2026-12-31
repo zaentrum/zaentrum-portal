@@ -39,6 +39,10 @@ type RunEntry struct {
 	// answer the entry logs.
 	Ask        *Question
 	Late, Said string
+	// Inner is the inner run whose end the entry logs. Stops says that it goes
+	// on, and that the entry stops it: ErrInnerEnded where it has ended after all.
+	Inner string
+	Stops bool
 }
 
 // RunRow is what stands beside a run's log, as the log says it.
@@ -51,6 +55,11 @@ type RunRow struct {
 	// Asks are the paths of the steps that wait for a person, nil where the flow
 	// asks nobody.
 	Asks []string
+	// Inner: it may have inner runs, which go with it as it ends.
+	Inner bool
+	// OrStopped is set where an inner run ends by itself: the end's JSON where
+	// the run around it has stopped it by now, which goes before.
+	OrStopped func() string
 }
 
 // AutomationRun is a run's row.
@@ -61,6 +70,9 @@ type AutomationRun struct {
 	Start, StartedBy string
 	BeganAt          time.Time
 	RunRow
+	InnerOf
+	// ByFailure: a failure began it, or the run it is inside.
+	ByFailure bool
 }
 
 // NewAutomationRun is a run as it is begun.
@@ -81,6 +93,9 @@ type NewAutomationRun struct {
 	Limited                    bool
 	// Newer: it may wait for a fact, which an older portal-api can't read.
 	Newer bool
+
+	InnerOf
+	ByFailure bool
 }
 
 // HeldRun is a run and the number of the hold on it.
@@ -121,15 +136,26 @@ func (s *Store) StandingVersions(ctx context.Context) (all []StandingVersion, at
 	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
 		return nil, at, err
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (a.name) a.name, p.number, p.id, p.approved_at, EXISTS (SELECT 1 FROM automation_pauses z WHERE z.name = a.name)
-		FROM automations a JOIN automation_approvals p ON p.name = a.name AND p.withdrawn_at IS NULL
-		WHERE a.removed_at IS NULL ORDER BY a.name, p.id DESC`)
+	rows, err := s.pool.Query(ctx, standingVersions)
 	if err != nil {
 		return nil, at, err
 	}
 	all, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StandingVersion])
 	return all, at, err
+}
+
+const standingVersions = `
+	SELECT DISTINCT ON (a.name) a.name, p.number, p.id, p.approved_at, EXISTS (SELECT 1 FROM automation_pauses z WHERE z.name = a.name)
+	FROM automations a JOIN automation_approvals p ON p.name = a.name AND p.withdrawn_at IS NULL
+	WHERE a.removed_at IS NULL ORDER BY a.name, p.id DESC`
+
+// Standing are the same, as this look or this change sees them.
+func (t *AutomationTx) Standing() ([]StandingVersion, error) {
+	rows, err := t.tx.Query(t.ctx, standingVersions)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[StandingVersion])
 }
 
 // Now is the database's clock.
@@ -181,10 +207,11 @@ func (t *AutomationTx) AddRun(n NewAutomationRun, entries []RunEntry, row RunRow
 	}
 	if _, err := t.tx.Exec(t.ctx, `
 		INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, started_by, began_at, last_entry, state,
-			about, fact_name, fact_event, fact_at, fact_number, limited, newer)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting', $10, $11, $12, $13, $14, $15, $16)`,
+			about, fact_name, fact_event, fact_at, fact_number, limited, newer, outer_run, outer_path, outer_try, depth, by_failure)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'waiting', $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, greatest(1, $20::int), $21)`,
 		n.ID, n.Automation, n.Version, n.Approval, n.Sum, n.AtOnce, n.Start, n.StartedBy, entries[0].At,
-		n.About, n.FactName, n.FactEvent, n.FactAt, n.FactNumber, n.Limited, n.Newer); err != nil {
+		n.About, n.FactName, n.FactEvent, n.FactAt, n.FactNumber, n.Limited, n.Newer,
+		n.OuterRun, n.OuterPath, n.OuterTry, n.Depth, n.ByFailure); err != nil {
 		return err
 	}
 	return addEntries(t.ctx, t.tx, HeldRun{ID: n.ID}, entries, row)
@@ -229,6 +256,16 @@ func addEntries(ctx context.Context, tx pgx.Tx, run HeldRun, entries []RunEntry,
 				return err
 			}
 		}
+		if e.Inner != "" {
+			if err := innerLogged(ctx, tx, e.Inner, e.Stops); err != nil {
+				return err
+			}
+		}
+	}
+	if row.Inner && row.EndedAt != nil {
+		if err := stopInner(ctx, tx, `outer_run = $1 AND outer_run <> ''`, run.ID); err != nil {
+			return err
+		}
 	}
 	if row.Asks != nil {
 		return keepQuestions(ctx, tx, run.ID, row.Asks, said)
@@ -258,15 +295,27 @@ func (s *Store) WriteRun(ctx context.Context, run HeldRun, fn func(at time.Time,
 		if err != nil {
 			return err
 		}
+		if row.OrStopped != nil {
+			// The outer log says so already: who wrote it had this run's row.
+			var stopped bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM automation_run_stops WHERE run = $1 AND reason = 'outer-ended')`, run.ID).
+				Scan(&stopped); err != nil {
+				return err
+			}
+			if stopped {
+				entries[len(entries)-1].Entry, row.State, row.Reason = row.OrStopped(), "stopped", "outer-ended"
+			}
+		}
 		return addEntries(ctx, tx, run, entries, row)
 	})
 }
 
 // overRuns says of a run r why it is over, whatever it does: an admin stopped
-// it, its automation is removed, or the approval it began with is withdrawn. A
-// version made anew under a name has approvals of its own.
+// it, the run it is inside ended or let it go, its automation is removed, or the
+// approval it began with is withdrawn. A version made anew under a name has
+// approvals of its own.
 const overRuns = `CASE
-	WHEN EXISTS (SELECT 1 FROM automation_run_stops x WHERE x.run = r.id) THEN 'by-admin'
+	WHEN EXISTS (SELECT 1 FROM automation_run_stops x WHERE x.run = r.id) THEN (SELECT x.reason FROM automation_run_stops x WHERE x.run = r.id)
 	WHEN NOT EXISTS (SELECT 1 FROM automations a JOIN automation_approvals p ON p.name = a.name
 		WHERE a.name = r.automation AND a.removed_at IS NULL AND p.id = r.approval) THEN 'removed'
 	WHEN EXISTS (SELECT 1 FROM automation_approvals p WHERE p.id = r.approval AND p.withdrawn_at IS NOT NULL) THEN 'withdrawn'
@@ -398,12 +447,14 @@ func (s *Store) LetRunsGo(ctx context.Context, held []HeldRun, fault bool) error
 
 // RunWord is what stands about a run from outside it.
 type RunWord struct {
-	// Over is why it is over: by-admin, removed or withdrawn, and "" while it
-	// may go on. By is the admin who stopped it.
+	// Over is why it is over: by-admin, outer-ended, removed or withdrawn, and ""
+	// while it may go on. By is the admin who stopped it.
 	Over, By string
 	Paused   bool
 	// Answered: an admin answered a question of it, and no entry says so yet.
 	Answered bool
+	// InnerEnded: a run inside it ended, and no entry says so yet.
+	InnerEnded bool
 }
 
 // RunWords are those of the runs that still are the holder's; at is the time.
@@ -411,7 +462,8 @@ func (s *Store) RunWords(ctx context.Context, held []HeldRun) (words map[string]
 	ids, holds := heldLists(held)
 	rows, err := s.pool.Query(ctx, `
 		SELECT clock_timestamp(), r.id, `+overRuns+`, coalesce((SELECT by_name FROM automation_run_stops x WHERE x.run = r.id), ''), `+pausedRuns+`,
-			EXISTS (SELECT 1 FROM automation_questions q WHERE q.run = r.id AND NOT q.logged AND q.answer IN ('yes', 'no'))
+			EXISTS (SELECT 1 FROM automation_questions q WHERE q.run = r.id AND NOT q.logged AND q.answer IN ('yes', 'no')),
+			EXISTS (SELECT 1 FROM automation_runs i WHERE i.outer_run = r.id AND i.outer_run <> '' AND i.ended_at IS NOT NULL AND NOT i.outer_knows)
 		FROM automation_runs r JOIN unnest($1::text[], $2::bigint[]) AS h (id, hold) ON r.id = h.id AND r.hold = h.hold
 		WHERE r.ended_at IS NULL`, ids, holds)
 	if err != nil {
@@ -420,26 +472,34 @@ func (s *Store) RunWords(ctx context.Context, held []HeldRun) (words map[string]
 	words = map[string]RunWord{}
 	var id string
 	var w RunWord
-	_, err = pgx.ForEachRow(rows, []any{&at, &id, &w.Over, &w.By, &w.Paused, &w.Answered}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&at, &id, &w.Over, &w.By, &w.Paused, &w.Answered, &w.InnerEnded}, func() error {
 		words[id] = w
 		return nil
 	})
 	return words, at, err
 }
 
-// StopRun keeps that an admin stopped a run; who has it ends it. The first
-// admin's name stays. ErrNotFound where there is no such run; false where it had
-// ended.
-func (s *Store) StopRun(ctx context.Context, id, by string) (bool, error) {
-	var going bool
-	err := s.pool.QueryRow(ctx, `
-		WITH run AS (SELECT id, ended_at IS NULL AS going FROM automation_runs WHERE id = $1),
-		stop AS (INSERT INTO automation_run_stops (run, by_name, at) SELECT id, $2, clock_timestamp() FROM run WHERE going ON CONFLICT DO NOTHING)
-		SELECT going FROM run`, id, by).Scan(&going)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	return going, err
+// StopRun keeps that an admin stopped a run, and with it every run inside it;
+// who has one ends it. The first admin's name stays. ErrNotFound where there is
+// no such run; false where it had ended.
+func (s *Store) StopRun(ctx context.Context, id, by string) (going bool, err error) {
+	err = s.automationTx(ctx, aChange, func(tx pgx.Tx) error {
+		// Its row is locked first: a run it begins inside itself is there before
+		// this or never.
+		err := tx.QueryRow(ctx, `SELECT ended_at IS NULL FROM automation_runs WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&going)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil || !going {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO automation_run_stops (run, by_name, at) VALUES ($1, $2, clock_timestamp())
+			ON CONFLICT DO NOTHING`, id, by); err != nil {
+			return err
+		}
+		return stopInner(ctx, tx, `outer_run = $1 AND outer_run <> ''`, id)
+	})
+	return going && err == nil, err
 }
 
 // EndRuns ends every run that has not ended, in one statement: entry is the
@@ -491,12 +551,13 @@ func endRuns(ctx context.Context, on pgx.Tx, reason, entry string, said func(Ask
 }
 
 const runCols = `id, automation, version, approval, start, started_by, began_at, state, reason, waits_for, until, step, progress,
-	begun, place, asked_at, ended_at`
+	begun, place, asked_at, ended_at, outer_run, outer_path, outer_try, depth, by_failure`
 
 func scanRun(row pgx.Row, more ...any) (AutomationRun, error) {
 	var r AutomationRun
 	err := row.Scan(append([]any{&r.ID, &r.Automation, &r.Version, &r.Approval, &r.Start, &r.StartedBy, &r.BeganAt, &r.State, &r.Reason, &r.WaitsFor,
-		&r.Until, &r.Step, &r.Progress, &r.Begun, &r.Place, &r.AskedAt, &r.EndedAt}, more...)...)
+		&r.Until, &r.Step, &r.Progress, &r.Begun, &r.Place, &r.AskedAt, &r.EndedAt,
+		&r.OuterRun, &r.OuterPath, &r.OuterTry, &r.Depth, &r.ByFailure}, more...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}

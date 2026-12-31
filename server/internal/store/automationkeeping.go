@@ -23,6 +23,7 @@ import (
 //     database refuses to mark it, and to lose an entry of a run not marked.
 //     One that ran to its end stays while a failed one is kept that began
 //     before it and ended after it: it is what says that the trouble is over.
+//     One inside another stays until that one's log has how it ended.
 //   - What tells of a run or of an hour goes past its own time.
 //
 // A step that fails leaves the others to do theirs: the next pass tries again.
@@ -119,6 +120,7 @@ func (s *Store) KeepRunLog(ctx context.Context, keptDays int, losing func(HeldPl
 		func() error {
 			return pieces(nil, `UPDATE automation_runs SET swept = true WHERE id IN (SELECT id FROM automation_runs r
 				WHERE r.ended_at < clock_timestamp() - make_interval(days => $1) AND NOT r.swept
+					AND NOT EXISTS (SELECT 1 FROM automation_runs o WHERE o.id = r.outer_run AND o.ended_at IS NULL AND NOT r.outer_knows)
 					AND NOT (r.state = 'done' AND EXISTS (SELECT 1 FROM automation_runs f WHERE f.automation = r.automation
 						AND f.state = 'failed' AND NOT f.swept AND f.began_at < r.began_at AND f.ended_at > r.ended_at))
 				ORDER BY r.ended_at LIMIT $2 FOR UPDATE SKIP LOCKED)`, keptDays, keepRows)

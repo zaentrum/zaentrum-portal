@@ -25,17 +25,23 @@ type ShownRun struct {
 	// The fact that began it, "" where none did, and what it is about.
 	About, FactName, FactEvent string
 	FactAt                     *time.Time
+	// OuterAutomation is of the run it is inside; FailedRun the one whose failure
+	// began it, and FailedAutomation that one's: "" of one that is gone.
+	OuterAutomation, FailedRun, FailedAutomation string
 }
 
 const shownRunCols = `r.id, r.automation, r.version, r.approval, r.start, r.started_by, r.began_at, r.state, r.reason, r.waits_for,
-	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.flow, coalesce(x.by_name, ''), x.at,
-	r.about, r.fact_name, r.fact_event, r.fact_at`
+	r.until, r.step, r.progress, r.begun, r.place, r.asked_at, r.ended_at, r.outer_run, r.outer_path, r.outer_try, r.depth, r.by_failure, r.flow, coalesce(x.by_name, ''), x.at,
+	r.about, r.fact_name, r.fact_event, r.fact_at, coalesce(o.automation, ''), coalesce(b.id, ''), coalesce(b.automation, '')`
 
-const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id`
+const shownRuns = ` FROM automation_runs r LEFT JOIN automation_run_stops x ON x.run = r.id
+	LEFT JOIN automation_runs o ON o.id = r.outer_run AND r.outer_run <> ''
+	LEFT JOIN automation_failed_starts s ON s.started = r.id AND s.started <> '' LEFT JOIN automation_runs b ON b.id = s.run`
 
 func scanShown(row pgx.Row) (ShownRun, error) {
 	var s ShownRun
-	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt, &s.About, &s.FactName, &s.FactEvent, &s.FactAt)
+	run, err := scanRun(row, &s.Flow, &s.StoppedBy, &s.StoppedAt, &s.About, &s.FactName, &s.FactEvent, &s.FactAt,
+		&s.OuterAutomation, &s.FailedRun, &s.FailedAutomation)
 	s.AutomationRun = run
 	return s, err
 }
@@ -341,6 +347,30 @@ func (t *AutomationTx) RunTexts(id string, numbers []int, most, input int) ([]Sh
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[ShownText])
+}
+
+// InnerNow is how an inner run stands now. One of a paused automation that has
+// not begun yet is paused too: that is why it doesn't.
+type InnerNow struct {
+	State, Reason, WaitsFor string
+	Until                   *time.Time
+}
+
+// InnerNow are those of the runs with these ids that are there.
+func (t *AutomationTx) InnerNow(ids []string) (map[string]InnerNow, error) {
+	out := map[string]InnerNow{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := t.tx.Query(t.ctx, `SELECT r.id, CASE WHEN r.ended_at IS NULL AND `+pausedRuns+` THEN 'paused' ELSE r.state END, r.reason, r.waits_for, r.until
+		FROM automation_runs r WHERE r.id = ANY($1) AND NOT r.swept`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var n InnerNow
+	_, err = pgx.ForEachRow(rows, []any{&id, &n.State, &n.Reason, &n.WaitsFor, &n.Until}, func() error { out[id] = n; return nil })
+	return out, err
 }
 
 // RunGoing says that the run is one of the automation's, has not ended and may

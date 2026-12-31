@@ -147,8 +147,8 @@ func TestAutomationsMigration(t *testing.T) {
 	}
 	is := tablesAsTheyAre(t, st)
 	// Six of migration 025, the keys of portal-api's own commands in 026, six
-	// of 027, four of 028, one of 029, five of 031 and one of 032.
-	if len(is) != len(was)+24 {
+	// of 027, four of 028, one of 029, five of 031, one of 032 and one of 033.
+	if len(is) != len(was)+25 {
 		t.Errorf("%d tables before and %d after", len(was), len(is))
 	}
 	for name, digest := range was {
