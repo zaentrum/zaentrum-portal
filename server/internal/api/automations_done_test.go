@@ -45,7 +45,8 @@ func TestACallWithNothingToDoSendsNothing(t *testing.T) {
 		}
 		got, answered := end.(callAnswered)
 		if _, want := row.ends.(callAnswered); want {
-			if !answered || got.Answer != nil || got.TooLarge {
+			// As a service's answer without a body reads.
+			if !answered || string(got.Answer) != "null" || got.TooLarge {
 				t.Errorf("%s: ended %#v, want an answer of nothing", row.plan, end)
 			}
 		} else if end != row.ends {
@@ -89,5 +90,27 @@ func TestAMissingValueIsNeverDone(t *testing.T) {
 	answeredAs(t, e.call(run, "catalog clear", nil), `{}`)
 	if got := len(e.calls()) - before; got != 2 {
 		t.Errorf("%d calls, want the plan and the command", got)
+	}
+}
+
+// portal#135: a script's call of a command with nothing to do sends nothing
+// either: it goes by the plan the script saw, answers None, and the script
+// goes on.
+func TestAScriptsCallWithNothingToDoSendsNothing(t *testing.T) {
+	e := newCallEnv(t)
+	e.scripted()
+	e.catalog.serve(callCatalog(clearing()))
+	e.saying(saidJSON(200, `{"data":{"done":{"set":false}}}`))
+	e.publishedCode("mine", handFlow("mine", scriptOf(`def run(input):
+  seen = plan("catalog clear", {})["set"]
+  return {"set": seen, "said": call("catalog clear", {})}
+`, "catalog clear")))
+	e.running()
+	id := e.pressed("own.mine", nil)
+	if got := e.ended(id); got != "done" {
+		t.Fatalf("ended %s: %v", got, e.must(200, "GET", "/automation-runs/"+id, nil)["steps"])
+	}
+	if calls := e.calls(); len(calls) != 1 || calls[0].key != "" {
+		t.Errorf("%d calls, want the plan alone: %+v", len(calls), calls)
 	}
 }

@@ -72,7 +72,7 @@ type callRequest struct {
 	// Timeout is how long one call may take, in seconds.
 	Timeout int `json:"timeout"`
 	// Done: the plan said there is nothing to do (confirm.done), so nothing is
-	// sent and the call is answered with nothing.
+	// sent and the call is answered null.
 	Done bool `json:"done,omitempty"`
 	// GraphQL, Result and Secrets are how the answer is read, as the
 	// declaration said when the request was written.
@@ -559,7 +559,8 @@ func (a *API) sendCall(ctx context.Context, request callRequest, run automationR
 		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
 	}
 	if request.Done {
-		return callAnswered{}
+		// As a service's answer without a body: a script is given that too.
+		return callAnswered{Answer: json.RawMessage("null")}
 	}
 	end = a.signAndSend(ctx, run, world, c, request, request.form(), may)
 	if answered, ok := end.(callAnswered); ok && !answered.TooLarge {
