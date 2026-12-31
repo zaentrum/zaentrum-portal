@@ -141,7 +141,7 @@
   gap: var(--s-3, 12px);
 }
 /* The fields of a fact as one answer. */
-.automations__answer {
+.automations__factanswer {
   display: flex;
   flex-direction: column;
   gap: var(--s-2, 8px);
@@ -150,8 +150,9 @@
   padding: 0;
   border: 0;
 }
-.automations__answer legend {
+.automations__factanswer legend {
   padding: 0;
+  margin-bottom: var(--s-2, 8px);
 }
 .automations__actions {
   display: flex;

@@ -154,7 +154,7 @@ function Run({ id }: { id: string }) {
     if (!data || !first.current || (data.facts.test && !isOver(data.facts.state))) return;
     first.current = false;
     const failed = data.facts.state === 'failed' ? failedRows(rows) : [];
-    const uncalled = data.facts.test ? rows.filter((r) => r.row.state === 'not-called') : [];
+    const uncalled = data.facts.test ? rows.filter((r) => r.row.state === 'not-called' && says(r.row, true)) : [];
     if (failed.length + uncalled.length) setOpen(new Set([...failed, ...uncalled].map((r) => r.key)));
   }, [data, rows]);
 
@@ -771,8 +771,11 @@ const triesOf = (row: StepRow) => (row.tries && row.tries.length > 1 ? row.tries
 // What the run inside a step answered, its id and how it ended, stands as that
 // run itself, and not once more as text.
 const answerOf = (row: StepRow) => (row.inner ? undefined : row.answer);
+// Of a test, a row that wasn't called opens where there is something in it: a
+// script's own row has nothing, what it asked for has rows of their own.
+const uncalledSays = (row: StepRow) => row.state === 'not-called' && !!(row.command || row.automation || row.kind === 'ask' || row.kind === 'wait' || row.kind === 'model');
 const says = (row: StepRow, testing?: boolean) =>
-  !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || answerOf(row) || row.followed || triesOf(row).length || (testing && (row.state === 'not-called' || row.answerFrom)));
+  !!(answeredOf(row) || row.reason || detailsOf(row) || row.given || answerOf(row) || row.followed || triesOf(row).length || (testing && (uncalledSays(row) || row.answerFrom)));
 
 // What a step's row opens: why, its tries, what it was given, what it answered
 // and what its wait brought. The texts are the whole ones once they are read.

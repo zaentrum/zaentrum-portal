@@ -266,6 +266,8 @@ test('R.C51: in a loop and in a branch a step that wasn’t called is one field 
   // Each that wasn't called stands open.
   const details = main(page).locator('.automations__steps tr[data-nc-details]');
   await expect(details.filter({ hasText: 'catalog queue' }).getByRole('textbox', { name: 'answer' }).first()).toBeVisible();
+  // Nothing stands open that is empty: a script's own row has nothing to open.
+  expect(await details.evaluateAll((all) => all.filter((tr) => tr.textContent!.trim() === '' && !tr.querySelector('textarea, select, input')).length)).toBe(0);
   const loop = rows.filter({ hasText: 'hold back' }).filter({ hasText: 'not called' });
   const first = loop.first().locator('xpath=following-sibling::tr[1]').getByRole('textbox', { name: 'answer' });
   const second = loop.nth(1).locator('xpath=following-sibling::tr[1]').getByRole('textbox', { name: 'answer' });
@@ -454,6 +456,36 @@ test('R.C51: an answer of a step that is gone from the draft is dropped, and cou
   expect(tests()[1].answers).toEqual({ queue: { answer: 1 } });
 });
 
+test('R.C51: a step gone while the form is open is counted before anything is sent without it', async ({ page }) => {
+  const { tests } = sending(page);
+  await open(page);
+  await testDraft(page);
+  await choose(page, 'sure');
+  await stepCard(page).getByRole('combobox', { name: 'answer' }).selectOption('no');
+  await button(page, 'edit').click();
+  await testButton(page).click();
+  await expect(send(page)).toBeEnabled();
+  // Another saves the draft without the step the answer is of.
+  await page.evaluate(() =>
+    fetch('/api/portal/automations/own.flow/draft', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: 3, code: 'flow: 1\ntitle: weekly tidy\nstarts:\n  - id: by-hand\n    kind: hand\n    next: queue\nsteps:\n  - id: queue\n    kind: action\n    command: catalog queue\n' }),
+    }),
+  );
+  await send(page).click();
+  await expect(refusal(page)).toContainText('changed by');
+  expect(tests()).toHaveLength(2);
+  // Theirs is read: the press says what is dropped, and asks nothing yet.
+  const dropped = dialog(page).locator('dt', { hasText: 'answers dropped' }).locator('xpath=following-sibling::dd[1]');
+  await send(page).click();
+  await expect(dropped).toHaveText('1');
+  expect(tests()).toHaveLength(2);
+  await send(page).click();
+  await onTest(page, 2);
+  expect(tests()[2]).toEqual({ revision: 4, input: {} });
+});
+
 test('R.C51: a test that goes on is read again and stops by one press', async ({ page }) => {
   const { sent } = sending(page);
   await open(page, EDIT, 'runs');
@@ -469,6 +501,36 @@ test('R.C51: a test that goes on is read again and stops by one press', async ({
   expect(sent.map((s) => s.path)).toEqual(['automations/own.flow/test', `automation-runs/${testId(1)}/stop`]);
   await expect(strip(page, 'reason')).toContainText('by an admin');
   await expect(testButton(page)).toBeVisible();
+});
+
+test('R.C51: a read begun before the stop and answered after it leaves the test stopped', async ({ page }) => {
+  await page.clock.install();
+  await open(page, EDIT, 'runs');
+  await testButton(page).click();
+  await send(page).click();
+  await expect(state(page)).toHaveText('running');
+  // The next read is answered with what stood then, and only once it is let.
+  let let_go: () => void = () => {};
+  const held = new Promise<void>((done) => (let_go = done));
+  let reads = 0;
+  await page.route(
+    `**/api/portal/automation-runs/${testId(1)}?*`,
+    outlasting(async (route: Route) => {
+      const first = ++reads === 1;
+      const response = await route.fetch();
+      if (first) await held;
+      await route.fulfill({ response });
+    }),
+  );
+  await page.clock.runFor(5500);
+  await expect.poll(() => reads).toBe(1);
+  const stopped = page.waitForResponse((r) => r.url().endsWith(`${testId(1)}/stop`));
+  await button(page, 'stop').click();
+  await stopped;
+  let_go();
+  await expect(state(page)).toHaveText('stopped');
+  await page.clock.runFor(30_000);
+  await expect(state(page)).toHaveText('stopped');
 });
 
 test('R.C51: a reload in the middle keeps the test, which is read on until it is over', async ({ page }) => {
@@ -602,6 +664,12 @@ test('R.C51: a portal-api that has no test shows none, and someone without admin
   await expect(h1(page)).toHaveAccessibleName('nightly tidy');
   await expect(button(page, 'copy').or(main(page).getByRole('button', { name: /automation:/ }))).not.toHaveCount(0);
   await expect(testButton(page)).toHaveCount(0);
+  // Someone else is sent home, from the editor and from a test's page alike.
+  for (const path of ['zaentrum.tidy', EDIT, `own.flow/tests/${testId(1)}`]) {
+    await page.goto(`/?view=app&at=${encodeURIComponent(`/automations/${path}`)}&me=viewer&test=1`);
+    await expect(h1(page), path).toHaveText('apps');
+    await expect(testButton(page), path).toHaveCount(0);
+  }
 });
 
 test('R.C51: below 768 pixels the editor is read with no test, the pages of a version and of a test have it', async ({ page }) => {

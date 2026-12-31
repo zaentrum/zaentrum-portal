@@ -51,7 +51,7 @@ function Answer({ test, step, what }: { test: Tested; step: string; what: Answer
     const fields = fieldsOfFact(factOf(test.palette, what.fact));
     if (fields.length === 0) return <JSONField value={typed.text ?? ''} onTyped={(text) => set(jsonAnswer('wait', text))} />;
     return (
-      <fieldset className="automations__answer">
+      <fieldset className="automations__factanswer">
         <legend className="automations__label">{words.test.answer}</legend>
         {fields.map((field) => (
           <FactField key={field.path} field={field} value={typed[field.path] ?? ''} onTyped={(v) => set(factAnswer(fields, { ...typed, [field.path]: v }))} />
