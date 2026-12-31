@@ -444,6 +444,17 @@ export const words = {
     // automations.edit.start, the word for the start that is chosen.
     start: 'start',
   },
+  // automations.script.*: trying a script.
+  script: {
+    try: 'try',
+    run: 'run',
+    then: 'past answer',
+    now: 'answer now',
+    same: 'same',
+    different: 'different',
+    steps: 'steps of the script',
+    take: 'take',
+  },
   // automations.switch, .switch-on and .field.time-zone and .refused: the
   // switch and the zone schedules are read in.
   switch: 'automations',
