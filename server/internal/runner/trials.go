@@ -459,7 +459,7 @@ func (g *goingTrial) do(ctx context.Context, l *Line, a Action) error {
 }
 
 func (g *goingTrial) calling(a Action) Calling {
-	return Calling{Automation: g.Automation, Version: g.Version, Run: g.run.ID, Step: a.Path, Call: a.Number, Command: a.Command, Script: a.Wants != "", Seen: a.Seen}
+	return Calling{Automation: g.Automation, Version: g.Version, Run: g.run.ID, Step: a.Path, Call: a.Number, Command: a.Command, Script: a.Wants != "", Seen: a.Seen, Stale: a.Stale}
 }
 
 // calls makes a call that only reads, and of any other its request alone.

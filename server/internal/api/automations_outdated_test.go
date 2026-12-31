@@ -179,3 +179,52 @@ func TestRC54ARunAgainGoesByNoEarlierPlan(t *testing.T) {
 		t.Errorf("catalog clear was sent %d times", got)
 	}
 }
+
+// R.C54: a test of the flow gives the verdict of the run. A change that the test
+// doesn't send counts as one, as the run would send it; a call with nothing to do
+// counts as none.
+func TestRC54ATestOfAFlowRefusesAsARunDoes(t *testing.T) {
+	const (
+		plan  = `  plan("catalog clear", {})` + "\n"
+		hold  = `  call("catalog hold", {"id": "t1"})` + "\n"
+		clear = `  call("catalog clear", {})` + "\n"
+	)
+	// What the test doesn't send has the answer that was typed for it.
+	typed := answers("s0", jsonMap{"calls": []any{saying(jsonMap{"hold": true})}})
+	for name, row := range map[string]struct {
+		code, ends string
+	}{
+		"a change between":          {plan + hold + clear, "failed refused"},
+		"planned after the change":  {hold + plan + clear, "done"},
+		"a call with nothing to do": {plan + plan + clear + clear, "done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCallEnv(t)
+			e.scripted()
+			e.tries()
+			e.saying(func(w http.ResponseWriter, c tookCall) {
+				body := `{"data":{"done":{"hold":true}}}`
+				if strings.Contains(c.body, "query Held") {
+					body = `{"data":{"done":{"set":false}}}`
+				}
+				_, _ = w.Write([]byte(body))
+			})
+			e.draft("mine", handFlow("mine", scriptOf("def run(input):\n"+row.code+"  return {}\n", "catalog clear", "catalog hold")))
+			page := e.tested("mine", typed)
+			state := page["state"].(string)
+			if reason, ok := page["reason"].(string); ok {
+				state += " " + reason
+			}
+			steps, _ := json.Marshal(page["steps"])
+			if state != row.ends || strings.Contains(string(steps), `"plan: not asked"`) != (row.ends != "done") {
+				t.Errorf("the test ended %s, want %s: %s", state, row.ends, steps)
+			}
+			e.onlyRead(0)
+			e.publish("own.mine")
+			e.running()
+			if got := e.ended(e.pressed("own.mine", nil)); got != row.ends {
+				t.Errorf("the run ended %s, the test %s", got, state)
+			}
+		})
+	}
+}
