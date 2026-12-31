@@ -71,6 +71,9 @@ type callRequest struct {
 	Key string `json:"key,omitempty"`
 	// Timeout is how long one call may take, in seconds.
 	Timeout int `json:"timeout"`
+	// Done: the plan said there is nothing to do (confirm.done), so nothing is
+	// sent and the call is answered with nothing.
+	Done bool `json:"done,omitempty"`
 	// GraphQL, Result and Secrets are how the answer is read, as the
 	// declaration said when the request was written.
 	GraphQL bool     `json:"graphql,omitempty"`
@@ -269,6 +272,7 @@ type openedCall struct {
 type declaredConfirm struct {
 	Plan *declaredCall `json:"plan"`
 	Stop *planStop     `json:"stop"`
+	Done *planStop     `json:"done"`
 	Bind *struct {
 		Plan  string `json:"plan"`
 		Query string `json:"query"`
@@ -317,7 +321,7 @@ func (a *API) planOf(ctx context.Context, run automationRun, o openedCall, may a
 // Without that the command ends: nothing is sent. To stop or to bind by it, it
 // has to be an object.
 func (o openedCall) goesBy(plan json.RawMessage) callEnd {
-	if !given(plan) || (o.confirm.Stop != nil || o.confirm.Bind != nil) && plan[0] != '{' {
+	if !given(plan) || (o.confirm.Stop != nil || o.confirm.Done != nil || o.confirm.Bind != nil) && plan[0] != '{' {
 		return callRefused{Code: codeRefused}
 	}
 	return nil
@@ -385,6 +389,9 @@ func (a *API) prepareSeen(ctx context.Context, run automationRun, command string
 		if s := o.confirm.Stop; s != nil && underSecret(s.Path, o.command.Command.Auto.Secrets) {
 			return nil, callRefused{Code: codeRefused, Said: "plan: secret"}
 		}
+		if d := o.confirm.Done; d != nil && underSecret(d.Path, o.command.Command.Auto.Secrets) {
+			return nil, callRefused{Code: codeRefused, Said: "plan: secret"}
+		}
 	}
 	request, end := o.requestBy(run, plan)
 	if end != nil {
@@ -399,11 +406,18 @@ func (o openedCall) requestBy(run automationRun, answer json.RawMessage) (callRe
 	var plan any
 	if answer != nil {
 		plan = answer
-	} else if confirm.Stop != nil || confirm.Bind != nil {
+	} else if confirm.Stop != nil || confirm.Done != nil || confirm.Bind != nil {
 		return callRequest{}, callRefused{Code: codeRefused}
 	}
 	if confirm.Stop != nil && confirm.Stop.holds(plan, o.values) {
 		return callRequest{}, callRefused{Code: codeRefused}
+	}
+	if confirm.Done != nil && confirm.Done.holds(plan, o.values) {
+		request := callRequest{Service: c.Service, Command: c.Name, Done: true}
+		if !reads(c.Command.Method, c.Command.Body) {
+			request.Key = run.key()
+		}
+		return request, nil
 	}
 	own := declaredRequest{method: c.Command.Method, path: c.Command.Path, body: c.Command.Body}
 	if confirm.Bind != nil {
@@ -538,6 +552,9 @@ func (a *API) sendCall(ctx context.Context, request callRequest, run automationR
 	changes := !reads(c.Command.Method, c.Command.Body)
 	if request.Service != c.Service || changes && request.Key != run.key() {
 		return callNotMade{fmt.Errorf("the request is not one of %s of %s", request.Command, run.key())}
+	}
+	if request.Done {
+		return callAnswered{}
 	}
 	end = a.signAndSend(ctx, run, world, c, request, request.form(), may)
 	if answered, ok := end.(callAnswered); ok && !answered.TooLarge {
