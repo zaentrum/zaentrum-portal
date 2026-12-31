@@ -30,6 +30,9 @@ export function ItemField({ n, total, name, onChoose, onReach, onGone }: ItemFie
   const text = words.run.item(countText(n), countText(total));
   const [typed, setTyped] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  // As wide as its longest text, whatever stands in it: back and on don't move
+  // under the pointer, and a frame's head keeps its rows.
+  const wide = words.run.item(countText(total), countText(total)).length + 1;
 
   // With the focus and nothing typed, the whole is selected: what is typed next
   // takes its place.
@@ -118,7 +121,7 @@ export function ItemField({ n, total, name, onChoose, onReach, onGone }: ItemFie
         aria-valuemax={total}
         aria-valuetext={text}
         value={typed ?? text}
-        style={{ width: `${(typed ?? text).length + 1}ch` }}
+        style={{ width: `${wide}ch` }}
         onChange={(event) => setTyped(event.target.value)}
         onKeyDown={keys}
         onFocus={(event) => {

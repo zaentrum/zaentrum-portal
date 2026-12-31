@@ -185,6 +185,38 @@ test('R.C52 back and on leave the focus in the field, and let go what was typed 
   expect(chose(all).filter((q) => /s1%3A[23]$/.test(q))).toEqual([]);
 });
 
+// A number being typed is shorter than the item it takes the place of.
+for (const [where, width] of [['drawing', 1280], ['list', 390]] as const) {
+  test(`R.C52 back and on stand still while a number is typed, and a press on one is one, in the ${where}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const all = reads(page);
+    await openRun(page, GOING);
+    const its = where === 'drawing' ? field(page, 's1') : listField(page, 's1');
+    const beside = (at: 'first' | 'last') => (where === 'drawing' ? (at === 'first' ? back : on)(page, 's1') : listStep(page, 's1', at));
+    // As they stand once the frames after a change are drawn.
+    const stand = async () => {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      return { field: await its.boundingBox(), back: await beside('first').boundingBox(), on: await beside('last').boundingBox() };
+    };
+    await expect(its).toHaveValue('item 4 of 7');
+    await its.focus();
+    await page.keyboard.press('End');
+    await expect(its).toHaveValue('item 7 of 7');
+    const before = await stand();
+    await page.keyboard.type('3');
+    expect(await stand()).toEqual(before);
+    // Where on was seen, off at this end: it lets go what was typed.
+    await page.mouse.click(before.on!.x + before.on!.width / 2, before.on!.y + before.on!.height / 2);
+    await expect(its).toHaveValue('item 7 of 7');
+    await expect(its).toBeFocused();
+    await page.keyboard.type('3');
+    await page.mouse.click(before.back!.x + before.back!.width / 2, before.back!.y + before.back!.height / 2);
+    await expect(its).toHaveValue('item 6 of 7');
+    await expect(its).toBeFocused();
+    expect(chose(all).filter((q) => q.includes('s1%3A3'))).toEqual([]);
+  });
+}
+
 // NESTED as it goes on: each timed read brings the marks as they stand now, at
 // the end without the inner loop's item, then without any loop's.
 for (const [where, width] of [['drawing', 1280], ['list', 390]] as const) {
