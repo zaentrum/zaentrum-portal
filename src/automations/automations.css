@@ -86,12 +86,15 @@
 .automations__titled > .nc-facts {
   align-self: stretch;
 }
-.automations a {
+.automations a,
+.automations__againform a {
   color: var(--cloud-blue);
   text-decoration: none;
 }
 .automations a:hover,
-.automations a:focus-visible {
+.automations a:focus-visible,
+.automations__againform a:hover,
+.automations__againform a:focus-visible {
   text-decoration: underline;
 }
 .automations__list {
@@ -791,6 +794,57 @@ button.flow-list__row {
 /* try under a script step's facts */
 .automations__stepcols .automations__try {
   margin-top: var(--s-3, 12px);
+}
+
+/* run again (R.C50): the button, and under it why it is off */
+.automations__again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.automations__why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s-2, 8px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  /* as the facts' values are, wherever it stands */
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.automations__cardacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--s-3, 12px);
+  min-width: 0;
+}
+/* off, or nothing to press yet: it keeps the focus */
+.automations__again .nc-btn[aria-disabled='true'],
+.automations__againform .nc-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* a call as a card stands in from the line around it */
+@container ask (max-width: 34rem) {
+  .automations__againform .automations__body .automations__table td {
+    padding-inline: var(--s-2, 8px);
+  }
+  /* with large text on the narrowest phone the label alone is wider */
+  .automations__againform .automations__k {
+    min-inline-size: min(6.5rem, 100%);
+  }
+}
+@media (max-width: 767.98px) {
+  .automations__again .nc-btn,
+  .automations__againform .nc-btn,
+  .automations__againform select {
+    min-height: 44px;
+  }
 }
 
 /* a question stands above everything else (R.C49): no and yes side by side,
