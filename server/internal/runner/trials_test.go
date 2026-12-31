@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zaentrum/zaentrum-portal/server/internal/flow"
 	"github.com/zaentrum/zaentrum-portal/server/internal/store"
 )
 
@@ -147,6 +148,8 @@ func TestATestIsKilledAtEachPoint(t *testing.T) {
 	for n, point := range points {
 		dies, lives, seen := make(chan bool), make(chan bool), 0
 		dead := b.trials(0)
+		live := sync.OnceFunc(func() { close(lives) })
+		t.Cleanup(live) // before dead is closed, which waits for it
 		dead.at = func(string) {
 			if seen++; seen == n+1 {
 				dies <- true
@@ -184,7 +187,7 @@ func TestATestIsKilledAtEachPoint(t *testing.T) {
 		if state != want || ends != 1 {
 			t.Errorf("%s: it is %s: %s", name, state, log)
 		}
-		close(lives)
+		live()
 		dead.work.Wait()
 		if now, after := b.trial(id); now != state || after != log {
 			t.Errorf("%s: it lives on: %s, %s", name, now, after)
@@ -232,6 +235,62 @@ func TestATestEndsByItself(t *testing.T) {
 	scan(t, b.st, &began, `SELECT count(*) FROM automation_test_log WHERE run = $1 AND kind = 'step'`, id)
 	if state, _ := b.trial(id); state != "failed over-limit" || began != mostStraight {
 		t.Errorf("round and round it is %s after %d steps", state, began)
+	}
+}
+
+// A test asks a service once, whatever the step says of trying again.
+func TestATestAsksOnce(t *testing.T) {
+	b := newLab(t)
+	svc := &trialServices{b: b, send: func(context.Context, Calling) *Outcome { return &Outcome{Kind: NoAnswer} }}
+	trials := b.trials(0)
+	id, err := trials.Begin(context.Background(), b.tested(flowText("  - id: a\n    kind: action\n    command: catalog list\n    retry:\n      times: 3\n      wait: 1s\n"), "first", svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials.work.Wait()
+	if state, log := b.trial(id); state != "failed no-answer" || svc.sentOf(id) != 1 {
+		t.Errorf("it is %s after %d calls: %s", state, svc.sentOf(id), log)
+	}
+}
+
+// What the past run's values hold of who answered a question goes into no
+// service's command in a test either, also where the flow that is tested doesn't
+// ask; nor does who a question of the test is answered by.
+func TestATestKeepsWhoAnsweredFromTheServices(t *testing.T) {
+	b := newLab(t)
+	const asks = "  - id: q\n    kind: ask\n    title: one asked\n    show:\n      n: \"1\"\n    yes: a\n    no: a\n"
+	reads := func(x string) string {
+		return "  - id: a\n    kind: action\n    command: catalog list\n    with:\n      x: \"" + x + "\"\n"
+	}
+	was := flowText(reads("{start.n}"))
+	for name, c := range map[string]struct {
+		steps, first string
+		kept         flow.Kept
+		calls        int
+	}{
+		"what it began with":         {reads("{start.n}"), "a", flow.Kept{flow.KeptStart: {Person: true}}, 0},
+		"a run that began with none": {reads("{start.n}"), "a", nil, 1},
+		"who answers in the test":    {asks + reads("{q.by}"), "q", nil, 0},
+	} {
+		svc := &trialServices{b: b}
+		code := strings.Replace(flowText(c.steps), "next: a\n", "next: "+c.first+"\n", 1)
+		asked := b.tested(code, "first", svc)
+		asked.Past = &PastRun{ID: "0a", Declared: sampleDeclared, Def: parsed(t, was), Kept: c.kept}
+		asked.ByName, asked.Answers = "a-person", map[string]Typed{"q": {Exit: "yes"}}
+		trials := b.trials(0)
+		id, err := trials.Begin(context.Background(), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trials.work.Wait()
+		state, log := b.trial(id)
+		if n := svc.sentOf(id); n != c.calls || strings.HasPrefix(state, "failed ") != (c.calls == 0) {
+			t.Errorf("%s: it is %s after %d calls: %s", name, state, n, log)
+		}
+		var n int
+		if scan(t, b.st, &n, `SELECT count(*) FROM automation_test_texts WHERE run = $1 AND part = 'request' AND body LIKE '%a-person%'`, id); n != 0 {
+			t.Errorf("%s: a request says who answered: %s", name, log)
+		}
 	}
 }
 
