@@ -21,7 +21,8 @@ BEGIN
     IF to_regclass('automation_runs_again') IS NULL THEN
         CREATE UNIQUE INDEX automation_runs_again ON automation_runs (again_of) WHERE again_of <> '' AND state <> 'stopped';
     END IF;
-    IF to_regclass('automation_runs_again_stopped') IS NULL THEN
-        CREATE INDEX automation_runs_again_stopped ON automation_runs (again_of) WHERE again_of <> '' AND state = 'stopped';
+    -- All of them, the stopped ones too: whoever runs one again looks at each.
+    IF to_regclass('automation_runs_again_all') IS NULL THEN
+        CREATE INDEX automation_runs_again_all ON automation_runs (again_of) WHERE again_of <> '';
     END IF;
 END $$;

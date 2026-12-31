@@ -160,20 +160,23 @@ type BelowRun struct {
 	RanAgain
 	Automation string
 	Place      string // of the one it was made because of, at that one's root
+	AgainOf    string
 	GoesOn     bool
 	Swept      bool // its log is being cleared away
 }
+
+// In these the database takes how many runs there are of each kind for far more
+// than there are: OFFSET 0 keeps it at looking each up by its index.
 
 const below = `WITH RECURSIVE below (id, place) AS (
 		SELECT id, place FROM unnest($1::text[], $2::text[]) AS root (id, place)
 		UNION
 		SELECT r.id, CASE WHEN r.again OR b.place <> '' THEN b.place ELSE r.outer_path END FROM below b CROSS JOIN LATERAL (
 			SELECT id, outer_path, false AS again FROM automation_runs WHERE outer_run = b.id AND outer_run <> ''
-			UNION ALL SELECT id, outer_path, true FROM automation_runs WHERE again_of = b.id AND again_of <> '' AND state <> 'stopped'
-			UNION ALL SELECT id, outer_path, true FROM automation_runs WHERE again_of = b.id AND again_of <> '' AND state = 'stopped') r
+			UNION ALL SELECT id, outer_path, true FROM automation_runs WHERE again_of = b.id AND again_of <> '') r
 	)
-	SELECT r.id, r.state, r.started_by, r.began_at, r.automation, b.place, r.ended_at IS NULL, r.swept
-	FROM below b JOIN automation_runs r ON r.id = b.id ORDER BY r.number, b.place`
+	SELECT r.id, r.state, r.started_by, r.began_at, r.automation, b.place, r.again_of, r.ended_at IS NULL, r.swept
+	FROM below b CROSS JOIN LATERAL (SELECT * FROM automation_runs WHERE id = b.id OFFSET 0) r ORDER BY r.number, b.place`
 
 // RunsBelow are those runs, the ones inside them, the ones that went on for one of
 // these, and so on to the end, in the order they began.
@@ -201,7 +204,7 @@ func runsBelow(ctx context.Context, db interface {
 		return nil, err
 	}
 	var r BelowRun
-	_, err = pgx.ForEachRow(rows, []any{&r.ID, &r.State, &r.By, &r.At, &r.Automation, &r.Place, &r.GoesOn, &r.Swept}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&r.ID, &r.State, &r.By, &r.At, &r.Automation, &r.Place, &r.AgainOf, &r.GoesOn, &r.Swept}, func() error {
 		out = append(out, r)
 		return nil
 	})
@@ -213,14 +216,18 @@ const newerRun = `WITH RECURSIVE mine AS (
 		UNION SELECT r.id, r.number, r.outer_run, r.outer_path, r.again_of FROM mine m JOIN automation_runs r ON r.id = m.again_of WHERE m.again_of <> ''
 	), outers (id) AS (
 		SELECT outer_run FROM mine WHERE outer_run <> ''
-		UNION SELECT r.id FROM outers o JOIN automation_runs r ON r.again_of = o.id AND r.again_of <> ''
+		UNION SELECT r.id FROM outers o CROSS JOIN LATERAL (
+			SELECT again_of AS id FROM automation_runs WHERE id = o.id AND again_of <> ''
+			UNION ALL SELECT id FROM automation_runs WHERE again_of = o.id AND again_of <> '') r
 	), newer AS (
-		SELECT r.id, true AS goes_on FROM outers o JOIN automation_runs r ON r.id = o.id WHERE r.again_of <> '' AND r.ended_at IS NULL
-		UNION ALL SELECT r.id, false FROM outers o JOIN automation_runs r ON r.outer_run = o.id AND r.outer_run <> ''
-			WHERE r.outer_path IN (SELECT outer_path FROM mine WHERE outer_run <> '')
+		SELECT r.*, true AS goes_on FROM outers o CROSS JOIN LATERAL (
+			SELECT id, state, started_by, began_at, number FROM automation_runs WHERE id = o.id AND again_of <> '' AND ended_at IS NULL OFFSET 0) r
+		UNION ALL SELECT r.*, false FROM outers o CROSS JOIN LATERAL (
+			SELECT id, state, started_by, began_at, number FROM automation_runs WHERE outer_run = o.id AND outer_run <> ''
+				AND outer_path IN (SELECT outer_path FROM mine WHERE outer_run <> '') OFFSET 0) r
 	)
-	SELECT r.id, r.state, r.started_by, r.began_at FROM newer n JOIN automation_runs r ON r.id = n.id
-	WHERE r.number > (SELECT number FROM automation_runs WHERE id = $1) ORDER BY n.goes_on DESC, r.number DESC LIMIT 1`
+	SELECT r.id, r.state, r.started_by, r.began_at FROM newer r
+	WHERE r.number > (SELECT number FROM automation_runs WHERE id = $1) ORDER BY r.goes_on DESC, r.number DESC LIMIT 1`
 
 const outerOf = `WITH RECURSIVE mine AS (
 		SELECT id, number, outer_run, again_of FROM automation_runs WHERE id = $1
@@ -230,8 +237,9 @@ const outerOf = `WITH RECURSIVE mine AS (
 
 // NewerRun is what stands in the way of running an inner run again by itself: a
 // run again of the one around it that goes on, else the newest run that its step
-// began in its place, there or in the one around it. The same is asked of the
-// one around it, as far as there is one.
+// began in its place. That is looked for in all that are runs again of one with
+// the one around it, before it and after, the stopped ones too: outers. The same
+// is asked of the one around it, as far as there is one.
 func (s *Store) NewerRun(ctx context.Context, id string) (RanAgain, bool, error) {
 	return newer(ctx, s.pool, id)
 }
@@ -261,9 +269,11 @@ func (t *AutomationTx) HoldRuns(ids []string) error {
 	return err
 }
 
+const stoppedAgain = `SELECT id FROM automation_runs WHERE again_of = $1 AND again_of <> '' AND state = 'stopped' ORDER BY number`
+
 // StoppedAgain are the runs that went on for that one and were stopped.
 func (s *Store) StoppedAgain(ctx context.Context, id string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM automation_runs WHERE again_of = $1 AND again_of <> '' AND state = 'stopped' ORDER BY number`, id)
+	rows, err := s.pool.Query(ctx, stoppedAgain, id)
 	if err != nil {
 		return nil, err
 	}
@@ -271,13 +281,14 @@ func (s *Store) StoppedAgain(ctx context.Context, id string) ([]string, error) {
 }
 
 // CallsOf gives the entries of the calls that those runs made or have from older
-// ones to fn, one run after another: the calls, their tries and what came back.
+// ones to fn, one run after another: the calls, their tries and what came back;
+// and the runs they began inside them.
 func (s *Store) CallsOf(ctx context.Context, runs []string, fn func(run, automation string, e RunEntry) error) error {
 	if len(runs) == 0 {
 		return nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT r.id, r.automation, l.number, l.at, l.kind, l.entry FROM automation_runs r
-		JOIN automation_run_log l ON l.run = r.id AND l.kind IN ('call', 'again', 'answer', 'held') WHERE r.id = ANY($1) ORDER BY r.number, l.number`, runs)
+		JOIN automation_run_log l ON l.run = r.id AND l.kind IN ('call', 'again', 'answer', 'held', 'runs') WHERE r.id = ANY($1) ORDER BY r.number, l.number`, runs)
 	if err != nil {
 		return err
 	}
