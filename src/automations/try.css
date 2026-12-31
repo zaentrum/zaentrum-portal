@@ -5,11 +5,11 @@
 }
 .try {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 17rem);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 23rem);
   align-items: start;
   gap: var(--s-4, 16px);
 }
-@container (width < 40rem) {
+@container (width < 44rem) {
   .try {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -585,7 +585,7 @@ function Opened({ row, began, whole, onRetry, below }: { row: StepRow; began: st
   const onTry = useContext(Trying);
   // A script step's own row, not the plans and calls it asked for.
   const script = row.kind === 'script' && !row.asked && (
-    <div>
+    <div className="automations__try">
       <Button size="sm" variant="default" leading={<Play aria-hidden size={14} />} onClick={() => onTry(row)}>
         {words.script.try}
       </Button>
