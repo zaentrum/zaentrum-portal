@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/own.failing/start",
   "status": 409,
   "body": {
-    "error": "paused"
+    "error": "paused",
+    "values": {},
+    "message": "paused"
   }
 }

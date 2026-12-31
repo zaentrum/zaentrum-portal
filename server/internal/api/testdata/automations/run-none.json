@@ -3,6 +3,8 @@
   "path": "/api/portal/automation-runs/0123456789abcdef",
   "status": 404,
   "body": {
-    "error": "no-run"
+    "error": "no-run",
+    "values": {},
+    "message": "no such run"
   }
 }

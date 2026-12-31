@@ -10,6 +10,7 @@
     "error": "name",
     "values": {
       "most": 32
-    }
+    },
+    "message": "name: not allowed"
   }
 }

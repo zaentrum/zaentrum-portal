@@ -6,6 +6,8 @@
   },
   "status": 400,
   "body": {
-    "error": "enabled"
+    "error": "enabled",
+    "values": {},
+    "message": "automations: on or off"
   }
 }

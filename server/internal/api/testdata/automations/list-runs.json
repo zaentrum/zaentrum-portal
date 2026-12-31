@@ -24,7 +24,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "waits for approval",
+          "lastRun": "stopped · in 305 days"
+        }
       },
       {
         "name": "own.pausing",
@@ -51,7 +57,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "paused · paused by admin",
+          "lastRun": "stopped · in 305 days"
+        }
       },
       {
         "name": "own.acting",
@@ -70,7 +82,13 @@
           "state": "waiting",
           "began": "2026-03-01T09:00:00Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "waiting · in 305 days"
+        }
       },
       {
         "name": "own.failing",
@@ -91,7 +109,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "failed · in 305 days"
+        }
       },
       {
         "name": "own.done",
@@ -111,7 +135,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": "2026-04-01T03:00:00Z"
+        "nextRun": "2026-04-01T03:00:00Z",
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "done · in 305 days"
+        }
       },
       {
         "name": "own.lately",
@@ -131,7 +161,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "done · in 305 days"
+        }
       },
       {
         "name": "own.going",
@@ -150,7 +186,13 @@
           "state": "waiting",
           "began": "2026-03-01T09:00:00Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "waiting · in 305 days"
+        }
       },
       {
         "name": "own.silent",
@@ -171,7 +213,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "failed · in 305 days"
+        }
       },
       {
         "name": "own.long",
@@ -191,7 +239,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "done · in 305 days"
+        }
       },
       {
         "name": "own.wordy",
@@ -211,7 +265,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "done · in 305 days"
+        }
       },
       {
         "name": "own.planless",
@@ -232,7 +292,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "failed · in 305 days"
+        }
       },
       {
         "name": "own.timed",
@@ -251,7 +317,13 @@
           "state": "waiting",
           "began": "2026-03-01T09:00:00Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "waiting · in 305 days"
+        }
       }
     ],
     "pausedByRestore": 0,

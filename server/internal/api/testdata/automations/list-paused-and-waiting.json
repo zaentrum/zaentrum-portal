@@ -18,7 +18,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:01:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "platform",
+          "version": "1 · new 2",
+          "state": "on",
+          "lastRun": "—"
+        }
       },
       {
         "name": "own.mine",
@@ -49,7 +55,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:02:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1 · draft",
+          "state": "paused · paused by admin, zaentrum.set, restore",
+          "lastRun": "—"
+        }
       }
     ],
     "pausedByRestore": 1,

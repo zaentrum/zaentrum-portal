@@ -12,6 +12,7 @@
     "values": {
       "code": "indent",
       "line": 2
-    }
+    },
+    "message": "line 2: indent: not allowed"
   }
 }

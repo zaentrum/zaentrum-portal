@@ -18,7 +18,13 @@
         "approvedBy": null,
         "approvedOn": null,
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "platform",
+          "version": "1",
+          "state": "waits for approval",
+          "lastRun": "—"
+        }
       },
       {
         "name": "example.sweep",
@@ -34,7 +40,13 @@
         "approvedBy": null,
         "approvedOn": null,
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "Example",
+          "version": "1",
+          "state": "waits for approval",
+          "lastRun": "—"
+        }
       },
       {
         "name": "own.sweep",
@@ -49,7 +61,13 @@
         "approvedBy": null,
         "approvedOn": null,
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "—",
+          "state": "draft",
+          "lastRun": "—"
+        }
       }
     ],
     "pausedByRestore": 0,
@@ -68,6 +86,10 @@
               "code": "not-open"
             }
           ]
+        },
+        "text": {
+          "from": "platform",
+          "why": "line 12: automations: not open"
         }
       }
     ],

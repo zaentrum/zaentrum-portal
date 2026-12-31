@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/own.sketch/start",
   "status": 409,
   "body": {
-    "error": "not-approved"
+    "error": "not-approved",
+    "values": {},
+    "message": "not approved"
   }
 }

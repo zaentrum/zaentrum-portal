@@ -9,6 +9,7 @@
     "error": "write-refused",
     "values": {
       "details": "k8s 422 Unprocessable Entity: spec.automations.runsKeptDays: refused"
-    }
+    },
+    "message": "change: refused"
   }
 }

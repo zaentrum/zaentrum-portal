@@ -12,6 +12,7 @@
     "error": "not-declared",
     "values": {
       "input": "other"
-    }
+    },
+    "message": "input other: not declared"
   }
 }

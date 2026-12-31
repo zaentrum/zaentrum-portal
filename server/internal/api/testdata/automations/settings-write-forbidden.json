@@ -9,6 +9,7 @@
     "error": "write-forbidden",
     "values": {
       "details": "k8s 403 Forbidden: zaentrums is forbidden"
-    }
+    },
+    "message": "change: not allowed"
   }
 }

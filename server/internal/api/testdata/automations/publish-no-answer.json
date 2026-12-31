@@ -11,6 +11,7 @@
     "error": "no-answer",
     "values": {
       "service": "catalog"
-    }
+    },
+    "message": "service: catalog, no answer"
   }
 }

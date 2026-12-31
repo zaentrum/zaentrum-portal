@@ -21,6 +21,27 @@
       "ended": "2026-03-01T09:00:02Z"
     },
     "nextRun": "2026-04-01T03:00:00Z",
+    "text": {
+      "from": "own",
+      "version": "1",
+      "state": "on",
+      "lastRun": "done · in 305 days",
+      "starts": "day 1 of the month, 03:00; by hand",
+      "steps": "4",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "find",
+          "service": "catalog",
+          "changes": "no"
+        },
+        {
+          "action": "queue",
+          "service": "catalog",
+          "changes": "yes"
+        }
+      ]
+    },
     "release": "",
     "definition": {
       "flow": 1,

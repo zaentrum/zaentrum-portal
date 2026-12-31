@@ -4,6 +4,7 @@
   "status": 200,
   "body": {
     "more": false,
+    "moreQuestions": false,
     "notices": [
       {
         "id": "22222222-2222-2222-2222-222222222222",
@@ -11,6 +12,7 @@
         "title": "nightly retry",
         "step": "",
         "shows": [],
+        "showsLine": "",
         "run": null,
         "at": "2026-03-01T08:59:00Z",
         "count": 40,
@@ -38,6 +40,7 @@
             "size": 2048
           }
         ],
+        "showsLine": "found: 12; title: — · value missing; words: aaaa · cut",
         "run": "0123456789abcdef0123456789abcdef",
         "at": "2026-03-01T08:00:00Z",
         "count": 1,

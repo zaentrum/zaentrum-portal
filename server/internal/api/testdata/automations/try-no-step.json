@@ -7,6 +7,8 @@
   },
   "status": 404,
   "body": {
-    "error": "no-step"
+    "error": "no-step",
+    "values": {},
+    "message": "step: unknown"
   }
 }

@@ -7,6 +7,8 @@
   },
   "status": 409,
   "body": {
-    "error": "name-taken"
+    "error": "name-taken",
+    "values": {},
+    "message": "name: taken"
   }
 }

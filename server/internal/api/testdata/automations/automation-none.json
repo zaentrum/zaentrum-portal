@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/own.none",
   "status": 404,
   "body": {
-    "error": "no-automation"
+    "error": "no-automation",
+    "values": {},
+    "message": "automation: unknown"
   }
 }

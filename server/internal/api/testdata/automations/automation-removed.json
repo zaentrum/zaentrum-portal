@@ -16,6 +16,22 @@
     "approvedOn": null,
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "example",
+      "version": "1",
+      "state": "removed",
+      "lastRun": "—",
+      "starts": "by hand",
+      "steps": "1",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "sweep · not offered",
+          "service": "example",
+          "changes": "no"
+        }
+      ]
+    },
     "release": "1.2.0",
     "definition": {
       "flow": 1,

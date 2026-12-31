@@ -6,6 +6,8 @@
   },
   "status": 400,
   "body": {
-    "error": "body"
+    "error": "body",
+    "values": {},
+    "message": "request: not readable"
   }
 }

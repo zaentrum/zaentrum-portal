@@ -24,7 +24,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:02:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1 · draft",
+          "state": "waits for approval · paused by zaentrum.set",
+          "lastRun": "—"
+        }
       },
       {
         "name": "zaentrum.set",
@@ -45,7 +51,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:04:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "platform",
+          "version": "2",
+          "state": "paused · paused by admin",
+          "lastRun": "—"
+        }
       },
       {
         "name": "own.set",
@@ -60,7 +72,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:05:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "on",
+          "lastRun": "—"
+        }
       }
     ],
     "pausedByRestore": 0,

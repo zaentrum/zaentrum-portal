@@ -17,6 +17,22 @@
     "approvedOn": null,
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "Example",
+      "version": "1",
+      "state": "waits for approval",
+      "lastRun": "—",
+      "starts": "by hand",
+      "steps": "1",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "sweep",
+          "service": "Example",
+          "changes": "yes"
+        }
+      ]
+    },
     "release": "1.2.0",
     "definition": {
       "flow": 1,

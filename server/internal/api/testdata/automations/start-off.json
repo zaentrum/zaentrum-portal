@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/own.done/start",
   "status": 409,
   "body": {
-    "error": "automations-off"
+    "error": "automations-off",
+    "values": {},
+    "message": "automations off"
   }
 }

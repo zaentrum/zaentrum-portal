@@ -29,7 +29,13 @@
         "approvedBy": "first",
         "approvedOn": "2026-03-01T09:00:00Z",
         "lastRun": null,
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "paused · paused by admin, restore",
+          "lastRun": "—"
+        }
       },
       {
         "name": "own.sweep",
@@ -56,7 +62,13 @@
           "began": "2026-03-01T09:00:00Z",
           "ended": "2026-03-01T09:00:02Z"
         },
-        "nextRun": null
+        "nextRun": null,
+        "text": {
+          "from": "own",
+          "version": "1",
+          "state": "paused · paused by restore",
+          "lastRun": "stopped · in 305 days"
+        }
       }
     ],
     "pausedByRestore": 2,

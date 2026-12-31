@@ -6,6 +6,8 @@
   },
   "status": 409,
   "body": {
-    "error": "not-run-by-operator"
+    "error": "not-run-by-operator",
+    "values": {},
+    "message": "automations: not run by the operator"
   }
 }

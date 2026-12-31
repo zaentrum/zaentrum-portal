@@ -8,6 +8,8 @@
   },
   "status": 409,
   "body": {
-    "error": "not-waiting"
+    "error": "not-waiting",
+    "values": {},
+    "message": "approval: not waited for"
   }
 }

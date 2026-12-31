@@ -16,6 +16,14 @@
     "approvedOn": null,
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "own",
+      "version": "—",
+      "state": "draft",
+      "lastRun": "—",
+      "steps": "0",
+      "sends": "none"
+    },
     "release": "",
     "definition": {
       "flow": 1,

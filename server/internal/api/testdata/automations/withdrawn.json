@@ -16,6 +16,59 @@
     "approvedOn": null,
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "platform",
+      "version": "2",
+      "state": "waits for approval",
+      "lastRun": "—",
+      "starts": "by hand",
+      "steps": "1",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "retry all",
+          "service": "catalog",
+          "changes": "yes"
+        }
+      ],
+      "parameters": [
+        {
+          "label": "batch",
+          "value": "50",
+          "default": "20"
+        },
+        {
+          "label": "full",
+          "value": "90 %",
+          "default": "90 %"
+        },
+        {
+          "label": "longest",
+          "value": "12 hours",
+          "default": "12 hours"
+        },
+        {
+          "label": "at",
+          "value": "03:00",
+          "default": "03:00"
+        },
+        {
+          "label": "all",
+          "value": "no",
+          "default": "no"
+        },
+        {
+          "label": "which",
+          "value": "a",
+          "default": "a"
+        },
+        {
+          "label": "word",
+          "value": "night",
+          "default": "x"
+        }
+      ]
+    },
     "release": "",
     "definition": {
       "flow": 1,

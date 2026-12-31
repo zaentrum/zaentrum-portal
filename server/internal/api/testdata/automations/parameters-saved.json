@@ -22,6 +22,59 @@
     "approvedOn": "2026-03-01T09:01:00Z",
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "platform",
+      "version": "1",
+      "state": "on",
+      "lastRun": "—",
+      "starts": "by hand",
+      "steps": "1",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "failed",
+          "service": "catalog",
+          "changes": "no"
+        }
+      ],
+      "parameters": [
+        {
+          "label": "batch",
+          "value": "50",
+          "default": "20"
+        },
+        {
+          "label": "full",
+          "value": "90 %",
+          "default": "90 %"
+        },
+        {
+          "label": "longest",
+          "value": "12 hours",
+          "default": "12 hours"
+        },
+        {
+          "label": "at",
+          "value": "03:00",
+          "default": "03:00"
+        },
+        {
+          "label": "all",
+          "value": "no",
+          "default": "no"
+        },
+        {
+          "label": "which",
+          "value": "a",
+          "default": "a"
+        },
+        {
+          "label": "word",
+          "value": "night",
+          "default": "x"
+        }
+      ]
+    },
     "release": "",
     "definition": {
       "flow": 1,

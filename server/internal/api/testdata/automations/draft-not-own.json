@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/example.sweep/draft",
   "status": 409,
   "body": {
-    "error": "not-own"
+    "error": "not-own",
+    "values": {},
+    "message": "from: not own"
   }
 }

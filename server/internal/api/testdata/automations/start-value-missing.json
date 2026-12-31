@@ -9,6 +9,7 @@
     "error": "value-missing",
     "values": {
       "input": "count"
-    }
+    },
+    "message": "input count: value: missing"
   }
 }

@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/zaentrum.gone/start",
   "status": 409,
   "body": {
-    "error": "removed"
+    "error": "removed",
+    "values": {},
+    "message": "removed"
   }
 }

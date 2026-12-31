@@ -3,6 +3,8 @@
   "path": "/api/portal/automations/zaentrum.nightly-retry/versions/2",
   "status": 404,
   "body": {
-    "error": "no-version"
+    "error": "no-version",
+    "values": {},
+    "message": "version: unknown"
   }
 }

@@ -22,6 +22,22 @@
     "approvedOn": "2026-03-01T09:02:00Z",
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "own",
+      "version": "1",
+      "state": "on",
+      "lastRun": "—",
+      "starts": "by hand",
+      "steps": "1",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "retry all",
+          "service": "catalog",
+          "changes": "yes"
+        }
+      ]
+    },
     "release": "",
     "definition": {
       "flow": 1,

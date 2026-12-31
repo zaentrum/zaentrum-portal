@@ -6,6 +6,7 @@
     "error": "test-goes-on",
     "values": {
       "id": "00000000000000000000000000000001"
-    }
+    },
+    "message": "test: running"
   }
 }

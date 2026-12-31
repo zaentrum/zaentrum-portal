@@ -3,6 +3,8 @@
   "path": "/api/portal/automation-notices/33333333-3333-3333-3333-333333333333/read",
   "status": 404,
   "body": {
-    "error": "no-notice"
+    "error": "no-notice",
+    "values": {},
+    "message": "notice: unknown"
   }
 }

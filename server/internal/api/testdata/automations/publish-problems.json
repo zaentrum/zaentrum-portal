@@ -18,6 +18,7 @@
           "code": "not-offered"
         }
       ]
-    }
+    },
+    "message": "problems: 1, line 12: not offered"
   }
 }

@@ -6,6 +6,7 @@
     "error": "too-large",
     "values": {
       "limit": 1048576
-    }
+    },
+    "message": "flow: too large"
   }
 }

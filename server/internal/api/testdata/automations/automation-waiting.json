@@ -16,6 +16,27 @@
     "approvedOn": null,
     "lastRun": null,
     "nextRun": null,
+    "text": {
+      "from": "platform",
+      "version": "1",
+      "state": "waits for approval",
+      "lastRun": "—",
+      "starts": "every day, 03:00; by hand",
+      "steps": "5",
+      "sends": "none",
+      "commands": [
+        {
+          "action": "failed",
+          "service": "catalog",
+          "changes": "no"
+        },
+        {
+          "action": "retry all",
+          "service": "catalog",
+          "changes": "yes"
+        }
+      ]
+    },
     "release": "",
     "definition": {
       "flow": 1,
