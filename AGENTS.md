@@ -100,8 +100,10 @@ as in the reference demo ([how it is deployed](https://github.com/zaentrum/zaent
 
 `server/internal/script` runs the code of an automation's script step (R.C35) in a process of
 its own: portal-api's binary with the one word `script`, which `main` looks for before
-anything else. No route and no flow starts one yet; portal-api runs an empty script at its
-start where automations are on and logs `scripts: ready`, or `scripts: none runs, ` and why.
+anything else. Three things start one: a run at a step of the kind `script`
+(`server/internal/runner/scriptstep.go`), the reading of a draft's codes, and a try
+(`server/internal/api/automationscripts.go`). portal-api runs an empty script at its start
+where automations are on and logs `scripts: ready`, or `scripts: none runs, ` and why.
 
 - **One start** (`host.go`, `child.go`): empty environment, a pipe each way. The process puts
   its locks on, says so, is looked at from outside, gets one job, gives one result and is
@@ -126,6 +128,20 @@ start where automations are on and logs `scripts: ready`, or `scripts: none runs
   once and not the next time.
 - **The language** is Starlark (`language.go`), `go.starlark.net` at a fixed commit, its
   licence in `public/licenses/`.
+- **In a run** what a script asks for stands in the log as `wants`, and is made as an action's
+  plan or call is, with its key, its tries and its checks; then the script begins again with
+  the answers so far. A restart goes on the same way. A script that asks for something else than
+  the log has ends there: `script-error`. A call of a command that declares a plan goes by the
+  plan the script was given for the same inputs, once; without one it is refused.
+- **What it is given** is a map: `start`, `setting`, `run` with `id` and `began` (UTC), in a
+  loop `item` and `index`, and the answer of each step before it under the step's id. Past
+  256 KiB the step fails with `over-limit`, and its details name the size of each part.
+- **A code its language can't read** is the problem `code` of a draft, at its line, and keeps it
+  from being published. The code is read in the same process, one at a time with the runs'
+  scripts; while that takes longer than 10 seconds nothing is said of it, and publishing
+  answers `unavailable`.
+- **A try** (`POST /api/portal/automations/{name}/try`) starts a step's script with what a run
+  gave it. It calls nothing: an ask the run has no answer to ends it and is answered as `ask`.
 
 ## A hosted console's stylesheet
 
