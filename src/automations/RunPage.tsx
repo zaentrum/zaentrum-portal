@@ -416,6 +416,7 @@ function Run({ id }: { id: string }) {
           id={id}
           run={data.facts}
           definition={definition}
+          marks={data.marks}
           onClose={() => setAgain(false)}
           onRefused={() => {
             setRefusals((n) => n + 1);

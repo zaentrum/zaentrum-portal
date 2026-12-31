@@ -122,6 +122,9 @@ function comesTo(n, step, version) {
     // Inside a frame: where each of its items goes on.
     case 214:
       return { repeated: [], missing: [], inside: [...[2, 3, 5, 7, 11, 13].map((item) => `hold:1[${item}]/queue:1`), 'hold:1[17]/each:1[4]/find:2'] };
+    // More places than the server names.
+    case 216:
+      return { repeated: [], missing: [], inside: Array.from({ length: 130 }, (_, i) => `hold:1[${i + 1}]/queue:1`) };
     case 204:
       return { repeated: many(), missing: [] };
     case 205:
@@ -161,6 +164,7 @@ export function againMock() {
       // Inside another run: a step of that one began it. It is run again alone.
       run(213, 'own.night', { start: 'flow', startKind: 'flow', startedBy: '', startedByLine: 'own.same', outer: { id: againId(212), automation: 'own.same', path: 'hold:1' } }),
       run(214, 'own.night'),
+      run(216, 'own.night'),
       goesOn(301, againId(206), 'hold'),
       ...made.values(),
     ];
@@ -205,7 +209,8 @@ export function againMock() {
         missing: came.missing,
         told: [n, step, version, list.length, came.missing.length].join('-'),
         ...(came.beside ? { beside: came.beside } : null),
-        ...(came.inside && step === 'hold' ? { inside: came.inside } : null),
+        // The server names 100 places at most, and says how many there are.
+        ...(came.inside && step === 'hold' ? { inside: came.inside.slice(0, 100), insideTotal: came.inside.length } : null),
       },
     };
   }

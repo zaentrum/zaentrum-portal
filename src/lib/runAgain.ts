@@ -42,6 +42,8 @@ export interface Look {
   // Of a frame it goes on inside: the path of the step each of its items and
   // branches goes on at.
   inside?: string[];
+  // How many such places there are: inside names the first of them.
+  insideTotal?: number;
   repeated: Repeated[];
   missing: Missing[];
   told: string;
@@ -102,25 +104,47 @@ export interface CallGroup {
   calls: Repeated[];
 }
 
-// The repeated calls in groups by step, in the order they came. In a group
-// those nobody knows the end of stand first, so that none waits behind "show
-// more" while one that was done is shown. What stands for a cleared log is no
-// call of a group.
-export function callGroups(repeated: Repeated[]): CallGroup[] {
-  const groups = new Map<string, CallGroup>();
-  for (const r of repeated) {
-    if (r.cleared) continue;
-    const step = stepOfPath(r.path);
-    const key = `${r.automation} ${step}`;
-    const group = groups.get(key) ?? { key, automation: r.automation, step, calls: [] };
+// Rows in groups by automation and step, in the order they came.
+function bySteps<R extends { automation: string }>(rows: R[], stepOf: (row: R) => string) {
+  const groups = new Map<string, { key: string; automation: string; step: string; rows: R[] }>();
+  for (const row of rows) {
+    const step = stepOf(row);
+    const key = `${row.automation} ${step}`;
+    const group = groups.get(key) ?? { key, automation: row.automation, step, rows: [] };
     groups.set(key, group);
-    group.calls.push(r);
+    group.rows.push(row);
   }
-  const done = (r: Repeated) => (r.result === 'done' ? 1 : 0);
-  return [...groups.values()].map((g) => ({ ...g, calls: [...g.calls].sort((a, b) => done(a) - done(b)) }));
+  return [...groups.values()];
 }
 
-export const clearedOf = (repeated: Repeated[]): Repeated[] => repeated.filter((r) => r.cleared);
+// The repeated calls in groups by step. In a group those nobody knows the end
+// of stand first, so that none waits behind "show more" while one that was done
+// is shown. What stands for a cleared log is no call of a group.
+export function callGroups(repeated: Repeated[]): CallGroup[] {
+  const done = (r: Repeated) => (r.result === 'done' ? 1 : 0);
+  return bySteps(
+    repeated.filter((r) => !r.cleared),
+    (r) => stepOfPath(r.path),
+  ).map(({ rows, ...g }) => ({ ...g, calls: [...rows].sort((a, b) => done(a) - done(b)) }));
+}
+
+// The runs inside whose logs are cleared, by the step they were inside.
+export const clearedGroups = (repeated: Repeated[]) =>
+  bySteps(
+    repeated.filter((r) => r.cleared),
+    (r) => stepOfPath(r.path),
+  ).map(({ rows, ...g }) => ({ ...g, runs: rows }));
+
+export const missingGroups = (missing: Missing[]) => bySteps(missing, (m) => m.step).map(({ rows, ...g }) => ({ ...g, values: rows }));
+
+// The steps of the run's own flow that it came to, on its top level, in the
+// order they began: what there is to choose from where no look said it.
+export function ownSteps(flow: Record<string, unknown> | null | undefined, marks: { step: string; state: string; began: string }[] | undefined): { steps: string[]; step: string } | null {
+  const top = Array.isArray(flow?.steps) ? (flow.steps as { id: string; kind: string }[]) : [];
+  const came = top.flatMap((s) => (s.kind === 'end' ? [] : (marks?.filter((m) => m.step === s.id) ?? []))).sort((a, b) => Date.parse(a.began) - Date.parse(b.began));
+  if (came.length === 0) return null;
+  return { steps: came.map((m) => m.step), step: (came.find((m) => m.state === 'failed') ?? came[came.length - 1]).step };
+}
 
 // ─── whether it is offered ──────────────────────────────────────────────────
 

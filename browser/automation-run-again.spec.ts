@@ -25,7 +25,7 @@ const part = (page: Page, of: 'beside' | 'calls' | 'cleared' | 'inside' | 'missi
 // where there is no room for columns.
 const calls = (page: Page) => part(page, 'calls').locator('tbody tr');
 const called = (command: string, time: string, result: string) => `command${command}time${time}result${result}`;
-const lacks = (step: string, name: string) => `step${step}name${name}valuemissing`;
+const lacks = (name: string) => `name${name}valuemissing`;
 const banner = (page: Page) => dialog(page).locator('.nc-strip');
 // A fact's value by its name, within a part of the page.
 const fact = (of: Locator, name: string) => of.locator('dt', { hasText: new RegExp(`^${name}$`) }).locator('xpath=following-sibling::dd[1]');
@@ -70,7 +70,9 @@ test('R.C50 run again stands at the step that failed, and the form shows what it
   await expect(stepSelect(page)).toHaveValue('hold');
   expect(await options(stepSelect(page))).toEqual(['find titles', 'queue them', 'hold back']);
   await expect(calls(page)).toHaveText([called('catalog hold', '09:00', 'unknown')]);
-  await expect(part(page, 'missing').locator('tbody tr')).toHaveText([lacks('hold back', 'label')]);
+  await expect(fact(part(page, 'missing'), 'step')).toHaveText('hold back');
+  await expect(fact(part(page, 'missing'), 'missing')).toHaveText('1');
+  await expect(part(page, 'missing').locator('tbody tr')).toHaveText([lacks('label')]);
   // Without the tick nothing is pressed.
   await expect(tick(page)).not.toBeChecked();
   await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
@@ -154,7 +156,11 @@ test('R.C50 a run inside, a log that is cleared, values that are missing and a r
   await expect(fact(cleared, 'step')).toHaveText('hold back');
   await expect(fact(cleared, 'log')).toHaveText('cleared');
   await expect(fact(cleared, 'result')).toHaveText('unknown');
-  await expect(part(page, 'missing').locator('tbody tr')).toHaveText([lacks('hold back', 'batch'), lacks('noteown.copy', 'item')]);
+  const own = part(page, 'missing').getByRole('group', { name: 'step: hold back' });
+  await expect(own.locator('tbody tr')).toHaveText([lacks('batch')]);
+  const inner = part(page, 'missing').getByRole('group', { name: 'step: note' });
+  await expect(fact(inner, 'automation')).toHaveText('own.copy');
+  await expect(inner.locator('tbody tr')).toHaveText([lacks('item')]);
   await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
   // The tick is of what is shown: another choice, and it is off again.
   await tick(page).check();
@@ -459,6 +465,376 @@ test('R.C50 by keyboard alone: to the failed step’s row with Tab and arrows, t
   await expect(main(page).locator('.automations__heading .nc-status')).toContainText('running');
   await expect(h1(page)).toBeFocused();
   await expect(dialog(page)).toHaveCount(0);
+});
+
+// The flows of this automation's versions, with the titles a later one has.
+const flowOf = (queue: string, hold: string) => ({
+  flow: 1,
+  starts: [{ id: 'by-hand', kind: 'hand', next: 'find' }],
+  steps: [
+    { id: 'find', kind: 'action', title: 'find titles', command: 'catalog find', next: 'queue' },
+    { id: 'queue', kind: 'action', title: queue, command: 'catalog queue', next: 'hold' },
+    { id: 'hold', kind: 'action', title: hold, command: 'catalog hold' },
+  ],
+});
+
+// The version that runs now names two steps anew.
+const renamed = (page: Page) =>
+  page.route('**/api/portal/automations/own.night', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), definition: flowOf('queue all', 'delete for good') } });
+  });
+
+test('R.C50 by the version that runs now the steps are named as that version names them', async ({ page }) => {
+  await renamed(page);
+  await openRun(page, 201);
+  await open(page);
+  await expect(versionSelect(page)).toHaveValue('now');
+  expect(await options(stepSelect(page))).toEqual(['find titles', 'queue all', 'delete for good']);
+  await expect(fact(part(page, 'calls'), 'step')).toHaveText('delete for good');
+  await expect(fact(part(page, 'missing'), 'step')).toHaveText('delete for good');
+  // By its own version they are as the run had them.
+  await versionSelect(page).selectOption('its-own');
+  await expect(fact(part(page, 'calls'), 'step')).toHaveText('hold back');
+  expect(await options(stepSelect(page))).toEqual(['find titles', 'queue them', 'hold back']);
+  // Where it goes on inside, and a cleared log, name them alike.
+  await openRun(page, 214);
+  await open(page);
+  await expect(part(page, 'inside').locator('tbody tr').first()).toContainText('queue all');
+  await openRun(page, 203);
+  await open(page);
+  await expect(fact(part(page, 'cleared'), 'step')).toHaveText('delete for good');
+});
+
+test('R.C50 a version approved while the form is open is shown with its own names and number, and not before they are read', async ({ page }) => {
+  let broken = true;
+  await page.route('**/automations/own.night/versions/3', (route) => (broken ? route.fulfill({ status: 500, body: 'no' }) : route.fulfill({ json: { number: 3, definition: flowOf('queue them', 'purge') } })));
+  await page.route(/\/again\?version=now/, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), version: 3 } });
+  });
+  const { sent } = asked(page);
+  await openRun(page, 201);
+  await again(page).click();
+  // Without that version's names nothing is shown and nothing pressed.
+  await expect(banner(page)).toContainText('run again: failed');
+  await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(part(page, 'calls')).toHaveCount(0);
+  broken = false;
+  await banner(page).getByRole('button', { name: 'try again' }).click();
+  await expect(fact(part(page, 'calls'), 'step')).toHaveText('purge');
+  expect(await options(versionSelect(page))).toEqual(['1, old run', '3, current']);
+  expect(await options(stepSelect(page))).toEqual(['find titles', 'queue them', 'purge']);
+  expect(sent).toEqual([]);
+});
+
+for (const [width, height] of [
+  [390, 844],
+  [1280, 800],
+] as const) {
+  test(`R.C50 a refused press is brought into view at ${width} pixels and said, and the focus stays on the button`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openRun(page, 204, 'changed');
+    await open(page);
+    await tick(page).check();
+    await press(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog(page).getByRole('alert')).toContainText('run again: changed');
+    await expect(banner(page)).toBeInViewport({ ratio: 1 });
+    await expect(press(page)).toBeFocused();
+    await page.route('**/automation-runs/*/again', (route) =>
+      route.request().method() === 'POST' ? route.fulfill({ status: 409, json: { error: 'run-again', values: { run: id(301), state: 'running', at: '2026-03-01T09:00:45Z' } } }) : route.fallback(),
+    );
+    await tick(page).check();
+    await press(page).focus();
+    await page.keyboard.press('Enter');
+    const told = dialog(page).getByRole('status').filter({ has: page.getByRole('link') });
+    await expect(fact(told, 'state')).toHaveText('running');
+    await expect(told).toBeInViewport({ ratio: 1 });
+    await expect(press(page)).toBeFocused();
+  });
+}
+
+test('R.C50 after changed without what holds now it is asked anew, and the newest answer is what is said', async ({ page }) => {
+  const { looks } = asked(page);
+  await openRun(page, 201);
+  await open(page);
+  // What the looks after a press answer, null for the server's own.
+  let answer: { status: number; json: unknown } | null = null;
+  await page.route(/\/again(\?|$)/, (route) => {
+    if (route.request().method() === 'POST') return route.fulfill({ status: 409, json: { error: 'changed' } });
+    return answer ? route.fulfill(answer) : route.fallback();
+  });
+  const press1 = async () => {
+    await tick(page).check();
+    await press(page).click();
+  };
+  const before = looks.length;
+  await press1();
+  await expect(banner(page)).toContainText('run again: changed');
+  await expect(calls(page)).toHaveCount(1);
+  await expect(tick(page)).not.toBeChecked();
+  expect(looks.length).toBe(before + 1);
+  // The look that fails is what is said now, with a way to ask again.
+  answer = { status: 500, json: {} };
+  await press1();
+  await expect(banner(page)).toContainText('run again: failed');
+  await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
+  answer = null;
+  await banner(page).getByRole('button', { name: 'try again' }).click();
+  await expect(calls(page)).toHaveCount(1);
+  await expect(banner(page)).toContainText('run again: changed');
+  // A look that is refused says why.
+  answer = { status: 409, json: { error: 'not-approved', values: {} } };
+  await press1();
+  await expect(banner(page)).toContainText('not approved');
+  await expect(banner(page)).not.toContainText('changed');
+  // And one that says another was first: that run, and no more of changed.
+  answer = null;
+  await versionSelect(page).selectOption('its-own');
+  await expect(calls(page)).toHaveCount(1);
+  answer = { status: 409, json: { error: 'run-again', values: { run: id(301), state: 'running', at: '2026-03-01T09:00:45Z' } } };
+  await press1();
+  await expect(dialog(page).getByRole('link', { name: 'run: 1 March 2026, 09:00' })).toBeVisible();
+  await expect(banner(page)).toHaveCount(0);
+});
+
+test('R.C50 more places inside than the server names: all counted, and how many more there are', async ({ page }) => {
+  await openRun(page, 216);
+  await open(page);
+  const inside = part(page, 'inside');
+  await expect(fact(inside, 'inside')).toHaveText('130');
+  await expect(inside.locator('tbody tr')).toHaveCount(5);
+  await expect(inside.locator('dt', { hasText: /^more$/ })).toHaveCount(0);
+  await inside.getByRole('button', { name: 'show more' }).click();
+  await expect(inside.locator('tbody tr')).toHaveCount(100);
+  await expect(fact(inside, 'more')).toHaveText('30');
+});
+
+test('R.C50 thirty runs inside are one group a step, counted, the first shown; no unknown call is folded away uncounted', async ({ page }) => {
+  await page.route(/\/again\?version=now/, async (route) => {
+    const res = await route.fetch();
+    const look = await res.json();
+    const of = (i: number) => ({ run: id(400 + i), automation: 'own.copy', at: '2026-03-01T09:00:05Z', result: 'unknown' });
+    look.repeated = [
+      ...Array.from({ length: 30 }, (_, i) => ({ ...of(i), path: `each:1[${i + 1}]/hold:1`, cleared: true })),
+      ...Array.from({ length: 10 }, (_, i) => ({ ...of(i), path: `each:1[${i + 1}]/queue:1`, command: 'catalog queue', result: i < 8 ? 'unknown' : 'done' })),
+    ];
+    look.missing = Array.from({ length: 30 }, (_, i) => ({ run: id(400 + i), automation: 'own.copy', step: 'note', value: 'item' }));
+    await route.fulfill({ response: res, json: look });
+  });
+  await openRun(page, 201);
+  await open(page);
+  const cleared = part(page, 'cleared');
+  await expect(cleared).toHaveCount(1);
+  await expect(fact(cleared, 'run')).toHaveText('own.copy');
+  await expect(fact(cleared, 'runs')).toHaveText('30');
+  await expect(fact(cleared, 'log')).toHaveText('cleared');
+  await expect(fact(cleared, 'result')).toHaveText('unknown');
+  await expect(cleared.locator('tbody tr')).toHaveCount(5);
+  await expect(cleared.locator('tbody tr').first()).toHaveText('item1time09:00');
+  await cleared.getByRole('button', { name: 'show more' }).click();
+  await expect(cleared.locator('tbody tr')).toHaveCount(30);
+  const missing = part(page, 'missing');
+  await expect(missing.getByRole('group')).toHaveCount(1);
+  await expect(fact(missing, 'missing')).toHaveText('30');
+  await expect(missing.locator('tbody tr')).toHaveCount(5);
+  await missing.getByRole('button', { name: 'show more' }).click();
+  await expect(missing.locator('tbody tr')).toHaveCount(30);
+  const group = part(page, 'calls').getByRole('group', { name: 'step: queue' });
+  await expect(group.locator('tbody tr')).toHaveCount(5);
+  await expect(fact(group, 'calls')).toHaveText('10');
+  await expect(fact(group, 'unknown')).toHaveText('8');
+});
+
+test('R.C50 try again by keyboard leaves the focus on the step, and not on the page', async ({ page }) => {
+  let broken = true;
+  await page.route(/\/again\?/, (route) => (broken ? route.fulfill({ status: 500, body: 'no' }) : route.fallback()));
+  await openRun(page, 201);
+  await again(page).click();
+  const retry = banner(page).getByRole('button', { name: 'try again' });
+  // It fails again: the focus is on the step all the same.
+  for (const still of [true, false]) {
+    await retry.focus();
+    broken = still;
+    await page.keyboard.press('Enter');
+    await expect(stepSelect(page)).toBeFocused();
+    if (still) await expect(retry).toBeVisible();
+  }
+  await expect(calls(page)).toHaveCount(1);
+  await expect(stepSelect(page)).toBeFocused();
+});
+
+test('R.C50 run again by another, learned by another choice: the page’s own button goes off too', async ({ page }) => {
+  await openRun(page, 201);
+  await open(page);
+  await page.route(/\/again(\?|$)/, (route) => route.fulfill({ status: 409, json: { error: 'run-again', values: { run: id(301), state: 'running', at: '2026-03-01T09:00:45Z' } } }));
+  await stepSelect(page).selectOption('find');
+  await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(again(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(why(page)).toContainText('running');
+});
+
+test('R.C50 a first look that the version now has no such step: the run’s own steps to choose from', async ({ page }) => {
+  await page.route(/\/again\?version=now$/, (route) => route.fulfill({ status: 409, json: { error: 'no-step', values: { step: 'hold' } } }));
+  await openRun(page, 201);
+  await again(page).click();
+  await expect(banner(page)).toContainText('step: unknown');
+  expect(await options(stepSelect(page))).toEqual(['find titles', 'queue them', 'hold back']);
+  await expect(stepSelect(page)).toHaveValue('hold');
+  await expect(press(page)).toHaveAttribute('aria-disabled', 'true');
+  await stepSelect(page).selectOption('find');
+  await expect(calls(page)).toHaveCount(2);
+  await expect(banner(page)).toHaveCount(0);
+});
+
+test('R.C50 while the press is on its way nothing closes the form and nothing is chosen', async ({ page }) => {
+  await openRun(page, 201);
+  await open(page);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    '**/automation-runs/*/again',
+    outlasting(async (route: Route) => {
+      if (route.request().method() === 'POST') await gate;
+      await route.fallback();
+    }),
+  );
+  await tick(page).check();
+  await press(page).click();
+  // Its name holds the spinner's while it is sent.
+  await expect(dialog(page).locator('.nc-modal__footer button').last()).toHaveAttribute('aria-busy', 'true');
+  await expect(stepSelect(page)).toBeDisabled();
+  await expect(versionSelect(page)).toBeDisabled();
+  await expect(tick(page)).toBeDisabled();
+  await expect(dialog(page).getByRole('button', { name: 'cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await dialog(page).getByRole('button', { name: 'close' }).click({ force: true });
+  await settled(page);
+  await expect(dialog(page)).toHaveCount(1);
+  release();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test('R.C50 run again stands at the step that failed alone: in the drawing, the steps and the phone’s list', async ({ page }) => {
+  // Every step has something its row opens.
+  await page.route(/\/automation-runs\/\d+\?/, async (route) => {
+    const res = await route.fetch();
+    const run = await res.json();
+    for (const step of run.steps) step.given = { text: '{"id":"t1"}', size: 11, cut: false };
+    await route.fulfill({ response: res, json: run });
+  });
+  await openRun(page, 201);
+  await expect(again(page)).toHaveCount(1);
+  // The card of another step has no button.
+  await main(page).locator('.nc-canvas [data-nc-card="find"]').click();
+  await expect(main(page).locator('#automations-step')).toHaveText('find titles');
+  await expect(again(page)).toHaveCount(0);
+  // The steps: in the failed step's row, however many rows are open.
+  await main(page).getByRole('tab', { name: 'steps' }).click();
+  const rows = main(page).locator('.automations__steps tbody tr[data-key]');
+  await rows.nth(1).getByRole('rowheader').click();
+  await rows.nth(2).getByRole('rowheader').click();
+  await expect(main(page).locator('.automations__steps .automations__opened')).toHaveCount(3);
+  await expect(again(page)).toHaveCount(1);
+  // The phone's list: under the failed step's row alone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openRun(page, 201);
+  await expect(again(page)).toHaveCount(1);
+  await main(page).locator('[data-flow-id="find"]').click();
+  await expect(main(page).locator('[data-flow-id="find"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(again(page)).toHaveCount(0);
+});
+
+test('R.C50 an automation that is gone is as one that was removed', async ({ page }) => {
+  await page.route('**/api/portal/automations/own.night', (route) => route.fulfill({ status: 404, json: { error: 'no-automation' } }));
+  await openRun(page, 201);
+  await expect(again(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(why(page)).toHaveText('state removed');
+});
+
+test('R.C50 after a refused press the page asks anew whether it is offered', async ({ page }) => {
+  await openRun(page, 201);
+  await open(page);
+  let pressed = false;
+  await page.route('**/automation-runs/*/again', (route) => {
+    pressed ||= route.request().method() === 'POST';
+    return pressed ? route.fulfill({ status: 409, json: { error: 'paused' } }) : route.fallback();
+  });
+  await tick(page).check();
+  await press(page).click();
+  await expect(banner(page)).toContainText('paused');
+  await page.keyboard.press('Escape');
+  await expect(again(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(why(page)).toHaveText('state paused');
+});
+
+test('R.C50 an automation that can’t be read: the form shows what the run’s own version comes to', async ({ page }) => {
+  await page.route('**/api/portal/automations/own.night', (route) => route.fulfill({ status: 500, body: 'no' }));
+  await openRun(page, 201);
+  await open(page);
+  await expect(calls(page)).toHaveCount(1);
+  await expect(versionSelect(page)).toHaveValue('its-own');
+  expect(await options(versionSelect(page))).toEqual(['1, old run']);
+});
+
+test('R.C50 the whole way by keyboard at 320 pixels with text at 200 %, and the accessibility check at each stand', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openRun(page, 204, 'changed');
+  await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  await expect(again(page)).toBeVisible();
+  const tabTo = async (target: Locator, key = 'Tab') => {
+    await expect(target).toBeVisible();
+    for (let i = 0; i < 80 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(key);
+    await expect(target).toBeFocused();
+  };
+  // An arrow on a closed list opens it on a Mac, where its first letter chooses.
+  const choose = async (mac: string, arrows: number) => {
+    if (process.platform === 'darwin') await page.keyboard.press(mac);
+    else for (let i = 0; i < arrows; i++) await page.keyboard.press('ArrowUp');
+  };
+  const clean = async () => {
+    expect(await outside(page)).toEqual([]);
+    expect(await violations(page)).toEqual([]);
+  };
+  // The list's tabs by the arrows, and back to the list.
+  await tabTo(main(page).getByRole('tab', { name: 'list' }));
+  await page.keyboard.press('ArrowRight');
+  await expect(main(page).getByRole('tab', { name: 'steps' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  await tabTo(again(page));
+  await page.keyboard.press('Enter');
+  await expect(part(page, 'calls')).toBeVisible();
+  await clean();
+  await tabTo(stepSelect(page));
+  await choose('f', 2);
+  await expect(stepSelect(page)).toHaveValue('find');
+  await expect(part(page, 'calls')).toBeVisible();
+  await tabTo(versionSelect(page));
+  await choose('1', 1);
+  await expect(versionSelect(page)).toHaveValue('its-own');
+  const queue = part(page, 'calls').getByRole('group', { name: 'step: queue them' });
+  await tabTo(queue.getByRole('button', { name: 'show more' }));
+  await page.keyboard.press('Enter');
+  await expect(queue).toBeFocused();
+  await tabTo(tick(page));
+  await page.keyboard.press('Space');
+  await expect(tick(page)).toBeChecked();
+  await tabTo(press(page));
+  await page.keyboard.press('Enter');
+  await expect(banner(page)).toContainText('run again: changed');
+  await expect(banner(page)).toBeInViewport({ ratio: 1 });
+  await expect(press(page)).toBeFocused();
+  await clean();
+  await tabTo(tick(page), 'Shift+Tab');
+  await page.keyboard.press('Space');
+  await tabTo(press(page));
+  await page.keyboard.press('Enter');
+  await expect(main(page).locator('.automations__heading .nc-status')).toContainText('running');
+  await expect(h1(page)).toBeFocused();
 });
 
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');

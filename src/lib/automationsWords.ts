@@ -427,7 +427,7 @@ export const words = {
     } as Record<string, string>,
     // automations.run.again.*: running a failed run again from a step; `of` of
     // the table is run.run. The table has none for beside, calls, log, cleared,
-    // value, missing, inside and item.
+    // value, missing, inside, item, runs and more.
     again: {
       again: 'run again',
       version: 'version',
@@ -444,6 +444,10 @@ export const words = {
       missing: 'missing',
       inside: 'inside',
       item: 'item',
+      // How many runs inside have their log cleared, and how many places inside
+      // there are beyond those that are named.
+      runs: 'runs',
+      more: 'more',
     },
     cut: (size: string) => `cut · ${size}`,
     // automations.run.reason.*, those a run is stopped for.

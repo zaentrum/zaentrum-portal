@@ -6,13 +6,15 @@ import {
   againPath,
   callGroups,
   choiceKey,
-  clearedOf,
+  clearedGroups,
   currentOf,
   defaultVersion,
   lookPath,
   mayPress,
+  missingGroups,
   needsTick,
   offOf,
+  ownSteps,
   itemsOfPath,
   offerOf,
   pressBody,
@@ -93,7 +95,38 @@ test('the calls stand in groups by step, those without an end first', () => {
       ['own.copy', 'hold', ['hold:1 unknown']],
     ],
   );
-  assert.equal(clearedOf([call('hold:1', 'done'), call('flow:1', 'unknown', { cleared: true })]).length, 1);
+});
+
+test('cleared logs and missing values stand in groups by step too', () => {
+  const lost = (path: string, automation = 'own.copy') => call(path, 'unknown', { automation, cleared: true, command: undefined });
+  assert.deepEqual(
+    clearedGroups([lost('each:1[1]/hold:1'), call('hold:1', 'done'), lost('queue:1'), lost('each:1[2]/hold:1'), lost('hold:1', 'own.other')]).map((g) => [g.automation, g.step, g.runs.map((r) => r.path)]),
+    [
+      ['own.copy', 'hold', ['each:1[1]/hold:1', 'each:1[2]/hold:1']],
+      ['own.copy', 'queue', ['queue:1']],
+      ['own.other', 'hold', ['hold:1']],
+    ],
+  );
+  const lacks = (run: string, step: string, value: string, automation = 'own.night') => ({ run, automation, step, value });
+  assert.deepEqual(
+    missingGroups([lacks('a', 'hold', 'batch'), lacks('b', 'note', 'item', 'own.copy'), lacks('c', 'hold', 'label'), lacks('d', 'note', 'item', 'own.copy')]).map((g) => [g.automation, g.step, g.values.map((v) => v.value)]),
+    [
+      ['own.night', 'hold', ['batch', 'label']],
+      ['own.copy', 'note', ['item', 'item']],
+    ],
+  );
+});
+
+test('where no look says the steps: those of the run’s own flow that it came to', () => {
+  const flow = { steps: [{ id: 'find', kind: 'action' }, { id: 'queue', kind: 'each' }, { id: 'skipped', kind: 'action' }, { id: 'hold', kind: 'action' }, { id: 'over', kind: 'end' }] };
+  const mark = (step: string, state: string, second: number) => ({ step, state, began: `2026-03-01T09:00:0${second}Z` });
+  // In the order they began, the steps of the top level alone, and no end.
+  const marks = [mark('hold', 'failed', 5), mark('queue', 'done', 3), mark('inside', 'done', 4), mark('find', 'done', 1), mark('over', 'done', 6)];
+  assert.deepEqual(ownSteps(flow, marks), { steps: ['find', 'queue', 'hold'], step: 'hold' });
+  // Failed outside its steps: the last that began.
+  assert.deepEqual(ownSteps(flow, [mark('find', 'done', 1), mark('queue', 'done', 3)]), { steps: ['find', 'queue'], step: 'queue' });
+  assert.equal(ownSteps(flow, []), null);
+  assert.equal(ownSteps(null, marks), null);
 });
 
 test('it is not offered beside an older server or without the rights', () => {
