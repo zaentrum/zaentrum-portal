@@ -75,8 +75,13 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 		automationFailed(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"notices": out, "more": more, "unseen": unseen,
-		"questions": questions, "questionsTotal": total, "moreQuestions": total > len(questions)})
+	answer := map[string]any{"notices": out, "more": more, "unseen": unseen,
+		"questions": questions, "questionsTotal": total, "moreQuestions": total > len(questions)}
+	// The question of read-all: until when what it marks was told.
+	if r.URL.Query().Get("for") == "read-all" {
+		answer["until"] = untilOf(all)
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {
@@ -96,10 +101,34 @@ func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) readAllToldNotices(w http.ResponseWriter, r *http.Request) {
-	n, err := a.autos.SeeAllNotices(r.Context(), caller(r), a.toldSince())
+	// A terminal names until when its question counted: what was told later
+	// stays unseen. A page marks every one.
+	var until *time.Time
+	if s := r.URL.Query().Get("until"); s != "" {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			automationFailed(w, refusing(http.StatusBadRequest, "body"))
+			return
+		}
+		until = &t
+	}
+	n, err := a.autos.SeeAllNotices(r.Context(), caller(r), a.toldSince(), until)
+	unseen := 0
+	if err == nil && until != nil {
+		unseen, err = a.autos.UnseenNotices(r.Context(), caller(r), a.toldSince())
+	}
 	if err != nil {
 		automationFailed(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"read": n, "unseen": 0})
+	writeJSON(w, http.StatusOK, map[string]any{"read": n, "unseen": unseen})
+}
+
+// untilOf is the time the newest of the notices was told at, the start of time
+// where there is none.
+func untilOf(all []store.ToldNotice) string {
+	if len(all) == 0 {
+		return time.Unix(0, 0).UTC().Format(time.RFC3339)
+	}
+	return all[0].At.Format(time.RFC3339Nano)
 }

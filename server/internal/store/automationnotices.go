@@ -153,15 +153,15 @@ func (s *Store) SeeNotice(ctx context.Context, sub, id string) error {
 	return err
 }
 
-// SeeAllNotices marks every notice told at since or later seen by sub, and
-// answers how many sub had not seen.
-func (s *Store) SeeAllNotices(ctx context.Context, sub string, since time.Time) (n int, err error) {
+// SeeAllNotices marks every notice told at since or later seen by sub, with
+// until only those told until then, and answers how many sub had not seen.
+func (s *Store) SeeAllNotices(ctx context.Context, sub string, since time.Time, until *time.Time) (n int, err error) {
 	err = s.pool.QueryRow(ctx, `
 		WITH marked AS (
 			INSERT INTO automation_notice_seen (notice, sub, count, at)
-			SELECT n.id, $1, n.count, clock_timestamp()`+keptNotices+` AND `+notSeen+`
+			SELECT n.id, $1, n.count, clock_timestamp()`+keptNotices+` AND `+notSeen+` AND ($3::timestamptz IS NULL OR n.at <= $3)
 			ON CONFLICT (notice, sub) DO UPDATE SET count = greatest(automation_notice_seen.count, EXCLUDED.count), at = EXCLUDED.at
 			RETURNING 1)
-		SELECT count(*) FROM marked`, sub, since).Scan(&n)
+		SELECT count(*) FROM marked`, sub, since, until).Scan(&n)
 	return n, err
 }
