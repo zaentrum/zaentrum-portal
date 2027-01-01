@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,7 +46,7 @@ type toldView struct {
 func (a *API) toldSince() time.Time { return a.clock().Add(-store.ToldKept) }
 
 func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
-	all, more, unseen, err := a.autos.ToldNotices(r.Context(), caller(r), a.toldSince(), noticesShown, mostNoticesBytes)
+	all, more, unseen, counted, err := a.autos.ToldNotices(r.Context(), caller(r), a.toldSince(), noticesShown, mostNoticesBytes)
 	if err != nil {
 		automationFailed(w, err)
 		return
@@ -77,9 +78,9 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := map[string]any{"notices": out, "more": more, "unseen": unseen,
 		"questions": questions, "questionsTotal": total, "moreQuestions": total > len(questions)}
-	// The question of read-all: until when what it marks was told.
+	// The question of read-all: what it counts, and until when that was told.
 	if r.URL.Query().Get("for") == "read-all" {
-		answer["until"] = untilOf(all)
+		answer["seen"] = countedAs(all, counted)
 	}
 	writeJSON(w, http.StatusOK, answer)
 }
@@ -101,20 +102,26 @@ func (a *API) readToldNotice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) readAllToldNotices(w http.ResponseWriter, r *http.Request) {
-	// A terminal names until when its question counted: what was told later
-	// stays unseen. A page marks every one.
+	// A terminal names what its question counted: what was told later stays
+	// unseen. A page marks every one.
 	var until *time.Time
-	if s := r.URL.Query().Get("until"); s != "" {
-		t, err := time.Parse(time.RFC3339Nano, s)
-		if err != nil {
+	var counted string
+	if s := r.URL.Query().Get("seen"); s != "" {
+		at, sum, ok := strings.Cut(s, "@")
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if !ok || sum == "" || err != nil {
 			automationFailed(w, refusing(http.StatusBadRequest, "body"))
 			return
 		}
-		until = &t
+		until, counted = &t, sum
 	}
-	n, err := a.autos.SeeAllNotices(r.Context(), caller(r), a.toldSince(), until)
+	n, held, err := a.autos.SeeAllNotices(r.Context(), caller(r), a.toldSince(), until, counted)
 	unseen := 0
-	if err == nil && until != nil {
+	switch {
+	case err != nil:
+	case !held:
+		err = changedMeanwhile("", nil)
+	case until != nil:
 		unseen, err = a.autos.UnseenNotices(r.Context(), caller(r), a.toldSince())
 	}
 	if err != nil {
@@ -124,11 +131,13 @@ func (a *API) readAllToldNotices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"read": n, "unseen": unseen})
 }
 
-// untilOf is the time the newest of the notices was told at, the start of time
-// where there is none.
-func untilOf(all []store.ToldNotice) string {
-	if len(all) == 0 {
-		return time.Unix(0, 0).UTC().Format(time.RFC3339)
+// countedAs names what the question of read-all counted: the time the newest
+// notice was told at, the start of time where there is none, and the store's
+// sum over those not seen.
+func countedAs(all []store.ToldNotice, counted string) string {
+	at := time.Unix(0, 0).UTC()
+	if len(all) > 0 {
+		at = all[0].At
 	}
-	return all[0].At.Format(time.RFC3339Nano)
+	return at.Format(time.RFC3339Nano) + "@" + counted
 }

@@ -95,8 +95,8 @@ const keptNotices = ` FROM automation_notices n LEFT JOIN automation_notice_seen
 // admin sub, the newest first: at most limit of them, and none after the one
 // with which their values reach most bytes. more where there are older ones
 // than those, and unseen counts all that sub has not seen with as many as they
-// have.
-func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, limit, most int) (all []ToldNotice, more bool, unseen int, err error) {
+// have. counted names those and their numbers, for SeeAllNotices.
+func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, limit, most int) (all []ToldNotice, more bool, unseen int, counted string, err error) {
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		// The sizes are added up first: what is past the bound is not read.
 		rows, err := tx.Query(ctx, `SELECT n.id::text, n.automation, n.title, n.step, n.shows, n.run, n.at, n.count, coalesce(s.count >= n.count, false)
@@ -118,14 +118,19 @@ func (s *Store) ToldNotices(ctx context.Context, sub string, since time.Time, li
 			return err
 		}
 		var kept int
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+notSeen+`)`+keptNotices, sub, since).Scan(&kept, &unseen); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+notSeen+`),
+			`+sumOfNotices+` FILTER (WHERE `+notSeen+`), ''))`+keptNotices, sub, since).Scan(&kept, &unseen, &counted); err != nil {
 			return err
 		}
 		more = len(all) < kept
 		return nil
 	})
-	return all, more, unseen, err
+	return all, more, unseen, counted, err
 }
+
+// sumOfNotices begins the sum over some notices n, each with the number it
+// has: a FILTER and the two brackets end it.
+const sumOfNotices = `md5(coalesce(string_agg(n.id::text || ':' || n.count, ',' ORDER BY n.id)`
 
 // notSeen says of a notice n that the admin has not seen it with as many as it
 // has now.
@@ -155,13 +160,21 @@ func (s *Store) SeeNotice(ctx context.Context, sub, id string) error {
 
 // SeeAllNotices marks every notice told at since or later seen by sub, with
 // until only those told until then, and answers how many sub had not seen.
-func (s *Store) SeeAllNotices(ctx context.Context, sub string, since time.Time, until *time.Time) (n int, err error) {
+// With counted, as ToldNotices gave it, it marks those alone and with the
+// numbers they had: held is false, and none is marked, where another is among
+// them by now, one is missing or one's number is another.
+func (s *Store) SeeAllNotices(ctx context.Context, sub string, since time.Time, until *time.Time, counted string) (n int, held bool, err error) {
+	// One statement: what is summed up is what is marked.
 	err = s.pool.QueryRow(ctx, `
-		WITH marked AS (
+		WITH unread AS (
+			SELECT n.id, n.count`+keptNotices+` AND `+notSeen+` AND ($3::timestamptz IS NULL OR n.at <= $3)),
+		same AS (
+			SELECT $4::text = '' OR $4::text = `+sumOfNotices+`, '')) AS held FROM unread n),
+		marked AS (
 			INSERT INTO automation_notice_seen (notice, sub, count, at)
-			SELECT n.id, $1, n.count, clock_timestamp()`+keptNotices+` AND `+notSeen+` AND ($3::timestamptz IS NULL OR n.at <= $3)
+			SELECT u.id, $1, u.count, clock_timestamp() FROM unread u, same WHERE same.held
 			ON CONFLICT (notice, sub) DO UPDATE SET count = greatest(automation_notice_seen.count, EXCLUDED.count), at = EXCLUDED.at
 			RETURNING 1)
-		SELECT count(*) FROM marked`, sub, since, until).Scan(&n)
-	return n, err
+		SELECT (SELECT count(*) FROM marked), held FROM same`, sub, since, until, counted).Scan(&n, &held)
+	return n, held, err
 }

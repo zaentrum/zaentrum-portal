@@ -187,10 +187,11 @@ func changingCommands() []Command {
 		{
 			Name: "automations notices read-all", Summary: "marks the notices seen",
 			Method: http.MethodPost, Path: "/automation-notices/read-all", Role: "admin",
-			// What is marked is what was told until the question: one told
-			// later stays unseen.
+			// What is marked is what the question counted: one told later stays
+			// unseen, and where what was counted holds otherwise by then, nothing
+			// is marked.
 			Confirm: raw(`{"plan": {"path": "/automation-notices?for=read-all", "output": {"lines": [{"text": "unseen: {unseen}"}]}},
-				"done": {"path": "unseen", "is": [0]}, "bind": {"plan": "until", "query": "until"}}`),
+				"done": {"path": "unseen", "is": [0]}, ` + bound + `}`),
 			Output: raw(`{"lines": [{"text": "read: {read}"}, {"text": "unseen: {unseen}"}]}`),
 		},
 	}

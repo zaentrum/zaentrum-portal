@@ -91,7 +91,7 @@ func TestAnAnswerOfNoticesEndsAtItsBounds(t *testing.T) {
 	// What the database reads ends with the values' bytes too, not after all of
 	// them.
 	there(20, "a", 100<<10)
-	all, more, _, err := e.st.ToldNotices(ctx, "one", time.Time{}, 500, 1<<20)
+	all, more, _, _, err := e.st.ToldNotices(ctx, "one", time.Time{}, 500, 1<<20)
 	if err != nil || len(all) != 11 || !more {
 		t.Errorf("read %d, more %v, %v", len(all), more, err)
 	}

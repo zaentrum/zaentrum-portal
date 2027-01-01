@@ -114,7 +114,7 @@ func TestAPageReadsWhatItRead(t *testing.T) {
 		"/automations":                            {"restore", "seen"},
 		"/automations/" + name:                    {"seen", "copying", "resumeAsks", "changes"},
 		"/automations/own.new/draft":              {"text"},
-		"/automation-notices":                     {"until"},
+		"/automation-notices":                     {"seen"},
 		"/automations/" + name + "?for=nothing":   {"seen", "copying", "resumeAsks", "changes"},
 		"/automations?for=withdraw":               {"restore", "seen"},
 		"/automations/own.new/draft?for=withdraw": {"text"},
@@ -561,31 +561,66 @@ func TestAnImportSavesAFileAsTheDraft(t *testing.T) {
 func TestReadAllMarksWhatTheQuestionCounted(t *testing.T) {
 	e := newAutoEnv(t)
 	const of, all = "/automation-notices?for=read-all", "/automation-notices/read-all"
-	doc := e.must(200, "GET", of, nil)
-	if doc["until"] != "1970-01-01T00:00:00Z" || doc["unseen"] != 0.0 {
-		t.Errorf("none: %v", doc)
+	counted := func(until string, unseen float64) string {
+		t.Helper()
+		doc := e.must(200, "GET", of, nil)
+		seen, _ := doc["seen"].(string)
+		if at, sum, _ := strings.Cut(seen, "@"); at != until || !seenForm.MatchString(sum) || doc["unseen"] != unseen {
+			t.Fatalf("counted %v %q, want %v until %s", doc["unseen"], seen, unseen, until)
+		}
+		return url.QueryEscape(seen)
 	}
-	add := func(id, at string) {
+	counted("1970-01-01T00:00:00Z", 0)
+	id := func(n string) string { return strings.Repeat(n, 8) + "-1111-1111-1111-111111111111" }
+	add := func(n, at string) {
 		t.Helper()
 		runSQL(t, e.st, `INSERT INTO automation_notices (id, automation, title, step, shows, path, since, at) VALUES
-			('`+id+`', 'own.sweep', 'my sweep', 'found', '[]', '`+id+`', '`+at+`', '`+at+`')`)
+			('`+id(n)+`', 'own.sweep', 'my sweep', 'found', '[]', '`+n+`', '`+at+`', '`+at+`')`)
 	}
-	add("11111111-1111-1111-1111-111111111111", "2026-03-01T08:00:00.000001Z")
-	add("22222222-2222-2222-2222-222222222222", "2026-03-01T08:00:00.123456Z")
-	doc = e.must(200, "GET", of, nil)
-	until, _ := doc["until"].(string)
-	if until != "2026-03-01T08:00:00.123456Z" || doc["unseen"] != 2.0 {
-		t.Fatalf("two: %v %v", until, doc["unseen"])
-	}
+	add("1", "2026-03-01T08:00:00.000001Z")
+	add("2", "2026-03-01T08:00:00.123456Z")
+	seen := counted("2026-03-01T08:00:00.123456Z", 2)
 	// One told after the question stays unseen.
-	add("33333333-3333-3333-3333-333333333333", "2026-03-01T08:00:00.123457Z")
-	if got := asJSON(e.must(200, "POST", all+"?until="+url.QueryEscape(until), nil)); got != `{"read":2,"unseen":1}` {
+	add("3", "2026-03-01T08:00:00.123457Z")
+	if got := asJSON(e.must(200, "POST", all+"?seen="+seen, nil)); got != `{"read":2,"unseen":1}` {
 		t.Errorf("marked: %s", got)
 	}
-	e.refused(400, "body", "POST", all+"?until=yesterday", nil)
+	for _, bad := range []string{"yesterday", "2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z@", "@abc"} {
+		e.refused(400, "body", "POST", all+"?seen="+url.QueryEscape(bad), nil)
+	}
 	// A page marks every one, as it did.
 	if got := asJSON(e.must(200, "POST", all, nil)); got != `{"read":1,"unseen":0}` {
 		t.Errorf("the page: %s", got)
+	}
+
+	// Where what was counted holds otherwise, none is marked: nothing is read
+	// that the question didn't count.
+	add("4", "2026-03-01T08:30:00Z")
+	add("5", "2026-03-01T09:00:00Z")
+	for _, c := range []struct {
+		what           string
+		until          string
+		before, unseen float64
+		change         func()
+	}{
+		{"one written late with an earlier time", "2026-03-01T09:00:00Z", 2, 3, func() { add("6", "2026-03-01T08:45:00Z") }},
+		{"one told again with no later time", "2026-03-01T09:00:00Z", 3, 3, func() {
+			runSQL(t, e.st, `UPDATE automation_notices SET count = count + 1 WHERE id = '`+id("4")+`'`)
+		}},
+		{"one told again later", "2026-03-01T09:00:00Z", 3, 3, func() {
+			runSQL(t, e.st, `UPDATE automation_notices SET count = count + 1, at = '2026-03-01T09:30:00Z' WHERE id = '`+id("4")+`'`)
+		}},
+		{"one read meanwhile", "2026-03-01T09:30:00Z", 3, 2, func() { e.must(200, "POST", "/automation-notices/"+id("5")+"/read", nil) }},
+	} {
+		old := counted(c.until, c.before)
+		c.change()
+		e.outdated("POST", all+"?seen="+old, nil)
+		if got := e.must(200, "GET", "/automation-notices", nil)["unseen"]; got != c.unseen {
+			t.Errorf("%s: %v unseen, want %v", c.what, got, c.unseen)
+		}
+	}
+	if got := asJSON(e.must(200, "POST", all+"?seen="+counted("2026-03-01T09:30:00Z", 2), nil)); got != `{"read":2,"unseen":0}` {
+		t.Errorf("counted again: %s", got)
 	}
 }
 

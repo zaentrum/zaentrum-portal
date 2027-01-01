@@ -527,6 +527,12 @@ func TestATerminalMarksNotices(t *testing.T) {
 	runSQL(t, e.st, `INSERT INTO automation_notices (id, automation, title, step, shows, path, since, at) VALUES
 		('33333333-3333-3333-3333-333333333333', 'own.sweep', 'my sweep', 'found', '[]', 'later', '2026-03-01T08:00:01Z', '2026-03-01T08:00:01Z')`)
 	all.yes(200, "read: 1", "unseen: 1")
+	// One that arrived with an earlier time was not counted: none is marked.
+	late := e.ask("automations notices read-all", termIn{}).asks("unseen: 1")
+	runSQL(t, e.st, `INSERT INTO automation_notices (id, automation, title, step, shows, path, since, at) VALUES
+		('44444444-4444-4444-4444-444444444444', 'own.sweep', 'my sweep', 'found', '[]', 'late', '2026-03-01T08:00:00Z', '2026-03-01T08:00:00Z')`)
+	late.yes(409, "question: outdated")
+	e.ask("automations notices read-all", termIn{}).asks("unseen: 2").yes(200, "read: 2", "unseen: 0")
 }
 
 // printsOf is what a command prints of its question, or of its answer.

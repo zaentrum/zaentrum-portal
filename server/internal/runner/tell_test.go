@@ -45,7 +45,7 @@ func TestTellShowsValues(t *testing.T) {
 	if got := b.ends(id); got != "done" {
 		t.Fatalf("%s:\n%s", got, b.log(id))
 	}
-	all, more, unseen, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
+	all, more, unseen, _, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
 	if err != nil || more || unseen != 1 || len(all) != 1 {
 		t.Fatalf("%v %v %d %+v", err, more, unseen, all)
 	}
@@ -100,7 +100,7 @@ func TestATellOfARunThatIsGone(t *testing.T) {
 		t.Fatalf("%s:\n%s", got, b.log(id))
 	}
 	exec(t, b.st, `DELETE FROM automation_runs WHERE id = $1`, id)
-	all, _, _, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
+	all, _, _, _, err := b.st.ToldNotices(context.Background(), "one", time.Time{}, 10, 1<<20)
 	if err != nil || len(all) != 1 || all[0].Run != nil || all[0].Count != 1 {
 		t.Fatalf("%v %+v", err, all)
 	}

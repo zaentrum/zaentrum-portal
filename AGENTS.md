@@ -284,7 +284,8 @@ these is open to an automation unless `portalOpen` names it.
 - **A command that changes something shows what it changes** before it asks, and its call is held
   to it: the plan is the page's read with `for=<command>`, which answers `seen`, the call sends it
   back (`confirm.bind`), and the route refuses `changed-meanwhile` where something else holds by
-  then (`stillSeen`). A draft goes by its revision, a run again by `told`, read-all by `until`.
+  then (`stillSeen`). A draft goes by its revision, a run again by `told`, and read-all's `seen`
+  names the notices it counted with their numbers: where one of those holds otherwise none is marked.
 - **A page's requests do what they did**: what a terminal needs of a route is a member or a query
   parameter that no page sends.
 - **`automations resume` is another command to a pass** (`forPass`): it asks nothing of one.
