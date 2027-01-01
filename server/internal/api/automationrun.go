@@ -298,11 +298,14 @@ func pruneParameters(tx *store.AutomationTx, row store.Automation, d flow.Defini
 func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Parameters map[string]any `json:"parameters"`
-		// Set is what a terminal sets instead, name=value once for each.
-		Set []string `json:"set"`
+		// Set is what a terminal sets instead, name=value once for each, and
+		// Default the names it takes back to their defaults.
+		Set     []string `json:"set"`
+		Default []string `json:"default"`
 	}
 	err := automationBody(w, r, mostAutomationBody, &body)
-	if err == nil && body.Set != nil && body.Parameters != nil {
+	typed := body.Set != nil || body.Default != nil
+	if err == nil && typed && body.Parameters != nil {
 		err = refusing(http.StatusBadRequest, "body")
 	}
 	if err != nil {
@@ -319,8 +322,8 @@ func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		given := body.Parameters
-		if body.Set != nil {
-			if given, err = typedValues(v.def, body.Set); err != nil {
+		if typed {
+			if given, err = typedValues(v.def, body.Set, body.Default); err != nil {
 				return err
 			}
 		}

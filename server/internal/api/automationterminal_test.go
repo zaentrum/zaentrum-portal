@@ -408,10 +408,19 @@ func TestATerminalCopiesSetsAndRemoves(t *testing.T) {
 		asks("automation: zaentrum.set", "NAME|BEFORE|AFTER", "batch|20|7", "longest|12 hours|3 hours").
 		yes(200, "NAME|VALUE|DEFAULT", "batch|7|20", "full|90 %|90 %", "longest|3 hours|12 hours", "at|03:00|03:00", "all|no|no",
 			"which|a|a", "word|x|x")
+	// Taken back to its default: shown as a change, beside what is set.
+	e.ask("automations set", termIn{"name": "zaentrum.set", "set": []string{"full=80"}, "default": []string{"longest"}}).
+		asks("automation: zaentrum.set", "NAME|BEFORE|AFTER", "full|90 %|80 %", "longest|3 hours|12 hours").
+		yes(200, "NAME|VALUE|DEFAULT", "batch|7|20", "full|80 %|90 %", "longest|12 hours|12 hours", "at|03:00|03:00", "all|no|no",
+			"which|a|a", "word|x|x")
+	e.ask("automations set", termIn{"name": "zaentrum.set", "default": []string{"full"}}).
+		asks("automation: zaentrum.set", "NAME|BEFORE|AFTER", "full|80 %|90 %").
+		yes(200, "NAME|VALUE|DEFAULT", "batch|7|20", "full|90 %|90 %", "longest|12 hours|12 hours", "at|03:00|03:00", "all|no|no",
+			"which|a|a", "word|x|x")
 
 	e.ask("automations copy", termIn{"name": "zaentrum.set", "title": "Mine", "key": "mine"}).
 		asks("automation: zaentrum.set", "title: set", "version: 1", "state: on", "parameters", "NAME|VALUE|DEFAULT",
-			"batch|7|20", "full|90 %|90 %", "longest|3 hours|12 hours", "at|03:00|03:00", "all|no|no", "which|a|a", "word|x|x").
+			"batch|7|20", "full|90 %|90 %", "longest|12 hours|12 hours", "at|03:00|03:00", "all|no|no", "which|a|a", "word|x|x").
 		yes(201, "automation: own.mine", "title: Mine", "state: draft", "copied from: set (zaentrum.set), version 1")
 
 	gone := e.ask("automations remove", termIn{"name": "own.mine"}).asks("automation: own.mine", "title: Mine", "from: own",

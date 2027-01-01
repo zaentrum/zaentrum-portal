@@ -127,8 +127,9 @@ func changingCommands() []Command {
 			Name: "automations set", Summary: "sets parameters' values",
 			Method: http.MethodPatch, Path: "/automations/{name}/settings", Role: "admin",
 			Params: []Param{name,
-				{Name: "set", Type: "list", Required: true, Summary: "a parameter's value, name=value, once for each"}},
-			Body: raw(`{"set": "{set}"}`),
+				{Name: "set", Type: "list", Summary: "a parameter's value, name=value, once for each"},
+				{Name: "default", Type: "list", Summary: "a parameter back to its default, by its name, once for each"}},
+			Body: raw(`{"set": "{set}", "default": "{default}"}`),
 			Confirm: raw(`{"plan": {"path": "/automations/{name}?for=set", "output": {"sections": [
 				{"fields": [{"label": "automation", "path": "name"}]},
 				{"items": "changes", "columns": [
@@ -488,7 +489,7 @@ func questionOf(tx *store.AutomationTx, command string, query url.Values, world 
 		}
 		doc.ResumeAsks = &q
 	case "set":
-		if doc.Changes, err = changesOf(tx, doc.Name, world, query["set"]); err == nil {
+		if doc.Changes, err = changesOf(tx, doc.Name, world, query["set"], query["default"]); err == nil {
 			doc.Seen, err = seenSet(tx, doc.Name, world)
 		}
 	}
@@ -496,7 +497,7 @@ func questionOf(tx *store.AutomationTx, command string, query url.Values, world 
 }
 
 // changesOf are the values that set would change, refused as the change is.
-func changesOf(tx *store.AutomationTx, name string, world automationWorld, set []string) ([]changedValue, error) {
+func changesOf(tx *store.AutomationTx, name string, world automationWorld, set, back []string) ([]changedValue, error) {
 	row, err := tx.Get(name)
 	if err != nil {
 		return nil, err
@@ -505,7 +506,7 @@ func changesOf(tx *store.AutomationTx, name string, world automationWorld, set [
 	if err != nil {
 		return nil, err
 	}
-	given, err := typedValues(v.def, set)
+	given, err := typedValues(v.def, set, back)
 	if err != nil {
 		return nil, err
 	}
@@ -536,13 +537,40 @@ func changesOf(tx *store.AutomationTx, name string, world automationWorld, set [
 }
 
 // typedValues reads what a terminal sets, name=value once for each, by the
-// types of the parameters, as a start's inputs are read.
-func typedValues(d flow.Definition, set []string) (map[string]any, error) {
-	sent, err := setInput(parameterDefs(d), startBody{Set: set})
+// types of the parameters, as a start's inputs are read, and the names it takes
+// back to their defaults, which are null. A name is there once. name= is the
+// empty text, which newValues refuses of every other kind.
+func typedValues(d flow.Definition, set, back []string) (map[string]any, error) {
+	defs, named := parameterDefs(d), map[string]bool{}
+	once := func(name string) error {
+		if named[name] {
+			return refusing(http.StatusBadRequest, "twice", "parameter", clip(name, 64))
+		}
+		named[name] = true
+		return nil
+	}
+	for _, s := range set {
+		name, _, ok := strings.Cut(s, "=")
+		if !ok {
+			continue // setInput refuses it
+		}
+		if err := once(name); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range back {
+		if err := once(name); err != nil {
+			return nil, err
+		}
+	}
+	sent, err := setInput(defs, startBody{Set: set})
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{}
+	for _, name := range back {
+		out[name] = nil
+	}
 	for name, raw := range sent {
 		var v any
 		if err := json.Unmarshal(raw, &v); err != nil {

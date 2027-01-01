@@ -247,7 +247,14 @@ func TestSetShowsBeforeAndAfter(t *testing.T) {
 		{"value", `{"least":1,"most":200,"parameter":"batch"}`, []string{"batch=0"}},
 		{"value", `{"least":1,"most":200,"parameter":"batch"}`, []string{"batch=many"}},
 		{"body", `{}`, []string{"batch"}},
-		{"body", `{}`, []string{"batch=1", "batch=2"}},
+		{"twice", `{"parameter":"batch"}`, []string{"batch=1", "batch=2"}},
+		// name= is the empty text, which is no value of any other kind.
+		{"value", `{"least":1,"most":200,"parameter":"batch"}`, []string{"batch="}},
+		{"value", `{"least":null,"most":null,"parameter":"full"}`, []string{"full="}},
+		{"value", `{"least":null,"most":"2d","parameter":"longest"}`, []string{"longest="}},
+		{"value", `{"least":null,"most":null,"parameter":"at"}`, []string{"at="}},
+		{"value", `{"least":null,"most":null,"parameter":"all"}`, []string{"all="}},
+		{"value", `{"least":null,"most":null,"parameter":"which"}`, []string{"which="}},
 	} {
 		if got := asJSON(e.refused(400, c.code, "GET", asked(c.set...), nil)); got != c.values {
 			t.Errorf("%v: %s", c.set, got)
@@ -257,6 +264,31 @@ func TestSetShowsBeforeAndAfter(t *testing.T) {
 		}
 	}
 	e.refused(400, "body", "PATCH", settings, jsonMap{"set": []string{"batch=7"}, "parameters": jsonMap{"batch": 7}})
+	e.refused(400, "body", "PATCH", settings, jsonMap{"default": []string{"batch"}, "parameters": jsonMap{"batch": 7}})
+	// A name is there once, whether it is set or taken back.
+	for _, c := range []struct {
+		code      string
+		set, back []string
+	}{
+		{"twice", []string{"batch=1"}, []string{"batch"}},
+		{"twice", nil, []string{"batch", "batch"}},
+		{"no-parameter", nil, []string{"none"}},
+	} {
+		name := "batch"
+		if c.code == "no-parameter" {
+			name = "none"
+		}
+		got := e.must(400, "GET", at+"&"+url.Values{"set": c.set, "default": c.back}.Encode(), nil)
+		if got["error"] != c.code || asJSON(got["values"]) != `{"parameter":"`+name+`"}` {
+			t.Errorf("%v %v: %s", c.set, c.back, asJSON(got))
+		}
+		if got := e.must(400, "PATCH", settings, jsonMap{"set": c.set, "default": c.back}); got["error"] != c.code {
+			t.Errorf("%v %v, the change: %s", c.set, c.back, asJSON(got))
+		}
+	}
+	if got := e.must(400, "PATCH", settings, jsonMap{"set": []string{"batch=1"}, "default": []string{"batch"}}); got["message"] != "parameter batch: name: twice" {
+		t.Errorf("in words: %v", got["message"])
+	}
 
 	// Changed by another since the question: what was shown as before is not so.
 	e.must(200, "PATCH", settings, jsonMap{"parameters": jsonMap{"batch": 9}})
@@ -268,6 +300,26 @@ func TestSetShowsBeforeAndAfter(t *testing.T) {
 	doc = e.must(200, "PATCH", settings+"?seen="+seen, jsonMap{"set": set})
 	if got := values(doc); got != `{"all":true,"at":"04:00","batch":7,"full":80,"longest":"3h","which":"b","word":"x"}` {
 		t.Errorf("set: %s", got)
+	}
+
+	// Back to its default is shown as a change is, beside what is set, and
+	// keeps no value.
+	back := url.Values{"default": {"which", "batch"}, "set": {"word="}}
+	doc, seen = e.shown(at + "&" + back.Encode())
+	want = `[{"after":"20","before":"7","label":"batch"},{"after":"a","before":"b","label":"which"},{"after":"\"\"","before":"x","label":"word"}]`
+	if got := asJSON(doc["changes"]); got != want {
+		t.Errorf("back: %s", got)
+	}
+	doc = e.must(200, "PATCH", settings+"?seen="+seen, jsonMap{"default": back["default"], "set": back["set"]})
+	if got := values(doc); got != `{"all":true,"at":"04:00","batch":20,"full":80,"longest":"3h","which":"a","word":""}` {
+		t.Errorf("taken back: %s", got)
+	}
+	var kept string
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT parameters::text FROM automations WHERE name = 'zaentrum.set'`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(kept, `"batch"`) || strings.Contains(kept, `"which"`) || !strings.Contains(kept, `"full"`) {
+		t.Errorf("kept: %s", kept)
 	}
 
 	// What a terminal sets on one that is removed, or can't be read, is
