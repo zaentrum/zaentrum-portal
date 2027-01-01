@@ -8,6 +8,7 @@
 // the platform is away. Pure, so npm test runs it under node.
 import { causeOf, couldntLoadWords, detailsOf, failureOf } from './couldntLoad.ts';
 import { dateText } from './date.ts';
+import { withoutTerminalWords } from './terminalWords.ts';
 
 // ─── the documents (mirror server/internal/operator/backups.go) ─────────────
 
@@ -596,7 +597,7 @@ export interface Problem {
 // stand under details. Any other failure is told by its cause, and the status
 // and the server's text stand under details.
 export function problemOf(e: unknown): Problem {
-  const text = e instanceof Error ? e.message : String(e);
+  const text = withoutTerminalWords(e instanceof Error ? e.message : String(e));
   const refusal = refusalOf(text);
   if (refusal) return refusal;
   const failure = failureOf(e);

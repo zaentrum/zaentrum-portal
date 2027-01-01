@@ -11,6 +11,7 @@
 // kept, and a save that leaves the field empty sends none, so the one kept
 // stays.
 import { causeOf, couldntLoadWords, detailsOf, failureOf } from './couldntLoad.ts';
+import { withoutTerminalWords } from './terminalWords.ts';
 
 // ─── the documents (mirror server/internal/api/mail.go) ─────────────────────
 
@@ -365,7 +366,7 @@ export interface Problem {
 // own words, which stand under details. Any other failure is told by its
 // cause, and the status and the server's text stand under details.
 export function problemOf(e: unknown): Problem {
-  const text = e instanceof Error ? e.message : String(e);
+  const text = withoutTerminalWords(e instanceof Error ? e.message : String(e));
   const refusal = refusalOf(text);
   if (refusal) return refusal;
   const failure = failureOf(e);

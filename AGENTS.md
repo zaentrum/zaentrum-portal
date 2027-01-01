@@ -281,12 +281,15 @@ What `zae` does with automations is declared in `server/internal/api/automationc
 `automationreading.go`, on the routes the pages use (R.C40). None of these is open to an
 automation unless `portalOpen` names it.
 
-- **A refusal** has `error`, `values`, `{}` where it has none, and `message`, the page's words as an
-  attribute and its value (`automationmessages.go`), with no person's name. A new code needs its
-  words there (`TestEveryRefusalHasWords`).
+- **A refusal** has `error`, `values`, `{}` where it has none, and `message`, for a terminal alone,
+  with no person's name (`automationmessages.go`). A code that a page has a word for says that word,
+  and any other says the terminal's own; a new code needs its words there
+  (`TestEveryRefusalHasWords`) and its place in `src/lib/terminalWords.test.ts`.
+- **A page shows no `message` of these routes**: `problemOf` takes it off (`src/lib/terminalWords.ts`),
+  by a code without `_`. So a code here has none, and one of another route with `values` has one.
 - **What the page composes** of several members a terminal prints from one: `text` and `showsLine`
-  (`automationtext.go`), written as `src/lib/automations.ts` writes them. A change there is a
-  change here.
+  (`automationtext.go`), written as `src/lib/automations.ts` writes them, one value to a column and
+  none joined to another. A change there is a change here.
 - **`key`** is passed on by discovery alone and stays out of an addon's manifest and its hash.
 
 ## A hosted console's stylesheet
