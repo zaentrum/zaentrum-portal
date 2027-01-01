@@ -200,6 +200,15 @@ func TestRemoveIsHeldToWhatItShowed(t *testing.T) {
 	}
 	e.refused(404, "no-automation", "GET", "/automations/own.gone", nil)
 
+	// The approval is part of what is deleted: withdrawn since, it is another
+	// question.
+	e.draft("stands", flowOf("stands", "catalog failed"))
+	e.publish("own.stands")
+	_, old = e.shown("/automations/own.stands?for=remove")
+	e.must(200, "POST", "/automations/own.stands/withdraw", nil)
+	e.outdated("DELETE", "/automations/own.stands?seen="+old, nil)
+	e.must(200, "GET", "/automations/own.stands", nil)
+
 	// A page is answered nothing, as it was.
 	e.draft("page", flowOf("page", "catalog failed"))
 	if rec := e.do(adminOne, "DELETE", "/automations/own.page", nil); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
@@ -328,6 +337,23 @@ func TestSetShowsBeforeAndAfter(t *testing.T) {
 	e.refused(409, "removed", "GET", asked("batch=1"), nil)
 }
 
+// A version published since the question is another's parameters, also where
+// they read the same.
+func TestSetIsHeldToTheVersionItShowed(t *testing.T) {
+	e := newAutoEnv(t)
+	e.draft("p", parameterized)
+	e.publish("own.p")
+	const at, settings = "/automations/own.p?for=set&set=batch%3D7", "/automations/own.p/settings"
+	_, old := e.shown(at)
+	e.save("own.p", strings.Replace(parameterized, "title: set", "title: set again", 1))
+	e.publish("own.p")
+	e.outdated("PATCH", settings+"?seen="+old, jsonMap{"set": []string{"batch=7"}})
+	_, seen := e.shown(at)
+	if got := values(e.must(200, "PATCH", settings+"?seen="+seen, jsonMap{"set": []string{"batch=7"}})); !strings.Contains(got, `"batch":7`) {
+		t.Errorf("set: %s", got)
+	}
+}
+
 func TestResumeAsksAsThePageDoes(t *testing.T) {
 	e := newAutoEnv(t)
 	original, copy := e.copied("a")
@@ -384,6 +410,14 @@ func TestResumeAsksAsThePageDoes(t *testing.T) {
 	e.must(200, "POST", "/automations/own.plain/pause", nil)
 	e.outdated("POST", "/automations/own.plain/resume?seen="+old, jsonMap{"asked": false})
 	e.is("own.plain", "paused", 1, 0)
+
+	// So is the approval it goes on by: withdrawn since, nothing is resumed.
+	_, old = e.shown("/automations/own.plain?for=resume")
+	e.must(200, "POST", "/automations/own.plain/withdraw", nil)
+	e.outdated("POST", "/automations/own.plain/resume?seen="+old, jsonMap{"asked": false})
+	if got := e.pausers("own.plain"); got != "admin first" {
+		t.Errorf("lifted all the same: %q", got)
+	}
 }
 
 // Where the page asks nothing about an original, an answer to it is refused with
@@ -483,6 +517,15 @@ func TestResumeRestoredIsHeldToWhatItShowed(t *testing.T) {
 	e.restored()
 	if out := e.must(200, "POST", "/automations/resume-restored", nil); out["list"] != nil {
 		t.Errorf("the page: %v", out)
+	}
+
+	// Each goes on by its approval, which is part of what was shown.
+	e.restored()
+	_, old = e.shown("/automations?for=resume-restored")
+	e.must(200, "POST", "/automations/"+a+"/withdraw", nil)
+	e.outdated("POST", "/automations/resume-restored?seen="+old, nil)
+	if got := e.pausers(a); got != "restore " {
+		t.Errorf("lifted all the same: %q", got)
 	}
 }
 
@@ -702,6 +745,12 @@ func TestAFailedRunIsLookedAtFromATerminal(t *testing.T) {
 	if asJSON(look["send"]) != `{"unknown":false,"version":"now"}` || look["version"] != 2.0 || look["text"].(jsonMap)["version"] != "2, current" {
 		t.Errorf("%s", asJSON(look))
 	}
+	// So it is of one that is paused, which goes on by it once resumed.
+	e.must(200, "POST", "/automations/own.mine/pause", nil)
+	if paused := e.must(200, "GET", of+"?choose=1", nil); asJSON(paused["send"]) != `{"unknown":false,"version":"now"}` {
+		t.Errorf("paused: %s", asJSON(paused["send"]))
+	}
+	e.must(200, "POST", "/automations/own.mine/resume", nil)
 	old := e.must(200, "GET", of+"?choose=1&version=its-own", nil)
 	if asJSON(old["send"]) != `{"unknown":false,"version":"its-own"}` || old["text"].(jsonMap)["version"] != "1, old run" {
 		t.Errorf("%s", asJSON(old))
@@ -712,6 +761,33 @@ func TestAFailedRunIsLookedAtFromATerminal(t *testing.T) {
 	e.publish("own.mine")
 	e.refused(409, "changed", "POST", of, jsonMap{"version": "now", "told": look["told"]})
 	e.refused(404, "no-run", "GET", "/automation-runs/00000000000000000000000000000000/again?choose=1", nil)
+}
+
+// A log that was cleared away alone, with no call whose result is unknown beside
+// it, needs the word too: nothing says to call again by itself.
+func TestAClearedLogAloneNeedsTheWordToo(t *testing.T) {
+	e := newCallEnv(t)
+	id, inner, _ := e.failingInside()
+	e.exec(`UPDATE automation_runs SET swept = true WHERE id = $1`, inner)
+	e.exec(`DELETE FROM automation_run_log WHERE run = $1`, inner)
+	e.exec(`DELETE FROM automation_runs WHERE id = $1`, inner)
+	of := "/automation-runs/" + id + "/again?choose=1"
+	look := e.must(200, "GET", of, nil)
+	text := look["text"].(jsonMap)
+	if text["unknown"] != nil || text["calls"] != nil || len(text["cleared"].([]any)) != 1 {
+		t.Fatalf("%s", asJSON(text))
+	}
+	if send := look["send"].(jsonMap); send["unknown"] != false || look["blocked"] != true {
+		t.Errorf("unsaid: %s, blocked %v", asJSON(send), look["blocked"])
+	}
+	said := e.must(200, "GET", of+"&unknown=true", nil)
+	if send := said["send"].(jsonMap); send["unknown"] != true || said["blocked"] != false {
+		t.Errorf("said: %s, blocked %v", asJSON(send), said["blocked"])
+	}
+	// A terminal asks nothing without it.
+	if a := e.autoEnv.ask("automations again", termIn{"id": id}); a.ends != "stop" {
+		t.Errorf("it ends %q", a.ends)
+	}
 }
 
 // Rows of a look: where in a frame, the run beside, cleared logs and values that

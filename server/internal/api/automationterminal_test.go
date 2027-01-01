@@ -460,7 +460,14 @@ func TestATerminalResumes(t *testing.T) {
 	if got := e.pausers("zaentrum.b"); got != "admin first" {
 		t.Errorf("the original: %q", got)
 	}
-	// Of no copy nothing is asked beside.
+	// Of no copy nothing is asked beside. The yes is held to what was shown: one
+	// that was withdrawn since is not resumed.
+	e.draft("plain", flowOf("plain", "catalog failed"))
+	e.publish("own.plain")
+	e.must(200, "POST", "/automations/own.plain/pause", nil)
+	shown := e.ask("automations resume", termIn{"name": "own.plain"}).asks("automation: own.plain", "state: paused", "paused by: admin")
+	e.must(200, "POST", "/automations/own.plain/withdraw", nil)
+	shown.yes(409, "question: outdated")
 	e.ask("automations resume", termIn{"name": "zaentrum.b"}).asks("automation: zaentrum.b", "state: paused", "paused by: admin").
 		yes(200, "automation: zaentrum.b", "state: on")
 
