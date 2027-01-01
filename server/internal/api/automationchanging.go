@@ -366,6 +366,31 @@ func resumeAsked(tx *store.AutomationTx, name string, world automationWorld) (q 
 	return q, seenAs("resume", name, pausesAs(pauses), approvedAs(approval), row.ResumedAt, q.Asks, q.Original, q.Paused), nil
 }
 
+// notAsked is why a resume doesn't ask about the original, as the page doesn't:
+// an answer given to it is refused with that.
+func notAsked(tx *store.AutomationTx, name string, world automationWorld) error {
+	row, err := tx.Get(name)
+	if err != nil {
+		return err
+	}
+	view, err := automationViewOf(tx, row, nil, world)
+	if err != nil {
+		return err
+	}
+	code := "original-off"
+	switch {
+	case row.RemovedAt != nil:
+		code = "removed"
+	case row.CopiedFrom == "":
+		code = "not-copy"
+	case row.ResumedAt != nil:
+		code = "resumed-before"
+	case row.LastNumber == 0 || view.state() == "waiting":
+		code = "not-approved"
+	}
+	return refusing(http.StatusConflict, code)
+}
+
 // restoredRow is one of those a restore paused, as the question and its answer
 // list it.
 type restoredRow struct {
@@ -454,8 +479,12 @@ func questionOf(tx *store.AutomationTx, command string, query url.Values, world 
 		doc.Seen, err = seenRemove(tx, doc.Name)
 	case "resume":
 		var q resumeQuestion
-		if q, doc.Seen, err = resumeAsked(tx, doc.Name, world); q.Asks {
+		q, doc.Seen, err = resumeAsked(tx, doc.Name, world)
+		switch {
+		case q.Asks:
 			q.Pause = yesNo(query.Get("pauseOriginal") != "false")
+		case err == nil && query.Has("pauseOriginal"):
+			err = notAsked(tx, doc.Name, world)
 		}
 		doc.ResumeAsks = &q
 	case "set":

@@ -106,9 +106,9 @@ const PAGE: Record<string, string> = {
 // The codes no page has a word for: their words are the terminal's own.
 const OWN = [
   'answered', 'body', 'cluster-failed', 'copy-asks', 'definition', 'enabled', 'key', 'key-broken-off', 'key-running',
-  'key-used', 'no-input', 'no-notice', 'no-parameter', 'no-version', 'not-asked', 'not-failed', 'not-own',
-  'not-run-by-operator', 'note', 'nul', 'person', 'problems', 'reason', 'run-again', 'run-ended', 'runs-kept-days',
-  'settings-unknown', 'step-needed', 'unavailable', 'write-forbidden', 'write-refused',
+  'key-used', 'no-input', 'no-notice', 'no-parameter', 'no-version', 'not-asked', 'not-copy', 'not-failed', 'not-own',
+  'not-run-by-operator', 'note', 'nul', 'original-off', 'person', 'problems', 'reason', 'resumed-before', 'run-again',
+  'run-ended', 'runs-kept-days', 'settings-unknown', 'step-needed', 'unavailable', 'write-forbidden', 'write-refused',
 ];
 
 test('each code that a page has a word for says that word', () => {

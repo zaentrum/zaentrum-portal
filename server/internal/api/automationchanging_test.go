@@ -334,6 +334,48 @@ func TestResumeAsksAsThePageDoes(t *testing.T) {
 	e.is("own.plain", "paused", 1, 0)
 }
 
+// Where the page asks nothing about an original, an answer to it is refused with
+// why, and nothing is done. Without one the question is as it was.
+func TestAnAnswerWhereNothingIsAskedIsRefused(t *testing.T) {
+	e := newAutoEnv(t)
+	refused := func(name, code, word string) {
+		t.Helper()
+		of := "/automations/" + name + "?for=resume"
+		e.must(200, "GET", of, nil)
+		for _, said := range []string{"&pauseOriginal=true", "&pauseOriginal=false"} {
+			want := `{"error":"` + code + `","message":"` + word + `","values":{}}`
+			if got := asJSON(e.must(409, "GET", of+said, nil)); got != want {
+				t.Errorf("%s%s: %s", name, said, got)
+			}
+		}
+	}
+
+	_, copy := e.copied("a")
+	e.must(200, "POST", "/automations/"+copy+"/resume", jsonMap{"pauseOriginal": true})
+	refused(copy, "resumed-before", "pause original: asked at the first resume only")
+	// One that is no copy, and one that ships.
+	e.draft("plain", flowOf("plain", "catalog failed"))
+	e.publish("own.plain")
+	refused("own.plain", "not-copy", "copied from: none")
+	refused("zaentrum.a", "not-copy", "copied from: none")
+
+	original, copy := e.copied("b")
+	e.must(200, "POST", "/automations/"+original+"/pause", nil)
+	refused(copy, "original-off", "original: off")
+
+	_, copy = e.copied("c")
+	e.must(200, "POST", "/automations/"+copy+"/withdraw", nil)
+	refused(copy, "not-approved", "not approved")
+	// A copy of a draft has no version yet.
+	e.must(201, "POST", "/automations/own.plain/copy", jsonMap{"title": "mine", "key": "mine"})
+	e.draft("never", flowOf("never", "catalog failed"))
+	e.must(201, "POST", "/automations/own.never/copy", jsonMap{"title": "bare", "key": "bare"})
+	refused("own.bare", "not-approved", "not approved")
+
+	e.must(204, "DELETE", "/automations/own.plain", nil)
+	e.refused(404, "no-automation", "GET", "/automations/own.plain?for=resume&pauseOriginal=true", nil)
+}
+
 // What a copy's original paused is shown before the copy is resumed.
 func TestResumeShowsWhatTheOriginalPaused(t *testing.T) {
 	e := newAutoEnv(t)
