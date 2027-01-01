@@ -550,9 +550,16 @@ func TestARowsValuesAreNotJoined(t *testing.T) {
 	if got := rowText(row, now); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
-	// An automation's page has them as its row has.
-	if got := docText(automationDoc{automationRow: row}, now); got.Fault != want.Fault || got.PausedBy != want.PausedBy || got.Newer != "2" {
+	// An automation's page has them as its row has, and says of a command
+	// whether it is offered beside its name.
+	may := &flow.May{Commands: []flow.Called{{Name: "catalog gone", Service: "catalog"}, {Name: "catalog find", Service: "catalog", Offered: true, Changes: true}}}
+	got := docText(automationDoc{automationRow: row, MayDo: may}, now)
+	if got.Fault != want.Fault || got.PausedBy != want.PausedBy || got.Newer != "2" {
 		t.Errorf("%+v", got)
+	}
+	if commands := []commandText{{Action: "gone", Service: "catalog", Changes: "no", Offered: "no"},
+		{Action: "find", Service: "catalog", Changes: "yes", Offered: "yes"}}; !reflect.DeepEqual(got.Commands, commands) {
+		t.Errorf("%+v", got.Commands)
 	}
 }
 

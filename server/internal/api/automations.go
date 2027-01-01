@@ -917,7 +917,11 @@ func (a *API) listVersions(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// The one that runs is the approved one, while it is on or paused.
-		view, err := automationViewOf(tx, row, nil, world)
+		pauses, err := tx.Pauses(name)
+		if err != nil {
+			return err
+		}
+		view, err := automationViewOf(tx, row, pauses, world)
 		if err != nil {
 			return err
 		}
