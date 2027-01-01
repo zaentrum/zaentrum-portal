@@ -7,11 +7,11 @@ import (
 
 // automationCommands are what portal-api declares of its automations'
 // interface (chapter 23): pausing one and resuming it and reading its runs, to
-// zae and to an automation itself; starting a run, stopping one and what the
-// pages show (automationreading.go), to zae alone. The rest of what a terminal
-// does with them comes with its own slice.
+// zae and to an automation itself; starting a run, stopping one, what the
+// pages show (automationreading.go) and what changes them
+// (automationchanging.go), to zae alone.
 func automationCommands() []Command {
-	return slices.Concat(pauseCommands(), runCommands(), readingCommands())
+	return slices.Concat(pauseCommands(), runCommands(), readingCommands(), changingCommands())
 }
 
 // The words a run's state and reason have (section Words).
@@ -92,19 +92,19 @@ func runCommands() []Command {
 
 // pauseCommands are those that pause an automation and resume it.
 func pauseCommands() []Command {
-	one := func(verb, summary string) Command {
-		return Command{
-			Name: "automations " + verb, Summary: summary,
-			Method: http.MethodPost, Path: "/automations/{name}/" + verb, Role: "admin",
-			Params: []Param{{Name: "name", In: "path", Type: "string", Required: true, Positional: true,
-				Summary: "the automation, as owner.name"}},
-			Confirm: raw(`{}`),
-			Output:  raw(`{"fields": [{"label": "automation", "path": "name"}, {"label": "state", "path": "state"}]}`),
-			Auto:    &automationDecl{Automation: true, Key: true, Data: []string{}},
-		}
-	}
-	return []Command{
-		one("pause", "pauses an automation"),
-		one("resume", "resumes an automation"),
+	return []Command{pauseCommand("pause", "pauses an automation"), resumeCommand()}
+}
+
+// pauseCommand is one of them as an automation gets it: nothing asked but the
+// name.
+func pauseCommand(verb, summary string) Command {
+	return Command{
+		Name: "automations " + verb, Summary: summary,
+		Method: http.MethodPost, Path: "/automations/{name}/" + verb, Role: "admin",
+		Params: []Param{{Name: "name", In: "path", Type: "string", Required: true, Positional: true,
+			Summary: "the automation, as owner.name"}},
+		Confirm: raw(`{}`),
+		Output:  raw(`{"fields": [{"label": "automation", "path": "name"}, {"label": "state", "path": "state"}]}`),
+		Auto:    &automationDecl{Automation: true, Key: true, Data: []string{}},
 	}
 }

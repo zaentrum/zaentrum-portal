@@ -127,6 +127,6 @@ test('each code that a page has a word for says that word', () => {
 test('where a route’s page says another word, the route says it', () => {
   const routes = ['automations.go', 'automationtest.go', 'automationapprove.go']
     .flatMap((file) => [...readFileSync(new URL(file, server), 'utf8').matchAll(/\.saying\("([^"]+)"\)/g)].map((m) => m[1]));
-  assert.deepEqual([...new Set(routes)].sort(), [words.edit.changed, words.test.tooLarge, words.test.where].sort());
+  assert.deepEqual([...new Set(routes)].sort(), [words.edit.changed, words.leftOut.unreadable, words.test.tooLarge, words.test.where].sort());
   assert.equal(source.match(/const questionOutdated = "([^"]+)"/)![1], words.approve.outdated);
 });

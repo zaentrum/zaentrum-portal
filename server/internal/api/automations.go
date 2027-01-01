@@ -354,6 +354,10 @@ type automationList struct {
 	// FactsAway are the facts that automations name and whose topic is not
 	// there, by name.
 	FactsAway []string `json:"factsAway"`
+	// Restore are those a restore paused and Seen names what resume-restored
+	// would lift, for the question of a terminal (automationchanging.go).
+	Restore []restoredRow `json:"restore,omitempty"`
+	Seen    string        `json:"seen,omitempty"`
 }
 
 func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +420,10 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 			out.LeftOut = append(out.LeftOut, leftOutRow{Name: l.Name, From: from, Release: l.Release, Why: why,
 				Text: &pageText{From: from, Why: leftOutText(why)}})
 		}
-		return nil
+		if r.URL.Query().Get("for") == "resume-restored" {
+			out.Seen, err = seenRestored(tx)
+		}
+		return err
 	})
 	if err != nil {
 		automationFailed(w, err)
@@ -434,6 +441,9 @@ func (a *API) listAutomations(w http.ResponseWriter, r *http.Request) {
 	now := a.clock()
 	for i := range out.Automations {
 		out.Automations[i].Text = rowText(out.Automations[i], now)
+	}
+	if r.URL.Query().Get("for") == "resume-restored" {
+		out.Restore = restoredRows(out.Automations)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -484,6 +494,12 @@ type automationDoc struct {
 	// PausedByOriginal answers a copy's first resume: what stays paused by its
 	// original, which is off and which the copy can't lift.
 	PausedByOriginal []namedOne `json:"pausedByOriginal,omitempty"`
+	// What the question of a terminal's command shows beside these, and what its
+	// call is held to (questionOf).
+	Seen       string          `json:"seen,omitempty"`
+	Copying    string          `json:"copying,omitempty"`
+	ResumeAsks *resumeQuestion `json:"resumeAsks,omitempty"`
+	Changes    []changedValue  `json:"changes,omitempty"`
 }
 
 // docOf is one automation's page.
@@ -606,6 +622,9 @@ func (a *API) answerAutomation(w http.ResponseWriter, r *http.Request, name stri
 		}
 		last, err := tx.LastRuns(name)
 		a.runsOfLine(&out.automationRow, out.Definition, last)
+		if command := r.URL.Query().Get("for"); err == nil && r.Method == http.MethodGet && command != "" {
+			err = questionOf(tx, command, r.URL.Query(), world, &out)
+		}
 		return err
 	}); err != nil {
 		automationFailed(w, err)
@@ -638,6 +657,9 @@ type draftDoc struct {
 	// Next are the next three times of each start by a schedule, by the
 	// start's id; none for one with a problem, or one that never comes.
 	Next map[string][]time.Time `json:"next"`
+	// Text is the fault and the problems in the page's words, for an import from
+	// a terminal.
+	Text *draftText `json:"text,omitempty"`
 }
 
 // shownTimes is how many of a schedule's next times an editor shows.
@@ -725,8 +747,14 @@ func (a *API) answerDraft(w http.ResponseWriter, r *http.Request, name string, s
 		return
 	}
 	out.Next = a.nextTimes(out)
+	if imports(r) {
+		out.Text = textOfDraft(out)
+	}
 	writeJSON(w, status, out)
 }
+
+// imports says that a request is of automations import.
+func imports(r *http.Request) bool { return r.URL.Query().Get("for") == "import" }
 
 // ownAutomation is one of the installation's own: what only such a one has, a
 // draft, is refused for another.
@@ -739,7 +767,47 @@ func ownAutomation(tx *store.AutomationTx, name string) (store.Automation, error
 }
 
 func (a *API) getDraft(w http.ResponseWriter, r *http.Request) {
-	a.answerDraft(w, r, chi.URLParam(r, "name"), http.StatusOK)
+	name := chi.URLParam(r, "name")
+	// With a title it is read of a new one, which is not there yet.
+	if q := r.URL.Query(); q.Has("title") {
+		a.noDraftYet(w, r, name, q.Get("title"))
+		return
+	}
+	a.answerDraft(w, r, name, http.StatusOK)
+}
+
+// newNamed holds a new automation's title and its full name as createAutomation
+// holds a title and a key.
+func newNamed(name, title string) error {
+	owner, key, _ := strings.Cut(name, ".")
+	if owner != ownOwner {
+		return refusing(http.StatusConflict, "not-own")
+	}
+	_, err := newAutomation(title, key)
+	return err
+}
+
+// noDraftYet answers the empty draft of a new automation whose title and name
+// may be used, at revision 0.
+func (a *API) noDraftYet(w http.ResponseWriter, r *http.Request, name, title string) {
+	err := newNamed(name, title)
+	if err == nil {
+		err = a.autos.ReadAutomations(r.Context(), func(tx *store.AutomationTx) error {
+			_, err := tx.Get(name)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				return nil
+			case err == nil:
+				return store.ErrNameTaken
+			}
+			return err
+		})
+	}
+	if err != nil {
+		automationFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draftDoc{Name: name, Problems: []flow.Found{}, NoAnswer: []string{}, Next: map[string][]time.Time{}})
 }
 
 // changedMeanwhile is the refusal of what began from a state that another
@@ -777,20 +845,46 @@ func (a *API) putDraft(w http.ResponseWriter, r *http.Request) {
 		Revision   int64           `json:"revision"`
 		Definition json.RawMessage `json:"definition"`
 		Code       *string         `json:"code"`
+		// Title makes a new automation of the code, as an import does.
+		Title *string `json:"title"`
 	}
 	if err := automationBody(w, r, mostCodeBody, &body); err != nil {
 		automationFailed(w, err)
 		return
 	}
 	code, err := codeOf(body.Definition, body.Code)
-	if err == nil {
+	var no *automationRefusal
+	if errors.As(err, &no) && no.Code == "nul" && imports(r) {
+		no.saying("file: not readable") // words.leftOut.unreadable
+	}
+	status := http.StatusOK
+	switch {
+	case err != nil:
+	case body.Title == nil:
 		err = a.saveDraft(r, name, body.Revision, code)
+	case body.Code == nil || body.Revision != 0:
+		err = refusing(http.StatusBadRequest, "body")
+	default:
+		status, err = http.StatusCreated, newNamed(name, *body.Title)
+		if err == nil {
+			// The title typed is the flow's title, not the file's.
+			err = a.createDraft(r, name, *body.Title, flow.Retitle(code, *body.Title))
+		}
 	}
 	if err != nil {
 		automationFailed(w, err)
 		return
 	}
-	a.answerDraft(w, r, name, http.StatusOK)
+	a.answerDraft(w, r, name, status)
+}
+
+// createDraft makes one of the installation's own with code as its draft.
+func (a *API) createDraft(r *http.Request, name, title, code string) error {
+	return a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
+		now, by := a.clock(), callerName(r)
+		return tx.Create(store.Automation{Name: name, Origin: "own", Title: title, Draft: &code, DraftBy: by, DraftAt: &now,
+			CreatedBy: by, CreatedAt: now})
+	})
 }
 
 // saveDraft keeps the draft where the revision is still the one it began from.
@@ -859,11 +953,7 @@ func (a *API) createAutomation(w http.ResponseWriter, r *http.Request) {
 		code = flow.Write(flow.Definition{"flow": 1.0, "title": body.Title, "starts": []any{}, "steps": []any{}})
 	}
 	if err == nil {
-		err = a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
-			now, by := a.clock(), callerName(r)
-			return tx.Create(store.Automation{Name: name, Origin: "own", Title: body.Title, Draft: &code, DraftBy: by, DraftAt: &now,
-				CreatedBy: by, CreatedAt: now})
-		})
+		err = a.createDraft(r, name, body.Title, code)
 	}
 	if err != nil {
 		automationFailed(w, err)
@@ -878,10 +968,18 @@ func (a *API) removeAutomation(w http.ResponseWriter, r *http.Request) {
 		if _, err := ownAutomation(tx, name); err != nil {
 			return err
 		}
+		if err := stillSeen(r, func() (string, error) { return seenRemove(tx, name) }); err != nil {
+			return err
+		}
 		return tx.Delete(name)
 	})
 	if err != nil {
 		automationFailed(w, err)
+		return
+	}
+	// A terminal prints what was removed; a page is answered nothing.
+	if r.URL.Query().Get("seen") != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"name": name, "state": "removed"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

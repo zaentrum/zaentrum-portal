@@ -454,8 +454,10 @@ func TestWithTheSwitchOffDiscoveryNamesTheCommandsOfAutomations(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	all := []string{"automations answer", "automations notices", "automations pause", "automations resume", "automations run",
-		"automations runs", "automations show", "automations start", "automations stop", "automations versions"}
+	all := []string{"automations again", "automations answer", "automations copy", "automations import", "automations notices",
+		"automations notices read", "automations notices read-all", "automations pause", "automations remove", "automations resume",
+		"automations resume-restored", "automations run", "automations runs", "automations set", "automations show", "automations start",
+		"automations stop", "automations switch", "automations versions", "automations withdraw"}
 	for _, on := range []bool{true, false} {
 		e.api.cfg.AutomationsEnabled = on
 		invalidateDiscovery()

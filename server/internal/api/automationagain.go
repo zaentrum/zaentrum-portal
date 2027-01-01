@@ -163,6 +163,12 @@ func (a *API) noAgain(ctx context.Context, id string, err error) error {
 // lookAgain says what a run again would come to.
 func (a *API) lookAgain(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	// A terminal's question says so: it is answered in rows, with the version
+	// chosen where none is named (automationchanging.go).
+	if q.Has("choose") {
+		a.chooseAgain(w, r, chi.URLParam(r, "id"))
+		return
+	}
 	plan, err := a.planAgain(r, chi.URLParam(r, "id"), q.Get("step"), q.Get("version"))
 	if err != nil {
 		automationFailed(w, err)

@@ -44,12 +44,20 @@ func (a *API) resumeAutomation(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	var body struct {
 		PauseOriginal *bool `json:"pauseOriginal"`
+		// Asked says that a terminal's question asked about the original: where
+		// it says nothing else, the original is paused, as the page's tick is
+		// set.
+		Asked *bool `json:"asked"`
 	}
 	if r.ContentLength != 0 {
 		if err := automationBody(w, r, mostAutomationBody, &body); err != nil {
 			automationFailed(w, err)
 			return
 		}
+	}
+	if body.Asked != nil && *body.Asked && body.PauseOriginal == nil {
+		yes := true
+		body.PauseOriginal = &yes
 	}
 	world := a.automationInstallation(r.Context())
 	// Where it was copied from, which never changes: the two are held in the
@@ -79,6 +87,12 @@ func (a *API) resumeAutomation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := tx.Lock(names); err != nil {
+			return err
+		}
+		if err := stillSeen(r, func() (string, error) {
+			_, seen, err := resumeAsked(tx, name, world)
+			return seen, err
+		}); err != nil {
 			return err
 		}
 		row, err := tx.Get(name)
@@ -127,64 +141,81 @@ func (a *API) firstResume(tx *store.AutomationTx, row store.Automation, world au
 	if copied.state() == "waiting" {
 		return nil, refusing(http.StatusConflict, "not-approved")
 	}
-	original, err := tx.Get(row.CopiedFrom)
-	there := err == nil
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	of, err := findOriginal(tx, row, world)
+	if err != nil {
 		return nil, err
 	}
-	// Under the name of one that was removed another may have been made: what
-	// that one paused is its own, and none of the original's.
-	var before *time.Time
-	if there && !isOriginalOf(original, row) {
-		there, before = false, &original.CreatedAt
-	}
 	now, off := a.clock(), true
-	if there {
-		pauses, err := tx.Pauses(original.Name)
-		if err != nil {
-			return nil, err
-		}
-		theirs, err := automationViewOf(tx, original, pauses, world)
-		if err != nil {
-			return nil, err
-		}
-		// The question is asked unless the original can't go on beside the copy:
-		// an admin holds it, it is removed or it has no approval. One that only
-		// waits, for a command declared otherwise, would.
-		if original.RemovedAt == nil && theirs.approval != nil &&
-			!slices.ContainsFunc(pauses, func(p store.AutomationPause) bool { return p.Kind == "admin" }) {
-			switch {
-			case pauseOriginal == nil:
-				paused, err := pausedBy(tx, original.Name, row.Name, nil)
-				if err != nil {
-					return nil, err
-				}
-				return nil, refusing(http.StatusConflict, "copy-asks",
-					"original", namedOne{original.Name, theirs.line(nil).Title},
-					"copy", namedOne{row.Name, copied.line(nil).Title},
-					"paused", paused,
-					// No automation answers a decision point yet.
-					"points", []string{})
-			case *pauseOriginal:
-				if err := tx.Pause(store.AutomationPause{Name: original.Name, Kind: "admin", Who: by, At: now}); err != nil {
-					return nil, err
-				}
-			default:
-				off = false
+	if of.asks {
+		switch {
+		case pauseOriginal == nil:
+			paused, err := pausedBy(tx, row.CopiedFrom, row.Name, nil)
+			if err != nil {
+				return nil, err
 			}
+			return nil, refusing(http.StatusConflict, "copy-asks",
+				"original", namedOne{row.CopiedFrom, of.title},
+				"copy", namedOne{row.Name, copied.line(nil).Title},
+				"paused", paused,
+				// No automation answers a decision point yet.
+				"points", []string{})
+		case *pauseOriginal:
+			if err := tx.Pause(store.AutomationPause{Name: row.CopiedFrom, Kind: "admin", Who: by, At: now}); err != nil {
+				return nil, err
+			}
+		default:
+			off = false
 		}
 	}
 	switch {
 	case !off:
 	case handsOver(copied.def):
-		err = tx.HandPauses(row.CopiedFrom, row.Name, before)
+		err = tx.HandPauses(row.CopiedFrom, row.Name, of.before)
 	default:
-		stay, err = pausedBy(tx, row.CopiedFrom, row.Name, before)
+		stay, err = pausedBy(tx, row.CopiedFrom, row.Name, of.before)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return stay, tx.MarkResumed(row.Name, by, now)
+}
+
+// copyOriginal is what a copy's first resume finds of where it was copied from.
+type copyOriginal struct {
+	// asks: it is to be asked whether the original is paused, which title names.
+	asks  bool
+	title string
+	// before is set where another has the original's name since: what that one
+	// paused is its own, and none of the original's.
+	before *time.Time
+}
+
+func findOriginal(tx *store.AutomationTx, row store.Automation, world automationWorld) (out copyOriginal, err error) {
+	original, err := tx.Get(row.CopiedFrom)
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	} else if err != nil {
+		return out, err
+	}
+	if !isOriginalOf(original, row) {
+		out.before = &original.CreatedAt
+		return out, nil
+	}
+	pauses, err := tx.Pauses(original.Name)
+	if err != nil {
+		return out, err
+	}
+	theirs, err := automationViewOf(tx, original, pauses, world)
+	if err != nil {
+		return out, err
+	}
+	// The question is asked unless the original can't go on beside the copy: an
+	// admin holds it, it is removed or it has no approval. One that only waits,
+	// for a command declared otherwise, would.
+	out.asks = original.RemovedAt == nil && theirs.approval != nil &&
+		!slices.ContainsFunc(pauses, func(p store.AutomationPause) bool { return p.Kind == "admin" })
+	out.title = theirs.line(nil).Title
+	return out, nil
 }
 
 // pausedBy are the automations the original paused, but the copy itself; with
@@ -267,41 +298,35 @@ func pruneParameters(tx *store.AutomationTx, row store.Automation, d flow.Defini
 func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Parameters map[string]any `json:"parameters"`
+		// Set is what a terminal sets instead, name=value once for each.
+		Set []string `json:"set"`
 	}
-	if err := automationBody(w, r, mostAutomationBody, &body); err != nil {
+	err := automationBody(w, r, mostAutomationBody, &body)
+	if err == nil && body.Set != nil && body.Parameters != nil {
+		err = refusing(http.StatusBadRequest, "body")
+	}
+	if err != nil {
 		automationFailed(w, err)
 		return
 	}
 	world := a.automationInstallation(r.Context())
 	a.changeAutomation(w, r, func(tx *store.AutomationTx, row store.Automation) error {
-		if row.RemovedAt != nil {
-			return refusing(http.StatusConflict, "removed")
-		}
-		v, err := automationViewOf(tx, row, nil, world)
+		v, err := settable(tx, row, world)
 		if err != nil {
 			return err
 		}
-		// Which parameters a version that can't be read has can't be told, and
-		// the values are kept as they are.
-		if v.fault != nil {
-			return refusing(http.StatusUnprocessableEntity, "fault", "line", v.fault.Line, "code", v.fault.Code)
+		if err := stillSeen(r, func() (string, error) { return seenSet(tx, row.Name, world) }); err != nil {
+			return err
 		}
-		defs, values := parameterDefs(v.def), keptValues(row.Parameters)
-		maps.DeleteFunc(values, func(name string, kept keptValue) bool {
-			return !stillSet(defs[name], kept)
-		})
-		for _, name := range slices.Sorted(maps.Keys(body.Parameters)) {
-			p, value := defs[name], body.Parameters[name]
-			switch {
-			case p == nil:
-				return refusing(http.StatusBadRequest, "no-parameter", "parameter", clip(name, 64))
-			case value == nil:
-				delete(values, name)
-			case !flow.MayBeSet(p, value):
-				return refusing(http.StatusBadRequest, "value", "parameter", name, "least", p["least"], "most", p["most"])
-			default:
-				values[name] = keptValue{Value: value, Shape: parameterShape(p)}
+		given := body.Parameters
+		if body.Set != nil {
+			if given, err = typedValues(v.def, body.Set); err != nil {
+				return err
 			}
+		}
+		values, err := newValues(v.def, row.Parameters, given)
+		if err != nil {
+			return err
 		}
 		b, err := json.Marshal(values)
 		if err != nil {
@@ -309,6 +334,43 @@ func (a *API) setParameters(w http.ResponseWriter, r *http.Request) {
 		}
 		return tx.SetParameters(row.Name, string(b), nil)
 	})
+}
+
+// settable is an automation whose parameters can be set.
+func settable(tx *store.AutomationTx, row store.Automation, world automationWorld) (automationView, error) {
+	if row.RemovedAt != nil {
+		return automationView{}, refusing(http.StatusConflict, "removed")
+	}
+	v, err := automationViewOf(tx, row, nil, world)
+	// Which parameters a version that can't be read has can't be told, and the
+	// values are kept as they are.
+	if err == nil && v.fault != nil {
+		err = refusing(http.StatusUnprocessableEntity, "fault", "line", v.fault.Line, "code", v.fault.Code)
+	}
+	return v, err
+}
+
+// newValues are the values kept of a definition's parameters once those given
+// are set: null takes one back to its default.
+func newValues(d flow.Definition, kept string, given map[string]any) (map[string]keptValue, error) {
+	defs, values := parameterDefs(d), keptValues(kept)
+	maps.DeleteFunc(values, func(name string, kept keptValue) bool {
+		return !stillSet(defs[name], kept)
+	})
+	for _, name := range slices.Sorted(maps.Keys(given)) {
+		p, value := defs[name], given[name]
+		switch {
+		case p == nil:
+			return nil, refusing(http.StatusBadRequest, "no-parameter", "parameter", clip(name, 64))
+		case value == nil:
+			delete(values, name)
+		case !flow.MayBeSet(p, value):
+			return nil, refusing(http.StatusBadRequest, "value", "parameter", name, "least", p["least"], "most", p["most"])
+		default:
+			values[name] = keptValue{Value: value, Shape: parameterShape(p)}
+		}
+	}
+	return values, nil
 }
 
 // ─── copy ────────────────────────────────────────────────────────────────────
@@ -337,6 +399,9 @@ func (a *API) copyAutomation(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.RemovedAt != nil {
 			return refusing(http.StatusConflict, "removed")
+		}
+		if err := stillSeen(r, func() (string, error) { return seenCopy(tx, source) }); err != nil {
+			return err
 		}
 		// The version that runs, else the newest, else the draft.
 		number := row.LastNumber

@@ -209,6 +209,10 @@ var passLacks = map[string]struct{ inputs, outputs []string }{
 // forPass is a command of portal-api's as an automation gets it, and the
 // members its answer does not have then.
 func forPass(c Command) (Command, []string) {
+	// A pass resumes without the question a person is asked of a copy.
+	if c.Name == "automations resume" {
+		c = pauseCommand("resume", c.Summary)
+	}
 	lack := passLacks[c.Name]
 	c.Params = slices.DeleteFunc(slices.Clone(c.Params), func(p Param) bool { return slices.Contains(lack.inputs, p.Name) })
 	if len(lack.inputs) > 0 {

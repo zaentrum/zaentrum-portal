@@ -795,7 +795,9 @@ func TestRC33TheCommandsOfRuns(t *testing.T) {
 		t.Errorf("automations run pages by %s, with %v", got, one.Params)
 	}
 	want := []string{"automations pause", "automations resume", "automations runs", "automations run", "automations start", "automations stop",
-		"automations answer", "automations show", "automations versions", "automations notices"}
+		"automations answer", "automations show", "automations versions", "automations notices", "automations switch", "automations import",
+		"automations withdraw", "automations copy", "automations resume-restored", "automations remove", "automations set", "automations again",
+		"automations notices read", "automations notices read-all"}
 	if got := names(); !slices.Equal(got, want) {
 		t.Errorf("declared: %v", got)
 	}

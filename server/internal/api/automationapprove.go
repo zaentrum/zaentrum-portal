@@ -355,6 +355,9 @@ func (a *API) approveAutomation(w http.ResponseWriter, r *http.Request) {
 // withdrawAutomation takes back the approval, of every version.
 func (a *API) withdrawAutomation(w http.ResponseWriter, r *http.Request) {
 	a.changeAutomation(w, r, func(tx *store.AutomationTx, row store.Automation) error {
+		if err := stillSeen(r, func() (string, error) { return seenWithdraw(tx, row.Name) }); err != nil {
+			return err
+		}
 		approval, err := tx.Approval(row.Name)
 		if err != nil {
 			return err

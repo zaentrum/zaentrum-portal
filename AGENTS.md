@@ -277,9 +277,17 @@ the same as in a run (`engine.go`); a driver of its own carries them out (`trial
 
 ## Automations from a terminal
 
-What `zae` does with automations is declared in `server/internal/api/automationcommands.go` and
-`automationreading.go`, on the routes the pages use (R.C40). None of these is open to an
-automation unless `portalOpen` names it.
+What `zae` does with automations is declared in `server/internal/api/automationcommands.go`,
+`automationreading.go` and `automationchanging.go`, on the routes the pages use (R.C40). None of
+these is open to an automation unless `portalOpen` names it.
+
+- **A command that changes something shows what it changes** before it asks, and its call is held
+  to it: the plan is the page's read with `for=<command>`, which answers `seen`, the call sends it
+  back (`confirm.bind`), and the route refuses `changed-meanwhile` where something else holds by
+  then (`stillSeen`). A draft goes by its revision, a run again by `told`, read-all by `until`.
+- **A page's requests do what they did**: what a terminal needs of a route is a member or a query
+  parameter that no page sends.
+- **`automations resume` is another command to a pass** (`forPass`): it asks nothing of one.
 
 - **A refusal** has `error`, `values`, `{}` where it has none, and `message`, for a terminal alone,
   with no person's name (`automationmessages.go`). A code that a page has a word for says that word,
@@ -289,7 +297,8 @@ automation unless `portalOpen` names it.
   by a code without `_`. So a code here has none, and one of another route with `values` has one.
 - **What the page composes** of several members a terminal prints from one: `text` and `showsLine`
   (`automationtext.go`), written as `src/lib/automations.ts` writes them, one value to a column and
-  none joined to another. A change there is a change here.
+  none joined to another. A change there is a change here. So is a field's word: `placeOf` and its
+  words stand in `automationplaces.go` too, and both read `testdata/places.json`.
 - **`key`** is passed on by discovery alone and stays out of an addon's manifest and its hash.
 
 ## A hosted console's stylesheet

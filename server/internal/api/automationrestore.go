@@ -25,6 +25,10 @@ type stillPaused struct {
 type restoredDoc struct {
 	Resumed []namedOne    `json:"resumed"`
 	Paused  []stillPaused `json:"paused"`
+	// List is what the page lists afterwards, in one: those resumed, those
+	// still paused and the rest, which the lifting doesn't put on. For a
+	// terminal.
+	List []restoredRow `json:"list,omitempty"`
 }
 
 func (a *API) resumeRestored(w http.ResponseWriter, r *http.Request) {
@@ -36,15 +40,19 @@ func (a *API) resumeRestored(w http.ResponseWriter, r *http.Request) {
 	world := a.automationInstallation(r.Context())
 	apps := a.appTitles(r)
 	var out restoredDoc
+	var rest []restoredRow
 	lifted := 0
 	err := a.autos.ChangeAutomations(r.Context(), func(tx *store.AutomationTx) error {
-		out = restoredDoc{Resumed: []namedOne{}, Paused: []stillPaused{}}
+		out, rest = restoredDoc{Resumed: []namedOne{}, Paused: []stillPaused{}}, nil
 		names, err := tx.RestorePaused()
 		if err != nil {
 			return err
 		}
 		lifted = len(names)
 		if err := tx.Lock(names); err != nil {
+			return err
+		}
+		if err := stillSeen(r, func() (string, error) { return seenRestored(tx) }); err != nil {
 			return err
 		}
 		if err := tx.ResumeRestored(names); err != nil {
@@ -71,6 +79,8 @@ func (a *API) resumeRestored(w http.ResponseWriter, r *http.Request) {
 				out.Paused = append(out.Paused, stillPaused{Name: name, Title: line.Title, PausedBy: line.PausedBy})
 			case line.State == "on":
 				out.Resumed = append(out.Resumed, namedOne{Name: name, Title: line.Title})
+			default:
+				rest = append(rest, restoredRow{Name: name, Title: line.Title, State: codeWord(stateWords, line.State)})
 			}
 		}
 		return nil
@@ -81,6 +91,16 @@ func (a *API) resumeRestored(w http.ResponseWriter, r *http.Request) {
 	}
 	if lifted > 0 {
 		log.Printf("automations: %s resumed what a restore paused: %d automations", requester(r), lifted)
+	}
+	if r.URL.Query().Get("seen") != "" {
+		for _, one := range out.Resumed {
+			out.List = append(out.List, restoredRow{Name: one.Name, Title: one.Title, State: codeWord(stateWords, "on")})
+		}
+		for _, one := range out.Paused {
+			out.List = append(out.List, restoredRow{Name: one.Name, Title: one.Title, State: codeWord(stateWords, "paused"),
+				PausedBy: pausedByText(one.PausedBy)})
+		}
+		out.List = append(out.List, rest...)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
