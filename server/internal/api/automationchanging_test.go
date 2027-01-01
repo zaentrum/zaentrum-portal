@@ -737,7 +737,7 @@ func TestTheRowsOfALookSayAllThePageSays(t *testing.T) {
 		asJSON(text.Inside): `[{"step":"\u003ccopy\u003e","item":"3"},{"step":"\u003cnote\u003e","item":""},{"step":"\u003cfind\u003e","item":"17, 4"}]`,
 		asJSON(text.From):   `"first, each"`,
 		asJSON(text.More):   `100`,
-		asJSON(text.Beside): `{"at":"2026-03-01T09:00:00Z","state":"waiting"}`,
+		asJSON(text.Beside): `{"id":"x","at":"2026-03-01T09:00:00Z","state":"waiting"}`,
 		// By automation and step, in a group the unknown first.
 		asJSON(text.Calls): `[{"automation":"own.mine","step":"\u003ca\u003e","command":"one do","at":"3","result":"unknown"},` +
 			`{"automation":"own.mine","step":"\u003ca\u003e","command":"one do","at":"1","result":"done"},` +

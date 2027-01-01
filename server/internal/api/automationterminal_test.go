@@ -590,7 +590,7 @@ func TestATerminalPrintsEveryPart(t *testing.T) {
 		"run: r1", "automation: own.mine", "step: <each>", "version: 1, old run",
 		"steps: first, each",
 		"inside: 103", "STEP|ITEM", "<copy>|3", "<note>|—", "more: 101",
-		"beside: at-beside", "state: waiting",
+		"beside: x", "time: at-beside", "state: waiting",
 		"calls: 1", "unknown: 1",
 		"AUTOMATION|STEP|COMMAND|TIME|RESULT", "own.mine|<b>|one do|at-call|unknown",
 		"cleared", "AUTOMATION|STEP|ITEM|TIME|LOG|RESULT", "own.other|<run>|2|at-cleared|cleared|unknown",

@@ -159,7 +159,8 @@ func changingCommands() []Command {
 					{"heading": "STEP", "path": "step"}, {"heading": "ITEM", "path": "item", "values": ` + noneShown + `}]},
 				{"lines": [{"text": "more: {text.more}", "when": {"path": "text.more", "set": true}}]},
 				{"when": {"path": "text.beside", "set": true}, "fields": [
-					{"label": "beside", "path": "text.beside.at", "format": "date"}, {"label": "state", "path": "text.beside.state"}]},
+					{"label": "beside", "path": "text.beside.id"}, {"label": "time", "path": "text.beside.at", "format": "date"},
+					{"label": "state", "path": "text.beside.state"}]},
 				{"lines": [{"text": "calls: {text.calls|count}", "when": {"path": "text.calls", "set": true}},
 					{"text": "unknown: {text.unknown}", "when": {"path": "text.unknown", "set": true}}]},
 				{"when": {"path": "text.calls", "set": true}, "items": "text.calls", "columns": [
@@ -616,6 +617,7 @@ type insideRow struct {
 }
 
 type besideRow struct {
+	ID    string `json:"id"`
 	At    string `json:"at"`
 	State string `json:"state"`
 }
@@ -692,7 +694,7 @@ func againShown(v againView, title func(step string) string) againText {
 	}
 	out.More = max(0, v.InsideTotal-len(v.Inside))
 	if b := v.Beside; b != nil {
-		out.Beside = &besideRow{At: b.At, State: codeWord(runStateWords, b.State)}
+		out.Beside = &besideRow{ID: b.ID, At: b.At, State: codeWord(runStateWords, b.State)}
 	}
 	// The calls stand by automation and step, as the page groups them, and in a
 	// group those whose result is unknown stand first.
