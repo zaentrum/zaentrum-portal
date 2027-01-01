@@ -34,7 +34,8 @@
         {
           "action": "failed",
           "service": "catalog",
-          "changes": "no"
+          "changes": "no",
+          "offered": "yes"
         }
       ],
       "parameters": [

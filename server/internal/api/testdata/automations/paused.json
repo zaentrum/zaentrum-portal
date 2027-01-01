@@ -24,18 +24,20 @@
     "nextRun": null,
     "text": {
       "from": "own",
-      "version": "1 · draft",
+      "version": "1",
+      "draft": "yes",
       "state": "paused",
+      "pausedBy": "admin",
       "lastRun": "—",
       "starts": "by hand",
-      "pausedBy": "admin",
       "steps": "1",
       "sends": "none",
       "commands": [
         {
           "action": "retry all",
           "service": "catalog",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ]
     },

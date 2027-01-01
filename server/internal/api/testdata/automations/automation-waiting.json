@@ -28,12 +28,14 @@
         {
           "action": "failed",
           "service": "catalog",
-          "changes": "no"
+          "changes": "no",
+          "offered": "yes"
         },
         {
           "action": "retry all",
           "service": "catalog",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ]
     },

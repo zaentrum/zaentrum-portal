@@ -18,7 +18,8 @@
     "nextRun": null,
     "text": {
       "from": "platform",
-      "version": "1 · new 2",
+      "version": "1",
+      "newer": "2",
       "state": "on",
       "lastRun": "—",
       "starts": "by hand",
@@ -28,7 +29,8 @@
         {
           "action": "failed",
           "service": "catalog",
-          "changes": "no"
+          "changes": "no",
+          "offered": "yes"
         }
       ],
       "parameters": [

@@ -33,7 +33,8 @@
         {
           "action": "retry all",
           "service": "catalog",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ],
       "parameters": [

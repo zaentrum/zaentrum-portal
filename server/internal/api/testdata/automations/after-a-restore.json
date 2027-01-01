@@ -33,7 +33,8 @@
         "text": {
           "from": "own",
           "version": "1",
-          "state": "paused · paused by admin, restore",
+          "state": "paused",
+          "pausedBy": "admin, restore",
           "lastRun": "—"
         }
       },
@@ -66,8 +67,10 @@
         "text": {
           "from": "own",
           "version": "1",
-          "state": "paused · paused by restore",
-          "lastRun": "stopped · in 305 days"
+          "state": "paused",
+          "pausedBy": "restore",
+          "lastRun": "stopped",
+          "began": "in 305 days"
         }
       }
     ],

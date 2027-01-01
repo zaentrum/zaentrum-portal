@@ -18,7 +18,8 @@
     "nextRun": null,
     "text": {
       "from": "own",
-      "version": "1 · draft",
+      "version": "1",
+      "draft": "yes",
       "state": "on",
       "lastRun": "—",
       "starts": "by hand",
@@ -28,7 +29,8 @@
         {
           "action": "retry all",
           "service": "catalog",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ]
     },

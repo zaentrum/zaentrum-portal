@@ -32,8 +32,10 @@ func readingCommands() []Command {
 					{"text": "no automations", "when": {"path": "automations", "set": false}}]},
 				{"when": {"path": "automations", "set": true}, "items": "automations", "columns": [
 					{"heading": "NAME", "path": "name"}, {"heading": "TITLE", "path": "title"}, {"heading": "FROM", "path": "text.from"},
-					{"heading": "VERSION", "path": "text.version"}, {"heading": "STATE", "path": "text.state"},
-					{"heading": "LAST RUN", "path": "text.lastRun"}]},
+					{"heading": "VERSION", "path": "text.version"}, {"heading": "NEW", "path": "text.newer"},
+					{"heading": "DRAFT", "path": "text.draft"}, {"heading": "STATE", "path": "text.state"},
+					{"heading": "FAULT", "path": "text.fault"}, {"heading": "PAUSED BY", "path": "text.pausedBy"},
+					{"heading": "LAST RUN", "path": "text.lastRun"}, {"heading": "BEGAN", "path": "text.began"}]},
 				{"title": "left out", "when": {"path": "leftOut", "set": true}, "items": "leftOut", "columns": [
 					{"heading": "NAME", "path": "name"}, {"heading": "FROM", "path": "text.from"}, {"heading": "WHY", "path": "text.why"}]}]}`),
 		},
@@ -44,7 +46,11 @@ func readingCommands() []Command {
 			Output: raw(`{"sections": [
 				{"fields": [
 					{"label": "name", "path": "name"}, {"label": "title", "path": "title"}, {"label": "from", "path": "text.from"},
-					{"label": "version", "path": "text.version"}, {"label": "state", "path": "text.state"},
+					{"label": "version", "path": "text.version"},
+					{"label": "new version", "path": "text.newer", "when": {"path": "text.newer", "set": true}},
+					{"label": "draft", "path": "text.draft", "when": {"path": "text.draft", "set": true}},
+					{"label": "state", "path": "text.state"},
+					{"label": "fault", "path": "text.fault", "when": {"path": "text.fault", "set": true}},
 					{"label": "release", "path": "release", "when": {"path": "release", "set": true}},
 					{"label": "starts", "path": "text.starts", "when": {"path": "text.starts", "set": true}},
 					{"label": "steps", "path": "text.steps", "when": {"path": "text.steps", "set": true}},
@@ -58,7 +64,8 @@ func readingCommands() []Command {
 				{"title": "parameters", "when": {"path": "text.parameters", "set": true}, "items": "text.parameters", "columns": [
 					{"heading": "NAME", "path": "label"}, {"heading": "VALUE", "path": "value"}, {"heading": "DEFAULT", "path": "default"}]},
 				{"title": "may do", "when": {"path": "text.commands", "set": true}, "items": "text.commands", "columns": [
-					{"heading": "ACTION", "path": "action"}, {"heading": "SERVICE", "path": "service"}, {"heading": "CHANGES", "path": "changes"}]},
+					{"heading": "ACTION", "path": "action"}, {"heading": "SERVICE", "path": "service"}, {"heading": "CHANGES", "path": "changes"},
+					{"heading": "OFFERED", "path": "offered"}]},
 				{"lines": [
 					{"text": "decision points: {text.points}", "when": {"path": "text.points", "set": true}},
 					{"text": "sent to a model: {text.sends}", "when": {"path": "text.sends", "set": true}}]},
@@ -84,12 +91,14 @@ func readingCommands() []Command {
 				{"when": {"path": "notices", "set": true}, "items": "notices", "columns": [
 					{"heading": "ID", "path": "id"}, {"heading": "TIME", "path": "at", "format": "date"},
 					{"heading": "AUTOMATION", "path": "automation"}, {"heading": "TITLE", "path": "title"},
-					{"heading": "SHOWS", "path": "showsLine"}, {"heading": "RUN", "path": "run"},
+					{"heading": "SHOWS", "path": "showsLine"},
+					{"heading": "CUT", "path": "showsCut", "values": {"true": "yes", "false": "no"}}, {"heading": "RUN", "path": "run"},
 					{"heading": "SEEN", "path": "seen", "values": {"true": "yes", "false": "no"}}]},
 				{"lines": [{"text": "further notices", "when": {"path": "more", "set": true}}]},
 				{"title": "open questions", "when": {"path": "questions", "set": true}, "items": "questions", "columns": [
 					{"heading": "AUTOMATION", "path": "automation"}, {"heading": "TITLE", "path": "title"},
-					{"heading": "SHOWS", "path": "showsLine"}, {"heading": "RUN", "path": "run"},
+					{"heading": "SHOWS", "path": "showsLine"},
+					{"heading": "CUT", "path": "showsCut", "values": {"true": "yes", "false": "no"}}, {"heading": "RUN", "path": "run"},
 					{"heading": "SINCE", "path": "since", "format": "date"}, {"heading": "UNTIL", "path": "until", "format": "date"}]},
 				{"lines": [{"text": "further questions", "when": {"path": "moreQuestions", "set": true}}]}]}`),
 		},

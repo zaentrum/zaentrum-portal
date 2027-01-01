@@ -29,7 +29,8 @@
         {
           "action": "sweep",
           "service": "Example",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ]
     },

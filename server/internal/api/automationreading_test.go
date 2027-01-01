@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -173,11 +174,11 @@ func TestEveryRefusalHasWords(t *testing.T) {
 		if _, ok := refusalWords[code]; !ok && code != "fault" {
 			t.Errorf("%s has no words", code)
 		}
-		said := refusalSentence(code, values)
 		// A page tells these from the other refusals by it (terminalWords.ts).
 		if strings.Contains(code, "_") {
 			t.Errorf("%s: a code of these routes has no \"_\"", code)
 		}
+		said := refusalSentence(code, values)
 		for _, hidden := range []string{"Alex", "cluster said", "their answer"} {
 			if strings.Contains(said, hidden) {
 				t.Errorf("%s says %q", code, said)
@@ -223,7 +224,6 @@ func TestARefusalIsAnsweredWithItsWords(t *testing.T) {
 	}
 }
 
-// The page's words are these: each stands in its table.
 // message is what the refusal of a route says in words.
 func (e *autoEnv) message(method, target string, body any) string {
 	e.t.Helper()
@@ -273,6 +273,7 @@ func TestARoutesRefusalSaysItsPagesWord(t *testing.T) {
 	}
 }
 
+// The page's words are these: each stands in its table.
 func TestTheWordsForATerminalAreThePages(t *testing.T) {
 	table, err := os.ReadFile("../../../src/lib/automationsWords.ts")
 	if err != nil {
@@ -304,25 +305,34 @@ func TestTextsAreWrittenAsThePageWritesThem(t *testing.T) {
 		"day 2 of the month, 00:30": scheduleText("30 0 2 * *"),
 		"*/5 * * * *":               scheduleText("*/5 * * * *"),
 		`a: "" ; `:                  `a: ` + valueText("") + ` ; `,
-		`n: 3; who: — · value missing; when: two lines; long: abc · cut; e\u001b: x`: showsLine(json.RawMessage(`[
-			{"name": "n", "value": 3}, {"name": "who", "value": null, "reason": "value-missing"},
-			{"name": "when", "value": "two\nlines"}, {"name": "long", "value": "abc", "cut": true, "size": 9},
-			{"name": "e\u001b", "value": "x"}]`)),
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}
+	// What is cut is said beside the line, and what is missing in its place.
+	for raw, want := range map[string]struct {
+		line string
+		cut  bool
+	}{
+		`[{"name": "n", "value": 3}, {"name": "who", "value": null, "reason": "value-missing"}, {"name": "none", "value": null},
+			{"name": "when", "value": "two\nlines"}, {"name": "e\u001b", "value": "x"}]`: {`n: 3; who: value missing; none: —; when: two lines; e\u001b: x`, false},
+		`[{"name": "long", "value": "abc", "cut": true, "size": 9}, {"name": "n", "value": 3}]`: {"long: abc; n: 3", true},
+	} {
+		if line, cut := showsLine(json.RawMessage(raw)); line != want.line || cut != want.cut {
+			t.Errorf("%q cut %v, want %q cut %v", line, cut, want.line, want.cut)
+		}
+	}
 	// A long one is cut on its line, between letters.
-	long := func(n int) string {
+	long := func(n int) (string, bool) {
 		raw, _ := json.Marshal([]any{jsonMap{"name": "v", "value": strings.Repeat("ü", n)}})
 		return showsLine(raw)
 	}
-	if got, want := long(237), "v: "+strings.Repeat("ü", 237); got != want {
-		t.Errorf("240 letters: %q", got)
+	if got, cut := long(237); got != "v: "+strings.Repeat("ü", 237) || cut {
+		t.Errorf("240 letters: %q, cut %v", got, cut)
 	}
-	if got, want := long(5000), "v: "+strings.Repeat("ü", 237)+"… · cut"; got != want {
-		t.Errorf("past 240 letters: %q", got)
+	if got, cut := long(5000); got != "v: "+strings.Repeat("ü", 237)+"…" || !cut {
+		t.Errorf("past 240 letters: %q, cut %v", got, cut)
 	}
 	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	for before, want := range map[time.Duration]string{
@@ -466,13 +476,13 @@ func TestAutomationsAreAnsweredWithTheirTexts(t *testing.T) {
 	e.publish("own.mine")
 	e.save("own.mine", strings.Replace(code, "most: 90", "most: 80", 1))
 	row = e.row("own.mine")
-	if got := row["text"].(jsonMap); got["version"] != "1 · draft" || got["state"] != "on" {
+	if got := row["text"].(jsonMap); got["version"] != "1" || got["draft"] != "yes" || got["state"] != "on" || got["newer"] != nil {
 		t.Errorf("published, with a draft: %v", got)
 	}
 	doc := e.must(200, "GET", "/automations/own.mine", nil)
 	text := doc["text"].(jsonMap)
 	for name, want := range map[string]any{
-		"version": "1 · draft", "state": "on", "starts": "every day, 03:05; by hand", "steps": "1", "sends": "none",
+		"version": "1", "draft": "yes", "state": "on", "starts": "every day, 03:05; by hand", "steps": "1", "sends": "none",
 	} {
 		if text[name] != want {
 			t.Errorf("%s of its page: %v, want %v", name, text[name], want)
@@ -481,7 +491,7 @@ func TestAutomationsAreAnsweredWithTheirTexts(t *testing.T) {
 	if got, want := text["parameters"], []any{jsonMap{"label": "share kept", "value": "40 %", "default": "40 %"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters: %v", got)
 	}
-	if got, want := text["commands"], []any{jsonMap{"action": "failed", "service": "catalog", "changes": "no"}}; !reflect.DeepEqual(got, want) {
+	if got, want := text["commands"], []any{jsonMap{"action": "failed", "service": "catalog", "changes": "no", "offered": "yes"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("may do: %v", got)
 	}
 
@@ -514,12 +524,71 @@ func TestAutomationsAreAnsweredWithTheirTexts(t *testing.T) {
 	e.approve("own.mine", 2)
 	e.must(200, "POST", "/automations/own.mine/pause", nil)
 	row = e.row("own.mine")
-	if got := row["text"].(jsonMap)["state"]; got != "paused · paused by admin" {
+	if got := row["text"].(jsonMap); got["state"] != "paused" || got["pausedBy"] != "admin" {
 		t.Errorf("paused: %v", got)
 	}
 	if got := e.must(200, "GET", "/automations/own.mine", nil)["text"].(jsonMap); got["pausedBy"] != "admin" || got["state"] != "paused" {
 		t.Errorf("paused, its page: %v", got)
 	}
+	// A paused one keeps the version it runs once it is resumed, and says it.
+	if got := runs(""); got != "2 2:yes 1:—" {
+		t.Errorf("paused: %s", got)
+	}
+}
+
+// A row's values stand each on its own: the newer version that waits, the fault
+// of its code and how long ago the last run began, none of them joined to the
+// version or the state.
+func TestARowsValuesAreNotJoined(t *testing.T) {
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	one, two := 1, 2
+	row := automationRow{From: "own", State: "paused", Version: &one, Newer: &two, Draft: true,
+		Fault: &flow.Fault{Line: 3, Code: "open-quote"}, PausedBy: []pauseView{{By: "restore"}, {By: "automation", Name: "own.other"}},
+		LastRun: &lastRunView{State: "done", Began: "2026-03-10T09:00:00Z"}}
+	want := &pageText{From: "own", Version: "1", Newer: "2", Draft: "yes", State: "paused", Fault: "line 3: quote: not closed",
+		PausedBy: "restore, own.other", LastRun: "done", Began: "3 hours ago"}
+	if got := rowText(row, now); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	// An automation's page has them as its row has.
+	if got := docText(automationDoc{automationRow: row}, now); got.Fault != want.Fault || got.PausedBy != want.PausedBy || got.Newer != "2" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Where there are more open questions than one answer holds, it says so.
+func TestNoticesSayThatThereAreFurtherQuestions(t *testing.T) {
+	e := newAutoEnv(t)
+	if _, err := e.st.Pool().Exec(context.Background(), toldRows); err != nil {
+		t.Fatal(err)
+	}
+	// A question is open while its run goes on, under an approval that holds.
+	e.draft("mine", flowOf("mine", "catalog failed"))
+	e.publish("own.mine")
+	exec := func(query string) {
+		t.Helper()
+		if _, err := e.st.Pool().Exec(context.Background(), query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO automation_runs (id, automation, version, approval, flow, at_once, start, began_at, last_entry, state)
+		SELECT '1123456789abcdef0123456789abcdef', name, 1, id, 's', 1, 'by-hand', '2026-03-01T08:00:00Z', 1, 'waiting'
+		FROM automation_approvals WHERE name = 'own.mine'`)
+	asked := `INSERT INTO automation_questions (run, path, automation, step, title, shows, since, until)
+		SELECT '1123456789abcdef0123456789abcdef', 'q:' || n, 'own.mine', 's', 'keep it', '[]',
+			'2026-03-01T08:00:00Z', clock_timestamp() + interval '1 day'
+		FROM generate_series(%d, %d) n`
+	further := func(shown int, more bool) {
+		t.Helper()
+		out := e.must(200, "GET", "/automation-notices", nil)
+		if questions, _ := out["questions"].([]any); len(questions) != shown || out["moreQuestions"] != more {
+			t.Errorf("%d questions, further: %v, want %d and %v", len(questions), out["moreQuestions"], shown, more)
+		}
+	}
+	exec(fmt.Sprintf(asked, 1, 100))
+	further(100, false)
+	exec(fmt.Sprintf(asked, 101, 101))
+	further(100, true)
 }
 
 // Notices answer what they show on one line, and say where there are further
@@ -536,8 +605,9 @@ func TestNoticesAnswerWhatTheyShowOnOneLine(t *testing.T) {
 	for _, x := range out["notices"].([]any) {
 		n := x.(jsonMap)
 		raw, _ := json.Marshal(n["shows"])
-		if line, ok := n["showsLine"].(string); !ok || line != showsLine(raw) {
-			t.Errorf("%v: %v", n["id"], n["showsLine"])
+		want, cut := showsLine(raw)
+		if line, ok := n["showsLine"].(string); !ok || line != want || n["showsCut"] != cut {
+			t.Errorf("%v: %v, cut %v", n["id"], n["showsLine"], n["showsCut"])
 		}
 	}
 }

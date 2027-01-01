@@ -26,9 +26,10 @@
       "sends": "none",
       "commands": [
         {
-          "action": "sweep · not offered",
+          "action": "sweep",
           "service": "example",
-          "changes": "no"
+          "changes": "no",
+          "offered": "no"
         }
       ]
     },

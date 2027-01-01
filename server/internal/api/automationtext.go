@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,19 +20,27 @@ import (
 // (src/lib/automationsWords.ts) and as the page writes them
 // (src/lib/automations.ts).
 
-// pageText is what the page shows, as texts.
+// pageText is what the page shows, as texts: one value each, none joined to
+// another.
 type pageText struct {
-	// Of a row of the list, and of one left out.
-	From    string `json:"from,omitempty"`
-	Version string `json:"version,omitempty"`
-	State   string `json:"state,omitempty"`
-	LastRun string `json:"lastRun,omitempty"`
-	Why     string `json:"why,omitempty"`
+	// Of a row of the list and of an automation's page: the version, the newer
+	// one that waits, whether a draft stands beside it, the state, the fault of
+	// its code, who paused it, the last run's state and how long ago it began.
+	From     string `json:"from,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Newer    string `json:"newer,omitempty"`
+	Draft    string `json:"draft,omitempty"`
+	State    string `json:"state,omitempty"`
+	Fault    string `json:"fault,omitempty"`
+	PausedBy string `json:"pausedBy,omitempty"`
+	LastRun  string `json:"lastRun,omitempty"`
+	Began    string `json:"began,omitempty"`
+	// Of one left out.
+	Why string `json:"why,omitempty"`
 	// Of a version: whether it is the one that runs.
 	Runs string `json:"runs,omitempty"`
 	// Of an automation's page.
 	Starts     string          `json:"starts,omitempty"`
-	PausedBy   string          `json:"pausedBy,omitempty"`
 	CopiedFrom string          `json:"copiedFrom,omitempty"`
 	Steps      string          `json:"steps,omitempty"`
 	Points     string          `json:"points,omitempty"`
@@ -42,12 +49,13 @@ type pageText struct {
 	Parameters []parameterText `json:"parameters,omitempty"`
 }
 
-// commandText is a row of may do: the action, its service and whether it
-// changes something.
+// commandText is a row of may do: the action, its service, whether it changes
+// something and whether the installation offers it.
 type commandText struct {
 	Action  string `json:"action"`
 	Service string `json:"service"`
 	Changes string `json:"changes"`
+	Offered string `json:"offered"`
 }
 
 // parameterText is a parameter's line: its label, its value and its default.
@@ -78,11 +86,6 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-// parted joins what stands beside each other in one text.
-func parted(parts ...string) string {
-	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
 }
 
 // unseen says that c can't be seen, or turns the direction of what follows:
@@ -272,33 +275,25 @@ func pausedByText(by []pauseView) string {
 
 // rowText are a row's texts, once its last run is known.
 func rowText(row automationRow, now time.Time) *pageText {
-	out := &pageText{From: fromText(row.From, row.FromTitle), Version: "—", State: codeWord(stateWords, row.State), LastRun: "—"}
+	out := &pageText{From: fromText(row.From, row.FromTitle), Version: "—", State: codeWord(stateWords, row.State),
+		PausedBy: pausedByText(row.PausedBy), LastRun: "—"}
 	if row.Version != nil {
 		out.Version = strconv.Itoa(*row.Version)
-	}
-	newer, draft := "", ""
-	if row.Newer != nil {
-		newer = "new " + strconv.Itoa(*row.Newer)
-	}
-	if row.Draft && row.Version != nil {
-		draft = "draft"
-	}
-	out.Version = parted(out.Version, newer, draft)
-	fault := ""
-	if row.Fault != nil {
-		fault = faultText(*row.Fault)
-	}
-	by := ""
-	if len(row.PausedBy) > 0 {
-		by = "paused by " + pausedByText(row.PausedBy)
-	}
-	out.State = parted(out.State, fault, by)
-	if row.LastRun != nil {
-		state := codeWord(runStateWords, row.LastRun.State)
-		if began, err := time.Parse(time.RFC3339, row.LastRun.Began); err == nil {
-			state = parted(state, agoText(began, now))
+		if row.Draft {
+			out.Draft = "yes"
 		}
-		out.LastRun = state
+	}
+	if row.Newer != nil {
+		out.Newer = strconv.Itoa(*row.Newer)
+	}
+	if row.Fault != nil {
+		out.Fault = faultText(*row.Fault)
+	}
+	if row.LastRun != nil {
+		out.LastRun = codeWord(runStateWords, row.LastRun.State)
+		if began, err := time.Parse(time.RFC3339, row.LastRun.Began); err == nil {
+			out.Began = agoText(began, now)
+		}
 	}
 	return out
 }
@@ -334,11 +329,6 @@ func leftOutText(why json.RawMessage) string {
 // docText are the texts of an automation's page, beside those of its row.
 func docText(doc automationDoc, now time.Time) *pageText {
 	out := rowText(doc.automationRow, now)
-	out.State = codeWord(stateWords, doc.State)
-	if doc.Fault != nil {
-		out.State = parted(out.State, faultText(*doc.Fault))
-	}
-	out.PausedBy = pausedByText(doc.PausedBy)
 	if c := doc.CopiedFrom; c != nil {
 		of := c.Name
 		if c.Title != "" {
@@ -353,14 +343,11 @@ func docText(doc automationDoc, now time.Time) *pageText {
 	if may := doc.MayDo; may != nil {
 		for _, c := range may.Commands {
 			action := strings.TrimPrefix(c.Name, c.Service+" ")
-			if !c.Offered {
-				action = parted(action, problemWords["not-offered"])
-			}
 			service := c.Service
 			if service == doc.From && doc.FromTitle != "" {
 				service = doc.FromTitle
 			}
-			out.Commands = append(out.Commands, commandText{Action: action, Service: service, Changes: yesNo(c.Changes)})
+			out.Commands = append(out.Commands, commandText{Action: action, Service: service, Changes: yesNo(c.Changes), Offered: yesNo(c.Offered)})
 		}
 		out.Points = strings.Join(may.Points, ", ")
 		sends := make([]string, len(may.Sends))
@@ -384,26 +371,23 @@ func docText(doc automationDoc, now time.Time) *pageText {
 	return out
 }
 
-// shows is one value a tell or a question shows (runner.Shown) as a text.
+// showsValue is one value a tell or a question shows (runner.Shown) as a text:
+// where there is none, why not, in the page's words.
 func showsValue(v runner.Shown) string {
 	var x any
 	d := json.NewDecoder(strings.NewReader(string(v.Value)))
 	d.UseNumber()
 	if len(v.Value) == 0 || d.Decode(&x) != nil || x == nil {
+		if v.Reason == "value-missing" {
+			return "value missing"
+		}
 		return "—"
 	}
 	flat := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
-	var out string
-	switch y := x.(type) {
-	case string:
-		out = valueText(flat.Replace(y))
-	default:
-		out = flat.Replace(valueText(y))
+	if y, ok := x.(string); ok {
+		return valueText(flat.Replace(y))
 	}
-	if v.Cut {
-		out = parted(out, "cut")
-	}
-	return out
+	return flat.Replace(valueText(x))
 }
 
 // mostShownLine is how many letters of what is shown stand on its line: the
@@ -411,23 +395,20 @@ func showsValue(v runner.Shown) string {
 const mostShownLine = 240
 
 // showsLine is what a notice or a question shows, on one line: each name with
-// its value.
-func showsLine(raw json.RawMessage) string {
+// its value. cut says that a value was cut, or the line itself.
+func showsLine(raw json.RawMessage) (line string, cut bool) {
 	var list []runner.Shown
 	if json.Unmarshal(raw, &list) != nil {
-		return ""
+		return "", false
 	}
 	out := make([]string, len(list))
 	for i, v := range list {
-		said := showsValue(v)
-		if v.Reason == "value-missing" {
-			said = parted(said, "value missing")
-		}
-		out[i] = visible(v.Name) + ": " + said
+		out[i] = visible(v.Name) + ": " + showsValue(v)
+		cut = cut || v.Cut
 	}
-	line := []rune(strings.Join(out, "; "))
-	if len(line) <= mostShownLine {
-		return string(line)
+	all := []rune(strings.Join(out, "; "))
+	if len(all) <= mostShownLine {
+		return string(all), cut
 	}
-	return parted(string(line[:mostShownLine])+"…", "cut")
+	return string(all[:mostShownLine]) + "…", true
 }

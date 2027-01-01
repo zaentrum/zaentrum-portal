@@ -31,8 +31,10 @@ type toldView struct {
 	Title      string          `json:"title"`
 	Step       string          `json:"step"`
 	Shows      json.RawMessage `json:"shows"`
-	// ShowsLine is what it shows, on one line (automationtext.go).
+	// ShowsLine is what it shows, on one line (automationtext.go), and ShowsCut
+	// that a value or the line was cut.
 	ShowsLine string    `json:"showsLine"`
+	ShowsCut  bool      `json:"showsCut"`
 	Run       *string   `json:"run"`
 	At        time.Time `json:"at"`
 	Count     int       `json:"count"`
@@ -53,9 +55,10 @@ func (a *API) listToldNotices(w http.ResponseWriter, r *http.Request) {
 	out := []json.RawMessage{}
 	size := 128 // what stands around them
 	for _, n := range all {
+		line, cut := showsLine(n.Shows)
 		b, err := json.Marshal(toldView{ID: n.ID, Automation: n.Automation, Title: n.Title, Step: n.Step, Shows: n.Shows, Run: n.Run,
-			ShowsLine: showsLine(n.Shows),
-			At:        n.At, Count: n.Count, Seen: n.Seen})
+			ShowsLine: line, ShowsCut: cut,
+			At: n.At, Count: n.Count, Seen: n.Seen})
 		if err != nil {
 			automationFailed(w, err)
 			return

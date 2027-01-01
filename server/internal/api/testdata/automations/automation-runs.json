@@ -25,7 +25,8 @@
       "from": "own",
       "version": "1",
       "state": "on",
-      "lastRun": "done · in 305 days",
+      "lastRun": "done",
+      "began": "in 305 days",
       "starts": "day 1 of the month, 03:00; by hand",
       "steps": "4",
       "sends": "none",
@@ -33,12 +34,14 @@
         {
           "action": "find",
           "service": "catalog",
-          "changes": "no"
+          "changes": "no",
+          "offered": "yes"
         },
         {
           "action": "queue",
           "service": "catalog",
-          "changes": "yes"
+          "changes": "yes",
+          "offered": "yes"
         }
       ]
     },

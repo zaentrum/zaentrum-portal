@@ -13,6 +13,7 @@
         "step": "",
         "shows": [],
         "showsLine": "",
+        "showsCut": false,
         "run": null,
         "at": "2026-03-01T08:59:00Z",
         "count": 40,
@@ -40,7 +41,8 @@
             "size": 2048
           }
         ],
-        "showsLine": "found: 12; title: — · value missing; words: aaaa · cut",
+        "showsLine": "found: 12; title: value missing; words: aaaa",
+        "showsCut": true,
         "run": "0123456789abcdef0123456789abcdef",
         "at": "2026-03-01T08:00:00Z",
         "count": 1,
