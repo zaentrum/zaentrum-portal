@@ -8,10 +8,11 @@ import (
 )
 
 // What a refusal of an automations route says in words, beside its code and its
-// values: what a terminal prints, where the page writes its own. The words are
-// the page's (src/lib/automationsWords.ts), an attribute and its value or
-// status. No person's name stands in one, and nothing a cluster or a service
-// said.
+// values: what a terminal prints, where the page writes its own. A code a page
+// has a word for says that word (src/lib/automationsWords.ts, held by
+// src/lib/automationsRefusals.test.ts), and any other says an attribute and its
+// value or status in the terminal's own. No person's name stands in one, and
+// nothing a cluster or a service said.
 
 // The page's words of a flow's code that can't be read, and of a problem of a
 // flow (words.fault and words.problem).
@@ -57,12 +58,12 @@ var refusalWords = map[string]string{
 	"answered":            "question: answered",
 	"automations-off":     "automations off",
 	"body":                "request: not readable",
-	"changed":             "question: outdated",
+	"changed":             "run again: changed",
 	"changed-meanwhile":   "question: outdated",
 	"checksum":            "checksum: different",
 	"cluster-failed":      "cluster: failed",
 	"copy-asks":           "pause original: not said",
-	"cut":                 "answer: cut",
+	"cut":                 "log: cleared",
 	"definition":          "definition: not allowed",
 	"enabled":             "automations: on or off",
 	"goes-round":          "automation: in a circle",
@@ -75,13 +76,13 @@ var refusalWords = map[string]string{
 	"name-taken":          "name: taken",
 	"no-answer":           "no answer",
 	"no-automation":       "automation: unknown",
-	"no-draft":            "draft: none",
+	"no-draft":            "draft: changed",
 	"no-hand-start":       "start by hand: none",
 	"no-input":            "input: none",
 	"no-notice":           "notice: unknown",
 	"no-parameter":        "parameter: unknown",
 	"no-run":              "no such run",
-	"no-start":            "start: unknown",
+	"no-start":            "start: missing",
 	"no-step":             "step: unknown",
 	"no-version":          "version: unknown",
 	"not-approved":        "not approved",
@@ -90,8 +91,8 @@ var refusalWords = map[string]string{
 	"not-failed":          "run: not failed",
 	"not-own":             "from: not own",
 	"not-run-by-operator": "automations: not run by the operator",
-	"not-told":            "question: outdated",
-	"not-waiting":         "approval: not waited for",
+	"not-told":            "run again: changed",
+	"not-waiting":         "question: outdated",
 	"note":                "note: not allowed",
 	"nul":                 "value: not allowed",
 	"over-limit":          "over its limit",
@@ -108,12 +109,11 @@ var refusalWords = map[string]string{
 	"runs-kept-days":      "runs kept: out of range",
 	"selection-changed":   "selection changed",
 	"settings-unknown":    "settings: unknown",
-	"several":             "step: not named",
-	"start-needed":        "start: not named",
+	"start-needed":        "start: missing",
 	"step-needed":         "step: not named",
 	"test-goes-on":        "test: running",
 	"tests-full":          "tests: 3 running",
-	"title":               "title: not allowed",
+	"title":               "title: value: not allowed",
 	"too-deep":            "automation: over five deep",
 	"too-large":           "flow: too large",
 	"twice":               "name: twice",
@@ -123,6 +123,10 @@ var refusalWords = map[string]string{
 	"write-forbidden":     "change: not allowed",
 	"write-refused":       "change: refused",
 }
+
+// questionOutdated is the page's word where the question of publishing or of
+// approving is not the one that is answered now (words.approve.outdated).
+const questionOutdated = "question: outdated"
 
 // refusalSentence is a refusal in words: its code's, with those of its values
 // that name no person.
@@ -145,12 +149,19 @@ func refusalSentence(code string, values map[string]any) string {
 		}
 	case "value", "runs-kept-days":
 		if values["least"] != nil && values["most"] != nil {
-			return fmt.Sprintf("%s: allowed %v to %v", ofWhat(values, "value"), values["least"], values["most"])
+			allowed := fmt.Sprintf("allowed: %v to %v", values["least"], values["most"])
+			if s := ofWhat(values, ""); s != "" {
+				return s + ": " + allowed
+			}
+			return allowed
 		}
 	case "run-ended":
 		if s := str("state"); s != "" {
 			return said + ", " + s
 		}
+	// The page's word names the start itself.
+	case "no-start", "start-needed":
+		return said
 	}
 	if s := ofWhat(values, ""); s != "" {
 		return s + ": " + said
@@ -176,9 +187,13 @@ func (r automationRefusal) MarshalJSON() ([]byte, error) {
 	if values == nil {
 		values = map[string]any{}
 	}
+	word := r.word
+	if word == "" {
+		word = refusalSentence(r.Code, values)
+	}
 	return json.Marshal(struct {
 		Code    string         `json:"error"`
 		Values  map[string]any `json:"values"`
 		Message string         `json:"message"`
-	}{r.Code, values, refusalSentence(r.Code, values)})
+	}{r.Code, values, word})
 }

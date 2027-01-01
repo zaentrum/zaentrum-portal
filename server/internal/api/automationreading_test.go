@@ -174,6 +174,10 @@ func TestEveryRefusalHasWords(t *testing.T) {
 			t.Errorf("%s has no words", code)
 		}
 		said := refusalSentence(code, values)
+		// A page tells these from the other refusals by it (terminalWords.ts).
+		if strings.Contains(code, "_") {
+			t.Errorf("%s: a code of these routes has no \"_\"", code)
+		}
 		for _, hidden := range []string{"Alex", "cluster said", "their answer"} {
 			if strings.Contains(said, hidden) {
 				t.Errorf("%s says %q", code, said)
@@ -189,11 +193,13 @@ func TestEveryRefusalHasWords(t *testing.T) {
 		{"fault", map[string]any{"line": 3, "code": "open-quote"}, "line 3: quote: not closed"},
 		{"problems", map[string]any{"problems": []flow.Found{{Line: 4, Code: "missing"}, {Line: 9, Code: "name"}}}, "problems: 2, line 4: value: missing"},
 		{"no-answer", map[string]any{"service": "catalog"}, "service: catalog, no answer"},
-		{"value", map[string]any{"parameter": "batch", "least": 1, "most": 200}, "parameter batch: allowed 1 to 200"},
+		{"value", map[string]any{"parameter": "batch", "least": 1, "most": 200}, "parameter batch: allowed: 1 to 200"},
+		{"runs-kept-days", map[string]any{"least": 7, "most": 365}, "allowed: 7 to 365"},
 		{"value", map[string]any{"input": "n", "least": nil, "most": nil}, "input n: value: not allowed"},
 		{"value-missing", map[string]any{"input": "title"}, "input title: value: missing"},
 		{"run-ended", map[string]any{"state": "done", "reason": ""}, "run: ended, done"},
-		{"no-start", map[string]any{"start": "x"}, "start x: start: unknown"},
+		{"no-start", map[string]any{"start": "x"}, "start: missing"},
+		{"title", map[string]any{"most": 40}, "title: value: not allowed"},
 		{"something-new", nil, "something-new"},
 	} {
 		if said := refusalSentence(c.code, c.values); said != c.said {
@@ -218,6 +224,55 @@ func TestARefusalIsAnsweredWithItsWords(t *testing.T) {
 }
 
 // The page's words are these: each stands in its table.
+// message is what the refusal of a route says in words.
+func (e *autoEnv) message(method, target string, body any) string {
+	e.t.Helper()
+	var out struct {
+		Message string `json:"message"`
+	}
+	rec := e.do(adminOne, method, target, body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Message == "" {
+		e.t.Fatalf("%s %s: %d %s", method, target, rec.Code, rec.Body)
+	}
+	return out.Message
+}
+
+// Where the page of a route says another word than the code's own, the route
+// answers that one: a draft saved over, the question of publishing, and what a
+// test has no room for.
+func TestARoutesRefusalSaysItsPagesWord(t *testing.T) {
+	e := newAutoEnv(t)
+	e.draft("mine", flowOf("mine", "catalog failed"))
+	stale := jsonMap{"revision": 999, "code": "flow: 1\n"}
+	big := `{"code":"` + strings.Repeat("#", mostCodeBody) + `"}`
+	for said, c := range map[string]struct {
+		method, path string
+		body         any
+	}{
+		"draft: changed":   {"PUT", "/automations/own.mine/draft", stale},
+		"flow: too large":  {"PUT", "/automations/own.mine/draft", big},
+		"input: too large": {"POST", "/automations/own.mine/test", big},
+	} {
+		if got := e.message(c.method, c.path, c.body); got != said {
+			t.Errorf("%s %s: %q, want %q", c.method, c.path, got, said)
+		}
+	}
+	if got := e.message("DELETE", "/automations/own.mine/draft?revision=999", nil); got != "draft: changed" {
+		t.Errorf("a draft dropped over another's save: %q", got)
+	}
+	e.publish("own.mine")
+	for method, path := range map[string]string{"GET": "/automations/own.mine/changes", "POST": "/automations/own.mine/publish"} {
+		doc := e.must(200, "GET", "/automations/own.mine", nil)
+		var body any
+		if method == "POST" {
+			body = jsonMap{"revision": doc["revision"], "hash": "x", "declared": "x"}
+		}
+		if got := e.message(method, path, body); got != "question: outdated" {
+			t.Errorf("%s %s with no draft: %q", method, path, got)
+		}
+	}
+}
+
 func TestTheWordsForATerminalAreThePages(t *testing.T) {
 	table, err := os.ReadFile("../../../src/lib/automationsWords.ts")
 	if err != nil {

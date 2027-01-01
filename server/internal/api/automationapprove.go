@@ -90,7 +90,7 @@ func (a *API) getChanges(w http.ResponseWriter, r *http.Request) {
 		case row.Origin != "own":
 			return refusing(http.StatusConflict, "not-own")
 		case row.Draft == nil:
-			return refusing(http.StatusConflict, "no-draft")
+			return refusing(http.StatusConflict, "no-draft").saying(questionOutdated)
 		default:
 			code = *row.Draft
 		}
@@ -214,7 +214,7 @@ func (a *API) publishAutomation(w http.ResponseWriter, r *http.Request) {
 		case row.Revision != body.Revision:
 			return changedMeanwhile(row.DraftBy, row.DraftAt)
 		case row.Draft == nil:
-			return refusing(http.StatusConflict, "no-draft")
+			return refusing(http.StatusConflict, "no-draft").saying(questionOutdated)
 		}
 		d, lines, err := flow.Parse(*row.Draft)
 		if fault, ok := faultOf(err); ok {

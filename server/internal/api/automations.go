@@ -91,9 +91,18 @@ type automationRefusal struct {
 	status int
 	Code   string         `json:"error"`
 	Values map[string]any `json:"values,omitempty"`
+	// word: the words where this route's page says another than the code's
+	// (automationmessages.go).
+	word string
 }
 
 func (r *automationRefusal) Error() string { return r.Code }
+
+// saying is the refusal with the words its route's page says.
+func (r *automationRefusal) saying(word string) *automationRefusal {
+	r.word = word
+	return r
+}
 
 // refusing is a refusal; pairs are its values, a name and a value each.
 func refusing(status int, code string, pairs ...any) *automationRefusal {
@@ -796,7 +805,7 @@ func (a *API) saveDraft(r *http.Request, name string, revision int64, code strin
 		if err != nil {
 			return err
 		}
-		return changedMeanwhile(row.DraftBy, row.DraftAt)
+		return changedMeanwhile(row.DraftBy, row.DraftAt).saying("draft: changed")
 	})
 }
 
@@ -809,7 +818,7 @@ func (a *API) dropDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		// A drop that names a revision is held to it, as a save is.
 		if rev := r.URL.Query().Get("revision"); rev != "" && rev != strconv.FormatInt(row.Revision, 10) {
-			return changedMeanwhile(row.DraftBy, row.DraftAt)
+			return changedMeanwhile(row.DraftBy, row.DraftAt).saying("draft: changed")
 		}
 		if row.Draft == nil {
 			return nil

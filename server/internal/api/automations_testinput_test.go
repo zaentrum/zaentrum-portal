@@ -257,6 +257,10 @@ func TestWhatIsNotTested(t *testing.T) {
 	}
 	// A typed answer over what a request takes is refused, and never cut.
 	e.refused(413, "too-large", "POST", test, step(saying(strings.Repeat("x", 1<<20))))
+	// A fact that doesn't meet its start says the page's word for it.
+	if got := e.message("POST", test, jsonMap{"start": "by-fact", "input": jsonMap{"state": "failed"}}); got != "where: not met" {
+		t.Errorf("a fact its start isn't for: %q", got)
+	}
 	if rec := e.do(nil, "POST", test, hand(nil)); rec.Code != 401 {
 		t.Errorf("nobody tests: %d", rec.Code)
 	}

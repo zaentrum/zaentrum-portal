@@ -10,6 +10,6 @@
   "body": {
     "error": "not-waiting",
     "values": {},
-    "message": "approval: not waited for"
+    "message": "question: outdated"
   }
 }

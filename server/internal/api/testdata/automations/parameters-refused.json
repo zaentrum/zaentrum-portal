@@ -14,6 +14,6 @@
       "most": 200,
       "parameter": "batch"
     },
-    "message": "parameter batch: allowed 1 to 200"
+    "message": "parameter batch: allowed: 1 to 200"
   }
 }

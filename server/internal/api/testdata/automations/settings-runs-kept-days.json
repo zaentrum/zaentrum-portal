@@ -11,6 +11,6 @@
       "least": 7,
       "most": 365
     },
-    "message": "value: allowed 7 to 365"
+    "message": "allowed: 7 to 365"
   }
 }

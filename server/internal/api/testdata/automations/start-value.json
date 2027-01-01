@@ -14,6 +14,6 @@
       "least": 1,
       "most": 10
     },
-    "message": "input count: allowed 1 to 10"
+    "message": "input count: allowed: 1 to 10"
   }
 }

@@ -361,7 +361,7 @@ func testInput(start flow.M, given map[string]json.RawMessage) (string, error) {
 			body = string(jsonValue(given))
 		}
 		if !runner.FactMeets(start, body) {
-			return "", refusing(http.StatusBadRequest, "value", "input", "where")
+			return "", refusing(http.StatusBadRequest, "value", "input", "where").saying("where: not met")
 		}
 		return body, nil
 	}
@@ -403,6 +403,10 @@ func (a *API) testAutomation(w http.ResponseWriter, r *http.Request) {
 	var body testBody
 	if r.ContentLength != 0 {
 		if err := automationBody(w, r, mostCodeBody, &body); err != nil {
+			var no *automationRefusal
+			if errors.As(err, &no) && no.Code == "too-large" {
+				err = no.saying("input: too large")
+			}
 			automationFailed(w, err)
 			return
 		}
