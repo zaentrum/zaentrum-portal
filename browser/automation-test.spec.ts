@@ -1070,6 +1070,27 @@ test('R.C51: stop on a test that has just ended shows how it ended, and no refus
   await expect(page.locator('.automations__seen')).toHaveCount(0);
 });
 
+test('R.C51: the button keeps the focus while it asks, and the closed form hands it back', async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route('**/api/portal/automations/own.flow/runs?*', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await open(page);
+  await testButton(page).focus();
+  await page.keyboard.press('Enter');
+  const asking = main(page).locator('button[aria-busy="true"]');
+  await expect(asking).toHaveText('test');
+  await expect(asking).toBeEnabled();
+  await expect(asking).toBeFocused();
+  answer();
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(testButton(page)).toBeFocused();
+});
+
 // The focus, reached by Tab alone.
 async function tabTo(page: Page, name: RegExp | string, most = 80) {
   for (let i = 0; i < most; i++) {

@@ -2,7 +2,7 @@
 // in, and what a test is asked with.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Banner, Button, Facts, Field, Input, Modal, Select, Textarea } from '@nalet/design-system';
+import { Banner, Button, Facts, Field, Input, Modal, Select, Spinner, Textarea } from '@nalet/design-system';
 import { Link, useNavigate } from 'react-router-dom';
 import { refusalOf, shown, type Parameter } from '../lib/automations';
 import { press, stateWord, type RunFacts, type RunList, type RunPage, type StepRow } from '../lib/automationRuns';
@@ -204,18 +204,6 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
   const pressing = useRef(false);
-  // The button is off while it is asked, and the focus leaves it: it comes back
-  // where nothing else took it.
-  const opener = useRef<HTMLButtonElement>(null);
-  const away = useRef(false);
-  useEffect(() => {
-    if (busy || open) {
-      away.current = true;
-    } else if (away.current) {
-      away.current = false;
-      if (document.activeElement === document.body) opener.current?.focus();
-    }
-  }, [busy, open]);
 
   async function pressed() {
     if (pressing.current) return;
@@ -263,7 +251,9 @@ export function TestPress({ name, title, who, off, button = true, prepare, onRef
   return (
     <>
       {button && (
-        <Button ref={opener} variant="default" loading={busy} disabled={off} onClick={() => void pressed()}>
+        // Not disabled while it is asked: the focus stays on it, and the form
+        // hands it back there on closing.
+        <Button variant="default" leading={busy ? <Spinner size={14} /> : undefined} aria-busy={busy || undefined} disabled={off} onClick={() => void pressed()}>
           {words.test.test}
         </Button>
       )}
