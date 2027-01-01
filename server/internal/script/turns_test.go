@@ -152,11 +152,23 @@ func TestWhoWaitsNoMoreTakesNoTurn(t *testing.T) {
 }
 
 // Many at once, some of whom go at any moment: one has the place at a time, each
-// that stays gets it, and in the end it is free.
+// that stays gets it, and in the end it is free. Whether one of them goes while it
+// waits is up to the machine, so one more does: it waits before they come.
 func TestTurnsAtRandom(t *testing.T) {
 	var turns turns
 	var has, got, left atomic.Int64
 	var all sync.WaitGroup
+	first, err := turns.take(context.Background(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, goes := context.WithCancel(context.Background())
+	gone := make(chan error)
+	go func() {
+		_, err := turns.take(ctx, "0", false) // the run of some of the others
+		gone <- err
+	}()
+	waiting(t, &turns, 1)
 	for i := range 60 {
 		all.Add(1)
 		go func() {
@@ -187,8 +199,13 @@ func TestTurnsAtRandom(t *testing.T) {
 			}
 		}()
 	}
+	goes()
+	if err := <-gone; !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+	first()
 	all.Wait()
-	if turns.taken || turns.now != nil || len(turns.runs) != 0 || len(turns.readings) != 0 || got.Load()+left.Load() != 3600 || left.Load() == 0 {
+	if turns.taken || turns.now != nil || len(turns.runs) != 0 || len(turns.readings) != 0 || got.Load()+left.Load() != 3600 {
 		t.Errorf("%d got it and %d went; it is taken: %t, %d runs and %d readings wait", got.Load(), left.Load(), turns.taken, len(turns.runs), len(turns.readings))
 	}
 }
